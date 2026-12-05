@@ -39,7 +39,7 @@ import (
 
 // answeredBy passes calls to its model and remembers who answered the
 // last one: its origin and the model it reported (a fallback's, when the
-// primary failed).
+// primary failed; .agents/specs/004 ENG-04).
 type answeredBy struct {
 	inner  model.LLM
 	mu     sync.Mutex

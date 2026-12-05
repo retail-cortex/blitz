@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Package runtime constructs model adapters across providers
+// (.agents/specs/001 OVER-06; .agents/specs/004 ENG-02).
 package runtime
 
 import (

@@ -17,7 +17,7 @@
 // its limits, delivers steering mid-turn, answers side questions without
 // touching history, compacts history, and records usage and traces. It
 // also makes the models (Gemini, Anthropic, OpenAI, Ollama) and falls back
-// between them (spec_016_engine, spec_015_models).
+// between them (spec_016_engine, spec_015_models; .agents/specs/004 ENG-01, ENG-06).
 package runtime
 
 import (
@@ -121,7 +121,7 @@ func (st *runState) child(maxTurns int) *runState {
 	c := &runState{maxTurns: maxTurns}
 	if st != nil {
 		c.sessionID, c.planOnly, c.mode, c.allowed = st.sessionID, st.planOnly, st.mode, st.allowed
-		c.agent, c.model, c.models, c.taskID = st.agent, st.model, st.models, st.taskID
+		c.agent, c.model, c.conversationModel, c.models, c.taskID = st.agent, st.model, st.conversationModel, st.models, st.taskID
 		c.optimizer = st.optimizer
 	}
 	return c

@@ -28,7 +28,7 @@ import { Composer } from "./conversation/Composer";
 import { executeSlashCommand } from "./conversation/executeSlashCommand";
 import { DeleteSessionsDialog, EmptyState, ForceRewindDialog, SessionBar } from "./conversation/SessionChrome";
 import { HistoryContent } from "./HistoryMenu";
-import { TaskList } from "./conversation/StatusCards";
+import { TaskList } from "./conversation/StatusCards"; // .agents/specs/007 DESK-05
 import { useAttachments } from "./conversation/useAttachments";
 import { useBackgroundTasks } from "./conversation/useBackgroundTasks";
 import { useConversationEvents } from "./conversation/useConversationEvents";
