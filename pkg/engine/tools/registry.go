@@ -103,6 +103,7 @@ type Registry struct {
 	// workspaceSearch searches the workspace (nil: search off); notesMu
 	// guards it.
 	workspaceSearch Searcher
+	workspaceGraph  Grapher
 	// jobs makes and lists the workspace's jobs (create_job, list_jobs);
 	// nil: off. evidenceMu guards it.
 	jobs Jobs
@@ -286,6 +287,7 @@ func NewRegistry(cfg *config.Config, agentReg *agents.Registry, skillProv *skill
 		Mode:         ShellSandboxMode(sb.Shell),
 		WritableDirs: writable,
 		ReadOnlyDirs: append(ws.ReadOnlyDirs(), lspDriverDirs()...),
+		ScanDirs:     ws.RootDirs(),
 		Blocked:      ws.Blocked(),
 		AllowNetwork: sb.AllowNetwork,
 	})
@@ -566,6 +568,10 @@ func NewRegistry(cfg *config.Config, agentReg *agents.Registry, skillProv *skill
 	if r.tools["search_workspace"], err = NewSearchWorkspaceTool(r); err != nil {
 		r.Close()
 		return nil, fmt.Errorf("failed to create the search_workspace tool: %w", err)
+	}
+	if r.tools["graph_workspace"], err = NewGraphWorkspaceTool(r); err != nil {
+		r.Close()
+		return nil, fmt.Errorf("failed to create the graph_workspace tool: %w", err)
 	}
 	r.tools["remember"], err = NewRememberTool(r)
 	if err != nil {

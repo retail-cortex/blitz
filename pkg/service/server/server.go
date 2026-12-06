@@ -387,6 +387,7 @@ func toAPI(err error) error {
 		{api.ErrNothingToUndo, connect.CodeFailedPrecondition, "NOTHING_TO_UNDO"},
 		{api.ErrApprovalsStillSaved, connect.CodeFailedPrecondition, "APPROVALS_STILL_SAVED"},
 		{api.ErrSearchDisabled, connect.CodeFailedPrecondition, "SEARCH_DISABLED"},
+		{api.ErrGraphDisabled, connect.CodeFailedPrecondition, "GRAPH_DISABLED"},
 		{api.ErrUnknownSearchSource, connect.CodeInvalidArgument, "UNKNOWN_SEARCH_SOURCE"},
 		{api.ErrEmptySearch, connect.CodeInvalidArgument, "EMPTY_SEARCH"},
 		{api.ErrNoEmbeddings, connect.CodeFailedPrecondition, "NO_EMBEDDINGS"},
