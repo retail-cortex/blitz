@@ -28,7 +28,7 @@ Flat keyword and chunk-vector search (`search_workspace`) locates individual pas
 
 - **GRPH-10** **Pure-Go incremental store.** Stored per workspace at `config.WorkspaceSettingsDir/search/graph.db` (`modernc.org/sqlite`, WAL mode, never written inside the repository). `Sync` hashes `(size, mtime, conceptDigest)` and lazily reads only new or changed files, capping nodes at `search.graph_max_nodes` (default `50000`). Enabled when `search.enabled = true` and `search.graph = true` (default `true`).
 - **GRPH-11** **Deterministic extractors & provenance.**
-  - Go (`go/parser` + `go/ast`): packages, types, interfaces, functions, methods (1-based line ranges), `imports` (`EXTRACTED`), `implements_spec` (`Implements: SPEC-ID`, `EXTRACTED`), `implements`, and `calls` (`INFERRED`).
+  - Go (standard library AST parser): packages, types, interfaces, functions, methods (1-based line ranges), `imports` (`EXTRACTED`), `implements_spec` (`Implements: SPEC-ID`, `EXTRACTED`), `implements`, and `calls` (`INFERRED`).
   - Markdown (`goldmark`): sections (`#`, `##`), relative links (`links_to` `EXTRACTED`), spec requirement IDs (`KindSpec`), and backtick symbol mentions (`references` `INFERRED`).
   - Python, TypeScript/JavaScript, SQL, and Protobuf: pure-Go structural extractors for imports, definitions, tables/views/CTEs, RPC services/messages, and calls (`INFERRED`).
   - Opt-in LLM concepts: when `search.enrich = true`, `describer.Describe` may emit optional `entities` and `relations` in the same redacted single-call JSON reply (`INFERRED`/`AMBIGUOUS`). Zero LLM calls when `search.enrich = false`.
