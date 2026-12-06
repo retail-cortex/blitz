@@ -19,9 +19,12 @@ go_library(
     srcs = [
         "analyze.go",
         "cluster.go",
+        "extract_config.go",
+        "extract_docs.go",
         "extract_go.go",
         "extract_lang.go",
         "extract_md.go",
+        "extract_paths.go",
         "snapshot.go",
         "store.go",
         "types.go",
@@ -30,9 +33,11 @@ go_library(
     visibility = ["//pkg/engine:__subpackages__"],
     deps = [
         "//pkg/engine/ignore",
+        "@com_github_burntsushi_toml//:toml",
         "@com_github_yuin_goldmark//:goldmark",
         "@com_github_yuin_goldmark//ast",
         "@com_github_yuin_goldmark//text",
+        "@in_gopkg_yaml_v3//:yaml_v3",
         "@org_modernc_sqlite//:sqlite",
     ],
 )

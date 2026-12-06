@@ -80,6 +80,7 @@ func extractMarkdown(d DocInput) ([]Node, []Edge) {
 	var edges []Edge
 
 	seenLinks := make(map[string]bool)
+	seenTargetNodes := make(map[string]bool)
 	seenSpecs := make(map[string]bool)
 	seenSyms := make(map[string]bool)
 	dir := path.Dir(d.Ref)
@@ -118,32 +119,14 @@ func extractMarkdown(d DocInput) ([]Node, []Edge) {
 			}
 
 		case *ast.Link:
-			dest := string(node.Destination)
-			if dest == "" || strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") || strings.HasPrefix(dest, "#") {
-				return ast.WalkContinue, nil
+			if resolved, ok := resolveWorkspaceRef(dir, string(node.Destination)); ok {
+				addFileTargetEdge(d, fileID, resolved, RelLinksTo, ConfExtracted, 1.0, seenLinks, seenTargetNodes, &nodes, &edges)
 			}
-			// Strip fragment.
-			if idx := strings.IndexByte(dest, '#'); idx >= 0 {
-				dest = dest[:idx]
-			}
-			if dest == "" {
-				return ast.WalkContinue, nil
-			}
-			resolved := path.Clean(path.Join(dir, dest))
-			if strings.HasPrefix(resolved, "..") {
-				return ast.WalkContinue, nil
-			}
-			tgtID := "file:" + resolved
-			if !seenLinks[tgtID] {
-				seenLinks[tgtID] = true
-				edges = append(edges, Edge{
-					SourceID:   fileID,
-					TargetID:   tgtID,
-					Relation:   RelLinksTo,
-					Confidence: ConfExtracted,
-					Weight:     1.0,
-					DocRef:     d.Ref,
-				})
+
+		case *ast.Image:
+			// GRPH-11: Capture image links (![alt](src)) to workspace files.
+			if resolved, ok := resolveWorkspaceRef(dir, string(node.Destination)); ok {
+				addFileTargetEdge(d, fileID, resolved, RelLinksTo, ConfExtracted, 1.0, seenLinks, seenTargetNodes, &nodes, &edges)
 			}
 
 		case *ast.CodeSpan:

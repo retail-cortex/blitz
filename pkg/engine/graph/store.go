@@ -520,13 +520,13 @@ type docKey struct {
 }
 
 func deleteDocTx(ctx context.Context, tx *sql.Tx, source, ref string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes_fts WHERE id IN (SELECT id FROM nodes WHERE source = ? AND ref = ?)`, source, ref); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE source = ? AND ref = ?`, source, ref); err != nil {
-		return err
-	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE doc_source = ? AND doc_ref = ?`, source, ref); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes_fts WHERE id IN (SELECT id FROM nodes WHERE source = ? AND ref = ? AND NOT (kind = 'file' AND id IN (SELECT tgt_id FROM edges)))`, source, ref); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE source = ? AND ref = ? AND NOT (kind = 'file' AND id IN (SELECT tgt_id FROM edges))`, source, ref); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM graph_docs WHERE source = ? AND ref = ?`, source, ref); err != nil {

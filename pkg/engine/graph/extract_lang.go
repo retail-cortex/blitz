@@ -52,8 +52,18 @@ func ExtractDoc(d DocInput) ([]Node, []Edge) {
 	switch ext {
 	case ".go":
 		nodes, edges = extractGo(d)
-	case ".md", ".markdown":
+	case ".md", ".markdown", ".docx":
 		nodes, edges = extractMarkdown(d)
+	case ".pdf":
+		nodes, edges = extractPDF(d)
+	case ".ipynb":
+		nodes, edges = extractNotebook(d)
+	case ".toml":
+		nodes, edges = extractTOML(d)
+	case ".yaml", ".yml":
+		nodes, edges = extractYAML(d)
+	case ".txt":
+		nodes, edges = extractText(d)
 	case ".py":
 		nodes, edges = extractPython(d)
 	case ".ts", ".tsx", ".js", ".jsx", ".mjs":
@@ -138,6 +148,8 @@ func extractPython(d DocInput) ([]Node, []Edge) {
 	fileNode := baseFileNode(d)
 	nodes := []Node{fileNode}
 	var edges []Edge
+	seenEdges := make(map[string]bool)
+	seenTargetNodes := make(map[string]bool)
 
 	lines := strings.Split(d.Text, "\n")
 	for i, raw := range lines {
@@ -149,6 +161,7 @@ func extractPython(d DocInput) ([]Node, []Edge) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
+		extractPathRefsFromLine(d, fileNode.ID, raw, RelReferences, seenEdges, seenTargetNodes, &nodes, &edges)
 		if m := pyImportRe.FindStringSubmatch(trimmed); m != nil {
 			mod := m[1]
 			if mod == "" {
@@ -226,6 +239,8 @@ func extractTSJS(d DocInput) ([]Node, []Edge) {
 	fileNode := baseFileNode(d)
 	nodes := []Node{fileNode}
 	var edges []Edge
+	seenEdges := make(map[string]bool)
+	seenTargetNodes := make(map[string]bool)
 	dir := path.Dir(d.Ref)
 
 	lines := strings.Split(d.Text, "\n")
@@ -238,6 +253,7 @@ func extractTSJS(d DocInput) ([]Node, []Edge) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
 			continue
 		}
+		extractPathRefsFromLine(d, fileNode.ID, raw, RelReferences, seenEdges, seenTargetNodes, &nodes, &edges)
 		if m := tsImportRe.FindStringSubmatch(trimmed); m != nil {
 			imp := m[1]
 			tgt := "pkg:" + imp
@@ -325,6 +341,8 @@ func extractSQL(d DocInput) ([]Node, []Edge) {
 	fileNode := baseFileNode(d)
 	nodes := []Node{fileNode}
 	var edges []Edge
+	seenEdges := make(map[string]bool)
+	seenTargetNodes := make(map[string]bool)
 
 	var currentTable string
 	lines := strings.Split(d.Text, "\n")
@@ -333,6 +351,7 @@ func extractSQL(d DocInput) ([]Node, []Edge) {
 			continue
 		}
 		lineNo := i + 1
+		extractPathRefsFromLine(d, fileNode.ID, raw, RelReferences, seenEdges, seenTargetNodes, &nodes, &edges)
 		if m := sqlTableRe.FindStringSubmatch(raw); m != nil {
 			tbl := strings.Trim(m[1], `"`+"`")
 			tblID := "table:" + tbl

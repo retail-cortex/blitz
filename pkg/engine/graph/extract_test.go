@@ -404,3 +404,267 @@ func TestExtractLongLinesAndCaps(t *testing.T) {
 	assert.Len(t, capNodes, maxNodesPerDoc)
 	assert.Len(t, capEdges, maxEdgesPerDoc)
 }
+
+// TestExtractDocumentsConfigsAndTargetLinks verifies GRPH-10 and GRPH-11:
+// .docx, .pdf, .ipynb, .toml, .yaml/.yml, .txt extraction and target-link
+// capture (including unindexed .csv, .xlsx, .png target KindFile nodes).
+func TestExtractDocumentsConfigsAndTargetLinks(t *testing.T) {
+	tests := []struct {
+		name      string
+		doc       DocInput
+		wantIDs   []string
+		wantEdges []Edge
+		wantLines map[string]int
+	}{
+		{
+			name: "docx markdown with link and image",
+			doc: DocInput{
+				Source: "documents",
+				Ref:    "docs/report.docx",
+				Text:   "# Quarterly Report\n\nImplements GRPH-10.\n\nSee [sales](../data/sales.csv) and ![chart](assets/chart.png).\n",
+			},
+			wantIDs: []string{
+				"file:docs/report.docx",
+				"sec:docs/report.docx#quarterly-report",
+				"spec:GRPH-10",
+				"file:data/sales.csv",
+				"file:docs/assets/chart.png",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:docs/report.docx", TargetID: "file:data/sales.csv", Relation: RelLinksTo, Confidence: ConfExtracted},
+				{SourceID: "file:docs/report.docx", TargetID: "file:docs/assets/chart.png", Relation: RelLinksTo, Confidence: ConfExtracted},
+				{SourceID: "file:docs/report.docx", TargetID: "spec:GRPH-10", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+		},
+		{
+			name: "pdf pages specs and file refs",
+			doc: DocInput{
+				Source: "documents",
+				Ref:    "docs/spec.pdf",
+				Text:   "--- Page 1 ---\nImplements GRPH-10.\nSee \"../data/metrics.xlsx\".\n--- Page 2 ---\nFollow up.",
+			},
+			wantIDs: []string{
+				"file:docs/spec.pdf",
+				"sec:docs/spec.pdf#page-1",
+				"sec:docs/spec.pdf#page-2",
+				"spec:GRPH-10",
+				"file:data/metrics.xlsx",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:docs/spec.pdf", TargetID: "sec:docs/spec.pdf#page-1", Relation: RelDefines, Confidence: ConfExtracted},
+				{SourceID: "file:docs/spec.pdf", TargetID: "file:data/metrics.xlsx", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+			wantLines: map[string]int{
+				"sec:docs/spec.pdf#page-1": 1,
+				"sec:docs/spec.pdf#page-2": 4,
+			},
+		},
+		{
+			name: "ipynb cells markdown and python code with line numbers",
+			doc: DocInput{
+				Source: "documents",
+				Ref:    "notebooks/analysis.ipynb",
+				Text:   "## Cell 1 [markdown]\nSee [overview](../docs/overview.md) and ![plot](plots/out.png).\n\n## Cell 2 [code]\n```python\nimport pandas as pd\ndef load_data():\n    return pd.read_csv(\"../data/sales.csv\")\n```",
+			},
+			wantIDs: []string{
+				"file:notebooks/analysis.ipynb",
+				"sec:notebooks/analysis.ipynb#cell-1",
+				"sec:notebooks/analysis.ipynb#cell-2",
+				"file:docs/overview.md",
+				"file:notebooks/plots/out.png",
+				"sym:load_data",
+				"file:data/sales.csv",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:notebooks/analysis.ipynb", TargetID: "file:docs/overview.md", Relation: RelLinksTo, Confidence: ConfExtracted},
+				{SourceID: "file:notebooks/analysis.ipynb", TargetID: "file:notebooks/plots/out.png", Relation: RelLinksTo, Confidence: ConfExtracted},
+				{SourceID: "file:notebooks/analysis.ipynb", TargetID: "sym:load_data", Relation: RelDefines, Confidence: ConfExtracted},
+				{SourceID: "file:notebooks/analysis.ipynb", TargetID: "file:data/sales.csv", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+			wantLines: map[string]int{
+				"sec:notebooks/analysis.ipynb#cell-1": 1,
+				"sec:notebooks/analysis.ipynb#cell-2": 4,
+				"sym:load_data":                       7,
+			},
+		},
+		{
+			name: "toml config sections specs and file refs",
+			doc: DocInput{
+				Source: "files",
+				Ref:    "config/pipeline.toml",
+				Text:   "title = \"Pipeline GRPH-10\"\n\n[dataset]\npath = \"../data/input.parquet\"\n",
+			},
+			wantIDs: []string{
+				"file:config/pipeline.toml",
+				"sec:config/pipeline.toml#title",
+				"sec:config/pipeline.toml#dataset",
+				"spec:GRPH-10",
+				"file:data/input.parquet",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:config/pipeline.toml", TargetID: "file:data/input.parquet", Relation: RelReferences, Confidence: ConfExtracted},
+				{SourceID: "file:config/pipeline.toml", TargetID: "spec:GRPH-10", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+		},
+		{
+			name: "yaml config sections with line numbers and file refs",
+			doc: DocInput{
+				Source: "files",
+				Ref:    "workflows/etl.yaml",
+				Text:   "name: ETL GRPH-11\ninputs:\n  - \"../data/orders.csv\"\nscript: scripts/run.py\n",
+			},
+			wantIDs: []string{
+				"file:workflows/etl.yaml",
+				"sec:workflows/etl.yaml#name",
+				"sec:workflows/etl.yaml#inputs",
+				"sec:workflows/etl.yaml#script",
+				"spec:GRPH-11",
+				"file:data/orders.csv",
+				"file:workflows/scripts/run.py",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:workflows/etl.yaml", TargetID: "file:data/orders.csv", Relation: RelReferences, Confidence: ConfExtracted},
+				{SourceID: "file:workflows/etl.yaml", TargetID: "file:workflows/scripts/run.py", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+			wantLines: map[string]int{
+				"sec:workflows/etl.yaml#name":   1,
+				"sec:workflows/etl.yaml#inputs": 2,
+				"sec:workflows/etl.yaml#script": 4,
+			},
+		},
+		{
+			name: "txt specs and file refs",
+			doc: DocInput{
+				Source: "files",
+				Ref:    "notes/todo.txt",
+				Text:   "Check GRPH-11 against \"../data/raw.tsv\".\n",
+			},
+			wantIDs: []string{
+				"file:notes/todo.txt",
+				"spec:GRPH-11",
+				"file:data/raw.tsv",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:notes/todo.txt", TargetID: "spec:GRPH-11", Relation: RelReferences, Confidence: ConfExtracted},
+				{SourceID: "file:notes/todo.txt", TargetID: "file:data/raw.tsv", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+		},
+		{
+			name: "python quoted dataset path",
+			doc: DocInput{
+				Source: "files",
+				Ref:    "scripts/etl.py",
+				Text:   "df = pd.read_csv(\"../data/sales.csv\")\n",
+			},
+			wantIDs: []string{
+				"file:scripts/etl.py",
+				"file:data/sales.csv",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:scripts/etl.py", TargetID: "file:data/sales.csv", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+		},
+		{
+			name: "yml config sections with line numbers and file refs",
+			doc: DocInput{
+				Source: "files",
+				Ref:    "workflows/deploy.yml",
+				Text:   "service: api\nseed: \"../data/seed.csv\"\n",
+			},
+			wantIDs: []string{
+				"file:workflows/deploy.yml",
+				"sec:workflows/deploy.yml#service",
+				"sec:workflows/deploy.yml#seed",
+				"file:data/seed.csv",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:workflows/deploy.yml", TargetID: "file:data/seed.csv", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+			wantLines: map[string]int{
+				"sec:workflows/deploy.yml#service": 1,
+				"sec:workflows/deploy.yml#seed":    2,
+			},
+		},
+		{
+			name: "typescript quoted workspace path ref",
+			doc: DocInput{
+				Source: "files",
+				Ref:    "web/loader.ts",
+				Text:   "export function loadInput() { return readFile(\"../data/input.csv\"); }\n",
+			},
+			wantIDs: []string{
+				"file:web/loader.ts",
+				"sym:loadInput",
+				"file:data/input.csv",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:web/loader.ts", TargetID: "sym:loadInput", Relation: RelDefines, Confidence: ConfExtracted},
+				{SourceID: "file:web/loader.ts", TargetID: "file:data/input.csv", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+		},
+		{
+			name: "sql quoted workspace path ref",
+			doc: DocInput{
+				Source: "files",
+				Ref:    "db/load.sql",
+				Text:   "CREATE TABLE seed_users (id INT);\nCOPY seed_users FROM '../data/seed.csv';\n",
+			},
+			wantIDs: []string{
+				"file:db/load.sql",
+				"table:seed_users",
+				"file:data/seed.csv",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:db/load.sql", TargetID: "table:seed_users", Relation: RelDefines, Confidence: ConfExtracted},
+				{SourceID: "file:db/load.sql", TargetID: "file:data/seed.csv", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+		},
+		{
+			name: "ipynb sql code cell",
+			doc: DocInput{
+				Source: "documents",
+				Ref:    "notebooks/query.ipynb",
+				Text:   "## Cell 1 [code]\n```sql\nCREATE TABLE metrics_stage (id INT);\nCOPY metrics_stage FROM '../data/metrics.csv';\n```",
+			},
+			wantIDs: []string{
+				"file:notebooks/query.ipynb",
+				"sec:notebooks/query.ipynb#cell-1",
+				"table:metrics_stage",
+				"file:data/metrics.csv",
+			},
+			wantEdges: []Edge{
+				{SourceID: "file:notebooks/query.ipynb", TargetID: "table:metrics_stage", Relation: RelDefines, Confidence: ConfExtracted},
+				{SourceID: "file:notebooks/query.ipynb", TargetID: "file:data/metrics.csv", Relation: RelReferences, Confidence: ConfExtracted},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes, edges := ExtractDoc(tc.doc)
+			nodeByID := make(map[string]Node, len(nodes))
+			for _, n := range nodes {
+				nodeByID[n.ID] = n
+			}
+			for _, id := range tc.wantIDs {
+				require.Contains(t, nodeByID, id, "missing node %s", id)
+			}
+			for id, wantLine := range tc.wantLines {
+				assert.Equal(t, wantLine, nodeByID[id].Line, "line mismatch for %s", id)
+			}
+			for _, want := range tc.wantEdges {
+				found := false
+				for _, e := range edges {
+					if e.SourceID == want.SourceID &&
+						e.TargetID == want.TargetID &&
+						e.Relation == want.Relation &&
+						e.Confidence == want.Confidence {
+						found = true
+						break
+					}
+				}
+				assert.True(t, found, "missing expected edge %+v", want)
+			}
+		})
+	}
+}

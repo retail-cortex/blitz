@@ -714,6 +714,19 @@ func (x *Index) ResolveSeeds(ctx context.Context, query string, hintRefs []strin
 	seen := make(map[string]bool)
 	var out []string
 
+	if q := strings.TrimSpace(query); q != "" {
+		g := x.getSnap()
+		for _, cand := range []string{q, "file:" + q} {
+			if n, ok := g.nodes[cand]; ok && x.nodeAllowed(n) && !seen[n.ID] {
+				seen[n.ID] = true
+				out = append(out, n.ID)
+				if len(out) >= limit {
+					return out
+				}
+			}
+		}
+	}
+
 	matches, err := x.SearchNodes(ctx, query, limit)
 	if err == nil {
 		for _, n := range matches {

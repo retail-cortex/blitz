@@ -73,7 +73,7 @@ func (w *Workspace) syncGraph(ctx context.Context, st *searchState) {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if info.Size() > graphCap {
+		if info.Size() > graphCap && (source != api.SearchDocuments || (maxFileSize > 0 && info.Size() > maxFileSize)) {
 			continue
 		}
 		docs = append(docs, w.buildGraphDoc(ctx, st, source, p, info.Size(), info.ModTime().UnixNano(), graphCap))
@@ -114,7 +114,13 @@ func (w *Workspace) buildGraphDoc(ctx context.Context, st *searchState, source, 
 		switch src {
 		case api.SearchDocuments:
 			doc, err := (documentSource{w: w, root: st.root}).Read(ctx, docRef)
-			return doc.Text, err
+			if err != nil {
+				return "", err
+			}
+			if int64(len(doc.Text)) > maxGraphFileBytes {
+				doc.Text = doc.Text[:maxGraphFileBytes]
+			}
+			return doc.Text, nil
 		case api.SearchNotes:
 			doc, err := (noteSource{w: w, root: st.root}).Read(ctx, docRef)
 			return doc.Text, err

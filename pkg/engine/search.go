@@ -36,6 +36,7 @@ import (
 
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/docx"
 	"github.com/retail-cortex/blitz/pkg/engine/graph"
 	"github.com/retail-cortex/blitz/pkg/engine/memory"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
@@ -374,7 +375,8 @@ func (w *Workspace) Reindex() error {
 // isDocument reports whether a file is read as a document (its text
 // extracted) rather than as text.
 func isDocument(p string) bool {
-	return pdftext.IsPDFPath(p) || strings.EqualFold(path.Ext(p), ".ipynb")
+	ext := strings.ToLower(path.Ext(p))
+	return pdftext.IsPDFPath(p) || ext == ".ipynb" || ext == ".docx"
 }
 
 // searchItems are the workspace's files that keep (by isDocument), with
@@ -540,19 +542,43 @@ func (s documentSource) Read(ctx context.Context, ref string) (search.Doc, error
 	if err != nil {
 		return search.Doc{}, err
 	}
-	var text, label string
-	var re *regexp.Regexp
-	if pdftext.IsPDFPath(ref) {
+	var text string
+	var secs []search.Section
+	switch {
+	case pdftext.IsPDFPath(ref):
 		text, _, err = pdftext.Text(ctx, data, maxDocumentText)
-		re, label = pageRE, i18n.T("search.page")
-	} else {
+		if err == nil {
+			secs = sections(text, pageRE, i18n.T("search.page"))
+		}
+	case strings.EqualFold(path.Ext(ref), ".docx"):
+		text, err = docx.ToMarkdown(data)
+		if err == nil {
+			secs = markdownSections(text)
+		}
+	default:
 		text, err = tools.NotebookText(data)
-		re, label = cellRE, i18n.T("search.cell")
+		if err == nil {
+			secs = sections(text, cellRE, i18n.T("search.cell"))
+		}
 	}
 	if err != nil {
 		return search.Doc{}, err
 	}
-	return search.Doc{Title: ref, Text: text, Sections: sections(text, re, label)}, nil
+	return search.Doc{Title: ref, Text: text, Sections: secs}, nil
+}
+
+var mdHeadingRE = regexp.MustCompile(`(?m)^(#{1,6})\s+(.+)$`)
+
+func markdownSections(text string) []search.Section {
+	var out []search.Section
+	for _, m := range mdHeadingRE.FindAllStringSubmatchIndex(text, -1) {
+		line := strings.Count(text[:m[0]], "\n") + 1
+		label := strings.TrimSpace(text[m[4]:m[5]])
+		if label != "" {
+			out = append(out, search.Section{Line: line, Label: label})
+		}
+	}
+	return out
 }
 
 // sections are the lines where re matches in text, labelled label and the

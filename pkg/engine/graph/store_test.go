@@ -620,3 +620,42 @@ func TestStoreBatchedSyncPausedAndMaxEdges(t *testing.T) {
 		assert.LessOrEqual(t, idx.Stats().Edges, 2)
 	})
 }
+
+func TestStorePreservesTargetStubsAndPrioritizesFileSeeds(t *testing.T) {
+	ctx := context.Background()
+	idx, err := Open(t.TempDir(), nil)
+	require.NoError(t, err)
+	defer idx.Close()
+
+	// A markdown doc links to a binary image (whose Read returns an error), and
+	// has >3 child sections/specs so ResolveSeeds with limit=3 must still put
+	// file:docs/spec.md first.
+	docs := []DocInput{
+		{
+			Source: "files",
+			Ref:    "docs/spec.md",
+			Text:   "# S1\n# S2\n# S3\nGRPH-10\n![plot](plots/out.png)\n",
+			Hash:   "h1",
+		},
+		{
+			Source: "files",
+			Ref:    "docs/plots/out.png",
+			Hash:   "h2",
+			Read:   func() (string, error) { return "", context.Canceled },
+		},
+	}
+	require.NoError(t, idx.Sync(ctx, docs))
+
+	seeds := idx.ResolveSeeds(ctx, "docs/spec.md", nil, 3)
+	require.NotEmpty(t, seeds)
+	assert.Equal(t, "file:docs/spec.md", seeds[0])
+
+	sub := idx.Neighborhood([]string{"file:docs/spec.md"}, "bfs", 1, 2000)
+	var sawPlot bool
+	for _, n := range sub.Nodes {
+		if n.ID == "file:docs/plots/out.png" {
+			sawPlot = true
+		}
+	}
+	assert.True(t, sawPlot, "binary/skipped target file must preserve its stub KindFile node when referenced by another doc")
+}
