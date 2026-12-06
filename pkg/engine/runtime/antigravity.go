@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"iter"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -168,14 +167,6 @@ func (m *antigravityModel) getClient(ctx context.Context) (*acp.Client, error) {
 		}
 	} else {
 		bin := cmp.Or(m.cfg.Path, "agy")
-		if _, lookErr := exec.LookPath(bin); lookErr != nil {
-			// Try fallback binary name "antigravity"
-			if bin == "agy" {
-				if _, altErr := exec.LookPath("antigravity"); altErr == nil {
-					bin = "antigravity"
-				}
-			}
-		}
 		args := m.cfg.Args
 		if len(args) == 0 || (len(args) == 2 && args[0] == "serve" && args[1] == "--acp") {
 			args = []string{"acp"}

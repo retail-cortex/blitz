@@ -2,6 +2,7 @@
 name: docs-engineer
 display_name: Docs Engineer
 description: Maintains Hugo documentation site, release notes, and architecture specifications
+tier: lightweight
 tools:
   - read_file
   - list_files

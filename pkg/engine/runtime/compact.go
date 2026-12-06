@@ -282,6 +282,7 @@ func (e *Engine) ForgetSession(ctx context.Context, sessionID string) {
 		}
 	}
 	e.fallbackMu.Unlock()
+	e.forgetCacheState(sessionID)
 }
 
 // truncater is a session service that can drop the end of a session's log
@@ -292,7 +293,12 @@ type truncater interface {
 
 // TruncateSession keeps the first keep events of a session's log and drops
 // the rest, rewinding the conversation to before them.
-func (e *Engine) TruncateSession(ctx context.Context, sessionID string, keep int) error {
+func (e *Engine) TruncateSession(ctx context.Context, sessionID string, keep int) (err error) {
+	defer func() {
+		if err == nil {
+			e.forgetCacheState(sessionID)
+		}
+	}()
 	if t, ok := e.sessions.(truncater); ok {
 		return t.Truncate(ctx, appName, "user", sessionID, keep)
 	}
