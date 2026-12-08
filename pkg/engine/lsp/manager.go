@@ -208,6 +208,9 @@ type server struct {
 	// timeouts counts the editor's requests in a row the server didn't
 	// answer in time (VE-45).
 	timeouts int
+	// legend is the server's semantic token legend; nil when it doesn't
+	// offer semantic tokens (whole documents).
+	legend *tokenLegend
 }
 
 type publishedDiags struct {
@@ -407,6 +410,15 @@ func (m *Manager) startServer(ctx context.Context, cfg Server, root string) (*se
 				"references":         map[string]any{},
 				"documentSymbol":     map[string]any{"hierarchicalDocumentSymbolSupport": true},
 				"publishDiagnostics": map[string]any{"relatedInformation": false, "versionSupport": true},
+				// The editor's coloring of files it has no grammar for.
+				"semanticTokens": map[string]any{
+					"requests":                map[string]any{"full": true},
+					"tokenTypes":              semanticTokenTypes,
+					"tokenModifiers":          semanticTokenModifiers,
+					"formats":                 []string{"relative"},
+					"overlappingTokenSupport": false,
+					"multilineTokenSupport":   false,
+				},
 			},
 			"workspace": map[string]any{"symbol": map[string]any{}, "configuration": true, "workspaceFolders": true},
 		},
@@ -424,11 +436,13 @@ func (m *Manager) startServer(ctx context.Context, cfg Server, root string) (*se
 			params["initializationOptions"] = map[string]any{"tsserver": map[string]any{"path": lib}}
 		}
 	}
-	err = s.c.call(ictx, "initialize", params, nil)
+	var init initializeResult
+	err = s.c.call(ictx, "initialize", params, &init)
 	if err != nil {
 		proc.Stop()
 		return nil, err
 	}
+	s.legend = init.Capabilities.semanticLegend()
 	if err := s.c.send("initialized", map[string]any{}); err != nil {
 		proc.Stop()
 		return nil, err
