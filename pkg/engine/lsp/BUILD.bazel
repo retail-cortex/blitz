@@ -35,6 +35,7 @@ go_test(
     srcs = [
         "bazel_test.go",
         "documents_test.go",
+        "failure_test.go",
         "lsp_test.go",
         "manager_test.go",
         "outline_test.go",

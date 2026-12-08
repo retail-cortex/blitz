@@ -25,6 +25,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -717,6 +718,24 @@ func (r *Registry) MCP() *MCPManager { return r.mcp }
 // LSP is the workspace's language servers (nil when the registry has
 // none), which the editor shares with the agent's lsp tool.
 func (r *Registry) LSP() *lsp.Manager { return r.lsp }
+
+// ErrLSPNeedsRestart means language servers were configured where none
+// were at the start: they start when the workspace opens again.
+var ErrLSPNeedsRestart = errors.New("language servers were added where none were configured; they start when the workspace opens again")
+
+// ReloadLSP applies cfg's language servers (the settings changed):
+// changed ones start again as configured on their next request.
+func (r *Registry) ReloadLSP(cfg *config.Config) error {
+	servers := lspServers(cfg)
+	if r.lsp == nil {
+		if len(servers) > 0 {
+			return ErrLSPNeedsRestart
+		}
+		return nil
+	}
+	r.lsp.SetServers(servers)
+	return nil
+}
 
 // ScriptHooks returns the configured lifecycle hooks.
 func (r *Registry) ScriptHooks() *ScriptHooks { return r.scripts }
