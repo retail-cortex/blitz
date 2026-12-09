@@ -20,7 +20,6 @@ import (
 	"os"
 	"regexp"
 	"strconv"
-	"syscall"
 	"testing"
 	"time"
 
@@ -83,13 +82,8 @@ func echoPID(t *testing.T, m *MCPManager) int {
 // gone waits for process pid to have ended and been reaped.
 func gone(t *testing.T, pid int, why string) {
 	t.Helper()
-	require.Eventually(t, func() bool {
-		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
-	}, 30*time.Second, 20*time.Millisecond, why)
+	require.Eventually(t, func() bool { return !running(pid) }, 30*time.Second, 20*time.Millisecond, why)
 }
-
-// running reports whether process pid is alive.
-func running(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 // A global server runs once for every workspace's manager, and stops when
 // the last of them closes.

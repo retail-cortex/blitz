@@ -254,6 +254,8 @@ go_test(
         "plan_cov_test.go",
         "plan_test.go",
         "posthooks_test.go",
+        "procalive_unix_test.go",
+        "procalive_windows_test.go",
         "processhealth_test.go",
         "procgroup_windows_test.go",
         "procusage_unix_test.go",

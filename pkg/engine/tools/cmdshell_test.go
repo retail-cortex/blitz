@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"os/exec"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -214,7 +215,10 @@ func TestSandboxPreparesEachCommand(t *testing.T) {
 	osb, err := NewOSSandbox(OSSandboxSpec{Mode: SandboxRequired})
 	require.NoError(t, err)
 	env := &ExecEnv{Sandbox: osb}
-	cmd, err := env.shellCommand(context.Background(), "true")
+	if goruntime.GOOS == "windows" {
+		env.Shell = CommandShell{Kind: ShellCmd, Path: "cmd.exe"}
+	}
+	cmd, err := env.shellCommand(context.Background(), "exit 0")
 	require.NoError(t, err)
 	require.NoError(t, cmd.Run())
 	assert.Equal(t, 1, prepared)
@@ -222,7 +226,7 @@ func TestSandboxPreparesEachCommand(t *testing.T) {
 
 	unsandboxed := *env
 	unsandboxed.Sandbox = nil
-	_, err = unsandboxed.shellCommand(context.Background(), "true")
+	_, err = unsandboxed.shellCommand(context.Background(), "exit 0")
 	require.NoError(t, err)
 	assert.Equal(t, 1, prepared, "not without the sandbox")
 
@@ -231,7 +235,7 @@ func TestSandboxPreparesEachCommand(t *testing.T) {
 	}
 	osb, err = NewOSSandbox(OSSandboxSpec{Mode: SandboxRequired})
 	require.NoError(t, err)
-	_, err = (&ExecEnv{Sandbox: osb}).shellCommand(context.Background(), "true")
+	_, err = (&ExecEnv{Sandbox: osb}).shellCommand(context.Background(), "exit 0")
 	assert.ErrorContains(t, err, "sandboxing the command: no token")
 }
 
