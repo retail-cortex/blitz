@@ -64,7 +64,7 @@ jobs:
           --test_filter='Windows|PowerShell|CommandShell|UserCommand|SandboxPrepares|KillTakesTheWholeJob|ReleaseClosesTheJob'
           --test_env=USERPROFILE --test_env=LOCALAPPDATA --test_env=APPDATA --test_env=SystemRoot
           --test_env=PATH --test_env=TEMP --test_env=TMP --test_env=ProgramFiles
-          --test_output=all
+          --test_output=errors
 
   # Everything goes through Bazel (the runners ship Bazelisk; .bazelversion
   # picks Bazel): Go, the page, the protos, the tools. One job per OS

@@ -197,9 +197,10 @@ func restrictedToken(sid *windows.SID) (windows.Token, error) {
 
 // restrictingWellKnown are the well-known SIDs a sandboxed command's
 // writes may also be allowed to: RESTRICTED (S-1-5-12), which Windows
-// grants the system objects a restricted process needs (without it .NET
-// programs such as pwsh can't start: BCrypt fails to load).
-var restrictingWellKnown = []windows.WELL_KNOWN_SID_TYPE{windows.WinRestrictedCodeSid}
+// grants the system objects a restricted process needs, and Everyone,
+// without which .NET programs such as pwsh can't start (BCrypt fails to
+// load). So what grants Everyone write (C:\Users\Public) isn't confined.
+var restrictingWellKnown = []windows.WELL_KNOWN_SID_TYPE{windows.WinRestrictedCodeSid, windows.WinWorldSid}
 
 // restrictedTokenWith is restrictedToken with these well-known SIDs among
 // the restricting ones, and these CreateRestrictedToken flags.
@@ -392,4 +393,4 @@ func platformWritableDirs() []string {
 const sandboxHint = "Set sandbox.shell = \"auto\" in the settings to run commands unsandboxed"
 
 // sandboxLimits says what the sandbox doesn't confine here.
-const sandboxLimits = "reads and the network aren't limited on Windows"
+const sandboxLimits = "reads, the network and folders everyone can write aren't limited on Windows"

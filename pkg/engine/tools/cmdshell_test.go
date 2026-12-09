@@ -178,7 +178,10 @@ func TestPowerShellRunsCommands(t *testing.T) {
 		native = "cmd.exe /c exit 3"
 	}
 	out, code = runIn(t, ps, native)
-	assert.Equal(t, 3, code, "a native command's exit code: %s", out)
+	if !assert.Equal(t, 3, code, "a native command's exit code: %s", out) {
+		seen, _ := runIn(t, ps, native+"\n\"ok=[$?] lastexitcode=[$LASTEXITCODE] version=[$($PSVersionTable.PSVersion)]\"")
+		t.Logf("PowerShell saw: %s", seen)
+	}
 
 	_, code = runIn(t, ps, "Get-Item ./does-not-exist")
 	assert.Equal(t, 1, code, "a failed cmdlet")

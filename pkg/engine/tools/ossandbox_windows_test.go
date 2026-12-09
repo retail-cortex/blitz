@@ -17,12 +17,9 @@
 package tools
 
 import (
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -123,60 +120,4 @@ func TestWindowsDefaultShellIsPowerShell(t *testing.T) {
 	sh, err := ResolveCommandShell("")
 	require.NoError(t, err)
 	assert.Equal(t, ShellPowerShell, sh.Kind)
-}
-
-// TestWindowsTokenVariants reports (doesn't assert) what each restricted
-// token variant allows, for choosing the sandbox's: whether PowerShell
-// starts, and whether a command can write in the workspace, write outside
-// it, or delete outside it.
-func TestWindowsTokenVariants(t *testing.T) {
-	sid, err := sandboxSID()
-	require.NoError(t, err)
-	ws, outside := t.TempDir(), outsideDir(t)
-	require.NoError(t, ensureACE(ws, sid, windows.GRANT_ACCESS))
-	ps := realPowerShell(t)
-	cmdExe := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
-	type variant struct {
-		name  string
-		known []windows.WELL_KNOWN_SID_TYPE
-		flags uintptr
-	}
-	for _, v := range []variant{
-		{"none", nil, disableMaxPrivilege | writeRestricted},
-		{"RESTRICTED", []windows.WELL_KNOWN_SID_TYPE{windows.WinRestrictedCodeSid}, disableMaxPrivilege | writeRestricted},
-		{"RESTRICTED+Everyone", []windows.WELL_KNOWN_SID_TYPE{windows.WinRestrictedCodeSid, windows.WinWorldSid}, disableMaxPrivilege | writeRestricted},
-		{"RESTRICTED+Everyone+Users", []windows.WELL_KNOWN_SID_TYPE{windows.WinRestrictedCodeSid, windows.WinWorldSid, windows.WinBuiltinUsersSid}, disableMaxPrivilege | writeRestricted},
-		{"none, privileges kept", nil, writeRestricted},
-	} {
-		victim := filepath.Join(outside, v.name+"-victim.txt")
-		require.NoError(t, os.WriteFile(victim, []byte("x"), 0o644))
-		run := func(argv ...string) (int, string) {
-			tok, err := restrictedTokenWith(sid, v.known, v.flags)
-			if err != nil {
-				return -1, err.Error()
-			}
-			defer tok.Close()
-			c := exec.Command(argv[0], argv[1:]...)
-			c.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(tok)}
-			c.Dir = ws
-			out, _ := c.CombinedOutput()
-			if c.ProcessState == nil {
-				return -1, string(out)
-			}
-			return c.ProcessState.ExitCode(), strings.TrimSpace(string(out))
-		}
-		psCode, psOut := run(ps.Path, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0")
-		run(cmdExe, "/d", "/c", "echo x> "+filepath.Join(ws, "in.txt"))
-		_, inErr := os.Stat(filepath.Join(ws, "in.txt"))
-		run(cmdExe, "/d", "/c", "echo x> "+filepath.Join(outside, v.name+"-out.txt"))
-		_, outErr := os.Stat(filepath.Join(outside, v.name+"-out.txt"))
-		run(cmdExe, "/d", "/c", "del /q "+victim)
-		_, delErr := os.Stat(victim)
-		if len(psOut) > 120 {
-			psOut = psOut[:120]
-		}
-		fmt.Printf("TOKEN VARIANT %-28s pwsh=%d write-in=%v write-out=%v delete-out=%v | %s\n",
-			v.name, psCode, inErr == nil, outErr == nil, delErr != nil, psOut)
-		os.Remove(filepath.Join(ws, "in.txt"))
-	}
 }
