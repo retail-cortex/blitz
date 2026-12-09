@@ -141,9 +141,14 @@ func nativeSandbox(spec OSSandboxSpec) (sandboxWrapper, error) {
 	return func(_ context.Context, argv []string) ([]string, error) { return argv, nil }, nil
 }
 
-// probeRestricted runs a command with the sandbox's token.
+// probeRestricted runs a command with the sandbox's token: PowerShell when
+// there's one (a .NET program, which needs more of Windows than cmd does),
+// else cmd.
 func probeRestricted(sid *windows.SID) error {
 	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/c", "exit 0")
+	if sh, err := ResolveCommandShell(""); err == nil && sh.Kind == ShellPowerShell {
+		cmd = exec.Command(sh.Path, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0")
+	}
 	done, err := withRestrictedToken(cmd, sid)
 	if err != nil {
 		return fmt.Errorf("a restricted token: %w", err)
@@ -187,19 +192,38 @@ func withRestrictedToken(cmd *exec.Cmd, sid *windows.SID) (func(), error) {
 // pipe, a file outside an inheriting directory) are its user's, the
 // system's and sid's.
 func restrictedToken(sid *windows.SID) (windows.Token, error) {
+	return restrictedTokenWith(sid, restrictingWellKnown, disableMaxPrivilege|writeRestricted)
+}
+
+// restrictingWellKnown are the well-known SIDs a sandboxed command's
+// writes may also be allowed to: RESTRICTED (S-1-5-12), which Windows
+// grants the system objects a restricted process needs (without it .NET
+// programs such as pwsh can't start: BCrypt fails to load).
+var restrictingWellKnown = []windows.WELL_KNOWN_SID_TYPE{windows.WinRestrictedCodeSid}
+
+// restrictedTokenWith is restrictedToken with these well-known SIDs among
+// the restricting ones, and these CreateRestrictedToken flags.
+func restrictedTokenWith(sid *windows.SID, wellKnown []windows.WELL_KNOWN_SID_TYPE, flags uintptr) (windows.Token, error) {
 	var cur windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY|windows.TOKEN_ASSIGN_PRIMARY|windows.TOKEN_ADJUST_DEFAULT, &cur); err != nil {
 		return 0, err
 	}
 	defer cur.Close()
 	restricting := []windows.SIDAndAttributes{{Sid: sid}}
+	for _, k := range wellKnown {
+		w, err := windows.CreateWellKnownSid(k)
+		if err != nil {
+			return 0, err
+		}
+		restricting = append(restricting, windows.SIDAndAttributes{Sid: w})
+	}
 	if logon, err := logonSID(cur); err == nil {
 		// The window station and desktop are the logon session's: without
 		// it a console program can't start.
 		restricting = append(restricting, windows.SIDAndAttributes{Sid: logon})
 	}
 	var tok windows.Token
-	r, _, e := procCreateRestrictedToken.Call(uintptr(cur), disableMaxPrivilege|writeRestricted,
+	r, _, e := procCreateRestrictedToken.Call(uintptr(cur), flags,
 		0, 0, 0, 0, uintptr(len(restricting)), uintptr(unsafe.Pointer(&restricting[0])), uintptr(unsafe.Pointer(&tok)))
 	if r == 0 {
 		return 0, fmt.Errorf("CreateRestrictedToken: %w", e)

@@ -162,8 +162,8 @@ func runIn(t *testing.T, sh CommandShell, command string) (string, int) {
 	return out.String(), 0
 }
 
-// PowerShell runs the command as written, its exit code the last
-// command's: a native command's own, 1 for a failed cmdlet, else 0.
+// PowerShell runs the command as written, its exit code a failed native
+// command's own, 1 for a failed last cmdlet, else 0.
 func TestPowerShellRunsCommands(t *testing.T) {
 	ps := realPowerShell(t)
 	out, code := runIn(t, ps, `Write-Output "héllo ""quoted"" 'single' $(1+1)"`)
@@ -173,8 +173,12 @@ func TestPowerShellRunsCommands(t *testing.T) {
 	_, code = runIn(t, ps, "exit 7")
 	assert.Equal(t, 7, code)
 
-	_, code = runIn(t, ps, `& "`+ps.Path+`" -NoProfile -Command 'exit 3'`)
-	assert.Equal(t, 3, code, "a native command's exit code")
+	native := "sh -c 'exit 3'"
+	if goruntime.GOOS == "windows" {
+		native = "cmd.exe /c exit 3"
+	}
+	out, code = runIn(t, ps, native)
+	assert.Equal(t, 3, code, "a native command's exit code: %s", out)
 
 	_, code = runIn(t, ps, "Get-Item ./does-not-exist")
 	assert.Equal(t, 1, code, "a failed cmdlet")

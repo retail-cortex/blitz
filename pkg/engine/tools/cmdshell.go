@@ -110,7 +110,7 @@ func (s CommandShell) orDefault() CommandShell {
 // neither says a native command's own code unless told.
 const (
 	powerShellPrelude  = "$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n$OutputEncoding = [System.Text.Encoding]::UTF8\n"
-	powerShellPostlude = "\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }\n"
+	powerShellPostlude = "\n$blitzOK = $?\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nif (-not $blitzOK) { exit 1 }\n"
 )
 
 // argv is the command line running command in s. PowerShell gets it
