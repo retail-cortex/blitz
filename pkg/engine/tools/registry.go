@@ -666,7 +666,9 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 	for name := range r.tools {
 		reserved = append(reserved, name)
 	}
-	if r.mcp, err = NewMCPManager(cfg.MCP.Servers, env, reserved); err != nil {
+	// Global servers run once for every workspace this process opens,
+	// outside any of them (newSharedMCPEnv); the others in this one.
+	if r.mcp, err = newMCPManager(cfg.MCP.Servers, env, newSharedMCPEnv(sb, blocked, env.Credentials), reserved); err != nil {
 		r.Close()
 		return nil, err
 	}
