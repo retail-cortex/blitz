@@ -107,9 +107,11 @@ func (s CommandShell) orDefault() CommandShell {
 
 // powerShellPrelude makes PowerShell's output UTF-8 and quiet, and its exit
 // code the command's: Windows PowerShell exits 1 for any failure, and
-// neither says a native command's own code unless told.
+// neither says a native command's own code unless told. The encoding is
+// set only in FullLanguage mode: PowerShell under the sandbox's restricted
+// token runs in ConstrainedLanguage mode, which refuses it.
 const (
-	powerShellPrelude  = "$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n$OutputEncoding = [System.Text.Encoding]::UTF8\n"
+	powerShellPrelude  = "$ProgressPreference = 'SilentlyContinue'\nif ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8 }\n"
 	powerShellPostlude = "\n$blitzOK = $?\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nif (-not $blitzOK) { exit 1 }\n"
 )
 

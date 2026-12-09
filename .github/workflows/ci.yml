@@ -63,7 +63,8 @@ jobs:
           bazel --output_user_root=C:/_bzl test //pkg/engine/tools:tools_test
           --test_filter='Windows|PowerShell|CommandShell|UserCommand|SandboxPrepares|KillTakesTheWholeJob|ReleaseClosesTheJob'
           --test_env=USERPROFILE --test_env=LOCALAPPDATA --test_env=APPDATA --test_env=SystemRoot
-          --test_env=PATH --test_env=TEMP --test_env=TMP --test_env=ProgramFiles
+          --test_env=PATH --test_env=PATHEXT --test_env=ComSpec --test_env=windir
+          --test_env=TEMP --test_env=TMP --test_env=ProgramFiles
           --test_output=errors
 
   # Everything goes through Bazel (the runners ship Bazelisk; .bazelversion
