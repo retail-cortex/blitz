@@ -291,10 +291,16 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 	}
 	rules.SetWorkspace(ws.Dir())
 
+	shell, err := ResolveCommandShell(cfg.Tools.CommandShell)
+	if err != nil {
+		ws.Close()
+		return nil, err
+	}
 	policy, err := NewCommandPolicy(CommandPolicyConfig{
 		Allow:       sb.Commands.Allow,
 		Deny:        sb.Commands.Deny,
 		AutoApprove: sb.Commands.AutoApprove,
+		Shell:       shell.Kind,
 	})
 	if err != nil {
 		ws.Close()
@@ -327,7 +333,7 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 	if cfg.Tools.ShellTimeoutSeconds > int(maxShellTimeout/time.Second) {
 		slog.Warn("tools.shell_timeout_seconds is over the limit", "set", cfg.Tools.ShellTimeoutSeconds, "used", int(maxShellTimeout/time.Second))
 	}
-	env := &ExecEnv{Sandbox: osb, ScrubEnv: sb.ScrubEnv, Dir: ws.Dir()}
+	env := &ExecEnv{Sandbox: osb, ScrubEnv: sb.ScrubEnv, Dir: ws.Dir(), Shell: shell}
 	// Signed in with Google's ADC, and sharing it (sandbox.share_adc): the
 	// model's commands get a copy of it (gcloud's directory stays blocked,
 	// and the variable scrubbed).
@@ -673,7 +679,7 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 	r.mcp.Ask = r.hooks.askUser
 	// Hooks are the user's own trusted scripts from config: they keep the
 	// process guard but run outside the OS sandbox with the full environment.
-	if r.scripts, err = NewScriptHooks(cfg.Hooks, &ExecEnv{}, ws.Dir(), nil); err != nil {
+	if r.scripts, err = NewScriptHooks(cfg.Hooks, &ExecEnv{Shell: shell}, ws.Dir(), nil); err != nil {
 		r.Close()
 		return nil, err
 	}
@@ -710,6 +716,9 @@ func (r *Registry) SetMCP(m *MCPManager) {
 	r.mcp.Close()
 	r.mcp = m
 }
+
+// CommandShell is the shell the workspace's commands run in.
+func (r *Registry) CommandShell() CommandShell { return shellOf(r.exec) }
 
 // MCP returns the MCP server manager.
 func (r *Registry) MCP() *MCPManager { return r.mcp }
