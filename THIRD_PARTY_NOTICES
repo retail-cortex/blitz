@@ -11,7 +11,7 @@ and packages the programs link; don't edit it by hand.
 Go modules linked into blitz, blitzd and the desktop app
 ========================================================
 
-  Go standard library 1.27.4                                     BSD-3-Clause
+  Go standard library 1.27.5                                     BSD-3-Clause
   cel.dev/expr v0.25.2                                           Apache-2.0
   cloud.google.com/go v0.123.0                                   Apache-2.0
   cloud.google.com/go/alloydb v1.26.0                            Apache-2.0
@@ -238,16 +238,16 @@ Go modules linked into blitz, blitzd and the desktop app
   go.uber.org/multierr v1.11.0                                   MIT
   go.yaml.in/yaml/v3 v3.0.5                                      Apache-2.0
   go.yaml.in/yaml/v4 v4.0.0-rc.2                                 Apache-2.0
-  golang.org/x/crypto v0.58.0                                    BSD-3-Clause
+  golang.org/x/crypto v0.60.0                                    BSD-3-Clause
   golang.org/x/exp v0.0.0-20260112195511-716be5621a96            BSD-3-Clause
   golang.org/x/image v0.46.0                                     BSD-3-Clause
   golang.org/x/mod v0.42.0                                       BSD-3-Clause
-  golang.org/x/net v0.61.0                                       BSD-3-Clause
+  golang.org/x/net v0.64.0                                       BSD-3-Clause
   golang.org/x/oauth2 v0.37.0                                    BSD-3-Clause
-  golang.org/x/sync v0.24.0                                      BSD-3-Clause
-  golang.org/x/sys v0.49.0                                       BSD-3-Clause
-  golang.org/x/term v0.47.0                                      BSD-3-Clause
-  golang.org/x/text v0.43.0                                      BSD-3-Clause
+  golang.org/x/sync v0.25.0                                      BSD-3-Clause
+  golang.org/x/sys v0.50.0                                       BSD-3-Clause
+  golang.org/x/term v0.48.0                                      BSD-3-Clause
+  golang.org/x/text v0.44.0                                      BSD-3-Clause
   golang.org/x/time v0.16.0                                      BSD-3-Clause
   golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da        BSD-3-Clause
   google.golang.org/adk/v2 v2.6.0                                Apache-2.0
@@ -269,7 +269,7 @@ Go modules linked into blitz, blitzd and the desktop app
   rsc.io/omap v1.2.0                                             BSD-3-Clause
   rsc.io/ordered v1.1.1                                          BSD-3-Clause
 
-Go standard library 1.27.4
+Go standard library 1.27.5
 --------------------------
 
 Copyright 2009 The Go Authors.
@@ -4597,7 +4597,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-golang.org/x/crypto v0.58.0
+golang.org/x/crypto v0.60.0
 ---------------------------
 
 Copyright 2009 The Go Authors.
@@ -4721,7 +4721,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-golang.org/x/net v0.61.0
+golang.org/x/net v0.64.0
 ------------------------
 
 Copyright 2009 The Go Authors.
@@ -4783,7 +4783,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-golang.org/x/sync v0.24.0
+golang.org/x/sync v0.25.0
 -------------------------
 
 Copyright 2009 The Go Authors.
@@ -4814,7 +4814,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-golang.org/x/sys v0.49.0
+golang.org/x/sys v0.50.0
 ------------------------
 
 Copyright 2009 The Go Authors.
@@ -4845,7 +4845,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-golang.org/x/term v0.47.0
+golang.org/x/term v0.48.0
 -------------------------
 
 Copyright 2009 The Go Authors.
@@ -4876,7 +4876,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-golang.org/x/text v0.43.0
+golang.org/x/text v0.44.0
 -------------------------
 
 Copyright 2009 The Go Authors.
