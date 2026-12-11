@@ -475,3 +475,35 @@ func TestGeminiOnVertexAITools(t *testing.T) {
 	assert.Contains(t, body, "googleSearch", "Gemini's own search")
 	assert.NotContains(t, body, "includeServerSideToolInvocations")
 }
+
+func TestModelCapabilities(t *testing.T) {
+	innerTrue := &anthropicModel{name: "claude-opus-5-5"}
+	innerFalse := NewMockLLM("mock")
+	cases := []struct {
+		name string
+		llm  model.LLM
+		want model.Capabilities
+	}{
+		{"anthropic", &anthropicModel{name: "claude"}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"antigravity", &antigravityModel{name: "agy"}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"api", &apiModel{inner: innerTrue}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"answeredBy", &answeredBy{inner: innerTrue}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"escalating", &escalatingModel{primary: innerTrue}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"fallback", &fallbackModel{chain: []model.LLM{innerTrue, innerFalse}}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"image", &imageModel{inner: innerTrue}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"mock", innerFalse, model.Capabilities{}},
+		{"toolCallParsing", &toolCallParsingModel{inner: innerTrue}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"ollama unresolved", &ollamaAuto{}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"ollama resolved", &ollamaAuto{inner: innerFalse}, model.Capabilities{}},
+		{"outputCap", &outputCapModel{inner: innerTrue}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"streaming", &streamingModel{inner: innerTrue}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"settings", &settingsModel{inner: innerTrue}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"agentSettings", &agentSettingsModel{inner: innerTrue}, model.Capabilities{AcceptsOutputSchemaAndTools: true}},
+		{"unavailable", &unavailableModel{name: "off"}, model.Capabilities{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.llm.Capabilities())
+		})
+	}
+}
