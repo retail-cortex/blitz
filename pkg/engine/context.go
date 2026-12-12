@@ -114,6 +114,8 @@ func (w *Workspace) MemoryFiles() []string { return w.cfg.Memory.Files }
 // ReloadMemory re-reads project instruction files into the engine and
 // returns their paths.
 func (w *Workspace) ReloadMemory(ctx context.Context) ([]string, error) {
+	w.contextReloadMu.Lock()
+	defer w.contextReloadMu.Unlock()
 	w.memoryMu.Lock()
 	defer w.memoryMu.Unlock()
 	return w.reloadMemory(ctx)
@@ -123,7 +125,7 @@ func (w *Workspace) ReloadMemory(ctx context.Context) ([]string, error) {
 func (w *Workspace) reloadMemory(ctx context.Context) ([]string, error) {
 	w.loadMemory()
 	w.engine.SetScopedRules(w.memory.Rules)
-	if err := w.engine.SetInstructions(ctx, w.instructions()); err != nil {
+	if err := w.engine.SetInstructions(ctx, w.instructionsWith(w.memory)); err != nil {
 		return nil, err
 	}
 	var paths []string

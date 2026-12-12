@@ -22,7 +22,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,14 +116,19 @@ type Workspace struct {
 	modelsUntil time.Time
 	// listedModels caches gateway model IDs (api/enterprise) for tier
 	// auto-matching without per-turn network calls (Implements: TIER-04, TIER-11).
-	listedMu     sync.RWMutex
-	listedModels []string
-	plugins      []plugins.Loaded
-	noticeMu     sync.Mutex
-	notices      map[string][]string // background processes' notices waiting, by session
-	styleMu      sync.Mutex
-	style        string // the output style ("": [ui] style, else none)
-	personality  string // the personality's name ("": default), under styleMu
+	listedMu        sync.RWMutex
+	listedModels    []string
+	plugins         []plugins.Loaded
+	baseSkillPaths  []string
+	pluginSkillDirs []string
+	contextReloadMu sync.Mutex
+	activeOps       atomic.Int32
+	forRunTrust     bool
+	noticeMu        sync.Mutex
+	notices         map[string][]string // background processes' notices waiting, by session
+	styleMu         sync.Mutex
+	style           string // the output style ("": [ui] style, else none)
+	personality     string // the personality's name ("": default), under styleMu
 	// appendPrompt is added to the instructions for this run
 	// (--append-system-prompt).
 	appendPrompt string
@@ -295,7 +302,16 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 	if err := SetupNetwork(cfg); err != nil {
 		o.Warn(err.Error())
 	}
-	if err := w.openRegistries(cfg, dir, o.Warn); err != nil {
+	extWS, err := tools.OpenWorkspaceForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize tools: failed to open workspace: %w", err)
+	}
+	defer func() {
+		if extWS != nil {
+			extWS.Close()
+		}
+	}()
+	if err := w.openRegistries(cfg, dir, w.externalDirStatesFrom(cfg, extWS), extWS, o.Warn); err != nil {
 		return nil, err
 	}
 
@@ -306,14 +322,15 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 	// Skills' scripts on disk run unasked only once reviewed (SK-108).
 	cfg.Skills.Policy.Reviewed = skillTrust(cfg).Reviewed
 	w.loadProject(cfg, o.TrustProject || cfg.Blitz.TrustWorkspace, o.Warn)
-	w.loadPlugins(cfg, o.Warn)
+	w.loadPlugins(cfg, extWS, o.Warn)
 
 	// The registry starts the servers as they run; the settings keep them
 	// as written (applyMCP).
 	written := cfg.MCP.Servers
 	w.mcpLive = w.withConnectors(mcpWithSecrets(written, dir), cfg.Dir, dir, o.Warn)
 	cfg.MCP.Servers = w.mcpLive
-	w.tools, err = tools.NewRegistry(cfg, w.agents, w.skills)
+	w.tools, err = tools.NewRegistryWithOptions(cfg, w.agents, w.skills, tools.WithWorkspace(extWS))
+	extWS = nil
 	cfg.MCP.Servers = written
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize tools: %w", err)
@@ -456,14 +473,17 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 		}
 	}
 	w.agentRefs = agentModelRefs(cfg, w.agents, o.Warn)
-	for agent, ref := range w.agentRefs {
+	var failedPins []pinFailure
+	for _, agent := range slices.Sorted(maps.Keys(w.agentRefs)) {
+		ref := w.agentRefs[agent]
 		m, err := w.newModel(ctx, cfg, ref)
 		if err != nil {
-			o.Warn(i18n.T("pin.load_failed", "agent", agent, "model", ref, "error", ModelErrorSummary(err, cfg)))
+			failedPins = append(failedPins, pinFailure{agent: agent, modelRef: ref, errSummary: ModelErrorSummary(err, cfg)})
 			continue
 		}
 		opts = append(opts, runtime.WithAgentModel(agent, m))
 	}
+	warnPinLoadFailures(o.Warn, failedPins)
 	w.engine, err = runtime.NewEngine(ctx, cfg, w.agents, w.skills, w.tools, llm, append(opts,
 		runtime.WithInstructions(w.instructions()),
 		runtime.WithPersonality(w.personalityAtOpen(cfg, o.Warn)),
@@ -472,7 +492,8 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 		runtime.WithUsageStore(w.storage),
 		runtime.WithNotice(o.Warn),
 		runtime.WithTaskDone(w.taskEnded),
-		runtime.WithProjectTrusted(w.project.Loaded),
+		runtime.WithProjectTrusted(w.project.Loaded || w.forRunTrust),
+		runtime.WithOrgLookup(func() config.OrgLayer { return w.settings().Org }),
 		runtime.WithSecrets(w.expandSecrets),
 		runtime.WithGuard(guard{w}), // guardrails at every step (spec_041_gates)
 		runtime.WithTierBuilder(func(ctx context.Context, ref string) (model.LLM, error) {

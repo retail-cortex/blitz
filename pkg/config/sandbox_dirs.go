@@ -17,7 +17,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -63,16 +65,18 @@ var (
 
 // ExternalDirEntry describes an effective external directory entry across scopes.
 type ExternalDirEntry struct {
-	Path    string
-	RawPath string
-	Mode    ExternalDirMode
-	Scope   ExternalDirScope
+	Path           string
+	RawPath        string
+	Mode           ExternalDirMode
+	Scope          ExternalDirScope
+	IncludeContext bool
 }
 
-// ExternalDirState pairs a canonical root directory with its writability mode.
+// ExternalDirState pairs a canonical root directory with its writability and context mode.
 type ExternalDirState struct {
-	Dir      string
-	Writable bool
+	Dir       string
+	Writable  bool
+	FilesOnly bool
 }
 
 // CanonicalSandboxPath normalizes rawPath relative to workspace after expanding ~
@@ -211,14 +215,14 @@ func blockedExternalReason(prefixDir, canonical string) (string, bool) {
 		}
 	}
 
-	for _, exactOnly := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/var", "/Users", "/home", "/private"} {
+	for _, exactOnly := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/var", "/Users", "/home", "/private", `C:\Users`} {
 		for _, root := range expandedTargets(exactOnly) {
 			if sameSandboxPath(canonical, root) {
 				return fmt.Sprintf("system directory %q cannot be added", exactOnly), true
 			}
 		}
 	}
-	treeBlocked := []string{"/etc", "/proc", "/sys", "/dev", "/System", "/Library", `C:\Windows`, `C:\Users`, `C:\ProgramData`}
+	treeBlocked := []string{"/etc", "/proc", "/sys", "/dev", "/System", "/Library", `C:\Windows`, `C:\ProgramData`}
 	if sysRoot := strings.TrimSpace(os.Getenv("SystemRoot")); sysRoot != "" {
 		treeBlocked = append(treeBlocked, sysRoot)
 	}
@@ -362,9 +366,17 @@ func EffectiveExternalDirs(prefixDir, workspace string) ([]ExternalDirEntry, err
 	if err != nil {
 		return nil, err
 	}
-	var wAllowed, wRO []string
+	gFilesOnly, _, err := ScopeFilesOnlyPaths(prefixDir, "")
+	if err != nil {
+		return nil, err
+	}
+	var wAllowed, wRO, wFilesOnly []string
 	if strings.TrimSpace(workspace) != "" {
 		wAllowed, wRO, _, err = ScopeSandboxPaths(prefixDir, workspace)
+		if err != nil {
+			return nil, err
+		}
+		wFilesOnly, _, err = ScopeFilesOnlyPaths(prefixDir, workspace)
 		if err != nil {
 			return nil, err
 		}
@@ -381,6 +393,12 @@ func EffectiveExternalDirs(prefixDir, workspace string) ([]ExternalDirEntry, err
 			wsKeys[k] = true
 		}
 	}
+	filesOnlyKeys := map[string]bool{}
+	for _, p := range append(slices.Clone(gFilesOnly), wFilesOnly...) {
+		if k := CanonicalSandboxKey(workspace, p); k != "" {
+			filesOnlyKeys[k] = true
+		}
+	}
 
 	mergedAllowed, mergedRO := MergeSandboxPaths(workspace, gAllowed, gRO, wAllowed, wRO)
 	var out []ExternalDirEntry
@@ -392,7 +410,13 @@ func EffectiveExternalDirs(prefixDir, workspace string) ([]ExternalDirEntry, err
 			if globalKeys[k] && !wsKeys[k] {
 				scope = ScopeGlobal
 			}
-			out = append(out, ExternalDirEntry{Path: canon, RawPath: raw, Mode: mode, Scope: scope})
+			out = append(out, ExternalDirEntry{
+				Path:           canon,
+				RawPath:        raw,
+				Mode:           mode,
+				Scope:          scope,
+				IncludeContext: !filesOnlyKeys[k],
+			})
 		}
 	}
 	appendList(mergedAllowed, ModeReadWrite)
@@ -400,28 +424,65 @@ func EffectiveExternalDirs(prefixDir, workspace string) ([]ExternalDirEntry, err
 	return out, nil
 }
 
-// SnapshotExternalDirs captures canonical (Dir, Writable) tuples for workspace
-// from persisted global + workspace settings.
+// SnapshotExternalDirs captures sorted canonical (Dir, Writable, FilesOnly) tuples
+// for workspace from persisted global + workspace settings.
 func SnapshotExternalDirs(prefixDir, workspace string) ([]ExternalDirState, error) {
 	entries, err := EffectiveExternalDirs(prefixDir, workspace)
 	if err != nil {
 		return nil, err
 	}
-	return StatesFromEntries(entries), nil
+	return normalizeExternalDirStates(StatesFromEntries(entries)), nil
 }
 
-// StatesFromEntries converts ExternalDirEntry items into sorted comparable state tuples.
+// StatesFromEntries converts ExternalDirEntry items into state tuples while
+// preserving first-seen declaration order (RO-wins and FilesOnly-wins on duplicates).
 func StatesFromEntries(entries []ExternalDirEntry) []ExternalDirState {
-	out := make([]ExternalDirState, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, ExternalDirState{Dir: e.Path, Writable: e.Mode == ModeReadWrite})
+	if len(entries) == 0 {
+		return nil
 	}
-	return normalizeExternalDirStates(out)
+	out := make([]ExternalDirState, 0, len(entries))
+	idxByKey := make(map[string]int, len(entries))
+	for _, e := range entries {
+		clean := filepath.Clean(e.Path)
+		k := clean
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			k = strings.ToLower(k)
+		}
+		st := ExternalDirState{
+			Dir:       clean,
+			Writable:  e.Mode == ModeReadWrite,
+			FilesOnly: !e.IncludeContext,
+		}
+		if idx, ok := idxByKey[k]; ok {
+			out[idx].Writable = out[idx].Writable && st.Writable
+			out[idx].FilesOnly = out[idx].FilesOnly || st.FilesOnly
+			continue
+		}
+		idxByKey[k] = len(out)
+		out = append(out, st)
+	}
+	return out
 }
 
 // ExternalDirsEqual reports whether two sets of external root tuples match
-// regardless of ordering or case sensitivity on case-insensitive filesystems.
+// across directory path, writability mode, and files-only context opt-out.
 func ExternalDirsEqual(a, b []ExternalDirState) bool {
+	na := normalizeExternalDirStates(a)
+	nb := normalizeExternalDirStates(b)
+	if len(na) != len(nb) {
+		return false
+	}
+	for i := range na {
+		if !sameSandboxPath(na[i].Dir, nb[i].Dir) || na[i].Writable != nb[i].Writable || na[i].FilesOnly != nb[i].FilesOnly {
+			return false
+		}
+	}
+	return true
+}
+
+// ExternalMountsEqual reports whether two sets of external root tuples match
+// across directory path and writability mode, ignoring files-only context flags.
+func ExternalMountsEqual(a, b []ExternalDirState) bool {
 	na := normalizeExternalDirStates(a)
 	nb := normalizeExternalDirStates(b)
 	if len(na) != len(nb) {
@@ -447,11 +508,15 @@ func normalizeExternalDirStates(in []ExternalDirState) []ExternalDirState {
 			k = strings.ToLower(k)
 		}
 		if cur, ok := byKey[k]; ok {
-			// Read-only wins if both appear.
-			byKey[k] = ExternalDirState{Dir: cur.Dir, Writable: cur.Writable && s.Writable}
+			// Read-only and files-only win if duplicates appear.
+			byKey[k] = ExternalDirState{
+				Dir:       cur.Dir,
+				Writable:  cur.Writable && s.Writable,
+				FilesOnly: cur.FilesOnly || s.FilesOnly,
+			}
 			continue
 		}
-		byKey[k] = ExternalDirState{Dir: clean, Writable: s.Writable}
+		byKey[k] = ExternalDirState{Dir: clean, Writable: s.Writable, FilesOnly: s.FilesOnly}
 	}
 	out := make([]ExternalDirState, 0, len(byKey))
 	for _, v := range byKey {
@@ -470,18 +535,154 @@ func normalizeExternalDirStates(in []ExternalDirState) []ExternalDirState {
 // FormatExternalDirsInstructions renders active external directories as bounded
 // system-instruction XML when any external root is configured.
 func FormatExternalDirsInstructions(dirs []ExternalDirState) string {
-	if len(dirs) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("<external-directories>\n")
-	for _, d := range dirs {
-		mode := ModeReadOnly
-		if d.Writable {
-			mode = ModeReadWrite
+	return FormatExternalDirsSummary(dirs, nil)
+}
+
+// HasGitPathComponent reports whether any slash-delimited component of relSlash
+// is a .git control directory (case-insensitively).
+func HasGitPathComponent(relSlash string) bool {
+	for _, seg := range strings.Split(path.Clean(filepath.ToSlash(relSlash)), "/") {
+		if strings.EqualFold(seg, ".git") {
+			return true
 		}
-		fmt.Fprintf(&b, "<directory path=%q mode=%q />\n", d.Dir, string(mode))
 	}
-	b.WriteString("</external-directories>")
-	return b.String()
+	return false
+}
+
+// EvalPathOrClean returns the symlink-resolved cleaned form of p, falling back
+// to filepath.Clean(p) when resolution fails.
+func EvalPathOrClean(p string) string {
+	clean := filepath.Clean(p)
+	if real, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(real)
+	}
+	return clean
+}
+
+// RelWithinRoot reports whether abs sits inside or equals root and returns its
+// relative path preserving suffix case on case-folding OSes.
+func RelWithinRoot(root, abs string) (string, bool) {
+	cleanRoot, cleanAbs := filepath.Clean(root), filepath.Clean(abs)
+	a, b := cleanRoot, cleanAbs
+	fold := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+	if fold {
+		a, b = strings.ToLower(cleanRoot), strings.ToLower(cleanAbs)
+	}
+	sep := string(filepath.Separator)
+	rel, err := filepath.Rel(a, b)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+sep) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	if fold && rel != "." && len(a) == len(cleanRoot) && len(b) == len(cleanAbs) && len(cleanAbs) >= len(rel) {
+		return cleanAbs[len(cleanAbs)-len(rel):], true
+	}
+	return rel, true
+}
+
+// AbsCleanPath expands ~, cleans p, and converts relative paths to absolute.
+func AbsCleanPath(p string) string {
+	clean := filepath.Clean(ExpandHome(p))
+	if !filepath.IsAbs(clean) {
+		if abs, err := filepath.Abs(clean); err == nil {
+			return abs
+		}
+	}
+	return clean
+}
+
+// AbsEvalPath returns the absolute, symlink-resolved canonical form of p.
+func AbsEvalPath(p string) string {
+	return EvalPathOrClean(AbsCleanPath(p))
+}
+
+// OutermostRootAlias finds the outermost (shortest) ancestor of dir whose
+// resolved path equals extReal, returning that ancestor and dir's unresolved
+// lexical path relative to it. Returning the outermost ancestor preserves any
+// inner symlink, .git, or blocked prefix instead of collapsing it.
+func OutermostRootAlias(dir, extReal string) (prefix, rel string, ok bool) {
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(extReal) == "" {
+		return "", "", false
+	}
+	dirClean := AbsCleanPath(dir)
+	extCanon := AbsEvalPath(extReal)
+	for cur := dirClean; ; cur = filepath.Dir(cur) {
+		if r, same := RelWithinRoot(extCanon, EvalPathOrClean(cur)); same && r == "." {
+			if sub, within := RelWithinRoot(cur, dirClean); within {
+				prefix, rel, ok = cur, sub, true
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return prefix, rel, ok
+		}
+	}
+}
+
+// MatchConfinedSubdir checks whether dir belongs to an external root (raw or
+// canonical). When dir shares an alias prefix with rootReal it returns that
+// prefix and the unresolved slash subpath; when dir is an outside symlink
+// pointing inside rootReal it returns matched=true, denied=true so callers
+// fail closed without falling through to unconfined walks.
+func MatchConfinedSubdir(dir, rootRaw, rootReal string) (aliasPrefix, subSlash string, matched, denied bool) {
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(rootReal) == "" {
+		return "", "", false, false
+	}
+	dirClean := AbsCleanPath(dir)
+	realClean := AbsEvalPath(rootReal)
+	if prefix, sub, ok := OutermostRootAlias(dirClean, realClean); ok {
+		return prefix, path.Clean(filepath.ToSlash(sub)), true, false
+	}
+	if strings.TrimSpace(rootRaw) != "" {
+		rawClean := AbsCleanPath(rootRaw)
+		if sub, ok := RelWithinRoot(rawClean, dirClean); ok {
+			return rawClean, path.Clean(filepath.ToSlash(sub)), true, false
+		}
+	}
+	if _, within := RelWithinRoot(realClean, EvalPathOrClean(dirClean)); within {
+		return realClean, ".git", true, true
+	}
+	return "", "", false, false
+}
+
+// LstatNoSymlinks checks cleanRel (a slash-separated path relative to root)
+// component by component via root.Lstat, rejecting any missing component,
+// symbolic link, or irregular reparse point (e.g. Windows junction) along the path.
+func LstatNoSymlinks(root *os.Root, cleanRel string) (fs.FileInfo, bool) {
+	cur := ""
+	var last fs.FileInfo
+	for _, part := range strings.Split(cleanRel, "/") {
+		if cur == "" {
+			cur = part
+		} else {
+			cur += "/" + part
+		}
+		info, err := root.Lstat(filepath.FromSlash(cur))
+		if err != nil || info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return nil, true
+		}
+		last = info
+	}
+	return last, false
+}
+
+// IsTreeBlocked reports whether target or any ancestor directory strictly
+// beneath stopRoot is matched by blocked.
+func IsTreeBlocked(blocked func(string) bool, target, stopRoot string) bool {
+	if blocked == nil {
+		return false
+	}
+	if blocked(target) {
+		return true
+	}
+	stopClean := filepath.Clean(stopRoot)
+	for dir := filepath.Dir(target); ; dir = filepath.Dir(dir) {
+		relDir, ok := RelWithinRoot(stopClean, dir)
+		if !ok || relDir == "." {
+			break
+		}
+		if blocked(dir) {
+			return true
+		}
+	}
+	return false
 }

@@ -87,8 +87,10 @@ type runState struct {
 	planOnly          bool   // refuse tools that could change anything (see WithPlanOnly)
 	mode              string // names a read-only mode other than plan in refusals (see WithReadOnly)
 	// allowed limits the run to these tools (see WithAllowedTools); nil
-	// means no limit.
-	allowed map[string]bool
+	// means no limit. allowedPatterns retains raw SK-82a declarations (e.g.
+	// mcp__<server>__*) alongside expanded built-in names.
+	allowed         map[string]bool
+	allowedPatterns []string
 	// agent and model replace the active agent and the configured model for
 	// this run only (see WithAgent, WithModel).
 	agent string
@@ -184,7 +186,7 @@ func (st *runState) effectiveTiers() tiers.Settings {
 func (st *runState) child(maxTurns int) *runState {
 	c := &runState{maxTurns: maxTurns}
 	if st != nil {
-		c.sessionID, c.planOnly, c.mode, c.allowed = st.sessionID, st.planOnly, st.mode, st.allowed
+		c.sessionID, c.planOnly, c.mode, c.allowed, c.allowedPatterns = st.sessionID, st.planOnly, st.mode, st.allowed, st.allowedPatterns
 		c.agent, c.model, c.conversationModel, c.models, c.taskID = st.agent, st.model, st.conversationModel, st.models, st.taskID
 		c.optimizer = st.optimizer
 		c.tiers = st.tiers.Clone()
@@ -238,7 +240,11 @@ type Engine struct {
 	// set as the agents are built (under mu).
 	compactAt int
 	// projectTrusted means the project's agents may loosen the mode.
-	projectTrusted bool
+	projectTrusted atomic.Bool
+	// orgLookup reads the live OrgLayer under the workspace config lock so
+	// concurrent ReloadMCP calls never race with mayLoosen.
+	orgLookup       func() config.OrgLayer
+	pluginAgentDirs []string
 	// reviewModel reviews actions in the auto mode (nil: e.llm).
 	reviewModel model.LLM
 	agentReg    *agents.Registry
@@ -353,6 +359,19 @@ func (e *Engine) forgetCacheState(sessionID string) {
 	e.cacheStateMu.Unlock()
 }
 
+// SetProjectTrusted updates whether workspace and external agents may run
+// with looser permission modes than the workspace's active mode.
+func (e *Engine) SetProjectTrusted(trusted bool) {
+	if e != nil {
+		e.projectTrusted.Store(trusted)
+	}
+}
+
+// ProjectTrusted reports whether project and external agents may loosen permission modes.
+func (e *Engine) ProjectTrusted() bool {
+	return e != nil && e.projectTrusted.Load()
+}
+
 // EventHandler receives events (text tokens, function calls, function responses) from the runner.
 type EventHandler func(ev *session.Event) error
 
@@ -374,20 +393,21 @@ func NewEngine(
 		SetLearnedStore(modelfacts.Open(modelfacts.Path(config.Dir())))
 	}
 	e := &Engine{
-		agency:    cfg.Blitz.AgencyLevel,
-		cfg:       cfg,
-		agentReg:  agentReg,
-		skillProv: skillProv,
-		toolReg:   toolReg,
-		usage:     NewUsageTracker(cfg.Pricing),
-		sessions:  session.InMemoryService(),
-		artifacts: artifact.InMemoryService(),
-		memories:  memory.InMemoryService(),
-		media:     &mediaSource{store: toolReg.Images()},
-		active:    cfg.Blitz.DefaultAgent,
-		settings:  map[string]config.ModelSettings{},
-		tasks:     newTaskManager(),
-		now:       time.Now,
+		agency:          cfg.Blitz.AgencyLevel,
+		cfg:             cfg,
+		pluginAgentDirs: slices.Clone(cfg.PluginAgentDirs),
+		agentReg:        agentReg,
+		skillProv:       skillProv,
+		toolReg:         toolReg,
+		usage:           NewUsageTracker(cfg.Pricing),
+		sessions:        session.InMemoryService(),
+		artifacts:       artifact.InMemoryService(),
+		memories:        memory.InMemoryService(),
+		media:           &mediaSource{store: toolReg.Images()},
+		active:          cfg.Blitz.DefaultAgent,
+		settings:        map[string]config.ModelSettings{},
+		tasks:           newTaskManager(),
+		now:             time.Now,
 	}
 	if cfg.Enterprise.URL != "" {
 		e.usage.SetCatalogPrices(catalogPrices(cfg))

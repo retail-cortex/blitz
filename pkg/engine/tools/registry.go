@@ -110,12 +110,17 @@ type Registry struct {
 	// jobs makes and lists the workspace's jobs (create_job, list_jobs);
 	// nil: off. evidenceMu guards it.
 	jobs Jobs
-	// profiles are the person's browser profiles as the workspace sees
-	// them; nil: none. agentBrowser opens a view of the desktop app's for
+	// agentBrowser opens a view of the desktop app's for
 	// the agent's browser (spec_050_agent_browser); nil: none. evidenceMu
 	// guards them.
 	profiles     func() BrowserProfiles
 	agentBrowser AgentBrowserHost
+
+	warnMu        sync.RWMutex
+	warnFn        func(string)
+	warnedTools   sync.Map // toolName -> true; deduplicates unknown-tool warnings
+	skillPolicyMu sync.RWMutex
+	skillPolicy   config.SkillPolicy
 }
 
 // BrowserProfile is the browser profile a workspace browses with (BP-03):
@@ -230,6 +235,7 @@ type RegistryOption func(*registryOptions)
 
 type registryOptions struct {
 	sharedProcesses *ProcessManager
+	workspace       *Workspace
 }
 
 // WithSharedProcesses shares pm with the constructed Registry (e.g. for an
@@ -238,6 +244,14 @@ type registryOptions struct {
 func WithSharedProcesses(pm *ProcessManager) RegistryOption {
 	return func(o *registryOptions) {
 		o.sharedProcesses = pm
+	}
+}
+
+// WithWorkspace supplies a pre-opened sandbox Workspace whose ownership
+// transfers to Registry (closed on construction error or Registry.Close).
+func WithWorkspace(ws *Workspace) RegistryOption {
+	return func(o *registryOptions) {
+		o.workspace = ws
 	}
 }
 
@@ -257,39 +271,30 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		}
 	}
 	sb := cfg.Sandbox
-	rules, err := NewPermissionRules(cfg.Permissions, "config")
+	ws := o.workspace
+	rules, err := buildPermissionRules(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("[permissions]: %w", err)
-	}
-	if err := rules.addProject(cfg.ProjectPermissions); err != nil {
-		return nil, fmt.Errorf("the project's [permissions]: %w", err)
-	}
-	// deny read(...) rules are blocked paths: the file tools and the OS
-	// sandbox hide them from then on.
-	blocked := append(slices.Clone(sb.BlockedPaths), rules.Patterns(RuleRead, EffectDeny)...)
-	// Blitz's own settings, wherever they were read from: the defaults
-	// name ~/.blitz, and MODENV_PREFIX or --config puts them elsewhere
-	// (security review enterprise#4).
-	blocked = append(blocked, settingsBlocked(cfg.Dir)...)
-	// The ant command's sign-in (~/.config/anthropic) is Blitz's own when
-	// Claude signs in with it, and only then readable by what the model runs.
-	if !cfg.LLM.Anthropic.UsesOAuth() {
-		if dir, _ := cfg.LLM.Anthropic.OAuthProfile(); dir != "" {
-			blocked = append(blocked, dir)
+		if ws != nil {
+			ws.Close()
 		}
+		return nil, err
 	}
-	ws, err := OpenWorkspace(WorkspaceOptions{
-		Dir:           cfg.Tools.WorkspaceDir,
-		AllowedPaths:  sb.AllowedPaths,
-		ReadOnlyPaths: sb.ReadOnlyPaths,
-		BlockedPaths:  blocked,
-		HiddenPaths:   sb.HiddenPaths,
-		MaxFileSize:   cfg.Tools.MaxFileSizeBytes,
-		ReadOnly:      cfg.Tools.ReadOnly,
-		SystemTrash:   cfg.Tools.SystemTrash(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to open workspace: %w", err)
+	blocked := blockedPatternsFromConfig(cfg, rules)
+	if ws == nil {
+		ws, err = OpenWorkspace(WorkspaceOptions{
+			Dir:            cfg.Tools.WorkspaceDir,
+			AllowedPaths:   sb.AllowedPaths,
+			ReadOnlyPaths:  sb.ReadOnlyPaths,
+			FilesOnlyPaths: sb.FilesOnlyPaths,
+			BlockedPaths:   blocked,
+			HiddenPaths:    sb.HiddenPaths,
+			MaxFileSize:    cfg.Tools.MaxFileSizeBytes,
+			ReadOnly:       cfg.Tools.ReadOnly,
+			SystemTrash:    cfg.Tools.SystemTrash(),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to open workspace: %w", err)
+		}
 	}
 	rules.SetWorkspace(ws.Dir())
 
@@ -562,10 +567,13 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		}
 		entries = append(entries, entry{[]string{"run_skill_script"}, func() (tool.Tool, error) { return NewRunSkillScriptTool(r.skillScripts) }})
 	}
+	r.skillPolicy = cfg.Skills.Policy
 	if skillProv != nil {
 		entries = append(entries,
 			entry{[]string{"list_or_search_skills"}, func() (tool.Tool, error) { return NewListSkillsTool(skillProv) }},
-			entry{[]string{"activate_skill"}, func() (tool.Tool, error) { return NewActivateSkillTool(skillProv, &cfg.Skills.Policy, r.rules) }},
+			entry{[]string{"activate_skill"}, func() (tool.Tool, error) {
+				return newActivateSkillToolWithPolicy(skillProv, r.currentSkillPolicy, r.rules)
+			}},
 			entry{[]string{"read_skill_file"}, func() (tool.Tool, error) { return NewReadSkillFileTool(skillProv) }},
 		)
 	}
@@ -715,8 +723,26 @@ func (r *Registry) SetAudit(l *audit.Logger) {
 
 // SetWarn routes non-fatal warnings (MCP server failures, hook errors).
 func (r *Registry) SetWarn(warn func(string)) {
+	r.warnMu.Lock()
+	r.warnFn = warn
+	r.warnMu.Unlock()
 	r.mcp.Warn = warn
 	r.scripts.Warn = warn
+}
+
+func (r *Registry) warnUnknownToolOnce(raw string) {
+	if r == nil || strings.TrimSpace(raw) == "" {
+		return
+	}
+	r.warnMu.RLock()
+	fn := r.warnFn
+	r.warnMu.RUnlock()
+	if fn == nil {
+		return
+	}
+	if _, loaded := r.warnedTools.LoadOrStore(raw, true); !loaded {
+		fn(fmt.Sprintf("unknown agent tool %q", raw))
+	}
 }
 
 // SetMCP replaces the MCP server manager (e.g. with in-process toolsets).
@@ -826,14 +852,35 @@ func (r *Registry) EditDiagnostics(ctx context.Context, tool string, args, resul
 	return editDiagnostics(ctx, r.lsp, r.workspace, rel)
 }
 
-// GetToolsForAgent returns the subset of tools configured for a given agent.
+// GetToolsForAgent returns the subset of tools configured for a given agent,
+// resolving cross-CLI aliases (when no exact native tool matches) and emitting
+// a one-time warning per unknown tool.
 func (r *Registry) GetToolsForAgent(toolNames []string) []tool.Tool {
 	var result []tool.Tool
 	seen := make(map[string]bool)
-	for _, name := range toolNames {
-		if t, ok := r.tools[name]; ok && !seen[t.Name()] && !r.hidden(name) {
-			result = append(result, t)
-			seen[t.Name()] = true
+	for _, raw := range toolNames {
+		exact, isDefaultAPI := cleanToolSpecWithNS(raw)
+		if !isDefaultAPI && exact != "" {
+			if t, ok := r.tools[exact]; ok {
+				if !seen[t.Name()] && !r.hidden(exact) {
+					result = append(result, t)
+					seen[t.Name()] = true
+				}
+				continue
+			}
+		}
+		matched := false
+		for _, name := range ResolveToolAliases(raw) {
+			if t, ok := r.tools[name]; ok {
+				matched = true
+				if !seen[t.Name()] && !r.hidden(name) {
+					result = append(result, t)
+					seen[t.Name()] = true
+				}
+			}
+		}
+		if !matched && !KnownToolName(raw) {
+			r.warnUnknownToolOnce(raw)
 		}
 	}
 	return result
@@ -842,7 +889,7 @@ func (r *Registry) GetToolsForAgent(toolNames []string) []tool.Tool {
 // workflowTools are the tools every primary agent has, whatever its tool
 // list: they organise the work (a task list, plans for approval) rather
 // than act on anything.
-var workflowTools = []string{"todo", "exit_plan_mode", "enter_plan_mode", "recall_observation"}
+var workflowTools = WorkflowToolNames
 
 // WorkflowTools returns the workflow tools that are registered.
 func (r *Registry) WorkflowTools() []tool.Tool { return r.GetToolsForAgent(workflowTools) }
@@ -864,3 +911,23 @@ func (r *Registry) GetAllTools() []tool.Tool {
 
 // SkillScripts runs skills' scripts; nil when skills are disabled.
 func (r *Registry) SkillScripts() *SkillScripts { return r.skillScripts }
+
+// SetSkillPolicy updates the live SkillPolicy for both run_skill_script and activate_skill.
+func (r *Registry) SetSkillPolicy(policy config.SkillPolicy) {
+	if r == nil {
+		return
+	}
+	cp := cloneSkillPolicy(policy)
+	r.skillPolicyMu.Lock()
+	r.skillPolicy = cp
+	r.skillPolicyMu.Unlock()
+	if r.skillScripts != nil {
+		r.skillScripts.SetPolicy(cp)
+	}
+}
+
+func (r *Registry) currentSkillPolicy() config.SkillPolicy {
+	r.skillPolicyMu.RLock()
+	defer r.skillPolicyMu.RUnlock()
+	return r.skillPolicy
+}

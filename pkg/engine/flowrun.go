@@ -65,18 +65,32 @@ func (w *Workspace) Workflows() []flows.Flow {
 func UserWorkflowsDir() string { return filepath.Join(config.ConfigDir(""), "workflows") }
 
 // loadFlows are the workspace's workflows with the organization's
-// (spec_053 EN-80) and the person's own (~/.blitz/workflows, for every
-// workspace, EN-93): the organization's available ones the person
-// switched on, which their own and the workspace's of a name replace, and
-// its required ones, which nothing replaces.
+// (spec_053 EN-80), context-enabled external directories, and the person's
+// own (~/.blitz/workflows, for every workspace, EN-93): the organization's
+// available ones the person switched on, external roots, the user's, and
+// the workspace's of a name replace earlier entries, while required ones win.
 func (w *Workspace) loadFlows() []flows.Flow {
 	org := w.settings().Org
+	states := w.contextExternalDirs()
+	dirs := []string{org.ItemDir(config.OrgAvailable, "workflows")}
+	for i := len(states) - 1; i >= 0; i-- {
+		if !states[i].FilesOnly && states[i].Dir != "" {
+			dirs = append(dirs, filepath.Join(states[i].Dir, ".agents", "workflows"))
+		}
+	}
+	dirs = append(dirs, UserWorkflowsDir(), w.ProjectWorkflowsDir(), org.ItemDir(config.OrgRequired, "workflows"))
 	byName := map[string]flows.Flow{}
-	for _, dir := range []string{org.ItemDir(config.OrgAvailable, "workflows"), UserWorkflowsDir(), w.ProjectWorkflowsDir(), org.ItemDir(config.OrgRequired, "workflows")} {
+	for _, dir := range dirs {
 		if dir == "" {
 			continue
 		}
-		for _, f := range flows.Load(dir) {
+		var loaded []flows.Flow
+		if extDir, _, ok := w.matchExternalSubdir(dir, ".agents/workflows"); ok {
+			loaded = w.loadExternalFlows(extDir)
+		} else {
+			loaded = flows.Load(dir)
+		}
+		for _, f := range loaded {
 			byName[f.Name] = f
 		}
 	}

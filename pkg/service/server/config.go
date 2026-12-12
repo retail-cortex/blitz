@@ -361,10 +361,31 @@ func (h configService) SaveConfigFile(ctx context.Context, r req[pb.SaveConfigFi
 		return nil, invalid(err)
 	}
 	var busyProblems []string
+	openByDir := map[string]*workspace{}
+	for _, w := range h.s.openWorkspacesForScope(dir) {
+		openByDir[w.Dir()] = w
+	}
 	for wsDir, prev := range before {
-		after, err := config.SnapshotExternalDirs(h.s.configDir, wsDir)
-		if err == nil && config.ExternalDirsEqual(prev, after) {
+		afterEntries, aerr := config.EffectiveExternalDirs(h.s.configDir, wsDir)
+		after := config.StatesFromEntries(afterEntries)
+		w := openByDir[wsDir]
+		_, runtimeNonCLI := h.s.collectRuntimeExternalStates(wsDir, w, afterEntries)
+		if aerr == nil && config.ExternalDirsEqual(prev, after) && config.ExternalDirsEqual(after, runtimeNonCLI) {
 			continue
+		}
+		if aerr == nil && config.ExternalMountsEqual(prev, after) && config.ExternalMountsEqual(after, runtimeNonCLI) {
+			if w != nil {
+				needsReopen, rerr := w.ReloadExternalContext(ctx)
+				if rerr == nil && !needsReopen {
+					continue
+				}
+				if rerr != nil {
+					busyProblems = append(busyProblems, fmt.Sprintf("%s: external directory changes require reopening the workspace when idle (%v)", wsDir, rerr))
+					continue
+				}
+				busyProblems = append(busyProblems, fmt.Sprintf("%s: external directory changes require reopening the workspace when idle", wsDir))
+				continue
+			}
 		}
 		if cerr := h.s.closeWorkspace(wsDir); cerr != nil {
 			busyProblems = append(busyProblems, fmt.Sprintf("%s: external directory changes require reopening the workspace when idle (%v)", wsDir, cerr))
