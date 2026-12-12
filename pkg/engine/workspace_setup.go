@@ -177,10 +177,20 @@ func (w *Workspace) LoadAttachments(paths []string, prompt string, warn func(str
 // loadPlugins adds the enabled plugins (after the project settings, which
 // may enable or disable some): their agents and skills now, their hooks,
 // MCP servers and commands through cfg.
+// Implements: PLG-48, PLG-52
 func (w *Workspace) loadPlugins(cfg *config.Config, warn func(string)) {
 	skillPaths := len(cfg.Skills.Paths)
-	var problems []string
-	w.plugins, problems = plugins.Apply(cfg, plugins.Default())
+	dir := settingsDir(cfg)
+	if dir != "" {
+		w.pluginStore = &plugins.Store{Dir: filepath.Join(dir, "plugins")}
+	} else {
+		w.pluginStore = plugins.Default()
+	}
+	w.pluginTrust = config.OpenPluginTrust(dir)
+	loaded, problems := plugins.Apply(cfg, w.pluginStore)
+	w.pluginsMu.Lock()
+	w.plugins = loaded
+	w.pluginsMu.Unlock()
 	for _, p := range problems {
 		warn(p)
 	}
@@ -194,6 +204,37 @@ func (w *Workspace) loadPlugins(cfg *config.Config, warn func(string)) {
 	}
 }
 
+// setupPluginCLI wires the sandboxed micro-CLI runner and opt-in agent tool
+// provider onto the workspace and its tool registry (PLG-50..PLG-54).
+// Implements: PLG-50, PLG-51, PLG-53, PLG-54
+func (w *Workspace) setupPluginCLI(cfg *config.Config, box tools.ScriptBox) {
+	var envs *tools.PyEnvs
+	dir := settingsDir(cfg)
+	if ss := w.tools.SkillScripts(); ss != nil {
+		envs = ss.Envs()
+	} else {
+		envDir := ""
+		if dir != "" {
+			envDir = filepath.Join(dir, "envs")
+		}
+		envs = tools.NewPyEnvs(envDir, cfg.Skills.Policy.Packages)
+	}
+	binCache := ""
+	if dir != "" {
+		binCache = filepath.Join(dir, "plugin-bins")
+	}
+	w.pluginCLI = tools.NewPluginCLI(tools.PluginCLIConfig{
+		Workspace:   w.tools.Workspace(),
+		Hooks:       w.tools.Hooks(),
+		Envs:        envs,
+		BoxCfg:      tools.ScriptBoxConfig{Mode: cfg.Skills.Policy.Sandbox, Blocked: w.tools.Workspace().Blocked()},
+		Box:         box,
+		BinCacheDir: binCache,
+		Redactor:    SecretRedactor(cfg),
+	})
+	w.tools.SetPluginCLI(w.pluginCLI, w)
+}
+
 // instructions are the extra system instructions: project memory plus, for
 // non-English locales, which language to reply in.
 func (w *Workspace) instructions() string {
@@ -205,6 +246,7 @@ func (w *Workspace) instructions() string {
 	}
 	s += w.styleText()
 	s += harnessFolders(w.Dir())
+	s += w.pluginInstructions()
 	if ext := w.ExternalRoots(); len(ext) > 0 {
 		states := make([]config.ExternalDirState, len(ext))
 		for i, r := range ext {
