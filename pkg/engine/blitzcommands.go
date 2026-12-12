@@ -1073,8 +1073,11 @@ func (w *Workspace) cmdHookList(context.Context, api.BlitzCommand, map[string]an
 }
 
 func (w *Workspace) cmdPluginList(context.Context, api.BlitzCommand, map[string]any) (any, error) {
+	w.pluginsMu.RLock()
+	loaded := slices.Clone(w.plugins)
+	w.pluginsMu.RUnlock()
 	var out []map[string]any
-	for _, p := range w.plugins {
+	for _, p := range loaded {
 		out = append(out, map[string]any{"name": p.Name, "dir": p.Dir})
 	}
 	return out, nil

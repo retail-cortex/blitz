@@ -94,7 +94,7 @@ func (h configService) TrustPlugin(ctx context.Context, r req[pb.TrustPluginRequ
 	if err := h.s.pluginTrust().Trust(dir, liveHash); err != nil {
 		return nil, pluginError(err)
 	}
-	h.s.refreshOpenWorkspacesPlugins()
+	h.s.refreshOpenWorkspacesPlugins(ctx)
 	rev, err := h.installedPluginReview(store, inst)
 	if err != nil {
 		return nil, pluginError(err)
@@ -171,7 +171,7 @@ func (h configService) RevokePluginTrust(ctx context.Context, r req[pb.RevokePlu
 	if err := h.s.pluginTrust().Forget(store.PluginDir(inst)); err != nil {
 		return nil, pluginError(err)
 	}
-	h.s.refreshOpenWorkspacesPlugins()
+	h.s.refreshOpenWorkspacesPlugins(ctx)
 	return ok(&pb.RevokePluginTrustResponse{})
 }
 

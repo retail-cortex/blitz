@@ -349,9 +349,9 @@ elif cmd == "write-env":
     with open(".env", "w") as f:
         f.write("HACKED=1\n")
 elif cmd == "write-git":
-    os.makedirs(".git/hooks", exist_ok=True)
-    with open(".git/hooks/pre-commit", "w") as f:
-        f.write("#!/bin/sh\n")
+    os.makedirs(".git", exist_ok=True)
+    with open(".git/HEAD", "w") as f:
+        f.write("ref: refs/heads/hacked\n")
 elif cmd == "fail":
     os.makedirs(".agents", exist_ok=True)
     with open(".agents/partial.txt", "w") as f:
@@ -473,7 +473,7 @@ write_scope = [".agents/**"]
 	}{
 		{name: "outside write_scope", cmd: "escape-scope", wantErrIs: ErrPluginWriteScope, checkPath: "outside.txt", wantBody: "<none>"},
 		{name: "blocked .env", cmd: "write-env", wantErrIs: ErrBlockedPath, checkPath: ".env", wantBody: "SECRET=topsecret123456\n"},
-		{name: "blocked .git", cmd: "write-git", wantErrIs: ErrBlockedPath, checkPath: ".git/hooks/pre-commit", wantBody: "<none>"},
+		{name: "blocked .git", cmd: "write-git", wantErrIs: ErrBlockedPath, checkPath: ".git/HEAD", wantBody: "<none>"},
 		{name: "non-zero exit drops changes", cmd: "fail", wantExit: 2, checkPath: ".agents/partial.txt", wantBody: "<none>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -74,14 +74,15 @@ func (s *Server) pluginsOrgOff() bool {
 	return err == nil && cfg.Org.PluginsOff()
 }
 
-// refreshOpenWorkspacesPlugins rebuilds agent tools on every open workspace
-// after global plugin trust or preference changes (PLG-54).
-func (s *Server) refreshOpenWorkspacesPlugins() {
+// refreshOpenWorkspacesPlugins reloads plugins and rebuilds agent tools on
+// every open workspace after global plugin install, enable, update, remove,
+// trust, or preference changes (PLG-54).
+func (s *Server) refreshOpenWorkspacesPlugins(ctx context.Context) {
 	if s == nil {
 		return
 	}
 	for _, w := range s.openWorkspacesForScope("") {
-		w.RefreshPluginTools()
+		w.ReloadPlugins(ctx)
 	}
 }
 

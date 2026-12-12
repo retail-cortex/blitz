@@ -97,6 +97,7 @@ func (h configService) InstallPlugin(ctx context.Context, r req[pb.InstallPlugin
 	if err != nil {
 		return nil, pluginError(err)
 	}
+	h.s.refreshOpenWorkspacesPlugins(ctx)
 	installedMsg := h.installedPluginMsg(store, inst)
 	if review != nil {
 		review.Dir = installedMsg.Dir
@@ -136,6 +137,9 @@ func (h configService) UpdatePlugins(ctx context.Context, r req[pb.UpdatePlugins
 			out.Problems = append(out.Problems, err.Error())
 		}
 	}
+	if len(out.Updated) > 0 {
+		h.s.refreshOpenWorkspacesPlugins(ctx)
+	}
 	return ok(out)
 }
 
@@ -174,7 +178,7 @@ func (h configService) updateOnePlugin(ctx context.Context, store *plugins.Store
 	out.Updated = append(out.Updated, h.installedPluginMsg(store, updated))
 }
 
-func (h configService) SetPluginEnabled(_ context.Context, r req[pb.SetPluginEnabledRequest]) (*connect.Response[pb.SetPluginEnabledResponse], error) {
+func (h configService) SetPluginEnabled(ctx context.Context, r req[pb.SetPluginEnabledRequest]) (*connect.Response[pb.SetPluginEnabledResponse], error) {
 	msg, err := reqMsg(r)
 	if err != nil {
 		return nil, err
@@ -187,6 +191,7 @@ func (h configService) SetPluginEnabled(_ context.Context, r req[pb.SetPluginEna
 	if err := store.SetEnabled(name, msg.Enabled); err != nil {
 		return nil, pluginError(err)
 	}
+	h.s.refreshOpenWorkspacesPlugins(ctx)
 	inst, err := store.Get(name)
 	if err != nil {
 		return nil, pluginError(err)
@@ -194,7 +199,7 @@ func (h configService) SetPluginEnabled(_ context.Context, r req[pb.SetPluginEna
 	return ok(&pb.SetPluginEnabledResponse{Plugin: h.installedPluginMsg(store, inst)})
 }
 
-func (h configService) RemovePlugin(_ context.Context, r req[pb.RemovePluginRequest]) (*connect.Response[pb.RemovePluginResponse], error) {
+func (h configService) RemovePlugin(ctx context.Context, r req[pb.RemovePluginRequest]) (*connect.Response[pb.RemovePluginResponse], error) {
 	msg, err := reqMsg(r)
 	if err != nil {
 		return nil, err
@@ -213,11 +218,11 @@ func (h configService) RemovePlugin(_ context.Context, r req[pb.RemovePluginRequ
 		return nil, pluginError(err)
 	}
 	_ = h.s.pluginTrust().Forget(dir)
-	h.s.refreshOpenWorkspacesPlugins()
+	h.s.refreshOpenWorkspacesPlugins(ctx)
 	return ok(&pb.RemovePluginResponse{})
 }
 
-func (h configService) SetPluginPreferences(_ context.Context, r req[pb.SetPluginPreferencesRequest]) (*connect.Response[pb.SetPluginPreferencesResponse], error) {
+func (h configService) SetPluginPreferences(ctx context.Context, r req[pb.SetPluginPreferencesRequest]) (*connect.Response[pb.SetPluginPreferencesResponse], error) {
 	msg, err := reqMsg(r)
 	if err != nil {
 		return nil, err
@@ -231,7 +236,7 @@ func (h configService) SetPluginPreferences(_ context.Context, r req[pb.SetPlugi
 	if err != nil {
 		return nil, pluginError(err)
 	}
-	h.s.refreshOpenWorkspacesPlugins()
+	h.s.refreshOpenWorkspacesPlugins(ctx)
 	return ok(&pb.SetPluginPreferencesResponse{Plugin: h.installedPluginMsg(store, inst)})
 }
 

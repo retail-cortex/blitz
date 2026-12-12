@@ -117,20 +117,22 @@ type Workspace struct {
 	modelsUntil time.Time
 	// listedModels caches gateway model IDs (api/enterprise) for tier
 	// auto-matching without per-turn network calls (Implements: TIER-04, TIER-11).
-	listedMu      sync.RWMutex
-	listedModels  []string
-	pluginsMu     sync.RWMutex
-	plugins       []plugins.Loaded
-	pluginStore   *plugins.Store
-	pluginTrust   *config.HashTrust
-	pluginCLI     *tools.PluginCLI
-	stagedMu      sync.Mutex
-	stagedPlugins map[string]*tools.StagedPluginChanges
-	noticeMu      sync.Mutex
-	notices       map[string][]string // background processes' notices waiting, by session
-	styleMu       sync.Mutex
-	style         string // the output style ("": [ui] style, else none)
-	personality   string // the personality's name ("": default), under styleMu
+	listedMu       sync.RWMutex
+	listedModels   []string
+	pluginReloadMu sync.Mutex
+	pluginState    pluginLoadState
+	pluginsMu      sync.RWMutex
+	plugins        []plugins.Loaded
+	pluginStore    *plugins.Store
+	pluginTrust    *config.HashTrust
+	pluginCLI      *tools.PluginCLI
+	stagedMu       sync.Mutex
+	stagedPlugins  map[string]*tools.StagedPluginChanges
+	noticeMu       sync.Mutex
+	notices        map[string][]string // background processes' notices waiting, by session
+	styleMu        sync.Mutex
+	style          string // the output style ("": [ui] style, else none)
+	personality    string // the personality's name ("": default), under styleMu
 	// appendPrompt is added to the instructions for this run
 	// (--append-system-prompt).
 	appendPrompt string

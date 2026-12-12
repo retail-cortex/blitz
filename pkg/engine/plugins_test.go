@@ -560,3 +560,143 @@ func TestPluginAgentResolutionAndHelpers(t *testing.T) {
 	_, err = w.ResolveForAgent("agentkit")
 	assert.ErrorIs(t, err, ErrPluginOrgDisabled)
 }
+
+// TestReloadPluginsLifecycle verifies Workspace.ReloadPlugins picks up newly
+// installed, updated, disabled, re-enabled, and removed plugins (including
+// commands, skills, agents, hooks, MCP servers, and CLI tools) without
+// reopening the workspace (Implements: SRV-09, PLG-50, PLG-52, PLG-54).
+func TestReloadPluginsLifecycle(t *testing.T) {
+	ctx := context.Background()
+	w, _ := openTestWith(t, func(c *config.Config) {
+		c.MCP.Servers = []config.MCPServerConfig{{Name: "user-mcp", URL: "http://127.0.0.1:1/user"}}
+	})
+
+	// Initially no plugins loaded.
+	assert.Empty(t, w.Plugins())
+
+	// Nil workspace guard.
+	var nilWS *Workspace
+	nilWS.ReloadPlugins(ctx)
+
+	// Install a full-featured plugin v1.0.0 into the workspace's plugin store.
+	src := filepath.Join(t.TempDir(), "dynkit")
+	writeFiles := func(files map[string]string) {
+		t.Helper()
+		for rel, content := range files {
+			full := filepath.Join(src, filepath.FromSlash(rel))
+			require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+			require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
+		}
+	}
+	writeFiles(map[string]string{
+		"plugin.toml":           "name = \"dynkit\"\nversion = \"1.0.0\"\ndescription = \"Dynamic v1\"\n",
+		"cli.toml":              sampleBootstrapCLI,
+		"cli/main.py":           sampleBootstrapPy,
+		"skills/dyn-s/SKILL.md": "---\nname: dyn-s\ndescription: Dyn skill v1\n---\nInstructions.\n",
+		"commands/dyncmd.md":    "---\ndescription: Dyn cmd v1\n---\nRun $ARGUMENTS.\n",
+		"agents/dynagent.md":    "---\nname: dynagent\ndescription: Dyn agent v1\ntools: [read_file]\n---\nHelp.\n",
+		"hooks.toml":            "[[stop]]\ncommand = \"echo v1\"\n",
+		"mcp.toml":              "[[servers]]\nname = \"plug-mcp\"\nurl = \"http://127.0.0.1:1/plug\"\n",
+	})
+	st, err := plugins.Fetch(ctx, src)
+	require.NoError(t, err)
+	_, err = w.pluginStore.Install(st)
+	require.NoError(t, err)
+
+	// ReloadPlugins brings every plugin component into the already-open workspace.
+	w.ReloadPlugins(ctx)
+
+	list := w.Plugins()
+	require.Len(t, list, 1)
+	assert.Equal(t, "dynkit", list[0].Name)
+	assert.Equal(t, "1.0.0", list[0].Version)
+
+	hasCmd := func(name string) bool {
+		for _, c := range w.ListCommands() {
+			if c.Name == name && c.Source == "plugin dynkit" {
+				return true
+			}
+		}
+		return false
+	}
+	hasAgent := func(name string) bool {
+		_, ok := w.Agents().Get(name)
+		return ok
+	}
+	hasMCP := func(name string) bool {
+		for _, m := range w.ListMCPServers() {
+			if m.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	assert.True(t, hasCmd("dyncmd"))
+	assert.True(t, hasAgent("dynagent"))
+	sk, ok := w.Skills().Get("dyn-s")
+	require.True(t, ok)
+	assert.Equal(t, "Dyn skill v1", sk.Description)
+	require.Len(t, w.ListHooks(), 1)
+	assert.Equal(t, "plugin dynkit", w.ListHooks()[0].Source)
+	assert.True(t, hasMCP("plug-mcp"))
+	assert.True(t, hasMCP("user-mcp"))
+
+	// Trust + opt in allow_agent_tools -> ReloadPlugins exposes run_plugin_command.
+	allowOn := true
+	_, err = w.pluginStore.SetPreferences("dynkit", nil, &allowOn)
+	require.NoError(t, err)
+	rev, err := w.PluginReview("dynkit")
+	require.NoError(t, err)
+	require.NoError(t, w.TrustPlugin("dynkit", rev.Hash))
+	assert.Len(t, w.EligiblePlugins(), 1)
+	assert.Contains(t, w.pluginInstructions(), "dynkit init")
+
+	// Update plugin to v1.1.0 -> ReloadPlugins updates version, skill, and drops trust.
+	writeFiles(map[string]string{
+		"plugin.toml":           "name = \"dynkit\"\nversion = \"1.1.0\"\ndescription = \"Dynamic v2\"\n",
+		"skills/dyn-s/SKILL.md": "---\nname: dyn-s\ndescription: Dyn skill v2\n---\nUpdated.\n",
+	})
+	st2, err := plugins.Fetch(ctx, src)
+	require.NoError(t, err)
+	_, err = w.pluginStore.Install(st2)
+	require.NoError(t, err)
+	w.ReloadPlugins(ctx)
+
+	list = w.Plugins()
+	require.Len(t, list, 1)
+	assert.Equal(t, "1.1.0", list[0].Version)
+	assert.False(t, list[0].Trusted)
+	sk, ok = w.Skills().Get("dyn-s")
+	require.True(t, ok)
+	assert.Equal(t, "Dyn skill v2", sk.Description)
+
+	// Disable plugin -> ReloadPlugins removes plugin components but keeps user MCP.
+	require.NoError(t, w.pluginStore.SetEnabled("dynkit", false))
+	w.ReloadPlugins(ctx)
+	assert.Empty(t, w.Plugins())
+	assert.False(t, hasCmd("dyncmd"))
+	assert.False(t, hasAgent("dynagent"))
+	_, ok = w.Skills().Get("dyn-s")
+	assert.False(t, ok)
+	assert.Empty(t, w.ListHooks())
+	assert.False(t, hasMCP("plug-mcp"))
+	assert.True(t, hasMCP("user-mcp"))
+
+	// Re-enable plugin -> ReloadPlugins brings it back.
+	require.NoError(t, w.pluginStore.SetEnabled("dynkit", true))
+	w.ReloadPlugins(ctx)
+	require.Len(t, w.Plugins(), 1)
+	assert.True(t, hasCmd("dyncmd"))
+	assert.True(t, hasAgent("dynagent"))
+	_, ok = w.Skills().Get("dyn-s")
+	assert.True(t, ok)
+
+	// Remove plugin -> ReloadPlugins clears it cleanly.
+	require.NoError(t, w.pluginStore.Remove("dynkit"))
+	w.ReloadPlugins(ctx)
+	assert.Empty(t, w.Plugins())
+	assert.False(t, hasCmd("dyncmd"))
+	assert.False(t, hasAgent("dynagent"))
+	_, ok = w.Skills().Get("dyn-s")
+	assert.False(t, ok)
+}

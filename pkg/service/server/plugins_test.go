@@ -868,7 +868,7 @@ func TestNilInputsAndGuards(t *testing.T) {
 		assert.NotNil(t, nilSrv.pluginStore())
 		assert.NotNil(t, nilSrv.pluginTrust())
 		assert.False(t, nilSrv.pluginsOrgOff())
-		nilSrv.refreshOpenWorkspacesPlugins()
+		nilSrv.refreshOpenWorkspacesPlugins(ctx)
 	})
 
 	t.Run("nil request messages on configService and workspaceService", func(t *testing.T) {
@@ -1034,4 +1034,182 @@ func TestNilInputsAndGuards(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestPluginHotReloadOpenWorkspace verifies that installing, enabling/disabling,
+// updating, trusting, or removing a plugin via ConfigService RPCs immediately
+// updates already-open workspaces without restarting blitzd
+// (Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54).
+func TestPluginHotReloadOpenWorkspace(t *testing.T) {
+	if _, err := tools.SystemPython(); err != nil {
+		t.Skip(err)
+	}
+	cfgDir := t.TempDir()
+	cfgClient, wsClient, s := servePlugins(t, cfgDir, nil)
+	ctx := context.Background()
+	wsDir := t.TempDir()
+
+	// 1. Open workspace BEFORE any plugin is installed.
+	wsList, err := wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
+	require.NoError(t, err)
+	assert.Empty(t, wsList.Msg.Plugins)
+
+	openWS := func() *workspace {
+		w, err := s.workspace(ctx, wsDir)
+		require.NoError(t, err)
+		return w
+	}
+	hasCmd := func(name string) bool {
+		for _, c := range openWS().ListCommands() {
+			if c.Name == name && c.Source == "plugin hotkit" {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 2. Preview install (confirm=false) must NOT load plugin into open workspace.
+	src := writePluginFixture(t, filepath.Join(t.TempDir(), "hotkit"), map[string]string{
+		"plugin.toml":           "name = \"hotkit\"\nversion = \"1.0.0\"\ndescription = \"Hot v1\"\n",
+		"cli.toml":              testPluginCLI,
+		"cli/main.py":           testPluginPy,
+		"skills/hot-s/SKILL.md": "---\nname: hot-s\ndescription: Hot skill v1\n---\nUse it.\n",
+		"commands/hotcmd.md":    "---\ndescription: Hot cmd\n---\nRun hotcmd.\n",
+		"agents/hotagent.md":    "---\nname: hotagent\ndescription: Hot agent\ntools: [read_file]\n---\nHelp.\n",
+	})
+	preview, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
+		Source:  src,
+		Confirm: false,
+	}))
+	require.NoError(t, err)
+	assert.True(t, preview.Msg.NeedsConfirm)
+	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
+	require.NoError(t, err)
+	assert.Empty(t, wsList.Msg.Plugins)
+
+	// 3. Confirmed InstallPlugin immediately appears in already-open workspace.
+	instResp, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
+		Source:       src,
+		Confirm:      true,
+		ExpectedHash: preview.Msg.Review.Hash,
+	}))
+	require.NoError(t, err)
+	require.NotNil(t, instResp.Msg.Plugin)
+
+	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
+	require.NoError(t, err)
+	require.Len(t, wsList.Msg.Plugins, 1)
+	assert.Equal(t, "hotkit", wsList.Msg.Plugins[0].Name)
+	assert.Equal(t, "1.0.0", wsList.Msg.Plugins[0].Version)
+	assert.True(t, hasCmd("hotcmd"))
+	_, ok := openWS().Skills().Get("hot-s")
+	assert.True(t, ok)
+	_, ok = openWS().Agents().Get("hotagent")
+	assert.True(t, ok)
+
+	// Running CLI command works without restart (returns NeedsTrust first, then succeeds after TrustPlugin).
+	untrusted, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
+		Workspace: wsDir,
+		Plugin:    "hotkit",
+		Command:   "info",
+	}))
+	require.NoError(t, err)
+	assert.True(t, untrusted.Msg.NeedsTrust)
+
+	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{
+		Name: "hotkit",
+		Hash: untrusted.Msg.Review.Hash,
+	}))
+	require.NoError(t, err)
+	allowOn := true
+	_, err = cfgClient.SetPluginPreferences(ctx, connect.NewRequest(&pb.SetPluginPreferencesRequest{
+		Name:            "hotkit",
+		AllowAgentTools: &allowOn,
+	}))
+	require.NoError(t, err)
+	assert.Len(t, openWS().EligiblePlugins(), 1)
+
+	infoRes, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
+		Workspace: wsDir,
+		Plugin:    "hotkit",
+		Command:   "info",
+	}))
+	require.NoError(t, err)
+	assert.False(t, infoRes.Msg.NeedsTrust)
+	assert.Contains(t, infoRes.Msg.Stdout, "plugin info ok")
+
+	// 4. UpdatePlugins preview does NOT alter open workspace; apply updates immediately.
+	writePluginFixture(t, src, map[string]string{
+		"plugin.toml":           "name = \"hotkit\"\nversion = \"1.1.0\"\ndescription = \"Hot v2\"\n",
+		"skills/hot-s/SKILL.md": "---\nname: hot-s\ndescription: Hot skill v2\n---\nUpdated.\n",
+	})
+	upPreview, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{
+		Names:   []string{"hotkit"},
+		Preview: true,
+	}))
+	require.NoError(t, err)
+	require.Len(t, upPreview.Msg.Available, 1)
+	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
+	require.NoError(t, err)
+	require.Len(t, wsList.Msg.Plugins, 1)
+	assert.Equal(t, "1.0.0", wsList.Msg.Plugins[0].Version)
+
+	upApply, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{
+		Names: []string{"hotkit"},
+	}))
+	require.NoError(t, err)
+	require.Len(t, upApply.Msg.Updated, 1)
+
+	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
+	require.NoError(t, err)
+	require.Len(t, wsList.Msg.Plugins, 1)
+	assert.Equal(t, "1.1.0", wsList.Msg.Plugins[0].Version)
+	assert.False(t, wsList.Msg.Plugins[0].Trusted)
+	sk, ok := openWS().Skills().Get("hot-s")
+	require.True(t, ok)
+	assert.Equal(t, "Hot skill v2", sk.Description)
+
+	// 5. SetPluginEnabled(false) immediately hides plugin from open workspace; true restores it.
+	_, err = cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{
+		Name:    "hotkit",
+		Enabled: false,
+	}))
+	require.NoError(t, err)
+	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
+	require.NoError(t, err)
+	assert.Empty(t, wsList.Msg.Plugins)
+	assert.False(t, hasCmd("hotcmd"))
+	_, ok = openWS().Skills().Get("hot-s")
+	assert.False(t, ok)
+	_, ok = openWS().Agents().Get("hotagent")
+	assert.False(t, ok)
+	_, err = wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
+		Workspace: wsDir,
+		Plugin:    "hotkit",
+		Command:   "info",
+	}))
+	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(err))
+
+	_, err = cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{
+		Name:    "hotkit",
+		Enabled: true,
+	}))
+	require.NoError(t, err)
+	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
+	require.NoError(t, err)
+	require.Len(t, wsList.Msg.Plugins, 1)
+	assert.Equal(t, "1.1.0", wsList.Msg.Plugins[0].Version)
+	assert.True(t, hasCmd("hotcmd"))
+
+	// 6. RemovePlugin immediately removes plugin from open workspace.
+	_, err = cfgClient.RemovePlugin(ctx, connect.NewRequest(&pb.RemovePluginRequest{Name: "hotkit"}))
+	require.NoError(t, err)
+	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
+	require.NoError(t, err)
+	assert.Empty(t, wsList.Msg.Plugins)
+	assert.False(t, hasCmd("hotcmd"))
+	_, ok = openWS().Skills().Get("hot-s")
+	assert.False(t, ok)
+	_, ok = openWS().Agents().Get("hotagent")
+	assert.False(t, ok)
 }

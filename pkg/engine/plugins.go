@@ -70,7 +70,77 @@ func (w *Workspace) PluginsOrgOff() bool { return w.pluginsOrgOff() }
 // RefreshPluginTools rebuilds the agent tool registry after global plugin
 // trust or preference changes take effect (PLG-54).
 // Implements: SRV-09, PLG-54
-func (w *Workspace) RefreshPluginTools() { w.rebuildAfterPluginTrustChange() }
+func (w *Workspace) RefreshPluginTools() { w.rebuildAfterPluginTrustChange(context.Background()) }
+
+// ReloadPlugins re-reads enabled plugins from the plugin store and updates
+// loaded plugins, slash command dirs, skills, agents, hooks, MCP servers,
+// agent instructions, and the agent tool registry without restarting blitzd.
+// Implements: SRV-09, PLG-48, PLG-52, PLG-54
+func (w *Workspace) ReloadPlugins(ctx context.Context) {
+	if w == nil || w.cfg == nil {
+		return
+	}
+	w.pluginReloadMu.Lock()
+	defer w.pluginReloadMu.Unlock()
+
+	scratch, skillsEnabled, baseMCPCount := w.buildPluginScratchConfig()
+	loaded, problems := plugins.Apply(&scratch, w.pluginStoreOrDefault())
+
+	newSkillDirs := slices.Clone(scratch.Skills.Paths[len(w.pluginState.baseSkillPaths):])
+	newAgentDirs := slices.Clone(scratch.PluginAgentDirs[len(w.pluginState.baseAgentDirs):])
+	newMCPNames := mcpServerNames(scratch.MCP.Servers[baseMCPCount:])
+
+	w.pluginsMu.Lock()
+	w.plugins = loaded
+	w.pluginsMu.Unlock()
+
+	w.cfgMu.Lock()
+	w.cfg.PluginCommandDirs = scratch.PluginCommandDirs
+	w.cfgMu.Unlock()
+
+	warn := func(msg string) {
+		if w.warn != nil {
+			w.warn(msg)
+		}
+	}
+	for _, p := range problems {
+		warn(p)
+	}
+	if skillsEnabled && w.skills != nil && (len(w.pluginState.skillDirs) > 0 || len(newSkillDirs) > 0) {
+		if err := w.skills.ReplaceExternalDirs(w.pluginState.skillDirs, newSkillDirs); err != nil {
+			warn(err.Error())
+		}
+	}
+	agentsChanged := w.agents != nil && (len(w.pluginState.agentDirs) > 0 || len(newAgentDirs) > 0)
+	if agentsChanged {
+		w.agents.ReplaceExternalDirs(w.pluginState.agentDirs, newAgentDirs)
+	}
+	if w.tools != nil && w.tools.ScriptHooks() != nil {
+		if err := w.tools.ScriptHooks().Reload(scratch.Hooks); err != nil {
+			warn(err.Error())
+		}
+	}
+	if w.tools != nil && (len(w.pluginState.mcpNames) > 0 || len(newMCPNames) > 0) {
+		if _, err := w.replaceMCP(scratch.MCP); err != nil {
+			warn(err.Error())
+		}
+	}
+
+	w.pluginState.skillDirs = newSkillDirs
+	w.pluginState.agentDirs = newAgentDirs
+	w.pluginState.mcpNames = newMCPNames
+
+	if agentsChanged {
+		if w.engine != nil {
+			if err := w.refreshAgents(ctx); err != nil {
+				warn(err.Error())
+			}
+		} else if _, err := w.agents.Refresh(); err != nil {
+			warn(err.Error())
+		}
+	}
+	w.rebuildAfterPluginTrustChange(ctx)
+}
 
 // Plugins returns the status of every loaded plugin in the workspace, checking
 // live content hashes, symbolic links (PLG-45), global trust (PLG-52), and
@@ -132,7 +202,7 @@ func (w *Workspace) TrustPlugin(name, hash string) error {
 	if err := w.pluginTrustStore().Trust(l.Dir, liveHash); err != nil {
 		return err
 	}
-	w.rebuildAfterPluginTrustChange()
+	w.rebuildAfterPluginTrustChange(context.Background())
 	return nil
 }
 
@@ -149,7 +219,7 @@ func (w *Workspace) RevokePluginTrust(name string) error {
 	if err := w.pluginTrustStore().Forget(l.Dir); err != nil {
 		return err
 	}
-	w.rebuildAfterPluginTrustChange()
+	w.rebuildAfterPluginTrustChange(context.Background())
 	return nil
 }
 

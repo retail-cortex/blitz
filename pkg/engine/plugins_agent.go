@@ -245,15 +245,68 @@ func (w *Workspace) discardAllStagedPlugins() {
 	}
 }
 
-// rebuildAfterPluginTrustChange refreshes the agent tree so run_plugin_command
-// appears or disappears immediately when plugin trust changes (PLG-54).
-func (w *Workspace) rebuildAfterPluginTrustChange() {
+// rebuildAfterPluginTrustChange refreshes the agent tree and instructions so
+// run_plugin_command and advertised commands appear or disappear immediately
+// when plugins or plugin trust change (PLG-54).
+func (w *Workspace) rebuildAfterPluginTrustChange(ctx context.Context) {
 	if w.engine == nil {
 		return
 	}
+	w.memoryMu.Lock()
+	instr := w.instructions()
+	w.memoryMu.Unlock()
 	w.rebuildMu.Lock()
 	defer w.rebuildMu.Unlock()
-	_ = w.engine.Rebuild(context.Background())
+	_ = w.engine.SetInstructions(ctx, instr)
+}
+
+func (w *Workspace) pluginStoreOrDefault() *plugins.Store {
+	if w.pluginStore != nil {
+		return w.pluginStore
+	}
+	return plugins.Default()
+}
+
+func (w *Workspace) buildPluginScratchConfig() (scratch config.Config, skillsEnabled bool, baseMCPCount int) {
+	w.cfgMu.RLock()
+	org := w.cfg.Org
+	pluginsCfg := w.cfg.Plugins
+	skillsEnabled = w.cfg.Skills.Enabled
+	curMCP := w.cfg.MCP
+	w.cfgMu.RUnlock()
+
+	baseMCP := filterOutMCPServers(curMCP, w.pluginState.mcpNames)
+	scratch = config.Config{
+		Org:               org,
+		Plugins:           pluginsCfg,
+		PluginAgentDirs:   slices.Clone(w.pluginState.baseAgentDirs),
+		PluginCommandDirs: slices.Clone(w.pluginState.baseCommandDirs),
+		Hooks:             w.pluginState.baseHooks.Map(slices.Clone),
+		MCP:               baseMCP,
+	}
+	scratch.Skills.Enabled = skillsEnabled
+	scratch.Skills.Paths = slices.Clone(w.pluginState.baseSkillPaths)
+	return scratch, skillsEnabled, len(baseMCP.Servers)
+}
+
+func filterOutMCPServers(m config.MCPConfig, dropNames []string) config.MCPConfig {
+	out := m
+	if len(dropNames) == 0 || len(m.Servers) == 0 {
+		out.Servers = slices.Clone(m.Servers)
+		return out
+	}
+	drop := make(map[string]bool, len(dropNames))
+	for _, name := range dropNames {
+		drop[name] = true
+	}
+	filtered := make([]config.MCPServerConfig, 0, len(m.Servers))
+	for _, s := range m.Servers {
+		if !drop[s.Name] {
+			filtered = append(filtered, s)
+		}
+	}
+	out.Servers = filtered
+	return out
 }
 
 // pluginInstructions lists trusted, agent-enabled plugin CLI commands for the

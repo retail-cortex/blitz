@@ -174,12 +174,44 @@ func (w *Workspace) LoadAttachments(paths []string, prompt string, warn func(str
 	return out, nil
 }
 
+// pluginLoadState records the pre-plugin baseline and the paths/servers added
+// by the last plugin load so ReloadPlugins can cleanly swap plugin
+// contributions without restarting blitzd.
+type pluginLoadState struct {
+	baseSkillPaths  []string
+	baseAgentDirs   []string
+	baseCommandDirs []config.PluginDir
+	baseHooks       config.HooksConfig
+	skillDirs       []string
+	agentDirs       []string
+	mcpNames        []string
+}
+
+func mcpServerNames(servers []config.MCPServerConfig) []string {
+	if len(servers) == 0 {
+		return nil
+	}
+	names := make([]string, len(servers))
+	for i, s := range servers {
+		names[i] = s.Name
+	}
+	return names
+}
+
 // loadPlugins adds the enabled plugins (after the project settings, which
 // may enable or disable some): their agents and skills now, their hooks,
 // MCP servers and commands through cfg.
 // Implements: PLG-48, PLG-52
 func (w *Workspace) loadPlugins(cfg *config.Config, warn func(string)) {
+	w.pluginState = pluginLoadState{
+		baseSkillPaths:  slices.Clone(cfg.Skills.Paths),
+		baseAgentDirs:   slices.Clone(cfg.PluginAgentDirs),
+		baseCommandDirs: slices.Clone(cfg.PluginCommandDirs),
+		baseHooks:       cfg.Hooks.Map(slices.Clone),
+	}
 	skillPaths := len(cfg.Skills.Paths)
+	agentDirs := len(cfg.PluginAgentDirs)
+	mcpCount := len(cfg.MCP.Servers)
 	dir := settingsDir(cfg)
 	if dir != "" {
 		w.pluginStore = &plugins.Store{Dir: filepath.Join(dir, "plugins")}
@@ -191,6 +223,9 @@ func (w *Workspace) loadPlugins(cfg *config.Config, warn func(string)) {
 	w.pluginsMu.Lock()
 	w.plugins = loaded
 	w.pluginsMu.Unlock()
+	w.pluginState.skillDirs = slices.Clone(cfg.Skills.Paths[skillPaths:])
+	w.pluginState.agentDirs = slices.Clone(cfg.PluginAgentDirs[agentDirs:])
+	w.pluginState.mcpNames = mcpServerNames(cfg.MCP.Servers[mcpCount:])
 	for _, p := range problems {
 		warn(p)
 	}
