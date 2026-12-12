@@ -305,12 +305,15 @@ func TestAgentRunDefaults(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			sub := NewMockLLM("sub", c.replies...)
 			f := newEngineWith(t, fixtureOpts{
 				cfg:  func(cfg *config.Config) { cfg.Blitz.AutoApprove, cfg.Blitz.PermissionMode = false, "default" },
 				opts: []Option{WithAgentModel("worker", sub)},
 			})
-			dir := t.TempDir()
+			dir := config.ExpandHome(config.UserAgentsDir)
 			if c.inside {
 				dir = filepath.Join(f.cfg.Tools.WorkspaceDir, "agents")
 			}
@@ -721,10 +724,14 @@ func TestWaitTaskTimesOut(t *testing.T) {
 	f, ctx, _ := taskEngine(t, sub, nil)
 	_, err := f.eng.StartTask(ctx, "qa", "review", "")
 	require.NoError(t, err)
+	assert.True(t, f.eng.HasActiveTasks())
 	info, _, err := f.eng.WaitTask(ctx, []string{"s"}, "task-1", 10*time.Millisecond)
 	require.NoError(t, err)
 	assert.Equal(t, api.TaskRunning, info.State)
 	_, err = f.eng.StopTask([]string{"s"}, "task-404")
 	assert.ErrorIs(t, err, api.ErrUnknownTask)
 	sub.open()
+	_, _, err = f.eng.WaitTask(ctx, []string{"s"}, "task-1", 5*time.Second)
+	require.NoError(t, err)
+	assert.False(t, f.eng.HasActiveTasks())
 }

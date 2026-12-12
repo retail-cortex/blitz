@@ -45,8 +45,12 @@ func (h workspaceService) ListExternalDirs(_ context.Context, r req[pb.ListExter
 }
 
 func (h workspaceService) AddExternalDir(ctx context.Context, r req[pb.AddExternalDirRequest]) (*connect.Response[pb.AddExternalDirResponse], error) {
-	res, err := h.s.mutateExternalDir(ctx, r.Msg.Workspace, r.Msg.Path, "add", r.Msg.Mode, true, func(ws string, mode config.ExternalDirMode) (string, error) {
-		_, canonTarget, err := config.AddExternalDir(h.s.configDir, ws, r.Msg.Path, mode)
+	includeContext := true
+	if r.Msg.IncludeContext != nil {
+		includeContext = *r.Msg.IncludeContext
+	}
+	res, err := h.s.mutateExternalDir(ctx, r.Msg.Workspace, r.Msg.Path, "add", r.Msg.Mode, true, &includeContext, func(ws string, mode config.ExternalDirMode) (string, error) {
+		_, canonTarget, err := config.AddExternalDirWithContext(h.s.configDir, ws, r.Msg.Path, mode, includeContext)
 		return canonTarget, err
 	})
 	if err != nil {
@@ -60,8 +64,12 @@ func (h workspaceService) AddExternalDir(ctx context.Context, r req[pb.AddExtern
 }
 
 func (h workspaceService) UpdateExternalDir(ctx context.Context, r req[pb.UpdateExternalDirRequest]) (*connect.Response[pb.UpdateExternalDirResponse], error) {
-	res, err := h.s.mutateExternalDir(ctx, r.Msg.Workspace, r.Msg.Path, "update", r.Msg.Mode, true, func(ws string, mode config.ExternalDirMode) (string, error) {
-		_, canonTarget, err := config.UpdateExternalDir(h.s.configDir, ws, r.Msg.Path, mode)
+	requireMode := r.Msg.IncludeContext == nil
+	res, err := h.s.mutateExternalDir(ctx, r.Msg.Workspace, r.Msg.Path, "update", r.Msg.Mode, requireMode, r.Msg.IncludeContext, func(ws string, mode config.ExternalDirMode) (string, error) {
+		_, canonTarget, err := config.UpdateExternalDirWithOptions(h.s.configDir, ws, r.Msg.Path, config.ExternalDirUpdate{
+			Mode:           mode,
+			IncludeContext: r.Msg.IncludeContext,
+		})
 		return canonTarget, err
 	})
 	if err != nil {
@@ -75,7 +83,7 @@ func (h workspaceService) UpdateExternalDir(ctx context.Context, r req[pb.Update
 }
 
 func (h workspaceService) RemoveExternalDir(ctx context.Context, r req[pb.RemoveExternalDirRequest]) (*connect.Response[pb.RemoveExternalDirResponse], error) {
-	res, err := h.s.mutateExternalDir(ctx, r.Msg.Workspace, r.Msg.Path, "remove", 0, false, func(ws string, _ config.ExternalDirMode) (string, error) {
+	res, err := h.s.mutateExternalDir(ctx, r.Msg.Workspace, r.Msg.Path, "remove", 0, false, nil, func(ws string, _ config.ExternalDirMode) (string, error) {
 		_, canonTarget, err := config.RemoveExternalDir(h.s.configDir, ws, r.Msg.Path)
 		return canonTarget, err
 	})
@@ -100,6 +108,7 @@ func (s *Server) mutateExternalDir(
 	rawWorkspace, rawPath, action string,
 	protoMode pb.ExternalDirMode,
 	requireMode bool,
+	includeContext *bool,
 	mutate func(ws string, mode config.ExternalDirMode) (string, error),
 ) (externalDirMutationResult, error) {
 	ws, err := canonical(rawWorkspace)
@@ -107,7 +116,7 @@ func (s *Server) mutateExternalDir(
 		return externalDirMutationResult{}, apiError(connect.CodeInvalidArgument, "INVALID_WORKSPACE", err, "workspace", rawWorkspace)
 	}
 	var mode config.ExternalDirMode
-	if requireMode {
+	if protoMode != pb.ExternalDirMode_EXTERNAL_DIR_MODE_UNSPECIFIED || requireMode {
 		var okMode bool
 		mode, okMode = externalDirModeFromProto(protoMode)
 		if !okMode {
@@ -120,6 +129,7 @@ func (s *Server) mutateExternalDir(
 	if wasOpen {
 		openAudit = existing.Audit()
 	}
+	prevPersisted, prevErr := config.EffectiveExternalDirs(s.configDir, ws)
 
 	canonTarget, err := mutate(ws, mode)
 	targetForAudit := canonTarget
@@ -127,12 +137,30 @@ func (s *Server) mutateExternalDir(
 		targetForAudit = rawPath
 	}
 	if err != nil {
-		s.logExternalDirAudit(ctx, ws, action, targetForAudit, mode, false, false, openAudit, err)
+		s.logExternalDirAudit(ctx, ws, action, targetForAudit, mode, includeContext, false, false, openAudit, err)
 		return externalDirMutationResult{}, externalDirAPIError(err, rawPath)
 	}
 
-	reopened, needsReopen := s.reopenAfterExternalDirChange(ws, wasOpen)
-	s.logExternalDirAudit(ctx, ws, action, canonTarget, mode, reopened, needsReopen, openAudit, nil)
+	var reopened, needsReopen bool
+	if wasOpen {
+		persisted, perr := config.EffectiveExternalDirs(s.configDir, ws)
+		_, runtimeNonCLI := s.collectRuntimeExternalStates(ws, existing, persisted)
+		prevStates := config.StatesFromEntries(prevPersisted)
+		nextStates := config.StatesFromEntries(persisted)
+		switch {
+		case prevErr == nil && perr == nil && config.ExternalDirsEqual(prevStates, nextStates) && config.ExternalDirsEqual(nextStates, runtimeNonCLI):
+			// No-op: persisted and runtime external dir states already match.
+		case action == "update" && prevErr == nil && perr == nil && config.ExternalMountsEqual(prevStates, nextStates) && config.ExternalMountsEqual(nextStates, runtimeNonCLI):
+			var rerr error
+			needsReopen, rerr = existing.ReloadExternalContext(ctx)
+			if rerr != nil {
+				needsReopen = true
+			}
+		default:
+			reopened, needsReopen = s.reopenAfterExternalDirChange(ws)
+		}
+	}
+	s.logExternalDirAudit(ctx, ws, action, canonTarget, mode, includeContext, reopened, needsReopen, openAudit, nil)
 
 	dirs, currentNeedsReopen, _, listErr := s.resolveExternalDirsState(ws)
 	if listErr != nil {
@@ -145,10 +173,7 @@ func (s *Server) mutateExternalDir(
 	}, nil
 }
 
-func (s *Server) reopenAfterExternalDirChange(ws string, wasOpen bool) (reopened, needsReopen bool) {
-	if !wasOpen {
-		return false, false
-	}
+func (s *Server) reopenAfterExternalDirChange(ws string) (reopened, needsReopen bool) {
 	if err := s.closeWorkspace(ws); err != nil {
 		return false, true
 	}
@@ -168,6 +193,17 @@ func (s *Server) resolveExternalDirsState(ws string) (dirs []*pb.ExternalDir, ne
 			seen[k] = true
 		}
 	}
+	var cliFilesOnly map[string]bool
+	if len(s.cliAddDirs) > 0 {
+		cliFilesOnly = map[string]bool{}
+		if cfg, lerr := config.LoadWorkspace(s.configDir, ws); lerr == nil {
+			for _, p := range cfg.Sandbox.FilesOnlyPaths {
+				if k := config.CanonicalSandboxKey(ws, p); k != "" {
+					cliFilesOnly[k] = true
+				}
+			}
+		}
+	}
 	for _, rawCLI := range s.cliAddDirs {
 		canonCLI := config.CanonicalSandboxPath(ws, rawCLI)
 		k := config.CanonicalSandboxKey(ws, canonCLI)
@@ -176,35 +212,20 @@ func (s *Server) resolveExternalDirsState(ws string) (dirs []*pb.ExternalDir, ne
 		}
 		seen[k] = true
 		combined = append(combined, config.ExternalDirEntry{
-			Path:    canonCLI,
-			RawPath: rawCLI,
-			Mode:    config.ModeReadWrite,
-			Scope:   config.ScopeCLI,
+			Path:           canonCLI,
+			RawPath:        rawCLI,
+			Mode:           config.ModeReadWrite,
+			IncludeContext: !cliFilesOnly[k],
+			Scope:          config.ScopeCLI,
 		})
 	}
 
 	w, isOpen := s.lookupOpenWorkspace(ws)
-	activeMap := map[string]bool{}
-	var runtimeNonCLI []config.ExternalDirState
-	cliSet := map[string]bool{}
-	for _, rawCLI := range s.cliAddDirs {
-		if k := config.CanonicalSandboxKey(ws, rawCLI); k != "" {
-			cliSet[k] = true
-		}
-	}
 	if isOpen {
 		warnings = w.SandboxWarnings()
-		for _, root := range w.ExternalRoots() {
-			k := config.CanonicalSandboxKey(ws, root.Dir)
-			activeMap[k] = root.Writable
-			if cliSet[k] && !isPersistedKey(persisted, ws, k) {
-				continue
-			}
-			runtimeNonCLI = append(runtimeNonCLI, config.ExternalDirState{
-				Dir:      root.Dir,
-				Writable: root.Writable,
-			})
-		}
+	}
+	activeMap, runtimeNonCLI := s.collectRuntimeExternalStates(ws, w, persisted)
+	if isOpen {
 		needsReopen = !config.ExternalDirsEqual(config.StatesFromEntries(persisted), runtimeNonCLI)
 	}
 
@@ -213,18 +234,47 @@ func (s *Server) resolveExternalDirsState(ws string) (dirs []*pb.ExternalDir, ne
 		active := false
 		if isOpen {
 			k := config.CanonicalSandboxKey(ws, entry.Path)
-			if writable, ok := activeMap[k]; ok {
-				active = writable == (entry.Mode == config.ModeReadWrite)
+			if st, ok := activeMap[k]; ok {
+				active = st.Writable == (entry.Mode == config.ModeReadWrite) && st.FilesOnly == !entry.IncludeContext
 			}
 		}
 		dirs = append(dirs, &pb.ExternalDir{
-			Path:   entry.Path,
-			Mode:   externalDirModeToProto(entry.Mode),
-			Scope:  externalDirScopeToProto(entry.Scope),
-			Active: active,
+			Path:           entry.Path,
+			Mode:           externalDirModeToProto(entry.Mode),
+			Scope:          externalDirScopeToProto(entry.Scope),
+			Active:         active,
+			IncludeContext: new(entry.IncludeContext),
 		})
 	}
 	return dirs, needsReopen, warnings, nil
+}
+
+func (s *Server) collectRuntimeExternalStates(ws string, w *workspace, persisted []config.ExternalDirEntry) (map[string]config.ExternalDirState, []config.ExternalDirState) {
+	activeMap := map[string]config.ExternalDirState{}
+	if w == nil {
+		return activeMap, nil
+	}
+	cliSet := map[string]bool{}
+	for _, rawCLI := range s.cliAddDirs {
+		if k := config.CanonicalSandboxKey(ws, rawCLI); k != "" {
+			cliSet[k] = true
+		}
+	}
+	var runtimeNonCLI []config.ExternalDirState
+	for _, r := range w.ExternalRoots() {
+		st := config.ExternalDirState{
+			Dir:       r.Dir,
+			Writable:  r.Writable,
+			FilesOnly: r.FilesOnly,
+		}
+		k := config.CanonicalSandboxKey(ws, st.Dir)
+		activeMap[k] = st
+		if cliSet[k] && !isPersistedKey(persisted, ws, k) {
+			continue
+		}
+		runtimeNonCLI = append(runtimeNonCLI, st)
+	}
+	return activeMap, runtimeNonCLI
 }
 
 func isPersistedKey(persisted []config.ExternalDirEntry, ws, key string) bool {
@@ -236,9 +286,9 @@ func isPersistedKey(persisted []config.ExternalDirEntry, ws, key string) bool {
 	return false
 }
 
-func (s *Server) logExternalDirAudit(ctx context.Context, ws, action, target string, mode config.ExternalDirMode, reopened, needsReopen bool, openAudit *audit.Logger, opErr error) {
+func (s *Server) logExternalDirAudit(ctx context.Context, ws, action, target string, mode config.ExternalDirMode, includeContext *bool, reopened, needsReopen bool, openAudit *audit.Logger, opErr error) {
 	caller := callerFromContext(ctx)
-	slog.Info("external directory configuration",
+	logArgs := []any{
 		"workspace", ws,
 		"action", action,
 		"path", target,
@@ -247,7 +297,11 @@ func (s *Server) logExternalDirAudit(ctx context.Context, ws, action, target str
 		"needs_reopen", needsReopen,
 		"caller", caller,
 		"error", opErr,
-	)
+	}
+	if includeContext != nil {
+		logArgs = append(logArgs, "include_context", *includeContext)
+	}
+	slog.Info("external directory configuration", logArgs...)
 
 	aud := openAudit
 	if aud == nil {
@@ -270,13 +324,20 @@ func (s *Server) logExternalDirAudit(ctx context.Context, ws, action, target str
 	if mode != "" {
 		args["mode"] = string(mode)
 	}
+	if includeContext != nil {
+		args["include_context"] = *includeContext
+	}
+	decision := string(mode)
+	if decision == "" && includeContext != nil {
+		decision = fmt.Sprintf("include_context=%t", *includeContext)
+	}
 	entry := audit.Entry{
 		Kind:      audit.KindExternalDir,
 		Workspace: ws,
 		Caller:    caller,
 		Tool:      action,
 		Detail:    target,
-		Decision:  string(mode),
+		Decision:  decision,
 		Args:      args,
 	}
 	if opErr != nil {

@@ -26,6 +26,8 @@ import (
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
+	"github.com/retail-cortex/blitz/pkg/engine/skills"
+	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -248,4 +250,181 @@ func TestForgetProjectTrust(t *testing.T) {
 	p, err := ReviewProject(&config.Config{Tools: config.ToolsConfig{WorkspaceDir: ws}})
 	require.NoError(t, err)
 	assert.Equal(t, api.TrustNone, p.State, "no project files loaded")
+}
+
+func TestReloadExternalContextProjectTrustAndOrder(t *testing.T) {
+	base := evalTempRoot(t)
+	home := filepath.Join(base, "home")
+	primary := filepath.Join(base, "primary")
+	extZ := filepath.Join(base, "z-ext")
+	extA := filepath.Join(base, "a-ext")
+	for _, d := range []string{primary, extZ, extA} {
+		require.NoError(t, os.MkdirAll(d, 0o755))
+	}
+
+	writeTestFile(t, primary, ".blitz/settings.toml", "[permissions]\nallow = [\"run_shell_command\"]\n")
+	writeTestFile(t, extZ, ".agents/skills/ext-script/SKILL.md", "---\nname: ext-script\ndescription: extZ script\n---\nBody\n")
+	writeTestFile(t, extZ, ".agents/skills/ext-script/scripts/run.sh", "#!/bin/sh\necho z\n")
+	writeTestFile(t, extA, ".agents/skills/ext-script/SKILL.md", "---\nname: ext-script\ndescription: extA script\n---\nBody\n")
+	writeTestFile(t, extA, ".agents/skills/ext-script/scripts/run.sh", "#!/bin/sh\necho a\n")
+
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
+	cfgDir := filepath.Join(home, ".blitz")
+	require.NoError(t, os.MkdirAll(cfgDir, 0o755))
+
+	// Initially trust primary workspace before enabling external dirs.
+	cfgInit, err := config.LoadWorkspace(cfgDir, primary)
+	require.NoError(t, err)
+	cfgInit.Tools.WorkspaceDir = primary
+	revInit, err := ReviewProject(cfgInit)
+	require.NoError(t, err)
+	require.NoError(t, TrustProject(cfgInit, revInit.Hash, true))
+
+	// Mount extZ then extA both as files-only first, then enable context live.
+	_, _, err = config.AddExternalDirWithContext(cfgDir, primary, extZ, config.ModeReadOnly, false)
+	require.NoError(t, err)
+	_, _, err = config.AddExternalDirWithContext(cfgDir, primary, extA, config.ModeReadOnly, false)
+	require.NoError(t, err)
+
+	w, _ := openWorkspaceInDir(t, home, primary, nil, Options{})
+	assert.True(t, w.Engine().ProjectTrusted())
+	assert.Equal(t, revInit.Hash, w.ProjectSettings().Hash)
+	assert.Equal(t, api.TrustTrusted, w.ProjectSettings().State)
+
+	optTrue := true
+	_, _, err = config.UpdateExternalDirWithOptions(cfgDir, primary, extZ, config.ExternalDirUpdate{IncludeContext: &optTrue})
+	require.NoError(t, err)
+	_, _, err = config.UpdateExternalDirWithOptions(cfgDir, primary, extA, config.ExternalDirUpdate{IncludeContext: &optTrue})
+	require.NoError(t, err)
+
+	needsReopen, err := w.ReloadExternalContext(context.Background())
+	require.NoError(t, err)
+	assert.False(t, needsReopen)
+	assert.False(t, w.Engine().ProjectTrusted(), "new external script skill must invalidate live project trust")
+
+	ps := w.ProjectSettings()
+	assert.NotEqual(t, revInit.Hash, ps.Hash)
+	assert.Equal(t, api.TrustChanged, ps.State)
+	assert.NotEmpty(t, ps.Pending)
+
+	// Declaration order (extZ before extA) must match offline ReviewProject and let live TrustProject succeed.
+	cfgAfter, err := config.LoadWorkspace(cfgDir, primary)
+	require.NoError(t, err)
+	cfgAfter.Tools.WorkspaceDir = primary
+	revAfter, err := ReviewProject(cfgAfter)
+	require.NoError(t, err)
+	assert.Equal(t, revAfter.Hash, ps.Hash)
+
+	require.NoError(t, w.TrustProject(ps.Hash, true))
+	assert.Equal(t, api.TrustTrusted, w.ProjectSettings().State)
+	assert.True(t, w.Engine().ProjectTrusted())
+}
+
+func TestForgetProjectTrustRevokesLiveEngineAndExternalSkillTrust(t *testing.T) {
+	base := evalTempRoot(t)
+	home := filepath.Join(base, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
+	primary := filepath.Join(base, "primary")
+	extDir := filepath.Join(base, "ext-forget")
+	require.NoError(t, os.MkdirAll(primary, 0o755))
+	require.NoError(t, os.MkdirAll(extDir, 0o755))
+
+	writeTestFile(t, primary, ".blitz/settings.toml", "reasoning_effort = \"low\"\n")
+	writeTestFile(t, extDir, ".agents/skills/ext-tool/SKILL.md", "---\nname: ext-tool\ndescription: ext tool\n---\nBody\n")
+	writeTestFile(t, extDir, ".agents/skills/ext-tool/scripts/run.sh", "#!/bin/sh\necho hi\n")
+	writeTestFile(t, extDir, ".agents/agents/loose.md", "---\nname: loose\ndescription: loose\npermission_mode: allow\n---\nPrompt\n")
+
+	cfgDir := filepath.Join(home, ".blitz")
+	_, _, err := config.AddExternalDirWithContext(cfgDir, primary, extDir, config.ModeReadOnly, true)
+	require.NoError(t, err)
+
+	// Pre-trust project before opening so project skills + engine trust start active.
+	openCfg, err := config.LoadWorkspace(cfgDir, primary)
+	require.NoError(t, err)
+	openCfg.Tools.WorkspaceDir = primary
+	rev, err := ReviewProject(openCfg)
+	require.NoError(t, err)
+	require.ErrorIs(t, TrustProject(openCfg, "stale-hash", true), api.ErrProjectChanged)
+	require.NoError(t, TrustProject(openCfg, rev.Hash, true))
+
+	w, _ := openWorkspaceInDir(t, home, primary, nil, Options{})
+	assert.True(t, w.engine.ProjectTrusted())
+	assert.True(t, w.LanguageTrusted())
+
+	// Even with skill reviewed individually, forgetting project trust must revoke
+	// live Engine.ProjectTrusted(), LanguageTrusted(), and block external scripts.
+	require.NoError(t, w.ForgetProjectTrust())
+	assert.Equal(t, api.TrustNew, w.ProjectSettings().State)
+	assert.False(t, w.engine.ProjectTrusted())
+	assert.False(t, w.LanguageTrusted())
+
+	sk, ok := w.Skills().Get("ext-tool")
+	require.True(t, ok)
+	eval := skills.Evaluate(sk, w.cfg.Skills.Policy)
+	assert.NotEmpty(t, eval.Blocked, "external script skill must be blocked once project trust is forgotten")
+
+	missingCfg := &config.Config{Dir: cfgDir, Tools: config.ToolsConfig{WorkspaceDir: filepath.Join(base, "missing-ws")}}
+	missingRev, err := ReviewProject(missingCfg)
+	require.NoError(t, err)
+	assert.Equal(t, api.TrustNone, missingRev.State)
+}
+
+func TestForgetProjectTrustWithoutPrimarySettingsRevokesExternalScripts(t *testing.T) {
+	base := evalTempRoot(t)
+	home := filepath.Join(base, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
+	primary := filepath.Join(base, "primary")
+	extDir := filepath.Join(base, "ext-no-settings")
+	require.NoError(t, os.MkdirAll(primary, 0o755))
+	require.NoError(t, os.MkdirAll(extDir, 0o755))
+
+	writeTestFile(t, extDir, ".agents/skills/ext-tool/SKILL.md", "---\nname: ext-tool\ndescription: ext tool\nscripts:\n  - name: run\n    language: python\n    relative_path: scripts/run.py\n---\nBody\n")
+	writeTestFile(t, extDir, ".agents/skills/ext-tool/scripts/run.py", "print('hi')\n")
+
+	cfgDir := filepath.Join(home, ".blitz")
+	_, _, err := config.AddExternalDirWithContext(cfgDir, primary, extDir, config.ModeReadOnly, true)
+	require.NoError(t, err)
+
+	openCfg, err := config.LoadWorkspace(cfgDir, primary)
+	require.NoError(t, err)
+	openCfg.Tools.WorkspaceDir = primary
+	rev, err := ReviewProject(openCfg)
+	require.NoError(t, err)
+	require.Empty(t, rev.Files)
+	require.NotEmpty(t, rev.Hash)
+	require.NoError(t, TrustProject(openCfg, rev.Hash, true))
+
+	w, _ := openWorkspaceInDir(t, home, primary, nil, Options{})
+	infoBefore, ok := w.Skill("ext-tool")
+	require.True(t, ok)
+	assert.Empty(t, infoBefore.Blocked)
+
+	require.NoError(t, w.ForgetProjectTrust())
+	assert.Equal(t, api.TrustNew, w.ProjectSettings().State)
+	assert.False(t, w.Engine().ProjectTrusted())
+
+	infoAfter, ok := w.Skill("ext-tool")
+	require.True(t, ok)
+	assert.NotEmpty(t, infoAfter.Blocked, "external script skill must be blocked after ForgetProjectTrust even without primary .blitz/settings.toml")
+	res := w.Tools().SkillScripts().Run(context.Background(), tools.RunSkillScriptInput{Skill: "ext-tool", Script: "run"})
+	assert.NotEmpty(t, res.Error, "SkillScripts.Run must block revoked external script")
+
+	// Individual skill review via TrustSkillScripts without primary settings still unblocks on refresh.
+	skillDir := filepath.Join(extDir, ".agents", "skills", "ext-tool")
+	sk, ok := w.Skills().Get("ext-tool")
+	require.True(t, ok)
+	h, err := sk.ContentHash()
+	require.NoError(t, err)
+	require.NoError(t, config.OpenSkillTrust(cfgDir).Trust(skillDir, h))
+	w.RefreshSkillPolicy()
+
+	infoIndiv, ok := w.Skill("ext-tool")
+	require.True(t, ok)
+	assert.Empty(t, infoIndiv.Blocked)
 }

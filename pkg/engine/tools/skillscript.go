@@ -21,6 +21,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	stdpath "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -52,6 +53,7 @@ const (
 // changes with the file tools (so diffs, approvals and /undo still work).
 type SkillScripts struct {
 	provider *skills.Provider
+	policyMu sync.RWMutex
 	policy   config.SkillPolicy
 	ws       *Workspace
 	hooks    *Hooks
@@ -69,6 +71,32 @@ type SkillScripts struct {
 // NewSkillScripts sets up script runs for the skills of provider.
 func NewSkillScripts(provider *skills.Provider, policy config.SkillPolicy, ws *Workspace, hooks *Hooks, envs *PyEnvs, boxCfg ScriptBoxConfig) *SkillScripts {
 	return &SkillScripts{provider: provider, policy: policy, ws: ws, hooks: hooks, envs: envs, nodes: NewNodeEnvs("", policy.Packages.NPM), boxCfg: boxCfg}
+}
+
+// SetPolicy replaces the active SkillPolicy safely while scripts execute.
+func (s *SkillScripts) SetPolicy(policy config.SkillPolicy) {
+	if s == nil {
+		return
+	}
+	cp := cloneSkillPolicy(policy)
+	s.policyMu.Lock()
+	s.policy = cp
+	s.policyMu.Unlock()
+}
+
+func cloneSkillPolicy(p config.SkillPolicy) config.SkillPolicy {
+	p.NetworkAllow = slices.Clone(p.NetworkAllow)
+	p.EnvPassthrough = slices.Clone(p.EnvPassthrough)
+	p.TrustedHashes = slices.Clone(p.TrustedHashes)
+	p.DenyTools = slices.Clone(p.DenyTools)
+	p.UntrustedRoots = slices.Clone(p.UntrustedRoots)
+	return p
+}
+
+func (s *SkillScripts) currentPolicy() config.SkillPolicy {
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
+	return s.policy
 }
 
 // Box returns the script sandbox, set up on first use (a gVisor test run
@@ -140,7 +168,7 @@ func (s *SkillScripts) Run(ctx context.Context, in RunSkillScriptInput) (out Run
 		return fail("skill %q has no script %q", in.Skill, in.Script)
 	}
 	sc := skill.Scripts[idx]
-	ev := skills.Evaluate(skill, s.policy)
+	ev := skills.Evaluate(skill, s.currentPolicy())
 	verdict := ev.Scripts[idx]
 	if !verdict.Allowed {
 		return fail("skills.policy doesn't allow this script: %s", strings.Join(verdict.Reasons, "; "))
@@ -417,7 +445,7 @@ func (s *SkillScripts) runBuiltin(ctx context.Context, ev skills.Evaluation, ver
 // can import its neighbours), else a temporary copy.
 func materializeScript(skill *skills.Skill, sc skills.ScriptDefinition) (path, dir string, cleanup func(), err error) {
 	cleanup = func() {}
-	if sc.RelativePath != "" && skill.HostDir() != "" {
+	if sc.RelativePath != "" && skill.HostDir() != "" && !skill.Confined() && skill.OriginRoot == "" {
 		path, err = skill.ScriptPath(sc.RelativePath)
 		return path, skill.HostDir(), cleanup, err
 	}
@@ -439,8 +467,11 @@ func copyScript(skill *skills.Skill, sc skills.ScriptDefinition, prepare func(di
 		path = filepath.Join(tmp, sc.Name+inlineExt[sc.Language])
 		err = os.WriteFile(path, []byte(sc.InlineCode), 0o600)
 	case sc.RelativePath != "":
+		if _, err = skill.ReadScript(sc.RelativePath); err != nil {
+			break
+		}
 		if err = skill.CopyTo(tmp); err == nil {
-			path = filepath.Join(tmp, filepath.FromSlash(sc.RelativePath))
+			path = filepath.Join(tmp, filepath.FromSlash(stdpath.Clean(sc.RelativePath)))
 		}
 	default:
 		err = errors.New("the script has no source")

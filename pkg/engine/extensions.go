@@ -16,6 +16,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -40,13 +41,16 @@ func (w *Workspace) skillInfo(s *skills.Skill) api.SkillInfo {
 	info := api.SkillInfo{
 		Name: s.Name, Description: s.Description, Version: s.Version, License: s.License, Category: s.Category,
 		Compatibility: s.Compatibility, Tags: s.Tags, NeedsNetwork: s.ExecutionHints.NeedsNetwork(), Dir: s.HostDir(),
-		Kind: s.Kind(), Agents: s.Agents, Members: s.Members, References: s.References, PackageFiles: s.PackageFiles, Project: w.ownsSkill(s),
-		Triggers: s.TriggerPhrases, Scenarios: len(skills.Scenarios(s)),
+		Kind: s.Kind(), Agents: s.Agents, Members: s.Members, References: s.References, PackageFiles: s.PackageFiles,
+		Project:    w.ownsSkill(s) && s.OriginRoot == "",
+		OriginRoot: s.OriginRoot,
+		ReadOnly:   s.OriginRoot != "" && s.Mode != string(config.ModeReadWrite),
+		Triggers:   s.TriggerPhrases, Scenarios: len(skills.Scenarios(s)),
 	}
 	for _, t := range s.ToolRequirements {
 		info.Tools = append(info.Tools, api.SkillTool{Name: t.Name, Scopes: t.Scopes, Why: t.Description})
 	}
-	ev := skills.Evaluate(s, w.cfg.Skills.Policy)
+	ev := skills.Evaluate(s, w.settings().Skills.Policy)
 	info.Hash, info.Network, info.Env, info.Withheld, info.Blocked = ev.Hash, ev.Network, ev.Env, ev.Withheld, ev.Blocked
 	info.NeedsReview = ev.NeedsReview
 	if len(s.Scripts) > 0 {
@@ -88,6 +92,24 @@ func (w *Workspace) Skill(name string) (api.SkillInfo, bool) {
 		return api.SkillInfo{}, false
 	}
 	return w.skillInfo(s), true
+}
+
+// LoadExternalSkillFolder loads dir under external root confinement when dir
+// lies inside any attached external directory of this workspace, failing closed
+// for files-only external directories so callers never fall back to unconfined loading.
+func (w *Workspace) LoadExternalSkillFolder(dir string) (*skills.Skill, bool, error) {
+	if s, matched, err := w.skills.LoadExternalFolder(dir); matched {
+		return s, true, err
+	}
+	for _, st := range w.contextExternalDirs() {
+		if st.Dir == "" {
+			continue
+		}
+		if _, _, matched, _ := config.MatchConfinedSubdir(dir, st.Dir, st.Dir); matched {
+			return nil, true, fmt.Errorf("%w: %q is in a files-only external directory", skills.ErrBadPath, dir)
+		}
+	}
+	return nil, false, nil
 }
 
 func (w *Workspace) pyEnvs() (*tools.PyEnvs, error) {
@@ -150,7 +172,7 @@ func (w *Workspace) neededEnvs(envs *tools.PyEnvs) map[string]bool {
 		return needed
 	}
 	for _, s := range w.skills.List() {
-		ev := skills.Evaluate(s, w.cfg.Skills.Policy)
+		ev := skills.Evaluate(s, w.settings().Skills.Policy)
 		for i, sc := range s.Scripts {
 			if ev.Scripts[i].Allowed && len(sc.Dependencies) > 0 {
 				needed[envs.Key(python, sc.Dependencies)] = true

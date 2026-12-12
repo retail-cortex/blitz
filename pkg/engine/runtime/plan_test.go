@@ -161,3 +161,50 @@ func TestPlanAndAllowedToolsFilterRequestDeclarations(t *testing.T) {
 	allowedErr, _ := allowedResp["read_file"]["error"].(string)
 	assert.Contains(t, allowedErr, "isn't among the tools this command allows", "beforeTool must still refuse tools outside WithAllowedTools")
 }
+
+func TestAllowedToolsAliasesWorkflowToolsAndEmptyList(t *testing.T) {
+	t.Run("aliases and workflow tools allowed while unlisted mutators refused", func(t *testing.T) {
+		f := newEngineWith(t, fixtureOpts{},
+			toolCall("read_file", map[string]any{"path": "notes.txt"}),
+			toolCall("todo", map[string]any{"action": "list"}),
+			toolCall("view_image", map[string]any{"path": "missing.png"}),
+			toolCall("create_file", map[string]any{"path": "blocked.txt", "content": "x"}),
+			textContent("done"),
+		)
+		require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Tools.WorkspaceDir, "notes.txt"), []byte("hello"), 0o600))
+
+		resp, err := functionResponses(t, f.eng, "s-alias", "check allowed aliases",
+			WithAllowedTools([]string{"default_api:read_file", "ask_question"}))
+		require.NoError(t, err)
+		readContent, _ := resp["read_file"]["content"].(string)
+		assert.Contains(t, readContent, "hello")
+		todoErr, _ := resp["todo"]["error"].(string)
+		assert.NotContains(t, todoErr, "isn't among the tools")
+		imgErr, _ := resp["view_image"]["error"].(string)
+		assert.NotContains(t, imgErr, "isn't among the tools", "default_api:read_file should allow view_image")
+		createErr, _ := resp["create_file"]["error"].(string)
+		assert.Contains(t, createErr, "isn't among the tools")
+	})
+
+	t.Run("empty list denies even workflow tools", func(t *testing.T) {
+		f := newEngineWith(t, fixtureOpts{},
+			toolCall("todo", map[string]any{"action": "list"}),
+			textContent("done"),
+		)
+		resp, err := functionResponses(t, f.eng, "s-empty", "try todo", WithAllowedTools([]string{}))
+		require.NoError(t, err)
+		todoErr, _ := resp["todo"]["error"].(string)
+		assert.Contains(t, todoErr, "allows no tools")
+	})
+
+	t.Run("unlisted mcp wildcard refuses native tools with pattern hint", func(t *testing.T) {
+		f := newEngineWith(t, fixtureOpts{},
+			toolCall("read_file", map[string]any{"path": "notes.txt"}),
+			textContent("done"),
+		)
+		resp, err := functionResponses(t, f.eng, "s-mcp", "try read", WithAllowedTools([]string{"mcp__unlisted__*"}))
+		require.NoError(t, err)
+		readErr, _ := resp["read_file"]["error"].(string)
+		assert.Contains(t, readErr, "mcp__unlisted__*")
+	})
+}

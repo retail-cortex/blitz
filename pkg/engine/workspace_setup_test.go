@@ -41,7 +41,7 @@ func TestWorkspaceSetupUncoveredBranches(t *testing.T) {
 
 		w := &Workspace{}
 		var warnings []string
-		err := w.openRegistries(cfg, dir, func(msg string) {
+		err := w.openRegistries(cfg, dir, nil, nil, func(msg string) {
 			warnings = append(warnings, msg)
 		})
 		require.NoError(t, err)
@@ -64,11 +64,11 @@ func TestWorkspaceSetupUncoveredBranches(t *testing.T) {
 		// Using an unreadable/empty settingsDir makes settingsDir(cfg) == "" (plugins.Default()).
 		w := &Workspace{}
 		var warnings []string
-		require.NoError(t, w.openRegistries(cfg, dir, func(msg string) {
+		require.NoError(t, w.openRegistries(cfg, dir, nil, nil, func(msg string) {
 			warnings = append(warnings, msg)
 		}))
 
-		w.loadPlugins(cfg, func(msg string) {
+		w.loadPlugins(cfg, nil, func(msg string) {
 			warnings = append(warnings, msg)
 		})
 		assert.NotNil(t, w.pluginStore)

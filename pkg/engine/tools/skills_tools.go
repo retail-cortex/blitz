@@ -117,6 +117,8 @@ type ActivateSkillOutput struct {
 	// WritesWorkspace means the scripts change the workspace's files, in a
 	// copy; the user approves what they changed before it's kept.
 	WritesWorkspace bool   `json:"writes_workspace,omitempty"`
+	OriginRoot      string `json:"origin_root,omitempty"`
+	Mode            string `json:"mode,omitempty"`
 	Error           string `json:"error,omitempty"`
 }
 
@@ -182,6 +184,11 @@ func NewActivateSkillTool(provider *skills.Provider, policy *config.SkillPolicy,
 		p := config.DefaultConfig().Skills.Policy
 		policy = &p
 	}
+	fixed := *policy
+	return newActivateSkillToolWithPolicy(provider, func() config.SkillPolicy { return fixed }, rules)
+}
+
+func newActivateSkillToolWithPolicy(provider *skills.Provider, readPolicy func() config.SkillPolicy, rules *PermissionRules) (tool.Tool, error) {
 	return functiontool.New(
 		functiontool.Config{
 			Name:        "activate_skill",
@@ -191,8 +198,11 @@ func NewActivateSkillTool(provider *skills.Provider, policy *config.SkillPolicy,
 			if provider == nil {
 				return ActivateSkillOutput{Error: "skills provider not initialized"}, nil
 			}
-
-			return activate(provider, *policy, rules, input.SkillName, callerAgent(ctx), map[string]bool{}), nil
+			pol := config.DefaultConfig().Skills.Policy
+			if readPolicy != nil {
+				pol = readPolicy()
+			}
+			return activate(provider, pol, rules, input.SkillName, callerAgent(ctx), map[string]bool{}), nil
 		},
 	)
 }
@@ -247,11 +257,17 @@ func activate(provider *skills.Provider, policy config.SkillPolicy, rules *Permi
 		return ActivateSkillOutput{SkillName: name, Error: fmt.Sprintf("skill '%s' is offered to %s, not to this agent", name, strings.Join(skill.Agents, ", "))}
 	}
 	seen[skill.Name] = true
+	instructions := skill.Content
+	if skill.OriginRoot != "" {
+		instructions = fmt.Sprintf("[external: %s, %s]\n\n%s", skill.OriginRoot, cmp.Or(skill.Mode, string(config.ModeReadOnly)), skill.Content)
+	}
 	out := ActivateSkillOutput{
 		SkillName:    skill.Name,
-		Instructions: skill.Content,
+		Instructions: instructions,
 		Resources:    skill.Resources,
 		References:   skill.References,
+		OriginRoot:   skill.OriginRoot,
+		Mode:         skill.Mode,
 	}
 	out.WritesWorkspace = skill.ExecutionHints != nil && skill.ExecutionHints.WritesWorkspace
 	out.Assets = skillAssets(skill)

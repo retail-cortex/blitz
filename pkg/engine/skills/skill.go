@@ -49,6 +49,7 @@ type SkillMetadata struct {
 	// Agent Skills spec.
 	Name          string            `yaml:"name"`
 	Description   string            `yaml:"description"`
+	ArgumentHint  string            `yaml:"argument-hint,omitempty"`
 	License       string            `yaml:"license,omitempty"`
 	Compatibility string            `yaml:"compatibility,omitempty"`
 	AllowedTools  string            `yaml:"allowed-tools,omitempty"`
@@ -91,12 +92,21 @@ type Skill struct {
 	// PackageFiles are the package files its folder has (requirements.txt,
 	// pyproject.toml, package.json; SK-107), as paths in it.
 	PackageFiles []string `json:"package_files,omitempty"`
+	// OriginRoot is the canonical external root directory when discovered from an external workspace directory.
+	OriginRoot string `json:"origin_root,omitempty"`
+	// Mode is "ro" or "rw" for external skills ("" otherwise).
+	Mode string `json:"mode,omitempty"`
 	// Problems are definition errors (see SkillMetadata.Validate).
 	Problems []string `json:"problems,omitempty"`
 
 	fsys    fs.FS  // the skill's files, for ContentHash
 	root    string // the skill's directory within fsys
 	hostDir string // the skill's directory on disk; "" for built-in skills
+
+	confined bool
+	extRoot  string
+	extReal  string
+	blocked  func(string) bool
 }
 
 // ParseSkillMD parses a SKILL.md document with YAML frontmatter.
@@ -322,6 +332,17 @@ func sameWord(a, b string) bool {
 // maxHashedBytes bounds how much of a skill's directory ContentHash reads.
 const maxHashedBytes = 64 << 20
 
+func (s *Skill) openWalkFS() (fs.FS, string, *os.Root, error) {
+	if s.confined && s.hostDir != "" {
+		root, err := os.OpenRoot(s.hostDir)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		return root.FS(), ".", root, nil
+	}
+	return s.fsys, s.root, nil, nil
+}
+
 // ContentHash is the SHA-256 of every regular file in the skill's
 // directory (SKILL.md, scripts, resources), in path order, each as its
 // relative path, its size and its content. It identifies exactly what was
@@ -331,14 +352,31 @@ func (s *Skill) ContentHash() (string, error) {
 	if s.fsys == nil {
 		return "", errors.New("skill has no files to hash")
 	}
+	walkFS, walkRoot, hostRoot, err := s.openWalkFS()
+	if err != nil {
+		return "", err
+	}
+	if hostRoot != nil {
+		defer hostRoot.Close()
+	}
 	h := sha256.New()
 	var total int64
-	err := fs.WalkDir(s.fsys, s.root, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(walkFS, walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		rel := s.bundleRel(p)
+		if d.IsDir() {
+			if s.isConfinedGitDir(p) || (rel != "." && s.isBlockedBundlePath(rel)) {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if !d.Type().IsRegular() {
 			return nil // directories, and symbolic links, which could point anywhere
+		}
+		if s.isBlockedBundlePath(rel) {
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -347,12 +385,11 @@ func (s *Skill) ContentHash() (string, error) {
 		if total += info.Size(); total > maxHashedBytes {
 			return fmt.Errorf("skill directory is larger than %d MB", maxHashedBytes>>20)
 		}
-		f, err := s.fsys.Open(p)
+		f, err := walkFS.Open(p)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		rel := strings.TrimPrefix(strings.TrimPrefix(p, s.root), "/")
 		fmt.Fprintf(h, "%s\x00%d\x00", rel, info.Size())
 		_, err = io.Copy(h, f)
 		return err
@@ -366,6 +403,39 @@ func (s *Skill) ContentHash() (string, error) {
 // HostDir is the skill's directory on disk, or "" for built-in skills.
 func (s *Skill) HostDir() string { return s.hostDir }
 
+// Confined reports whether the skill is confined to an external workspace root.
+func (s *Skill) Confined() bool { return s != nil && s.confined }
+
+// IsBlockedScript reports whether a declared script path is disallowed by
+// external sandbox confinement.
+func (s *Skill) IsBlockedScript(rel string) bool {
+	return s != nil && s.confined && (!inBundle(rel) || s.isBlockedBundlePath(rel))
+}
+
+func (s *Skill) openBundleFile(rel string) (*os.Root, string, error) {
+	if !inBundle(rel) {
+		return nil, "", fmt.Errorf("%w: %q is outside the skill's directory", ErrBadPath, rel)
+	}
+	if s.isBlockedBundlePath(rel) {
+		return nil, "", fmt.Errorf("%w: %q is blocked", ErrBadPath, rel)
+	}
+	root, err := os.OpenRoot(s.hostDir)
+	if err != nil {
+		return nil, "", err
+	}
+	relOS := filepath.FromSlash(path.Clean(rel))
+	info, err := root.Stat(relOS)
+	if err != nil {
+		root.Close()
+		return nil, "", err
+	}
+	if !info.Mode().IsRegular() {
+		root.Close()
+		return nil, "", fmt.Errorf("%w: %q isn't a regular file", ErrBadPath, rel)
+	}
+	return root, relOS, nil
+}
+
 // ScriptPath returns the host path of a script shipped in the skill's
 // directory (relative_path), checked through os.Root so neither ".." nor a
 // symbolic link can lead outside the directory. Built-in skills have no
@@ -374,21 +444,11 @@ func (s *Skill) ScriptPath(rel string) (string, error) {
 	if s.hostDir == "" {
 		return "", errors.New("built-in skill: its files aren't on disk")
 	}
-	if !inBundle(rel) {
-		return "", fmt.Errorf("%w: %q is outside the skill's directory", ErrBadPath, rel)
-	}
-	root, err := os.OpenRoot(s.hostDir)
+	root, _, err := s.openBundleFile(rel)
 	if err != nil {
 		return "", err
 	}
-	defer root.Close()
-	info, err := root.Stat(rel)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%w: %q isn't a regular file", ErrBadPath, rel)
-	}
+	root.Close()
 	return filepath.Join(s.hostDir, filepath.FromSlash(rel)), nil
 }
 
@@ -396,11 +456,12 @@ func (s *Skill) ScriptPath(rel string) (string, error) {
 // from its directory, or from the embedded files of a built-in skill.
 func (s *Skill) ReadScript(rel string) ([]byte, error) {
 	if s.hostDir != "" {
-		p, err := s.ScriptPath(rel)
+		root, relOS, err := s.openBundleFile(rel)
 		if err != nil {
 			return nil, err
 		}
-		return os.ReadFile(p)
+		defer root.Close()
+		return root.ReadFile(relOS)
 	}
 	if s.fsys == nil || !inBundle(rel) {
 		return nil, fmt.Errorf("%w: %q isn't in the skill", ErrBadPath, rel)
@@ -409,24 +470,41 @@ func (s *Skill) ReadScript(rel string) ([]byte, error) {
 }
 
 // CopyTo writes the skill's files into dir (for built-in skills, whose
-// files are embedded). Symbolic links are skipped.
+// files are embedded). Symbolic links are skipped, and confined external
+// skills exclude .git, blocked_paths, hidden_paths, and escaping paths.
 func (s *Skill) CopyTo(dir string) error {
 	if s.fsys == nil {
 		return errors.New("skill has no files")
 	}
-	return fs.WalkDir(s.fsys, s.root, func(p string, d fs.DirEntry, err error) error {
+	walkFS, walkRoot, hostRoot, err := s.openWalkFS()
+	if err != nil {
+		return err
+	}
+	if hostRoot != nil {
+		defer hostRoot.Close()
+	}
+	return fs.WalkDir(walkFS, walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel := strings.TrimPrefix(strings.TrimPrefix(p, s.root), "/")
-		target := filepath.Join(dir, filepath.FromSlash(rel))
-		switch {
-		case d.IsDir():
-			return os.MkdirAll(target, 0o700)
-		case !d.Type().IsRegular():
+		rel := s.bundleRel(p)
+		if d.IsDir() {
+			if rel == "." {
+				return os.MkdirAll(dir, 0o700)
+			}
+			if s.isConfinedGitDir(p) || s.isBlockedBundlePath(rel) {
+				return fs.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(dir, filepath.FromSlash(rel)), 0o700)
+		}
+		if !d.Type().IsRegular() {
 			return nil
 		}
-		b, err := fs.ReadFile(s.fsys, p)
+		if s.isBlockedBundlePath(rel) {
+			return nil
+		}
+		target := filepath.Join(dir, filepath.FromSlash(rel))
+		b, err := fs.ReadFile(walkFS, p)
 		if err != nil {
 			return err
 		}

@@ -253,11 +253,10 @@ func (w *Workspace) rebuildAfterPluginTrustChange(ctx context.Context) {
 		return
 	}
 	w.memoryMu.Lock()
-	instr := w.instructions()
-	w.memoryMu.Unlock()
+	defer w.memoryMu.Unlock()
 	w.rebuildMu.Lock()
 	defer w.rebuildMu.Unlock()
-	_ = w.engine.SetInstructions(ctx, instr)
+	_ = w.engine.SetInstructions(ctx, w.instructionsWith(w.memory))
 }
 
 func (w *Workspace) pluginStoreOrDefault() *plugins.Store {

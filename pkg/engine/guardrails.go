@@ -71,21 +71,61 @@ func (w *Workspace) ProjectGuardrailsDir() string {
 // (~/.blitz/guardrails), then the organization's defaults; a name in an
 // earlier folder wins, so a locked guardrail can't be replaced or switched
 // off by a file of its name (spec_053_enterprise EN-31).
-func (w *Workspace) guardrailDirs() []string { return GuardrailDirs(w.cfg, w.Dir()) }
+func (w *Workspace) guardrailDirs() []string {
+	return GuardrailDirsWithExternal(w.settings(), w.Dir(), w.contextExternalDirs())
+}
 
 // GuardrailDirs are the folders a workspace at dir reads its guardrails
 // from, with cfg's organization (Workspace.Guardrails; blitz doctor checks
 // the same files).
 func GuardrailDirs(cfg *config.Config, dir string) []string {
-	return cfg.Org.LockedFirst([]string{filepath.Join(dir, ".agents", "guardrails"), filepath.Join(config.ConfigDir(""), "guardrails")}, "guardrails")
+	return GuardrailDirsWithExternal(cfg, dir, config.StatesFromEntries(config.ResolveExternalContext(cfg)))
+}
+
+// GuardrailDirsWithExternal builds ordered guardrail folders with earlier-wins
+// precedence: [OrgLocked, Primary, User, External[0..N-1], OrgAvailable].
+func GuardrailDirsWithExternal(cfg *config.Config, dir string, external []config.ExternalDirState) []string {
+	dirs := []string{filepath.Join(dir, ".agents", "guardrails"), filepath.Join(config.ConfigDir(""), "guardrails")}
+	for _, ext := range external {
+		if !ext.FilesOnly && ext.Dir != "" {
+			dirs = append(dirs, filepath.Join(ext.Dir, ".agents", "guardrails"))
+		}
+	}
+	return cfg.Org.LockedFirst(dirs, "guardrails")
 }
 
 // Guardrails are the workspace's guardrails, read afresh: the built-in
 // ones (with their defaults when they have no file) but those the
 // organization's policy switches off (spec_053 EN-31), then custom ones.
 func (w *Workspace) Guardrails() []gates.Guardrail {
-	all := gates.LoadGuardrails(w.guardrailDirs()...)
-	if off := w.cfg.Org.Policy.Builtins.Off; len(off) > 0 {
+	var all []gates.Guardrail
+	seen := map[string]bool{}
+	for _, dir := range w.guardrailDirs() {
+		var loaded []gates.Guardrail
+		if extDir, _, ok := w.matchExternalSubdir(dir, ".agents/guardrails"); ok {
+			loaded = w.loadExternalGuardrails(extDir)
+		} else {
+			for _, g := range gates.LoadGuardrails(dir) {
+				if g.Path != "" {
+					loaded = append(loaded, g)
+				}
+			}
+		}
+		for _, g := range loaded {
+			if seen[g.Name] {
+				continue
+			}
+			seen[g.Name] = true
+			all = append(all, g)
+		}
+	}
+	for _, b := range gates.Builtins {
+		if !seen[b.ID] && !slices.ContainsFunc(all, func(g gates.Guardrail) bool { return g.Builtin == b.ID }) {
+			all = append(all, gates.BuiltinDefault(b))
+		}
+	}
+	sortGuardrails(all)
+	if off := w.settings().Org.Policy.Builtins.Off; len(off) > 0 {
 		all = slices.DeleteFunc(all, func(g gates.Guardrail) bool { return g.For() != "" && slices.Contains(off, g.For()) })
 	}
 	return all
