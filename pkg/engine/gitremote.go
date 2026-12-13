@@ -178,24 +178,26 @@ func (w *Workspace) remoteState(git func(args ...string) ([]byte, error), st *ap
 	}
 }
 
+// gitPathExists reports whether git's metadata file name exists in w.
+func (w *Workspace) gitPathExists(git func(args ...string) ([]byte, error), name string) bool {
+	out, err := git("rev-parse", "--git-path", name)
+	if err != nil {
+		return false
+	}
+	p := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(w.Dir(), p)
+	}
+	_, err = os.Stat(p)
+	return err == nil
+}
+
 // operation is the merge or rebase the repository is in the middle of.
 func (w *Workspace) operation(git func(args ...string) ([]byte, error)) api.GitOperation {
-	exists := func(name string) bool {
-		out, err := git("rev-parse", "--git-path", name)
-		if err != nil {
-			return false
-		}
-		p := strings.TrimSpace(string(out))
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(w.Dir(), p)
-		}
-		_, err = os.Stat(p)
-		return err == nil
-	}
 	switch {
-	case exists("rebase-merge"), exists("rebase-apply"):
+	case w.gitPathExists(git, "rebase-merge"), w.gitPathExists(git, "rebase-apply"):
 		return api.GitRebasing
-	case exists("MERGE_HEAD"):
+	case w.gitPathExists(git, "MERGE_HEAD"), w.gitPathExists(git, "SQUASH_MSG"):
 		return api.GitMerging
 	}
 	return ""
@@ -594,6 +596,13 @@ func (w *Workspace) AbortMerge(ctx context.Context) (api.GitStatus, error) {
 	}
 	if st.Operation == "" {
 		return st, ErrNoOperation
+	}
+	git := func(args ...string) ([]byte, error) { return w.gitDo(ctx, nil, args...) }
+	if st.Operation == api.GitMerging && !w.gitPathExists(git, "MERGE_HEAD") && w.gitPathExists(git, "SQUASH_MSG") {
+		if _, err := w.gitRemote(ctx, "reset", "--merge"); err != nil {
+			return st, fmt.Errorf("git reset --merge: %w", err)
+		}
+		return w.GitStatus(ctx)
 	}
 	if _, err := w.gitRemote(ctx, string(st.Operation), "--abort"); err != nil {
 		return st, fmt.Errorf("git %s --abort: %w", st.Operation, err)

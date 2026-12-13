@@ -329,7 +329,10 @@ func (h workspaceService) MergeBranch(ctx context.Context, r req[pb.MergeBranchR
 	if err != nil {
 		return nil, err
 	}
-	res, err := w.MergeBranch(ctx, msg.Branch)
+	res, err := w.MergeBranchOptions(ctx, msg.Branch, engine.MergeOptions{
+		Squash:  msg.Squash,
+		Message: msg.Message,
+	})
 	if err != nil {
 		return nil, remoteError(err)
 	}
@@ -395,7 +398,7 @@ func (h workspaceService) ListWorktrees(ctx context.Context, r req[pb.ListWorktr
 	}
 	out := &pb.ListWorktreesResponse{Worktrees: make([]*pb.WorktreeInfo, 0, len(list))}
 	for _, wt := range list {
-		out.Worktrees = append(out.Worktrees, worktreeMsg(wt))
+		out.Worktrees = append(out.Worktrees, worktreeMsg(w.Dir(), wt))
 	}
 	return ok(out)
 }
@@ -414,7 +417,7 @@ func (h workspaceService) CreateWorktree(ctx context.Context, r req[pb.CreateWor
 	if err != nil {
 		return nil, err
 	}
-	return ok(&pb.CreateWorktreeResponse{Worktree: worktreeMsg(wt), HookOutput: hookOut})
+	return ok(&pb.CreateWorktreeResponse{Worktree: worktreeMsg(w.Dir(), wt), HookOutput: hookOut})
 }
 
 // Implements: DESK-07, SRV-06, SES-60, SES-61
@@ -452,7 +455,7 @@ func (h workspaceService) SettleWorktree(ctx context.Context, r req[pb.SettleWor
 	if open && wtW.Terminals() != nil && wtW.Terminals().Running() > 0 {
 		return nil, apiError(connect.CodeFailedPrecondition, "TERMINALS_RUNNING", errTerminalsRunning, "workspace", target.Path)
 	}
-	if !target.Missing && worktree.Dirty(*target) {
+	if !msg.Force && !target.Missing && worktree.Dirty(*target) {
 		return nil, worktreeError(fmt.Errorf("worktree %q: %w", target.Name, worktree.ErrDirty))
 	}
 	var hookOut string
@@ -477,7 +480,11 @@ func (h workspaceService) SettleWorktree(ctx context.Context, r req[pb.SettleWor
 			return nil, err
 		}
 	}
-	if err := worktree.Settle(w.Dir(), target.Name, msg.DeleteBranch); err != nil {
+	if err := worktree.SettleWithOptions(w.Dir(), target.Name, worktree.SettleOptions{
+		Force:             msg.Force,
+		DeleteBranch:      msg.DeleteBranch,
+		ForceDeleteBranch: msg.ForceDeleteBranch,
+	}); err != nil {
 		return nil, worktreeError(err)
 	}
 	// Mark sessions belonging to the settled worktree as settled (Implements: DESK-10, SES-63).
@@ -520,7 +527,7 @@ func (s *Server) createAndOpenWorktree(ctx context.Context, parent *workspace, n
 	return wt, wtW, hookOut, nil
 }
 
-func worktreeMsg(wt worktree.Worktree) *pb.WorktreeInfo {
+func worktreeMsg(root string, wt worktree.Worktree) *pb.WorktreeInfo {
 	info := &pb.WorktreeInfo{
 		Name:    wt.Name,
 		Path:    wt.Path,
@@ -530,6 +537,9 @@ func worktreeMsg(wt worktree.Worktree) *pb.WorktreeInfo {
 	if !wt.Missing {
 		info.Dirty = worktree.Dirty(wt)
 	}
+	ahead, subject := worktree.Ahead(root, wt)
+	info.CommitsAhead = int32(ahead)
+	info.Subject = subject
 	return info
 }
 

@@ -43,6 +43,7 @@ func TestPrefsDefaultsAndRoundTrip(t *testing.T) {
 	require.Equal(t, "auto", p.Updates, "defaults %+v %v", p, err)
 	require.Equal(t, "blitz", p.LightTheme, "defaults %+v %v", p, err)
 	require.Equal(t, "blitz", p.DarkTheme, "defaults %+v %v", p, err)
+	require.False(t, p.ExpandTools, "defaults %+v %v", p, err)
 	require.Len(t, p.Workspaces, 0, "defaults %+v %v", p, err)
 	// The Files tree's own (FIL-47, FIL-48, FIL-75).
 	require.Equal(t, "folders", p.FilesSort, "defaults %+v", p)
@@ -61,7 +62,7 @@ func TestPrefsDefaultsAndRoundTrip(t *testing.T) {
 		})
 	}
 	a, b := t.TempDir(), t.TempDir()
-	p.Theme, p.Composer, p.Advanced = "dark", "panel", true
+	p.Theme, p.Composer, p.Advanced, p.ExpandTools = "dark", "panel", true, true
 	p.Workspaces = []WorkspacePrefs{
 		{Dir: a + "/", Name: "  Shop  ", Color: "teal", Open: true},
 		{Dir: b, Description: "old", Open: false},
@@ -82,6 +83,7 @@ func TestPrefsDefaultsAndRoundTrip(t *testing.T) {
 	require.True(t, saved.Files, "normalized %+v", saved)
 	require.Equal(t, "panel", saved.Composer, "normalized %+v", saved)
 	require.True(t, saved.Advanced, "normalized %+v", saved)
+	require.True(t, saved.ExpandTools, "normalized %+v", saved)
 	require.True(t, saved.ShowHidden, "normalized %+v", saved)
 	require.Equal(t, 0, saved.ChatWidth, "normalized %+v", saved)
 	require.Equal(t, 0, saved.FilesWidth, "normalized %+v", saved)

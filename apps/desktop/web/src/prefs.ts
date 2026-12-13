@@ -40,6 +40,8 @@ export interface Prefs {
   workspaces: WorkspacePrefs[];
   active?: string;
   show_thoughts: boolean;
+  /** Expand tool call groups while tools are running (false: keep collapsed by default). */
+  expand_tools: boolean;
   /** Whether the chat session history sidebar is pinned open beside the conversation. */
   chat_sidebar_pinned: boolean;
   density: "comfortable" | "compact";
@@ -101,6 +103,7 @@ export const defaultPrefs: Prefs = {
   theme: "system",
   workspaces: [],
   show_thoughts: false,
+  expand_tools: false,
   chat_sidebar_pinned: false,
   density: "comfortable",
   composer: "pinned",
@@ -162,6 +165,7 @@ export function normalizePrefs(raw: unknown): Prefs {
     workspaces,
     active,
     show_thoughts: r.show_thoughts === true,
+    expand_tools: r.expand_tools === true,
     chat_sidebar_pinned: r.chat_sidebar_pinned === true,
     density: pick(r.density, ["comfortable", "compact"] as const, "comfortable"),
     composer: pick(r.composer, ["panel", "pinned"] as const, "pinned"),

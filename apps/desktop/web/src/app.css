@@ -52,13 +52,14 @@
 /* The chat history (HistoryMenu): search and filter on top, rows with a
    checkbox, and the delete bar at the bottom once some are ticked. */
 .menu.history-menu { display: flex; flex-direction: column; width: 400px; max-width: calc(100vw - 32px); max-height: 70vh; padding: 0; overflow: hidden; }
-.history-head { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 4px; }
+.history-menu .history-content { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.history-head { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 4px; flex: none; }
 .history-search { position: relative; display: flex; align-items: center; }
 .history-search .icon { position: absolute; left: 10px; color: var(--md-on-surface-variant); pointer-events: none; }
 .history-search { width: 100%; }
 .history-search .input { flex: 1; width: 100%; min-width: 0; padding-left: 34px; }
 .history-head .seg { align-self: flex-start; }
-.history-all { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.history-all { display: flex; align-items: center; gap: 10px; cursor: pointer; flex: none; }
 .history-content input[type="checkbox"], .history-menu input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent-a); cursor: pointer; }
 .history-content input[type="checkbox"]:disabled, .history-menu input[type="checkbox"]:disabled { opacity: 0.35; cursor: default; }
 .history-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
@@ -96,7 +97,7 @@
 .history-row:hover .history-row-actions, .history-row:focus-within .history-row-actions,
 .history-row:hover .history-row-actions .history-more, .history-row:focus-within .history-row-actions .history-more { opacity: 1; }
 .history-pin.pinned { color: var(--md-primary); }
-.history-foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--md-outline-variant); background: var(--md-surface-container-high, var(--md-surface-container)); }
+.history-foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--md-outline-variant); background: var(--md-surface-container-high, var(--md-surface-container)); flex: none; }
 .delete-list { max-height: 160px; margin: 8px 0 0; padding-left: 20px; overflow-y: auto; }
 .sb-item { display: inline-flex; align-items: center; gap: 4px; height: 100%; padding: 0 6px; min-width: 0; font: inherit; color: inherit; }
 .sb-item .icon.sm { width: 14px; height: 14px; flex: none; }
@@ -653,6 +654,7 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 .settings { display: flex; gap: 24px; min-height: 100%; }
 .settings-nav { width: 200px; flex: none; }
 .settings-pane { flex: 1; min-width: 0; padding-bottom: 8px; }
+.settings-pane > .tabs, .slide-detail > .tabs { margin-bottom: 12px; }
 /* In the drawer: the sections on the left as long as there's room, then
    a rail of their icons (the names in tooltips). */
 .drawer { container: drawer / inline-size; }
@@ -1349,6 +1351,7 @@ fieldset.rule-form { border: none; margin: 0; padding: 0; min-width: 0; }
 .studio-drawer .settings-pane.studio-resources > :not(.tabs, .agents-switch) { flex: 1; min-height: 0; height: auto; }
 /* Agents' two tabs (Agents, Evals), under Resources' tabs, in Studio and Settings. */
 .agents-switch { padding: 12px 12px 4px; }
+.settings-pane > .tabs + .agents-switch { padding-top: 0; }
 /* The editor answers to its pane, not the window: in a narrow pane (the
    Agents view beside a wide chat, Settings on a small screen) the list
    goes above the form, and then the form's pairs become one column. */
@@ -1616,10 +1619,10 @@ fieldset.rule-form { border: none; margin: 0; padding: 0; min-width: 0; }
 .history .revision-list { padding-right: 4px; display: flex; flex-direction: column; }
 .history .revision-list > * { flex: none; }
 .history .revision-list > .btn { align-self: center; margin: 8px 0; }
-.history-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 52px; padding: 0 8px 0 0; border: 0; border-radius: var(--md-shape-sm); background: none; color: inherit; text-align: left; cursor: pointer; }
-.history-row:hover { background: var(--md-surface-container-highest); }
-.history-row.selected { background: var(--accent-tint); }
-.history-group { display: flex; align-items: center; gap: 8px; height: 28px; }
+.history .history-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 52px; padding: 0 8px 0 0; border: 0; border-radius: var(--md-shape-sm); background: none; color: inherit; text-align: left; cursor: pointer; }
+.history .history-row:hover { background: var(--md-surface-container-highest); }
+.history .history-row.selected { background: var(--accent-tint); }
+.history .history-group { display: flex; align-items: center; gap: 8px; height: 28px; }
 .history-graph { flex: none; overflow: visible; }
 .history-graph .lane { fill: none; stroke-width: 2; }
 .history-graph .node { stroke: var(--md-surface-container-high); stroke-width: 2; }
@@ -1629,14 +1632,14 @@ fieldset.rule-form { border: none; margin: 0; padding: 0; min-width: 0; }
 .history-bar { display: flex; height: 6px; min-width: 4px; border-radius: 3px; overflow: hidden; }
 .history-bar .add { background: var(--graph-2); }
 .history-bar .del { background: var(--graph-4); }
-.history-head { position: sticky; top: 0; z-index: 1; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 8px; background: var(--md-surface-container-high); text-align: start; }
-.history-head > .spacer { flex: 1; min-width: 0; }
+.history .history-head { position: sticky; top: 0; z-index: 1; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 8px; background: var(--md-surface-container-high); text-align: start; }
+.history .history-head > .spacer { flex: 1; min-width: 0; }
 @media (min-width: 761px) { .revisions.history { grid-template-columns: minmax(300px, 440px) 1fr; } }
 .history-files { margin: 8px 0 0; padding-left: 20px; max-height: 240px; overflow: auto; }
 /* In the drawer: the list and the diff scroll on their own, and stack
    when the drawer is narrow. */
 .history-drawer > .body { overflow: hidden; }
-.drawer .history-head { background: var(--md-surface); }
+.drawer .history .history-head { background: var(--md-surface); }
 @container drawer (max-width: 760px) {
   .drawer .revisions, .drawer .revisions.history { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 35%) 1fr; }
   .drawer .revision-list { border-right: 0; border-bottom: 1px solid var(--md-outline-variant); padding: 0 0 8px; }
@@ -1775,5 +1778,21 @@ fieldset.rule-form { border: none; margin: 0; padding: 0; min-width: 0; }
 .usage-bar-fill { width: 100%; background: var(--md-primary); border-radius: 4px 4px 0 0; min-height: 3px; }
 .usage-bar-label { font-size: 10px; white-space: nowrap; }
 .usage-group-row { gap: 4px; }
+
+/* Worktrees management drawer and session delete cleanup toggle (DESK-07). */
+.worktree-explainer { gap: 4px; padding: 12px; background: var(--md-surface-container-low); }
+.worktree-explainer p { margin: 0; }
+.worktree-card { gap: 6px; padding: 12px; }
+.worktree-card p { margin: 0; }
+.worktree-card-head { justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.worktree-title-group { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.worktree-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.worktree-actions { gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.worktree-status { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--md-shape-full); background: var(--md-surface-container-high); color: var(--md-on-surface-variant); }
+.worktree-status.dirty { background: color-mix(in srgb, var(--md-error) 14%, transparent); color: var(--md-error); }
+.worktree-status.ahead { background: color-mix(in srgb, var(--md-primary) 14%, transparent); color: var(--md-primary); }
+.worktree-status.missing { background: color-mix(in srgb, var(--md-warning) 16%, transparent); color: var(--md-warning); }
+.delete-worktree-opt { display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer; }
+
 
 

@@ -83,6 +83,7 @@ export function HistoryContent({
   runningSessions,
   waitingSessions,
   backgroundSessions,
+  advanced = true,
   onLoad,
   onDelete,
   onUpdateLifecycle,
@@ -98,6 +99,8 @@ export function HistoryContent({
   waitingSessions?: ReadonlySet<string>;
   /** Sessions with an active background run (Implements: DESK-10, DSK-124). */
   backgroundSessions?: ReadonlySet<string>;
+  /** Whether advanced mode is active (gates worktree branch badges). */
+  advanced?: boolean;
   onLoad: (id: string) => void;
   onDelete: (s: SessionInfo[]) => void;
   /** Updates a session's pin/snooze/settle lifecycle state (Implements: DESK-10, SES-62, SES-63). */
@@ -281,7 +284,7 @@ export function HistoryContent({
               ) : null}
             </span>
             <small className="history-item-meta ellipsis">
-              {wtLabel && (
+              {wtLabel && advanced && (
                 <span className="history-worktree-tag">
                   <Icon path={mdiSourceBranch} size="sm" />
                   <span>{wtLabel}</span>
@@ -410,6 +413,7 @@ export function HistoryMenu({
   runningSessions,
   waitingSessions,
   backgroundSessions,
+  advanced = true,
   disabled,
   onLoad,
   onDelete,
@@ -425,6 +429,8 @@ export function HistoryMenu({
   waitingSessions?: ReadonlySet<string>;
   /** Sessions with an active background run (Implements: DESK-10, DSK-124). */
   backgroundSessions?: ReadonlySet<string>;
+  /** Whether advanced mode is active (gates worktree branch badges). */
+  advanced?: boolean;
   disabled?: boolean;
   onLoad: (id: string) => void;
   onDelete: (s: SessionInfo[]) => void;
@@ -460,6 +466,7 @@ export function HistoryMenu({
               runningSessions={runningSessions}
               waitingSessions={waitingSessions}
               backgroundSessions={backgroundSessions}
+              advanced={advanced}
               onLoad={onLoad}
               onDelete={onDelete}
               onUpdateLifecycle={onUpdateLifecycle}

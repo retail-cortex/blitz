@@ -34,6 +34,7 @@ import {
   mdiInformationOutline,
   mdiMagnify,
   mdiMonitor,
+  mdiSourceBranch,
   mdiTuneVariant,
   mdiWeatherNight,
   mdiWhiteBalanceSunny,
@@ -236,7 +237,12 @@ export function CommandPalette({ onClose, onOpenWorkspace, onSettings }: { onClo
           run: done(() => (termDrawer(dir).list.length === 0 ? openTerminal({ dir, folder: "" }) : termDrawer(dir).open ? hideTerminals(dir) : showTerminals(dir))),
         },
         ...(canPreview() ? [{ group: t("desktop.palette.group.view"), label: t("desktop.web.open"), icon: mdiWeb, run: done(() => openWeb({ dir, url: "" })) }] : []),
-        ...(prefs.advanced ? [{ group: t("desktop.palette.group.view"), label: t("desktop.palette.show_workers"), icon: mdiCalendarClock, run: done(() => showView({ dir, view: "workers" })) }] : []),
+        ...(prefs.advanced
+          ? [
+              { group: t("desktop.palette.group.view"), label: t("desktop.palette.show_workers"), icon: mdiCalendarClock, run: done(() => showView({ dir, view: "workers" })) },
+              { group: t("desktop.palette.group.view"), label: t("desktop.palette.manage_worktrees"), icon: mdiSourceBranch, run: done(() => showView({ dir, view: "worktrees" })) },
+            ]
+          : []),
         { group: t("desktop.palette.group.view"), label: t("desktop.palette.fullscreen"), detail: "F11", icon: mdiFullscreen, run: done(() => void toggleFullscreen().catch(() => {})) },
         // Talking to Blitz (spec_063_voice VOX-21), with voice on.
         ...(conversation

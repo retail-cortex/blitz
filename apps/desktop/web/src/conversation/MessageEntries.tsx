@@ -308,15 +308,16 @@ function Thought({ text, open }: { text: string; open: boolean }) {
 
 /**
  * A run of tool calls. One call is just its row; from two, a head says how
- * many, open while the turn runs (or when one failed) and folded after.
+ * many, collapsed by default unless expandTools is on while the turn runs
+ * (or when one failed) and folded after.
  * Either way the rows stay mounted as calls arrive, so nothing redraws.
  */
-export function ToolGroup({ tools, live }: { tools: ToolEntry[]; live: boolean }) {
+export function ToolGroup({ tools, live, expandTools = false }: { tools: ToolEntry[]; live: boolean; expandTools?: boolean }) {
   const busy = tools.some((x) => x.result === undefined);
   const failures = tools.filter((x) => failed(x.result)).length;
   const [open, setOpen] = useState<boolean | null>(null);
   const single = tools.length === 1;
-  const shown = single || (open ?? (live || busy || failures > 0));
+  const shown = single || (open ?? ((expandTools && (live || busy)) || failures > 0));
   return (
     <div className={`tool-group ${shown ? "open" : ""} ${single ? "single" : ""}`}>
       {!single && (

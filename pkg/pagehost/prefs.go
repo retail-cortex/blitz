@@ -42,6 +42,8 @@ type Prefs struct {
 	Active string `json:"active,omitempty"`
 	// ShowThoughts shows the model's thinking, collapsed.
 	ShowThoughts bool `json:"show_thoughts"`
+	// ExpandTools expands tool call groups while tools are running (false by default).
+	ExpandTools bool `json:"expand_tools"`
 	// Density is "comfortable" (the default) or "compact".
 	Density string `json:"density"`
 	// Composer is where the chat input sits: "pinned" (the default, across

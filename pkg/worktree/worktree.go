@@ -30,6 +30,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -199,10 +200,39 @@ func Remove(dir, name string, force bool) (Worktree, error) {
 	return Worktree{}, fmt.Errorf("%w %q", ErrNotFound, name)
 }
 
+// SettleOptions configures how SettleWithOptions removes a worktree and its
+// branch (Implements: DESK-07, SRV-06, SES-60, SES-61).
+type SettleOptions struct {
+	// Force removes the worktree even when tracked files have uncommitted edits.
+	Force bool
+	// DeleteBranch deletes the blitz/<name> branch after removing the worktree.
+	DeleteBranch bool
+	// ForceDeleteBranch uses git branch -D when DeleteBranch is true.
+	ForceDeleteBranch bool
+}
+
 // Settle cleans up and removes a clean Blitz worktree, prunes stale worktree
 // registrations, and optionally deletes its blitz/<name> branch when fully
 // merged (Implements: DESK-07, SRV-06, SES-60, SES-61).
 func Settle(dir, name string, deleteBranch bool) error {
+	return SettleWithOptions(dir, name, SettleOptions{DeleteBranch: deleteBranch})
+}
+
+// SettleBranch cleans up and removes a clean Blitz worktree, prunes stale
+// worktree registrations, and optionally deletes its blitz/<name> branch (with
+// forceDeleteBranch using git branch -D, e.g. after a squash merge)
+// (Implements: DESK-07, SRV-06, SES-60, SES-61).
+func SettleBranch(dir, name string, deleteBranch, forceDeleteBranch bool) error {
+	return SettleWithOptions(dir, name, SettleOptions{
+		DeleteBranch:      deleteBranch,
+		ForceDeleteBranch: forceDeleteBranch,
+	})
+}
+
+// SettleWithOptions cleans up and removes a Blitz worktree, prunes stale
+// worktree registrations, and optionally deletes its blitz/<name> branch
+// (Implements: DESK-07, SRV-06, SES-60, SES-61).
+func SettleWithOptions(dir, name string, opts SettleOptions) error {
 	root, err := Root(dir)
 	if err != nil {
 		return err
@@ -222,19 +252,23 @@ func Settle(dir, name string, deleteBranch bool) error {
 		return fmt.Errorf("%w %q", ErrNotFound, name)
 	}
 	if !target.Missing {
-		if Dirty(*target) {
+		if !opts.Force && Dirty(*target) {
 			return fmt.Errorf("worktree %q: %w", name, ErrDirty)
 		}
-		if _, err := Remove(root, name, false); err != nil {
+		if _, err := Remove(root, name, opts.Force); err != nil {
 			return err
 		}
 	}
 	if err := Prune(root); err != nil {
 		return err
 	}
-	if deleteBranch && strings.HasPrefix(target.Branch, BranchPrefix) {
+	if opts.DeleteBranch && strings.HasPrefix(target.Branch, BranchPrefix) {
 		if _, err := git(root, "show-ref", "--verify", "--quiet", "refs/heads/"+target.Branch); err == nil {
-			if _, err := git(root, "branch", "-d", target.Branch); err != nil {
+			flag := "-d"
+			if opts.ForceDeleteBranch {
+				flag = "-D"
+			}
+			if _, err := git(root, "branch", flag, target.Branch); err != nil {
 				return err
 			}
 		}
@@ -257,6 +291,34 @@ func Prune(dir string) error {
 func Dirty(w Worktree) bool {
 	out, err := git(w.Path, "status", "--porcelain", "--untracked-files=no")
 	return err == nil && strings.TrimSpace(out) != ""
+}
+
+// Ahead returns how many commits w's branch has ahead of root's HEAD and the
+// subject line of its latest commit when count > 0 (Implements: DESK-07, SRV-06).
+func Ahead(root string, w Worktree) (int, string) {
+	if w.Branch == "" {
+		return 0, ""
+	}
+	dir := root
+	if dir == "" {
+		dir = w.Path
+	}
+	if dir == "" {
+		return 0, ""
+	}
+	out, err := git(dir, "rev-list", "--count", "HEAD.."+w.Branch)
+	if err != nil {
+		return 0, ""
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil || count <= 0 {
+		return 0, ""
+	}
+	subj, err := git(dir, "log", "-1", "--format=%s", w.Branch)
+	if err != nil {
+		return count, ""
+	}
+	return count, strings.TrimSpace(subj)
 }
 
 // excludeWorktrees keeps .blitz/worktrees out of the repository's status.

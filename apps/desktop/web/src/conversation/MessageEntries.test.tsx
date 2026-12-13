@@ -20,6 +20,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { addWebEvent, type AddWebDetail } from "../events";
+import type { ToolEntry } from "../turns";
 
 let advancedMode = false;
 vi.mock("../state", () => ({
@@ -30,6 +31,7 @@ const win = new Window({ url: "http://localhost/" });
 win.document.write("<!doctype html><html><head></head><body></body></html>");
 
 let EntryView: typeof import("./MessageEntries").EntryView;
+let ToolGroup: typeof import("./MessageEntries").ToolGroup;
 let selectedTextIn: typeof import("./MessageEntries").selectedTextIn;
 let SnackbarProvider: typeof import("@blitz/webui").SnackbarProvider;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -62,7 +64,7 @@ beforeAll(async () => {
   vi.stubGlobal("requestAnimationFrame", (f: () => void) => setTimeout(f, 0));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  ({ EntryView, selectedTextIn } = await import("./MessageEntries"));
+  ({ EntryView, ToolGroup, selectedTextIn } = await import("./MessageEntries"));
   ({ SnackbarProvider } = await import("@blitz/webui"));
   ({ t } = await import("../i18n"));
   ({ createRoot } = await import("react-dom/client"));
@@ -227,5 +229,70 @@ describe("MessageEntries cite & inline rewind picker (DESK-08, DSK-116, DSK-117)
     const advLabels = menuItems().map((b) => b.textContent ?? "");
     expect(advLabels.some((s) => s.includes(t("desktop.rewind.from")))).toBe(true);
     expect(advLabels.some((s) => s.includes(t("desktop.rewind.upto")))).toBe(true);
+  });
+});
+
+describe("ToolGroup", () => {
+  const runningTools: ToolEntry[] = [
+    { kind: "tool", id: "t1", name: "read_file", args: { path: "a.ts" }, result: { content: "ok" } },
+    { kind: "tool", id: "t2", name: "grep", args: { query: "foo" } },
+  ];
+
+  it("keeps running tool groups collapsed by default and toggles on click", () => {
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => root!.render(<ToolGroup tools={runningTools} live={true} />));
+
+    const head = host.querySelector<HTMLButtonElement>(".tool-group-head")!;
+    expect(head).not.toBeNull();
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector(".tool-group-body")).toBeNull();
+
+    act(() => head.click());
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".tool-group-body")).not.toBeNull();
+
+    act(() => head.click());
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector(".tool-group-body")).toBeNull();
+  });
+
+  it("expands running tool groups when expandTools is enabled and folds when finished", () => {
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => root!.render(<ToolGroup tools={runningTools} live={true} expandTools={true} />));
+
+    const head = host.querySelector<HTMLButtonElement>(".tool-group-head")!;
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".tool-group-body")).not.toBeNull();
+
+    const finishedTools: ToolEntry[] = runningTools.map((x) => ({ ...x, result: { ok: true } }));
+    act(() => root!.render(<ToolGroup tools={finishedTools} live={false} expandTools={true} />));
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector(".tool-group-body")).toBeNull();
+  });
+
+  it("expands when a tool fails even when expandTools is false", () => {
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    const failedTools: ToolEntry[] = [
+      { kind: "tool", id: "t1", name: "read_file", args: { path: "missing.ts" }, result: { error: "not found" } },
+      { kind: "tool", id: "t2", name: "grep", args: { query: "foo" }, result: { matches: [] } },
+    ];
+    act(() => root!.render(<ToolGroup tools={failedTools} live={false} expandTools={false} />));
+
+    const head = host.querySelector<HTMLButtonElement>(".tool-group-head")!;
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".tool-group-body")).not.toBeNull();
+  });
+
+  it("renders a single tool row directly without a dropdown head", () => {
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => root!.render(<ToolGroup tools={[runningTools[1]]} live={true} expandTools={false} />));
+
+    expect(host.querySelector(".tool-group-head")).toBeNull();
+    expect(host.querySelector(".tool-group.single")).not.toBeNull();
+    expect(host.querySelector(".tool-group-body")).not.toBeNull();
   });
 });

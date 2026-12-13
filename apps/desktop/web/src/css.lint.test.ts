@@ -123,3 +123,30 @@ describe("the composer input", () => {
     expect(baseRule).toContain("width: 100%");
   });
 });
+
+describe("the settings tabs", () => {
+  const css = readFileSync(join(dir, "app.css"), "utf8");
+  it("keep a bottom margin of at least 3px before the panel content", () => {
+    const rule = css.match(/\.settings-pane\s*>\s*\.tabs[^\{]*\{[^}]*\}/)?.[0] ?? "";
+    const match = rule.match(/margin-bottom:\s*(\d+)px/);
+    expect(match).not.toBeNull();
+    expect(Number(match?.[1])).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("chat history vs file history styles", () => {
+  const css = readFileSync(join(dir, "app.css"), "utf8");
+  it("keeps file history group/head/row rules scoped under .history so chat history stays vertical and scrollable", () => {
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").match(/[^{}]+\{[^{}]*\}/g) ?? [];
+    const bareGroupRules = rules.filter((r) => /^\s*\.history-group\s*\{/.test(r));
+    expect(bareGroupRules).toHaveLength(1);
+    expect(bareGroupRules[0]).not.toMatch(/display:\s*flex/);
+    const bareHeadRules = rules.filter((r) => /^\s*\.history-head\s*\{/.test(r));
+    expect(bareHeadRules).toHaveLength(1);
+    expect(bareHeadRules[0]).toMatch(/flex-direction:\s*column/);
+    const menuContentRule = css.match(/\.history-menu\s+\.history-content\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(menuContentRule).toMatch(/display:\s*flex/);
+    expect(menuContentRule).toMatch(/flex-direction:\s*column/);
+    expect(menuContentRule).toMatch(/min-height:\s*0/);
+  });
+});

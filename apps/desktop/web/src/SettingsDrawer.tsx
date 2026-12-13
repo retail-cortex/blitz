@@ -467,6 +467,9 @@ function Appearance() {
           {t("desktop.settings.documents.edit")}
         </Button>
       </Setting>
+      <Setting title={t("desktop.settings.expand_tools")} detail={t("desktop.settings.expand_tools.detail")}>
+        <Switch label={t("desktop.settings.expand_tools")} checked={prefs.expand_tools} onChange={(expand_tools) => update((p) => ({ ...p, expand_tools }))} />
+      </Setting>
       {prefs.advanced && (
         <>
         <Setting title={t("desktop.settings.composer")} detail={t("desktop.settings.composer.detail")}>

@@ -26,6 +26,7 @@ const win = new Window({ url: "http://localhost/" });
 win.document.write("<!doctype html><html><head></head><body></body></html>");
 
 let SessionBar: typeof import("./SessionChrome").SessionBar;
+let DeleteSessionsDialog: typeof import("./SessionChrome").DeleteSessionsDialog;
 let createRoot: typeof import("react-dom/client").createRoot;
 let t: typeof import("../i18n").t;
 
@@ -57,7 +58,7 @@ beforeAll(async () => {
   vi.stubGlobal("requestAnimationFrame", (f: () => void) => setTimeout(f, 0));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  ({ SessionBar } = await import("./SessionChrome"));
+  ({ SessionBar, DeleteSessionsDialog } = await import("./SessionChrome"));
   ({ t } = await import("../i18n"));
   ({ createRoot } = await import("react-dom/client"));
 }, 60_000);
@@ -271,8 +272,98 @@ describe("SessionBar worktree threads & parallel switching (DESK-07, DSK-110, DS
 
     const badge = host.querySelector<HTMLButtonElement>(".worktree-badge")!;
     act(() => badge.click());
-    const items = menuItems();
-    expect(items.length).toBeGreaterThanOrEqual(3);
-    expect(items.every((b) => b.disabled)).toBe(true);
+    const settleItems = menuItems().filter((b) => !b.textContent?.includes(t("desktop.chat.worktree_manage")));
+    expect(settleItems.length).toBeGreaterThanOrEqual(3);
+    expect(settleItems.every((b) => b.disabled)).toBe(true);
+  });
+
+  it("gates worktree creation and manage-worktrees menu behind advanced mode", () => {
+    const onManageWorktrees = vi.fn();
+    const wtSession = makeSession("wt-1", "Feature", {
+      worktree: "feat-wt",
+      worktreePath: "/repo/.blitz/worktrees/feat-wt",
+      worktreeBranch: "blitz/feat-wt",
+    });
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <SessionBar
+          session={wtSession}
+          list={[wtSession]}
+          running={false}
+          advanced={false}
+          onNew={() => {}}
+          onNewWorktree={() => {}}
+          onSettleWorktree={() => {}}
+          onManageWorktrees={onManageWorktrees}
+          onLoad={() => {}}
+          onRename={() => {}}
+          onDelete={() => {}}
+        />,
+      ),
+    );
+
+    expect(host.querySelector(`button[aria-label="${t("desktop.chat.new_menu")}"]`)).toBeNull();
+    const badge = host.querySelector<HTMLButtonElement>(".worktree-badge")!;
+    expect(badge).not.toBeNull();
+    act(() => badge.click());
+    expect(menuItems().some((b) => b.textContent?.includes(t("desktop.chat.worktree_manage")))).toBe(false);
+    act(() => badge.click());
+
+    act(() =>
+      root!.render(
+        <SessionBar
+          session={wtSession}
+          list={[wtSession]}
+          running={false}
+          advanced={true}
+          onNew={() => {}}
+          onNewWorktree={() => {}}
+          onSettleWorktree={() => {}}
+          onManageWorktrees={onManageWorktrees}
+          onLoad={() => {}}
+          onRename={() => {}}
+          onDelete={() => {}}
+        />,
+      ),
+    );
+
+    act(() => badge.click());
+    const manageItem = menuItems().find((b) => b.textContent?.includes(t("desktop.chat.worktree_manage")));
+    expect(manageItem).toBeDefined();
+    act(() => manageItem!.click());
+    expect(onManageWorktrees).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers worktree cleanup checkbox in DeleteSessionsDialog only for unsettled worktree sessions", () => {
+    const onConfirm = vi.fn();
+    const wtSession = makeSession("wt-1", "WT Chat", {
+      worktree: "wt-1",
+      worktreeBranch: "blitz/wt-1",
+    });
+    const settledSession = makeSession("wt-2", "Settled WT", {
+      worktree: "wt-2",
+      lifecycle: "settled",
+    });
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() =>
+      root!.render(<DeleteSessionsDialog deleting={[settledSession]} onCancel={() => {}} onConfirm={onConfirm} />),
+    );
+    expect(document.body.querySelector(".delete-worktree-opt")).toBeNull();
+
+    act(() =>
+      root!.render(<DeleteSessionsDialog deleting={[wtSession]} onCancel={() => {}} onConfirm={onConfirm} />),
+    );
+    const checkbox = document.body.querySelector<HTMLInputElement>('.delete-worktree-opt input[type="checkbox"]')!;
+    expect(checkbox).not.toBeNull();
+    expect(checkbox.checked).toBe(false);
+    act(() => checkbox.click());
+    const delBtn = [...document.body.querySelectorAll<HTMLButtonElement>(".dialog button")].find((b) => b.textContent === t("desktop.chat.delete"))!;
+    act(() => delBtn.click());
+    expect(onConfirm).toHaveBeenCalledWith([wtSession], true);
   });
 });

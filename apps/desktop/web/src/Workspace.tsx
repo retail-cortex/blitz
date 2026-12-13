@@ -51,6 +51,7 @@ import { files, workspaces } from "./api";
 import { panelWidth, useWindowWidth } from "@blitz/webui";
 import { ResizeHandle } from "@blitz/webui";
 import { Brand, MenuBar } from "./MenuBar";
+import { WorktreesDrawer } from "./WorktreesDrawer";
 import { isStudioKind, StudioDrawer, type StudioKind, type StudioOpen } from "./studio/StudioDrawer";
 import type { SessionInfo } from "./gen/blitz/v1/session_pb";
 import { intent as newIntent } from "./intent";
@@ -93,7 +94,7 @@ export function Workspace({
   // over it (committing). Studio has its own state: a form with unsaved
   // changes asks before another view takes the drawer (the drawer closes
   // the one it replaces). Agents open in Studio.
-  const [drawer, setDrawer] = useState<{ kind: "changes"; source: ChangesSource } | { kind: "history"; path: string; folder: boolean } | { kind: "processes"; process?: number; processIn?: string } | { kind: "pictures"; start?: PicturesStart; n: number } | null>(null);
+  const [drawer, setDrawer] = useState<{ kind: "changes"; source: ChangesSource } | { kind: "history"; path: string; folder: boolean } | { kind: "processes"; process?: number; processIn?: string } | { kind: "pictures"; start?: PicturesStart; n: number } | { kind: "worktrees" } | null>(null);
   const [studio, setStudio] = useState<StudioOpen | null>(null);
   // The menu's Close Studio closes it as its ✕ does; its kinds, picked
   // while it's open, show in it (the kind shown is ticked).
@@ -146,6 +147,7 @@ export function Workspace({
     if (v === "changes") setDrawer((cur) => changesAfter(cur, d?.toggle, source));
     else if (v === "processes") setDrawer((cur) => (d?.toggle && cur?.kind === "processes" ? null : { kind: "processes", process: d?.process, processIn: d?.processIn }));
     else if (v === "pictures") setDrawer((cur) => (d?.toggle && cur?.kind === "pictures" ? null : { kind: "pictures", start: d?.picture, n: (cur?.kind === "pictures" ? cur.n : 0) + (d?.picture ? 1 : 0) }));
+    else if (v === "worktrees") setDrawer((cur) => (d?.toggle && cur?.kind === "worktrees" ? null : { kind: "worktrees" }));
     else if (v === "workers") {
       // Studio closes through its own request, which asks about unsaved edits.
       if (d?.toggle && shownKind.current === "workers") setStudioClose((n) => n + 1);
@@ -371,6 +373,7 @@ export function Workspace({
           onIncludeAll={() => void includeAllChanges()}
           onProtect={() => void protectRepository()}
           onHistory={() => setDrawer({ kind: "history", path: "", folder: true })}
+          onWorktrees={() => setDrawer({ kind: "worktrees" })}
           onStudio={(kind) => (studio ? setStudioAsk((a) => ({ kind, n: a.n + 1 })) : setStudio({ kind }))}
           studioKind={studio ? studioKind : null}
           onCloseStudio={() => setStudioClose((n) => n + 1)}
@@ -454,6 +457,7 @@ export function Workspace({
       <TerminalDrawer dir={effectiveDir} visible={visible} onOpenFile={open} />
       {visible && drawer?.kind === "processes" && <ProcessesDrawer key={`${drawer.processIn ?? ""}#${drawer.process ?? ""}`} dir={dir} expand={drawer.process} expandIn={drawer.processIn} onClose={() => setDrawer(null)} />}
       {visible && drawer?.kind === "changes" && <ChangesDrawer key={`${effectiveDir}#${drawer.source}`} dir={effectiveDir} initial={drawer.source} onClose={() => setDrawer(null)} />}
+      {visible && drawer?.kind === "worktrees" && <WorktreesDrawer dir={dir} onClose={() => setDrawer(null)} />}
       {visible && studio && <StudioDrawer key={studio.kind === "workflows" ? studio.kind : `${studio.kind}-${studio.intent?.n ?? 0}`} dir={dir} initial={studio} onClose={() => setStudio(null)} onWorkers={seeWorkers} closeRequest={studioClose} ask={studioAsk} onKind={setStudioKind} />}
       {reviewing && visible && <ProjectDialog dir={dir} onClose={() => setReviewing(false)} onDecided={refreshSettings} />}
     </section>

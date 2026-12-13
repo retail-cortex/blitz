@@ -352,3 +352,164 @@ func TestUntrustedRepoNeverRunsWorktreeHooks(t *testing.T) {
 	assert.Equal(t, connect.CodeFailedPrecondition, code)
 	assert.Equal(t, "WORKTREE_HOOK_FAILED", info.Reason)
 }
+
+// Implements: DESK-07, SRV-06, SES-60, SES-61, DSK-112
+func TestParallelWorktreesSquashMergeAndSettle(t *testing.T) {
+	repo := initTestGitRepo(t)
+	storageDir := t.TempDir()
+	c, _ := serve(t, func(cfg *config.Config) {
+		cfg.Session.StorageDir = storageDir
+	}, text("wt-a-ok"), text("wt-b-ok"))
+	ctx := context.Background()
+
+	// Create two parallel worktree sessions.
+	wtA, err := c.sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{
+		Workspace:    repo,
+		Worktree:     true,
+		WorktreeName: "wt-a",
+	}))
+	require.NoError(t, err)
+	wtB, err := c.sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{
+		Workspace:    repo,
+		Worktree:     true,
+		WorktreeName: "wt-b",
+	}))
+	require.NoError(t, err)
+
+	// Both appear immediately in ListSessions on parent repo even before first prompt.
+	listed, err := c.sessions.ListSessions(ctx, connect.NewRequest(&pb.ListSessionsRequest{Workspace: repo}))
+	require.NoError(t, err)
+	var listedIDs []string
+	for _, s := range listed.Msg.Sessions {
+		listedIDs = append(listedIDs, s.Id)
+	}
+	assert.Contains(t, listedIDs, wtA.Msg.Session.Id)
+	assert.Contains(t, listedIDs, wtB.Msg.Session.Id)
+
+	// Run turns concurrently in both worktrees.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		st, err := c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
+			Workspace: wtA.Msg.Session.WorktreePath,
+			SessionId: wtA.Msg.Session.Id,
+			Turn:      &pb.Turn{Text: "task A"},
+		}))
+		require.NoError(t, err)
+		for st.Receive() {
+		}
+		require.NoError(t, st.Err())
+	}()
+	go func() {
+		defer wg.Done()
+		st, err := c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
+			Workspace: wtB.Msg.Session.WorktreePath,
+			SessionId: wtB.Msg.Session.Id,
+			Turn:      &pb.Turn{Text: "task B"},
+		}))
+		require.NoError(t, err)
+		for st.Receive() {
+		}
+		require.NoError(t, st.Err())
+	}()
+	wg.Wait()
+
+	// Write uncommitted changes in both worktrees, commit each, squash merge into main, and settle.
+	require.NoError(t, os.WriteFile(filepath.Join(wtA.Msg.Session.WorktreePath, "a.txt"), []byte("from A\n"), 0o644))
+	_, err = c.workspaces.DraftCommit(ctx, connect.NewRequest(&pb.DraftCommitRequest{Workspace: wtA.Msg.Session.WorktreePath, StageAll: true}))
+	require.NoError(t, err)
+	_, err = c.workspaces.Commit(ctx, connect.NewRequest(&pb.CommitRequest{Workspace: wtA.Msg.Session.WorktreePath, Message: "worktree A commit"}))
+	require.NoError(t, err)
+
+	mA, err := c.workspaces.MergeBranch(ctx, connect.NewRequest(&pb.MergeBranchRequest{
+		Workspace: repo,
+		Branch:    "blitz/wt-a",
+		Squash:    true,
+		Message:   "feat: merge task A",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, pb.PullOutcome_PULL_OUTCOME_MERGED, mA.Msg.Outcome)
+	_, err = c.workspaces.SettleWorktree(ctx, connect.NewRequest(&pb.SettleWorktreeRequest{
+		Workspace:         repo,
+		Name:              "wt-a",
+		DeleteBranch:      true,
+		ForceDeleteBranch: true,
+	}))
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(filepath.Join(wtB.Msg.Session.WorktreePath, "b.txt"), []byte("from B\n"), 0o644))
+	_, err = c.workspaces.DraftCommit(ctx, connect.NewRequest(&pb.DraftCommitRequest{Workspace: wtB.Msg.Session.WorktreePath, StageAll: true}))
+	require.NoError(t, err)
+	_, err = c.workspaces.Commit(ctx, connect.NewRequest(&pb.CommitRequest{Workspace: wtB.Msg.Session.WorktreePath, Message: "worktree B commit"}))
+	require.NoError(t, err)
+
+	mB, err := c.workspaces.MergeBranch(ctx, connect.NewRequest(&pb.MergeBranchRequest{
+		Workspace: repo,
+		Branch:    "blitz/wt-b",
+		Squash:    true,
+		Message:   "feat: merge task B",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, pb.PullOutcome_PULL_OUTCOME_MERGED, mB.Msg.Outcome)
+	_, err = c.workspaces.SettleWorktree(ctx, connect.NewRequest(&pb.SettleWorktreeRequest{
+		Workspace:         repo,
+		Name:              "wt-b",
+		DeleteBranch:      true,
+		ForceDeleteBranch: true,
+	}))
+	require.NoError(t, err)
+
+	// Both files are now on main with single commits and both worktrees cleaned up.
+	aData, err := os.ReadFile(filepath.Join(repo, "a.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "from A\n", string(aData))
+	bData, err := os.ReadFile(filepath.Join(repo, "b.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "from B\n", string(bData))
+	assert.NoDirExists(t, wtA.Msg.Session.WorktreePath)
+	assert.NoDirExists(t, wtB.Msg.Session.WorktreePath)
+}
+
+// Implements: DESK-07, SRV-06, SES-60, SES-61
+func TestWorktreeCommitsAheadSubjectAndForceSettle(t *testing.T) {
+	repo := initTestGitRepo(t)
+	storageDir := t.TempDir()
+	c, _ := serve(t, func(cfg *config.Config) {
+		cfg.Session.StorageDir = storageDir
+	})
+	ctx := context.Background()
+
+	created, err := c.workspaces.CreateWorktree(ctx, connect.NewRequest(&pb.CreateWorktreeRequest{
+		Workspace: repo,
+		Name:      "wt-ahead",
+	}))
+	require.NoError(t, err)
+
+	// Commit inside the worktree and dirty a tracked file.
+	wtPath := created.Msg.Worktree.Path
+	require.NoError(t, os.WriteFile(filepath.Join(wtPath, "extra.go"), []byte("package main\n"), 0o644))
+	cmd := exec.Command("git", "-C", wtPath, "add", "extra.go")
+	require.NoError(t, cmd.Run())
+	cmd = exec.Command("git", "-C", wtPath, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "feat: add extra")
+	require.NoError(t, cmd.Run())
+	require.NoError(t, os.WriteFile(filepath.Join(wtPath, "main.go"), []byte("package main // dirty\n"), 0o644))
+
+	listed, err := c.workspaces.ListWorktrees(ctx, connect.NewRequest(&pb.ListWorktreesRequest{Workspace: repo}))
+	require.NoError(t, err)
+	require.Len(t, listed.Msg.Worktrees, 1)
+	assert.True(t, listed.Msg.Worktrees[0].Dirty)
+	assert.Equal(t, int32(1), listed.Msg.Worktrees[0].CommitsAhead)
+	assert.Equal(t, "feat: add extra", listed.Msg.Worktrees[0].Subject)
+
+	// Force-settle removes the dirty worktree and deletes its branch when requested.
+	_, err = c.workspaces.SettleWorktree(ctx, connect.NewRequest(&pb.SettleWorktreeRequest{
+		Workspace:         repo,
+		Name:              "wt-ahead",
+		DeleteBranch:      true,
+		ForceDeleteBranch: true,
+		Force:             true,
+	}))
+	require.NoError(t, err)
+	assert.NoDirExists(t, wtPath)
+}

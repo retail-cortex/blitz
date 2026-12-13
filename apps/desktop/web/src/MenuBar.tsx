@@ -89,6 +89,7 @@ export function MenuBar({
   onIncludeAll,
   onProtect,
   onHistory,
+  onWorktrees,
   onStudio,
   studioKind = null,
   onCloseStudio,
@@ -107,6 +108,8 @@ export function MenuBar({
   onProtect?: () => void;
   /** Shows the workspace's history (View revisions for every file). */
   onHistory?: () => void;
+  /** Opens the Worktrees management drawer (advanced mode). */
+  onWorktrees?: () => void;
   /** Opens Studio on a kind, or shows that kind when it's open. */
   onStudio?: (kind: StudioKind) => void;
   /** The kind Studio shows, null when it's closed: the menu ticks it, and offers Close Studio. */
@@ -159,6 +162,14 @@ export function MenuBar({
     if (onIncludeAll) changes.push({ label: t("desktop.commit.stage_all"), icon: mdiPlusBoxMultipleOutline, onSelect: onIncludeAll });
     if (onProtect) changes.push({ label: t("desktop.secrethook.menu"), detail: t("desktop.secrethook.menu_detail"), icon: mdiShieldKeyOutline, onSelect: onProtect });
     if (onCommit) changes.push({ label: t("desktop.commit.open"), icon: mdiSourceCommit, onSelect: onCommit });
+  }
+  if (advanced && onWorktrees) {
+    changes.push("divider", {
+      label: t("desktop.menu.changes.worktrees"),
+      detail: t("desktop.menu.changes.worktrees_detail"),
+      icon: mdiSourceBranch,
+      onSelect: onWorktrees,
+    });
   }
 
   const status = (w: { dir: string }) => {
