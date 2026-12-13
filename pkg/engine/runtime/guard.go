@@ -22,6 +22,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/redact"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/genai"
 )
 
 // Guard checks what a turn reads, says and does, at every step
@@ -136,7 +137,16 @@ func (e *Engine) guardOutput(ctx agent.Context, resp *model.LLMResponse) {
 	if resp.Content == nil {
 		return
 	}
-	for _, p := range resp.Content.Parts {
+	var parts []*genai.Part
+	copyParts := func(idx int) {
+		if parts == nil {
+			parts = make([]*genai.Part, len(resp.Content.Parts))
+			copy(parts, resp.Content.Parts[:idx])
+		}
+	}
+	for i, p := range resp.Content.Parts {
+		np := p
+		changed := false
 		switch {
 		case p == nil || p.Text == "":
 		case p.Thought:
@@ -147,14 +157,35 @@ func (e *Engine) guardOutput(ctx agent.Context, resp *model.LLMResponse) {
 			// as reasoning it didn't sign (CA-29a; security review runtime#2).
 			if e.secrets != nil {
 				if masked := redact.Mask(p.Text); masked != p.Text {
-					p.Text, p.ThoughtSignature = masked, nil
+					q := *p
+					q.Text, q.ThoughtSignature = masked, nil
+					np, changed = &q, true
 				}
 			}
 		case resp.Partial && hold != nil:
-			p.Text = hold.Write(p.Text)
+			if t := hold.Write(p.Text); t != p.Text {
+				q := *p
+				q.Text = t
+				np, changed = &q, true
+			}
 		default:
-			p.Text, _ = check(p.Text, !resp.Partial)
+			if t, _ := check(p.Text, !resp.Partial); t != p.Text {
+				q := *p
+				q.Text = t
+				np, changed = &q, true
+			}
 		}
+		if changed {
+			copyParts(i)
+		}
+		if parts != nil {
+			parts[i] = np
+		}
+	}
+	if parts != nil {
+		c := *resp.Content
+		c.Parts = parts
+		resp.Content = &c
 	}
 }
 

@@ -1356,3 +1356,24 @@ func TestSearchInvalidWorkspace(t *testing.T) {
 		assert.Error(t, call(), name)
 	}
 }
+
+func TestReasonsRecoversPanics(t *testing.T) {
+	var r reasons
+	u := r.WrapUnary(func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) {
+		panic("boom unary")
+	})
+	_, err := u(context.Background(), connect.NewRequest(&pb.ListWorktreesRequest{}))
+	code, info := errorReason(t, err)
+	assert.Equal(t, connect.CodeInternal, code)
+	assert.Equal(t, "INTERNAL", info.Reason)
+	assert.Contains(t, err.Error(), "boom unary")
+
+	s := r.WrapStreamingHandler(func(context.Context, connect.StreamingHandlerConn) error {
+		panic("boom stream")
+	})
+	err = s(context.Background(), nil)
+	code, info = errorReason(t, err)
+	assert.Equal(t, connect.CodeInternal, code)
+	assert.Equal(t, "INTERNAL", info.Reason)
+	assert.Contains(t, err.Error(), "boom stream")
+}

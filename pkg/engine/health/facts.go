@@ -217,7 +217,11 @@ func Build(in Inputs) Facts {
 		if t.Before(start) || t.After(now) {
 			return -1
 		}
-		return int(dayStart(t).Sub(start).Hours()/24 + 0.5)
+		d := int(dayStart(t.In(now.Location())).Sub(start).Hours()/24 + 0.5)
+		if d < 0 || d >= Days {
+			return -1
+		}
+		return d
 	}
 	f := Facts{At: now, Days: make([]Day, Days)}
 	for i := range f.Days {

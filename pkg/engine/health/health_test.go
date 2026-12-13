@@ -297,3 +297,23 @@ func TestPromptAndParse(t *testing.T) {
 		assert.ErrorIs(t, err, ErrNoVerdict, bad)
 	}
 }
+
+// Audit timestamps in UTC recorded late in a negative-offset local evening
+// belong to the local calendar day rather than overflowing Days (regression
+// for index out of range [30] with length 30 in Build).
+func TestBuildTimezoneAudit(t *testing.T) {
+	loc := time.FixedZone("CST", -6*3600)
+	localNow := time.Date(2026, 12, 12, 20, 25, 5, 0, loc)
+	utcEntry := time.Date(2026, 12, 13, 2, 24, 0, 0, time.UTC) // 20:24 local
+	f := Build(Inputs{
+		Now:    localNow,
+		Skills: []Source{{Name: "go"}},
+		Audit: []audit.Entry{
+			{Time: utcEntry, Kind: audit.KindToolCall, Tool: "activate_skill", Args: map[string]any{"skill_name": "go"}},
+			{Time: localNow.Add(time.Hour), Kind: audit.KindToolCall, Tool: "activate_skill", Args: map[string]any{"skill_name": "go"}},
+		},
+	})
+	goSkill := item(t, f, "skill/go")
+	assert.Equal(t, 2, goSkill.Uses)
+	assert.Equal(t, 1, goSkill.Daily[Days-1])
+}

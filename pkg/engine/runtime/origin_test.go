@@ -565,3 +565,17 @@ func TestWithPrunedRequestSkipsRedundantPruning(t *testing.T) {
 	}
 	assert.Equal(t, "old", inner2.Requests[0].Contents[2].Parts[0].FunctionResponse.Response["content"])
 }
+
+func TestAdaptRequestClosesInterruptedToolLoop(t *testing.T) {
+	req := &model.LLMRequest{Contents: []*genai.Content{
+		genai.NewContentFromText("hi", genai.RoleUser),
+		{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "read_file"}}}},
+		{Role: genai.RoleUser, Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{ID: "c1", Name: "read_file", Response: map[string]any{"ok": true}}}}},
+		genai.NewContentFromText("try again", genai.RoleUser),
+	}}
+	got := adaptRequest(fromGPT, req)
+	require.Len(t, got.Contents, 5)
+	assert.Equal(t, genai.RoleModel, got.Contents[3].Role)
+	assert.Equal(t, genai.RoleUser, got.Contents[4].Role)
+	assert.Equal(t, "try again", got.Contents[4].Parts[0].Text)
+}

@@ -23,9 +23,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -558,8 +560,18 @@ func toAPI(err error) error {
 type reasons struct{}
 
 func (reasons) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
-	return func(ctx context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
-		res, err := next(ctx, r)
+	return func(ctx context.Context, r connect.AnyRequest) (res connect.AnyResponse, err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				proc := ""
+				if r != nil {
+					proc = r.Spec().Procedure
+				}
+				slog.ErrorContext(ctx, "rpc handler panicked", "procedure", proc, "panic", p, "stack", string(debug.Stack()))
+				err = apiError(connect.CodeInternal, "INTERNAL", fmt.Errorf("internal panic: %v", p))
+			}
+		}()
+		res, err = next(ctx, r)
 		return res, withReason(err)
 	}
 }
@@ -569,7 +581,17 @@ func (reasons) WrapStreamingClient(next connect.StreamingClientFunc) connect.Str
 }
 
 func (reasons) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
-	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
+	return func(ctx context.Context, conn connect.StreamingHandlerConn) (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				proc := ""
+				if conn != nil {
+					proc = conn.Spec().Procedure
+				}
+				slog.ErrorContext(ctx, "rpc stream handler panicked", "procedure", proc, "panic", p, "stack", string(debug.Stack()))
+				err = apiError(connect.CodeInternal, "INTERNAL", fmt.Errorf("internal panic: %v", p))
+			}
+		}()
 		return withReason(next(ctx, conn))
 	}
 }
