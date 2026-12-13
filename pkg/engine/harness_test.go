@@ -475,6 +475,10 @@ func TestHarnessFailing(t *testing.T) {
 	assert.Contains(t, w.Suggestions(context.Background()).Tiles, api.Suggestion{Kind: api.SuggestHarnessUpdate, Detail: "skills"})
 
 	write(t, w.Dir(), ".agents/skills/deploy/SKILL.md", "---\nname: deploy\ndescription: Deploys\n---\nRun make deploy.\n")
+	// Advance mtime past the audit entries logged above even on filesystems whose
+	// VFS timestamp granularity lags wall-clock time by a few milliseconds.
+	updated := time.Now().Add(time.Second)
+	require.NoError(t, os.Chtimes(filepath.Join(w.Dir(), ".agents/skills/deploy/SKILL.md"), updated, updated))
 	assert.Empty(t, w.harnessFailing(), "changed since: the update was made")
 }
 

@@ -48,6 +48,8 @@ func initTestGitRepo(t *testing.T) string {
 		require.NoError(t, err, "git %v: %s", args, out)
 	}
 	run("init", "-q")
+	run("config", "user.name", "test")
+	run("config", "user.email", "test@example.com")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
 	run("add", ".")
 	run("commit", "-q", "-m", "initial")
