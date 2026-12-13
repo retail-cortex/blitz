@@ -177,6 +177,7 @@ go_library(
         "content/guide/voice.md",
         "content/guide/workers.md",
         "content/guide/workflows.md",
+        "content/guide/worktrees.md",
         "content/products/_index.md",
         "content/products/cli.md",
         "content/products/desktop/_index.md",

@@ -13,7 +13,7 @@ Blitz 1.5.1 is a patch release focused on **worktree management and advanced-mod
 
 ### What's new & better
 
-- **Desktop Worktrees management & advanced-mode gating (`DESK-07`, `SRV-06`).**
+- **Desktop Worktrees management & advanced-mode gating (`DESK-07`, `SRV-06`).** See [Working in parallel (worktrees)](../../guide/worktrees.md) for a plain-English overview.
   - **Worktrees drawer (`Changes → Worktrees…`).** View every worktree under `.blitz/worktrees/`, its `blitz/<name>` branch, linked chat, commit count/subject ahead of `HEAD`, and status (**Unused**, **Folder missing**, **Uncommitted changes**, or **N commits ahead**), with one-click **Prune unused**, **View changes**, **Merge into \<branch\>** (squash merge), and **Remove** (with confirmation for dirty worktrees or unmerged branches).
   - **Advanced-mode gating.** Worktree creation (**New worktree chat**), worktree history tags, and worktree management menus are now hidden unless **Show advanced** is enabled.
   - **Session deletion cleanup.** Deleting a chat linked to an unsettled worktree now offers an opt-in checkbox to remove the clean worktree at the same time.
