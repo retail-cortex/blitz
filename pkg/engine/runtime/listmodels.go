@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -93,7 +92,7 @@ func setUpProviders(cfg *config.Config) (out []string) {
 			out = append(org, slices.DeleteFunc(out, func(p string) bool { ok, _ := cfg.Org.Policy.OwnProvider(p); return !ok })...)
 		}()
 	}
-	if cfg.LLM.Gemini.APIKey != "" || cfg.LLM.Gemini.APIKeyCommand != "" || cfg.LLM.Gemini.UsesADC() || config.ADCFile() != "" || os.Getenv("GEMINI_API_KEY") != "" || os.Getenv("GOOGLE_API_KEY") != "" {
+	if cfg.LLM.Gemini.APIKey != "" || cfg.LLM.Gemini.APIKeyCommand != "" || cfg.LLM.Gemini.UsesADC() || config.ADCFile() != "" {
 		out = append(out, "gemini")
 	}
 	a := cfg.LLM.Anthropic

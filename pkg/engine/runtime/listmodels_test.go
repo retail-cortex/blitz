@@ -226,21 +226,27 @@ func TestActiveProviders(t *testing.T) {
 	assert.Equal(t, []string{"openai"}, ConfiguredProviders(cfg), "active and set up")
 }
 
-// setUpProviders detects gemini via ADC file or environment API keys, and
+// setUpProviders detects gemini via ADC file or loaded environment API keys, and
 // listProvider("gemini") queries Vertex AI's base publisher models.
 func TestGeminiADCAndVertexListModels(t *testing.T) {
-	t.Run("detects gemini via env and ADC file", func(t *testing.T) {
+	t.Run("detects gemini via loaded env keys and ADC file", func(t *testing.T) {
 		noGoogle(t)
+		t.Setenv("HOME", t.TempDir())
 		cfg := config.DefaultConfig()
 		cfg.LLM.Gemini.APIKey = ""
 		assert.NotContains(t, ConfiguredProviders(cfg), "gemini")
 
+		ws := t.TempDir()
 		t.Setenv("GEMINI_API_KEY", "env-key")
-		assert.Contains(t, ConfiguredProviders(cfg), "gemini")
+		loaded, err := config.LoadWorkspace("", ws)
+		require.NoError(t, err)
+		assert.Contains(t, ConfiguredProviders(loaded), "gemini")
 		t.Setenv("GEMINI_API_KEY", "")
 
 		t.Setenv("GOOGLE_API_KEY", "google-env-key")
-		assert.Contains(t, ConfiguredProviders(cfg), "gemini")
+		loaded, err = config.LoadWorkspace("", ws)
+		require.NoError(t, err)
+		assert.Contains(t, ConfiguredProviders(loaded), "gemini")
 		t.Setenv("GOOGLE_API_KEY", "")
 
 		adc := filepath.Join(t.TempDir(), "adc.json")
