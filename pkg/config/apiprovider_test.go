@@ -15,6 +15,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -84,6 +85,15 @@ func TestAPIConfigCheck(t *testing.T) {
 			a.Headers = map[string]string{"X-Tenant": "t"}
 			a.ModelsHeaders = map[string]string{"Authorization": TokenPlaceholder}
 		}, ""},
+		// Model discovery JSON path mapping (MDL-116, ENG-07).
+		"json paths valid": {func(a *APIConfig) {
+			a.ModelsValuesPath = "$.result.models[*]"
+			a.ModelsIDPath = "model.id"
+			a.ModelsDisplayNamePath = "['display.name']"
+		}, ""},
+		"bad models_values_path":       {func(a *APIConfig) { a.ModelsValuesPath = "result..models" }, "models_values_path"},
+		"bad models_id_path":           {func(a *APIConfig) { a.ModelsIDPath = "id[abc]" }, "models_id_path"},
+		"bad models_display_name_path": {func(a *APIConfig) { a.ModelsDisplayNamePath = "label\nnext" }, "models_display_name_path"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -281,14 +291,39 @@ func TestSetProviderAPI(t *testing.T) {
 		// Saving again replaces them: what's left out is removed.
 		require.NoError(t, save(APIProviderSettings{
 			BaseURL: "https://gateway.example.com", TokenScript: "echo t",
+			Headers:               []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
+			ModelsValuesPath:      " result.items ",
+			ModelsIDPath:          " code ",
+			ModelsDisplayNamePath: " meta.label ",
+			APIs:                  map[string]string{"*": GatewayResponses},
+		}))
+		cfg, err = Load("")
+		require.NoError(t, err)
+		assert.Empty(t, cfg.LLM.API.ModelsPath)
+		assert.Equal(t, "result.items", cfg.LLM.API.ModelsValuesPath)
+		assert.Equal(t, "code", cfg.LLM.API.ModelsIDPath)
+		assert.Equal(t, "meta.label", cfg.LLM.API.ModelsDisplayNamePath)
+		assert.True(t, cfg.LLM.API.HasModelsMapping())
+		assert.Equal(t, map[string]string{"*": GatewayResponses}, cfg.LLM.API.APIs)
+		assert.Empty(t, cfg.LLM.API.Paths)
+		info, err = Describe("", "")
+		require.NoError(t, err)
+		assert.Equal(t, "result.items", info.API.ModelsValuesPath)
+		assert.Equal(t, "code", info.API.ModelsIDPath)
+		assert.Equal(t, "meta.label", info.API.ModelsDisplayNamePath)
+
+		// Clearing the JSON paths removes them from the file.
+		require.NoError(t, save(APIProviderSettings{
+			BaseURL: "https://gateway.example.com", TokenScript: "echo t",
 			Headers: []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
 			APIs:    map[string]string{"*": GatewayResponses},
 		}))
 		cfg, err = Load("")
 		require.NoError(t, err)
-		assert.Empty(t, cfg.LLM.API.ModelsPath)
-		assert.Equal(t, map[string]string{"*": GatewayResponses}, cfg.LLM.API.APIs)
-		assert.Empty(t, cfg.LLM.API.Paths)
+		assert.False(t, cfg.LLM.API.HasModelsMapping())
+		assert.Empty(t, cfg.LLM.API.ModelsValuesPath)
+		assert.Empty(t, cfg.LLM.API.ModelsIDPath)
+		assert.Empty(t, cfg.LLM.API.ModelsDisplayNamePath)
 	})
 
 	t.Run("empty value keeps it, missing header is removed", func(t *testing.T) {
@@ -340,4 +375,82 @@ func TestAPIProviderIsValid(t *testing.T) {
 	assert.ErrorContains(t, err, "antigravity or claude-acp")
 	_, err = SetAPIKey("", "", "api", "k")
 	assert.Error(t, err, "the api provider takes no key")
+}
+
+// ParseJSONPath and JSONPath.Eval support dot paths, optional "$." prefix,
+// array indices, wildcards (arrays and maps), and quoted keys (MDL-116, ENG-07).
+func TestJSONPathParseAndEval(t *testing.T) {
+	const sample = `{
+		"data": [
+			{"id": "m1", "meta": {"display.name": "Model One", "tags": ["fast", "chat"]}},
+			{"id": "m2", "meta": {"display.name": "Model Two", "tags": ["pro"]}}
+		],
+		"by_name": {
+			"b": {"code": "beta"},
+			"a": {"code": "alpha"}
+		},
+		"groups": [
+			{"models": ["g1", "g2"]},
+			{"models": ["g3"]}
+		]
+	}`
+	var doc any
+	require.NoError(t, json.Unmarshal([]byte(sample), &doc))
+
+	evalCases := []struct {
+		name string
+		path string
+		want []any
+	}{
+		{"empty path returns root", "", []any{doc}},
+		{"dollar root", "$", []any{doc}},
+		{"dot root", ".", []any{doc}},
+		{"simple key", "data[0].id", []any{"m1"}},
+		{"dollar prefix", "$.data[1].id", []any{"m2"}},
+		{"leading dot", ".data[0].meta['display.name']", []any{"Model One"}},
+		{"double quoted bracket key", `data[1].meta["display.name"]`, []any{"Model Two"}},
+		{"wildcard array", "data[*].id", []any{"m1", "m2"}},
+		{"empty bracket wildcard", "data[].meta.tags[0]", []any{"fast", "pro"}},
+		{"nested wildcard flattening", "groups[*].models[*]", []any{"g1", "g2", "g3"}},
+		{"wildcard on map sorted by key", "by_name[*].code", []any{"alpha", "beta"}},
+		{"missing key returns nil", "nope.missing", nil},
+		{"out of bounds index returns nil", "data[9].id", nil},
+	}
+	for _, tc := range evalCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := ParseJSONPath(tc.path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, p.Eval(doc))
+		})
+	}
+	assert.Nil(t, (JSONPath{}).Eval(nil))
+
+	// Escaped quote inside bracket key.
+	var quotedDoc any
+	require.NoError(t, json.Unmarshal([]byte(`{"a'b":"ok"}`), &quotedDoc))
+	p, err := ParseJSONPath(`['a\'b']`)
+	require.NoError(t, err)
+	assert.Equal(t, []any{"ok"}, p.Eval(quotedDoc))
+
+	for _, bad := range []string{
+		"a..b",
+		"a.",
+		"..",
+		"$foo",
+		"a[",
+		"a[0",
+		"a[-1]",
+		"a[foo]",
+		"a['unterminated]",
+		`a[""]`,
+		"a[0]bar",
+		"a]b",
+		"a\nb",
+		"a[0].",
+		"a. .b",
+	} {
+		t.Run("invalid/"+bad, func(t *testing.T) {
+			assert.Error(t, CheckJSONPath(bad))
+		})
+	}
 }

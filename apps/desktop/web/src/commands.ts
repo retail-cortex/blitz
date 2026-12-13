@@ -88,7 +88,247 @@ export function matchCommands(draft: string, all: CommandSpec[]): CommandSpec[] 
   // The command typed in full first: Enter runs /mode, not /model.
   const starts = all.filter((c) => c.name.startsWith(q)).sort((a, b) => Number(b.name === q) - Number(a.name === q));
   const contains = all.filter((c) => !c.name.startsWith(q) && (c.name.includes(q) || (q.length > 2 && c.description.toLowerCase().includes(q))));
-  return [...starts, ...contains].slice(0, 12);
+  return [...starts, ...contains];
+}
+
+/** A categorized group of slash commands, matching /help's structure. */
+export interface CommandSection {
+  /** Stable identifier for the group ("group:<id>" or "source:<src>"). */
+  id: string;
+  /** Localized category heading. */
+  title: string;
+  commands: CommandSpec[];
+}
+
+function sourceTitle(src: string): string {
+  const key = `help.source.${src}`;
+  const exact = t(key);
+  if (exact !== key) return exact;
+  const base = src.split(/[: ]/)[0];
+  const baseKey = `help.source.${base}`;
+  const fallback = t(baseKey);
+  if (fallback !== baseKey) return `${fallback}: ${src.slice(base.length + 1)}`;
+  return src ? `${t("desktop.help.custom")} · ${src}` : t("desktop.help.custom");
+}
+
+/**
+ * Groups slash commands into /help's categories: built-ins in commandGroups order
+ * (sorted by name within each group), followed by custom/workspace commands grouped
+ * by source.
+ */
+export function groupCommands(commands: readonly CommandSpec[]): CommandSection[] {
+  const byName = (a: CommandSpec, b: CommandSpec) => a.name.localeCompare(b.name);
+  const sections: CommandSection[] = [];
+  for (const g of commandGroups) {
+    const list = commands.filter((c) => c.source === "builtin" && c.group === g).sort(byName);
+    if (list.length > 0) sections.push({ id: `group:${g}`, title: t(`help.group.${g}`), commands: list });
+  }
+  const ungroupedBuiltins = commands.filter((c) => c.source === "builtin" && (!c.group || !commandGroups.includes(c.group))).sort(byName);
+  if (ungroupedBuiltins.length > 0) sections.push({ id: "group:other", title: t("desktop.commands"), commands: ungroupedBuiltins });
+  const custom = commands.filter((c) => c.source !== "builtin");
+  if (custom.length > 0) {
+    const sources = [...new Set(custom.map((c) => c.source))].sort((a, b) => sourceRank(a) - sourceRank(b) || a.localeCompare(b));
+    for (const src of sources) {
+      const list = custom.filter((c) => c.source === src).sort(byName);
+      if (list.length > 0) sections.push({ id: `source:${src}`, title: sourceTitle(src), commands: list });
+    }
+  }
+  return sections;
+}
+
+/**
+ * Default selected index in the rendered command list for the current draft:
+ * exact command name first (so Enter runs /mode rather than completing /model),
+ * then first prefix match, else 0.
+ */
+export function defaultCommandPick(draft: string, commands: readonly CommandSpec[]): number {
+  if (commands.length === 0) return 0;
+  const q = /^\s*\/(\S*)$/.exec(draft)?.[1].toLowerCase() ?? "";
+  if (!q) return 0;
+  const exact = commands.findIndex((c) => c.name === q);
+  if (exact >= 0) return exact;
+  const starts = commands.findIndex((c) => c.name.startsWith(q));
+  return starts >= 0 ? starts : 0;
+}
+
+interface ArgSpec {
+  value: string;
+  detailKey?: string;
+  needsArg?: boolean;
+}
+
+/** Fixed subcommands and options for built-in slash commands, offered for Tab/Enter completion. */
+const commandArgSpecs: Readonly<Record<string, readonly ArgSpec[]>> = {
+  mode: [
+    { value: "auto", detailKey: "desktop.mode.auto.detail" },
+    { value: "default", detailKey: "desktop.mode.default.detail" },
+    { value: "accept-edits", detailKey: "desktop.mode.accept-edits.detail" },
+    { value: "plan", detailKey: "desktop.mode.plan.detail" },
+    { value: "dont-ask", detailKey: "desktop.mode.dont-ask.detail" },
+    { value: "bypass", detailKey: "desktop.mode.bypass.detail" },
+  ],
+  effort: [
+    { value: "minimal", detailKey: "desktop.effort.minimal.detail" },
+    { value: "low", detailKey: "desktop.effort.low.detail" },
+    { value: "medium", detailKey: "desktop.effort.medium.detail" },
+    { value: "high", detailKey: "desktop.effort.high.detail" },
+    { value: "max", detailKey: "desktop.effort.max.detail" },
+    { value: "auto", detailKey: "desktop.effort.auto.detail" },
+  ],
+  theme: [
+    { value: "system", detailKey: "desktop.palette.theme_system" },
+    { value: "light", detailKey: "desktop.palette.theme_light" },
+    { value: "dark", detailKey: "desktop.palette.theme_dark" },
+  ],
+  skills: [
+    { value: "list" },
+    { value: "show", needsArg: true },
+    { value: "search", needsArg: true },
+    { value: "install", needsArg: true },
+    { value: "registry" },
+    { value: "update" },
+  ],
+  agents: [{ value: "update" }],
+  rules: [{ value: "update" }],
+  session: [{ value: "save", needsArg: true }],
+  optimize: [
+    { value: "status" },
+    { value: "on" },
+    { value: "off" },
+    { value: "coding" },
+    { value: "general" },
+    { value: "tokens", needsArg: true },
+    { value: "filler", needsArg: true },
+  ],
+  tiers: [
+    { value: "status" },
+    { value: "on" },
+    { value: "off" },
+    { value: "lightweight", needsArg: true },
+    { value: "mid", needsArg: true },
+    { value: "frontier", needsArg: true },
+    { value: "escalate", needsArg: true },
+    { value: "compress", needsArg: true },
+    { value: "verify", needsArg: true },
+    { value: "effort", needsArg: true },
+  ],
+  goal: [{ value: "clear" }],
+  graph: [
+    { value: "overview" },
+    { value: "query", needsArg: true },
+    { value: "neighbors", needsArg: true },
+    { value: "path", needsArg: true },
+    { value: "community", needsArg: true },
+  ],
+  loop: [{ value: "stop", needsArg: true }],
+  search: [
+    { value: "files", needsArg: true },
+    { value: "documents", needsArg: true },
+    { value: "chats", needsArg: true },
+    { value: "notes", needsArg: true },
+    { value: "all", needsArg: true },
+    { value: "web", needsArg: true },
+    { value: "session", needsArg: true },
+    { value: "status" },
+    { value: "reindex" },
+  ],
+  tasks: [
+    { value: "show", needsArg: true },
+    { value: "stop", needsArg: true },
+  ],
+  attach: [{ value: "clear" }],
+  memory: [
+    { value: "reload" },
+    { value: "show" },
+    { value: "add", needsArg: true },
+    { value: "notes" },
+    { value: "forget", needsArg: true },
+  ],
+  approvals: [
+    { value: "revoke", needsArg: true },
+    { value: "clear" },
+  ],
+  permissions: [
+    { value: "allow", needsArg: true },
+    { value: "ask", needsArg: true },
+    { value: "deny", needsArg: true },
+    { value: "remove", needsArg: true },
+  ],
+  envs: [
+    { value: "prune" },
+    { value: "remove", needsArg: true },
+  ],
+  license: [{ value: "full" }, { value: "third-party" }],
+  undo: [{ value: "--force" }],
+};
+
+/** A completable subcommand or fixed option for a slash command's argument. */
+export interface CommandArgOption {
+  /** The argument token to insert (e.g. "plan", "high", "update"). */
+  value: string;
+  /** Optional localized description shown beside the option. */
+  detail?: string;
+  /** Full draft text to set when chosen. */
+  insert: string;
+  /** Whether the current draft already matches this option verbatim. */
+  exact: boolean;
+}
+
+/** Usage hint and completable argument options when typing "/cmd …". */
+export interface CommandArgHint {
+  command: CommandSpec;
+  /** Formatted usage string ("/<name> <args>" or "/<name>"). */
+  usage: string;
+  /** Matching fixed subcommands/options for the first argument token. */
+  options: CommandArgOption[];
+}
+
+/**
+ * Returns a usage hint and any matching completable subcommands/options when the
+ * user has typed "/cmd " (a known command followed by a space on a single line).
+ */
+export function commandArgHint(draft: string, all: readonly CommandSpec[]): CommandArgHint | null {
+  const m = /^\s*\/([A-Za-z0-9][\w:.-]*)\s+([\s\S]*)$/.exec(draft);
+  if (!m) return null;
+  const rest = m[2];
+  if (rest.includes("\n")) return null;
+  const rawName = m[1].toLowerCase();
+  const name = rawName === "set" ? "config" : rawName;
+  const command = all.find((c) => c.name === name);
+  if (!command) return null;
+
+  const usage = command.args ? `/${command.name} ${command.args}` : `/${command.name}`;
+  const specs = commandArgSpecs[command.name];
+  const options: CommandArgOption[] = [];
+
+  if (specs && !/\s/.test(rest)) {
+    const q = rest.toLowerCase();
+    const trimmed = draft.trim().toLowerCase();
+    const resolved = specs.map((s) => ({ spec: s, detail: s.detailKey ? t(s.detailKey) : undefined }));
+    const matching = q
+      ? [
+          ...resolved
+            .filter(({ spec }) => spec.value.toLowerCase().startsWith(q))
+            .sort((a, b) => Number(b.spec.value.toLowerCase() === q) - Number(a.spec.value.toLowerCase() === q)),
+          ...resolved.filter(
+            ({ spec, detail }) =>
+              !spec.value.toLowerCase().startsWith(q) &&
+              (spec.value.toLowerCase().includes(q) || (q.length >= 2 && !!detail && detail.toLowerCase().includes(q))),
+          ),
+        ]
+      : resolved;
+    for (const { spec, detail } of matching) {
+      const base = `/${command.name} ${spec.value}`;
+      options.push({
+        value: spec.value,
+        detail,
+        insert: `${base}${spec.needsArg ? " " : ""}`,
+        exact: trimmed === base.toLowerCase(),
+      });
+    }
+  }
+
+  return { command, usage, options };
 }
 
 /**

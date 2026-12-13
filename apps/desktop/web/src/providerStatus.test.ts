@@ -14,21 +14,29 @@
  * limitations under the License.
  */
 
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { DescribeConfigResponseSchema, KeySource, SignInStatusSchema, type ProviderConfig } from "./gen/blitz/v1/config_pb";
-import { noProviderReady, plainReason, providerState, type OllamaProbe, type ProviderFacts } from "./providerStatus";
+import { DescribeConfigResponseSchema, EnterpriseStateSchema, KeySource, SignInStatusSchema, type ProviderConfig } from "./gen/blitz/v1/config_pb";
+import { listedProviders, noProviderReady, plainReason, providerState, type OllamaProbe, type ProviderFacts } from "./providerStatus";
 
-const facts = (providers: Partial<ProviderConfig>[], more: { signedIn?: string[]; checking?: boolean; ollama?: OllamaProbe; gateway?: string } = {}): ProviderFacts => ({
+const facts = (providers: Partial<ProviderConfig>[], more: { signedIn?: string[]; checking?: boolean; ollama?: OllamaProbe; gateway?: string; org?: MessageInitShape<typeof EnterpriseStateSchema> | null } = {}): ProviderFacts => ({
   desc: create(DescribeConfigResponseSchema, { providers: providers as ProviderConfig[], api: { baseUrl: more.gateway ?? "" } }),
   signIns: more.checking
     ? {}
     : Object.fromEntries(["google", "anthropic"].map((p) => [p, create(SignInStatusSchema, { provider: p, signedIn: !!more.signedIn?.includes(p), detail: "you@example.com" })])),
   ollama: "ollama" in more ? more.ollama : { running: false, models: 0 },
+  org: more.org ? create(EnterpriseStateSchema, more.org) : null,
 });
 
 describe("providerState", () => {
+  it("lists enterprise among the providers", () => {
+    expect(listedProviders).toContain("enterprise");
+  });
+
   it.each([
+    ["enterprise not connected", "enterprise", facts([]), { key: "not_set", tone: "none", ready: false }],
+    ["enterprise signed in", "enterprise", facts([], { org: { url: "https://org.example.com", signedIn: true, email: "ana@acme.com" } }), { key: "org_signed_in", params: { email: "ana@acme.com" }, tone: "ok", ready: true }],
+    ["enterprise signed out", "enterprise", facts([], { org: { url: "https://org.example.com", signedIn: false } }), { key: "org_signed_out", tone: "warn", ready: false }],
     ["a key in the keychain", "gemini", facts([{ name: "gemini", keySource: KeySource.KEYCHAIN }]), { key: "keychain", tone: "ok", ready: true }],
     ["a key from the environment", "anthropic", facts([{ name: "anthropic", keySource: KeySource.ENVIRONMENT }]), { key: "environment", tone: "ok", ready: true }],
     ["the global key, in a workspace", "openai", facts([{ name: "openai", keySource: KeySource.INHERITED }]), { key: "inherited", tone: "ok", ready: true }],
@@ -58,6 +66,8 @@ describe("noProviderReady", () => {
   it.each([
     ["nothing set up", facts([{ name: "gemini", keySource: KeySource.NONE }]), true],
     ["a key", facts([{ name: "gemini", keySource: KeySource.ENVIRONMENT }]), false],
+    ["enterprise signed in", facts([], { org: { url: "https://org.example.com", signedIn: true, email: "ana@acme.com" } }), false],
+    ["enterprise signed out", facts([], { org: { url: "https://org.example.com", signedIn: false } }), true],
     ["Ollama running", facts([], { ollama: { running: true, models: 1 } }), false],
     ["Ollama still being asked", facts([], { ollama: undefined }), false],
     ["only a sign-in found (it still needs setting up)", facts([{ name: "gemini", keySource: KeySource.NONE }], { signedIn: ["google"] }), true],

@@ -21,11 +21,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"cloud.google.com/go/auth"
 	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/redact"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/adk/v2/model"
+	"google.golang.org/genai"
 )
 
 // Only models that hold a conversation are chat models; a name Blitz
@@ -221,6 +226,54 @@ func TestActiveProviders(t *testing.T) {
 	assert.Equal(t, []string{"openai"}, ConfiguredProviders(cfg), "active and set up")
 }
 
+// setUpProviders detects gemini via ADC file or environment API keys, and
+// listProvider("gemini") queries Vertex AI's base publisher models.
+func TestGeminiADCAndVertexListModels(t *testing.T) {
+	t.Run("detects gemini via env and ADC file", func(t *testing.T) {
+		noGoogle(t)
+		cfg := config.DefaultConfig()
+		cfg.LLM.Gemini.APIKey = ""
+		assert.NotContains(t, ConfiguredProviders(cfg), "gemini")
+
+		t.Setenv("GEMINI_API_KEY", "env-key")
+		assert.Contains(t, ConfiguredProviders(cfg), "gemini")
+		t.Setenv("GEMINI_API_KEY", "")
+
+		t.Setenv("GOOGLE_API_KEY", "google-env-key")
+		assert.Contains(t, ConfiguredProviders(cfg), "gemini")
+		t.Setenv("GOOGLE_API_KEY", "")
+
+		adc := filepath.Join(t.TempDir(), "adc.json")
+		require.NoError(t, os.WriteFile(adc, []byte(`{}`), 0o600))
+		t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", adc)
+		assert.Contains(t, ConfiguredProviders(cfg), "gemini")
+	})
+
+	t.Run("Vertex AI lists publishers/google/models (QueryBase)", func(t *testing.T) {
+		noGoogle(t)
+		var gotPath string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"publisherModels":[{"name":"publishers/google/models/gemini-2.5-flash"},{"name":"publishers/google/models/gemini-2.5-pro"}]}`))
+		}))
+		t.Cleanup(srv.Close)
+		t.Setenv("GOOGLE_VERTEX_BASE_URL", srv.URL)
+		oldCreds := googleCredentials
+		googleCredentials = func() (*auth.Credentials, error) {
+			return auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: tokens{}}), nil
+		}
+		t.Cleanup(func() { googleCredentials = oldCreds })
+
+		cfg := config.DefaultConfig()
+		cfg.LLM.Gemini = config.GeminiConfig{Auth: config.AuthADC, ProjectID: "proj-1", Location: "us-central1"}
+		ids, err := listProvider(context.Background(), cfg, "gemini")
+		require.NoError(t, err)
+		assert.Contains(t, gotPath, "publishers/google/models")
+		assert.ElementsMatch(t, []string{"gemini-2.5-flash", "gemini-2.5-pro"}, ids)
+	})
+}
+
 // Antigravity is listed when configured or answering on this machine.
 func TestListModelsAntigravity(t *testing.T) {
 	was := antigravityAnswers
@@ -308,4 +361,349 @@ func TestListClaudeACPModels(t *testing.T) {
 			assert.Contains(t, ConfiguredProviders(cfg), "claude-acp")
 		})
 	}
+}
+
+// Custom API model discovery supports explicit JSON path mapping for the
+// entries array, model ID, and optional display name (MDL-116, ENG-07).
+func TestAPIModelListJSONPaths(t *testing.T) {
+	was := discoveryTransformModel
+	t.Cleanup(func() { discoveryTransformModel = was })
+	llmCalled := false
+	discoveryTransformModel = func(context.Context, *config.Config) (model.LLM, error) {
+		llmCalled = true
+		return nil, nil
+	}
+
+	cases := []struct {
+		name        string
+		body        string
+		valuesPath  string
+		idPath      string
+		displayPath string
+		want        []ListedModel
+		wantErr     string
+	}{
+		{
+			name:        "nested values, id, and display name",
+			body:        `{"result":{"available":[{"model_code":"corp-gpt-5","meta":{"title":"Corporate GPT-5"}},{"model_code":"corp-claude","meta":{"title":"Corporate Claude"}},{"model_code":"corp-gpt-5","meta":{"title":"Dup"}}]}}`,
+			valuesPath:  "result.available",
+			idPath:      "model_code",
+			displayPath: "meta.title",
+			want: []ListedModel{
+				{ID: "corp-claude", DisplayName: "Corporate Claude"},
+				{ID: "corp-gpt-5", DisplayName: "Corporate GPT-5"},
+			},
+		},
+		{
+			name:       "root array of plain strings",
+			body:       `["m-beta","m-alpha"]`,
+			valuesPath: "$",
+			idPath:     ".",
+			want:       []ListedModel{{ID: "m-alpha"}, {ID: "m-beta"}},
+		},
+		{
+			name:        "wildcard flattening across vendor groups",
+			body:        `{"catalog":[{"vendor":"a","models":[{"slug":"m2","label":"Model Two"}]},{"vendor":"b","models":[{"slug":"m1","label":"m1"}]}]}`,
+			valuesPath:  "catalog[*].models",
+			idPath:      "slug",
+			displayPath: "label",
+			want: []ListedModel{
+				{ID: "m1", DisplayName: ""},
+				{ID: "m2", DisplayName: "Model Two"},
+			},
+		},
+		{
+			name:        "map wildcard sorted by key",
+			body:        `{"models":{"b":{"id":"model-b","label":"Beta"},"a":{"id":"model-a","label":"Alpha"}}}`,
+			valuesPath:  "models[*]",
+			idPath:      "id",
+			displayPath: "label",
+			want: []ListedModel{
+				{ID: "model-a", DisplayName: "Alpha"},
+				{ID: "model-b", DisplayName: "Beta"},
+			},
+		},
+		{
+			name:        "id and display path on standard data container",
+			body:        `{"data":[{"code":"custom-1","title":"Custom One"}]}`,
+			idPath:      "code",
+			displayPath: "title",
+			want:        []ListedModel{{ID: "custom-1", DisplayName: "Custom One"}},
+		},
+		{
+			name:       "values path only with standard entry fields",
+			body:       `{"items":[{"id":"std-1","display_name":"Standard One"},{"name":"models/std-2"}]}`,
+			valuesPath: "items",
+			want: []ListedModel{
+				{ID: "std-1", DisplayName: "Standard One"},
+				{ID: "std-2"},
+			},
+		},
+		{
+			name:       "no matches at configured paths",
+			body:       `{"other":[]}`,
+			valuesPath: "result.models",
+			idPath:     "id",
+			wantErr:    "matched no models at the configured JSON paths",
+		},
+		{
+			name:       "non-JSON body with configured paths",
+			body:       `<html>not json</html>`,
+			valuesPath: "data",
+			wantErr:    "isn't JSON",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			llmCalled = false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(srv.Close)
+
+			cfg := config.DefaultConfig()
+			cfg.LLM.Gemini.APIKey = ""
+			cfg.LLM.API = config.APIConfig{
+				BaseURL:               srv.URL,
+				Model:                 "fallback-model",
+				Headers:               map[string]string{"X-Api-Key": "k"},
+				ModelsValuesPath:      tc.valuesPath,
+				ModelsIDPath:          tc.idPath,
+				ModelsDisplayNamePath: tc.displayPath,
+			}
+			listed := ListModels(context.Background(), cfg, "api")
+			require.Len(t, listed, 1)
+			pm := listed[0]
+			assert.False(t, llmCalled, "explicit JSON paths must not invoke LLM transform")
+			if tc.wantErr != "" {
+				require.Error(t, pm.Err)
+				assert.Contains(t, pm.Err.Error(), tc.wantErr)
+				require.Len(t, pm.Models, 1)
+				assert.Equal(t, "fallback-model", pm.Models[0].ID)
+				return
+			}
+			require.NoError(t, pm.Err)
+			got := make([]ListedModel, len(pm.Models))
+			for i, m := range pm.Models {
+				got[i] = ListedModel{ID: m.ID, DisplayName: m.DisplayName}
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// Non-standard Custom API discovery responses fall back to an available
+// configured LLM (safely truncated and redacted) to extract model IDs and
+// display names (MDL-116, ENG-07).
+func TestAPIModelListLLMTransformFallback(t *testing.T) {
+	t.Run("unrecognized JSON transformed by LLM with display names", func(t *testing.T) {
+		was := discoveryTransformModel
+		t.Cleanup(func() { discoveryTransformModel = was })
+
+		mock := NewMockLLM("helper-model",
+			genai.NewContentFromText("```json\n{\"models\":[{\"id\":\"gw-claude\",\"display_name\":\"Gateway Claude\"},{\"id\":\"gw-gpt\",\"display_name\":\"gw-gpt\"}]}\n```", genai.RoleModel),
+		)
+		discoveryTransformModel = func(context.Context, *config.Config) (model.LLM, error) {
+			return mock, nil
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"catalog":{"entries":[{"code":"gw-claude","label":"Gateway Claude"},{"code":"gw-gpt"}]}}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		cfg := config.DefaultConfig()
+		cfg.LLM.Gemini.APIKey = ""
+		cfg.LLM.API = config.APIConfig{
+			BaseURL: srv.URL,
+			Headers: map[string]string{"X-Api-Key": "k"},
+		}
+		listed := ListModels(context.Background(), cfg, "api")
+		require.Len(t, listed, 1)
+		require.NoError(t, listed[0].Err)
+		require.Len(t, listed[0].Models, 2)
+		assert.Equal(t, "gw-claude", listed[0].Models[0].ID)
+		assert.Equal(t, "Gateway Claude", listed[0].Models[0].DisplayName)
+		assert.Equal(t, "gw-gpt", listed[0].Models[1].ID)
+		assert.Empty(t, listed[0].Models[1].DisplayName, "redundant display name matching ID is cleared")
+		assert.Len(t, mock.Requests, 1)
+	})
+
+	t.Run("non-JSON response transformed with truncation and secret redaction", func(t *testing.T) {
+		was := discoveryTransformModel
+		t.Cleanup(func() { discoveryTransformModel = was })
+
+		secretToken := "super-secret-discovery-token-998877"
+		redact.Remember(secretToken)
+
+		mock := NewMockLLM("helper-model",
+			genai.NewContentFromText(`Here you go: {"models":[{"id":"yaml-model","display_name":"YAML Model"}]}`, genai.RoleModel),
+		)
+		discoveryTransformModel = func(context.Context, *config.Config) (model.LLM, error) {
+			return mock, nil
+		}
+
+		hugeBody := "token: " + secretToken + "\nmodels:\n  - id: yaml-model\n" + strings.Repeat("# padding line\n", 4000)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(hugeBody))
+		}))
+		t.Cleanup(srv.Close)
+
+		cfg := config.DefaultConfig()
+		cfg.LLM.Gemini.APIKey = ""
+		cfg.LLM.API = config.APIConfig{
+			BaseURL: srv.URL,
+			Headers: map[string]string{"X-Api-Key": "k"},
+		}
+		listed := ListModels(context.Background(), cfg, "api")
+		require.Len(t, listed, 1)
+		require.NoError(t, listed[0].Err)
+		require.Len(t, listed[0].Models, 1)
+		assert.Equal(t, "yaml-model", listed[0].Models[0].ID)
+		assert.Equal(t, "YAML Model", listed[0].Models[0].DisplayName)
+
+		reqs := mock.Requests
+		require.Len(t, reqs, 1)
+		sent := reqs[0].Contents[0].Parts[0].Text
+		assert.NotContains(t, sent, secretToken, "remembered secrets must be redacted before sending to LLM")
+		assert.Contains(t, sent, "... (truncated)", "oversized responses must be truncated")
+		assert.LessOrEqual(t, len(sent), maxTransformInput+512)
+	})
+
+	t.Run("standard container with non-standard item keys triggers LLM fallback", func(t *testing.T) {
+		was := discoveryTransformModel
+		t.Cleanup(func() { discoveryTransformModel = was })
+
+		mock := NewMockLLM("helper-model",
+			genai.NewContentFromText(`[{"id":"slug-1","label":"Slug One"}]`, genai.RoleModel),
+		)
+		discoveryTransformModel = func(context.Context, *config.Config) (model.LLM, error) {
+			return mock, nil
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"data":[{"slug":"slug-1","title":"Slug One"}]}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		cfg := config.DefaultConfig()
+		cfg.LLM.Gemini.APIKey = ""
+		cfg.LLM.API = config.APIConfig{
+			BaseURL: srv.URL,
+			Headers: map[string]string{"X-Api-Key": "k"},
+		}
+		listed := ListModels(context.Background(), cfg, "api")
+		require.Len(t, listed, 1)
+		require.NoError(t, listed[0].Err)
+		require.Len(t, listed[0].Models, 1)
+		assert.Equal(t, "slug-1", listed[0].Models[0].ID)
+		assert.Equal(t, "Slug One", listed[0].Models[0].DisplayName)
+	})
+
+	t.Run("standard empty list does not invoke LLM", func(t *testing.T) {
+		was := discoveryTransformModel
+		t.Cleanup(func() { discoveryTransformModel = was })
+
+		called := false
+		discoveryTransformModel = func(context.Context, *config.Config) (model.LLM, error) {
+			called = true
+			return nil, nil
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		cfg := config.DefaultConfig()
+		cfg.LLM.Gemini.APIKey = ""
+		cfg.LLM.API = config.APIConfig{
+			BaseURL: srv.URL,
+			Headers: map[string]string{"X-Api-Key": "k"},
+		}
+		listed := ListModels(context.Background(), cfg, "api")
+		require.Len(t, listed, 1)
+		require.Error(t, listed[0].Err)
+		assert.False(t, called)
+	})
+
+	t.Run("no LLM configured suggests JSON paths on unrecognized JSON", func(t *testing.T) {
+		was := discoveryTransformModel
+		t.Cleanup(func() { discoveryTransformModel = was })
+		discoveryTransformModel = func(context.Context, *config.Config) (model.LLM, error) {
+			return nil, nil
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"catalog":[{"code":"m1"}]}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		cfg := config.DefaultConfig()
+		cfg.LLM.Gemini.APIKey = ""
+		cfg.LLM.API = config.APIConfig{
+			BaseURL: srv.URL,
+			Model:   "configured-fallback",
+			Headers: map[string]string{"X-Api-Key": "k"},
+		}
+		listed := ListModels(context.Background(), cfg, "api")
+		require.Len(t, listed, 1)
+		require.Error(t, listed[0].Err)
+		assert.Contains(t, listed[0].Err.Error(), "models_values_path")
+		require.Len(t, listed[0].Models, 1)
+		assert.Equal(t, "configured-fallback", listed[0].Models[0].ID)
+	})
+
+	t.Run("LLM error is surfaced with JSON path hint", func(t *testing.T) {
+		was := discoveryTransformModel
+		t.Cleanup(func() { discoveryTransformModel = was })
+
+		discoveryTransformModel = func(context.Context, *config.Config) (model.LLM, error) {
+			return NewUnavailableModel("helper-model", "upstream unavailable"), nil
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"catalog":[{"code":"m1"}]}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		cfg := config.DefaultConfig()
+		cfg.LLM.Gemini.APIKey = ""
+		cfg.LLM.API = config.APIConfig{
+			BaseURL: srv.URL,
+			Headers: map[string]string{"X-Api-Key": "k"},
+		}
+		listed := ListModels(context.Background(), cfg, "api")
+		require.Len(t, listed, 1)
+		require.Error(t, listed[0].Err)
+		assert.Contains(t, listed[0].Err.Error(), "upstream unavailable")
+		assert.Contains(t, listed[0].Err.Error(), "models_values_path")
+	})
+}
+
+// discoveryModelCandidates selects an available configured provider model in
+// priority order without triggering recursive Ollama listing (MDL-116, ENG-07).
+func TestDiscoveryModelCandidates(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.LLM.Gemini.APIKey = ""
+	cfg.LLM.OpenAI.APIKey = ""
+	cfg.LLM.Anthropic.APIKey = ""
+	assert.Empty(t, discoveryModelCandidates(cfg))
+
+	cfg.LLM.Provider = "openai"
+	cfg.LLM.OpenAI.APIKey = "sk-test"
+	cfg.LLM.OpenAI.Model = "gpt-5-mini"
+	cfg.LLM.Anthropic.APIKey = "ant-test"
+	assert.Equal(t, []string{"openai/gpt-5-mini", "anthropic/claude-opus-5"}, discoveryModelCandidates(cfg))
+
+	// Ollama without explicit model is skipped; with explicit model it's included.
+	cfg2 := config.DefaultConfig()
+	cfg2.LLM.Gemini.APIKey = ""
+	cfg2.LLM.Provider = "ollama"
+	cfg2.LLM.Ollama.BaseURL = "http://localhost:11434/v1"
+	assert.Empty(t, discoveryModelCandidates(cfg2))
+	cfg2.LLM.Ollama.Model = "qwen3:8b"
+	assert.Equal(t, []string{"ollama/qwen3:8b"}, discoveryModelCandidates(cfg2))
 }

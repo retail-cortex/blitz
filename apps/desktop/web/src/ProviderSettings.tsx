@@ -38,8 +38,8 @@ import { ApiProviderForm } from "./ApiProviderForm";
 /** The providers that take API keys. */
 const keyed3 = ["gemini", "anthropic", "openai"];
 /** The providers that list their models, activated rather than used (spec_061 MOD-40, MOD-42). */
-const menuProviders = ["gemini", "anthropic", "openai", "ollama"];
-const providerNames: Record<string, string> = { gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI", ollama: "Ollama", antigravity: "Google Antigravity", "claude-acp": "Claude Code (ACP)" };
+const menuProviders = ["enterprise", "gemini", "anthropic", "openai", "ollama"];
+const providerNames: Record<string, string> = { enterprise: "Enterprise", gemini: "Gemini", anthropic: "Anthropic", openai: "OpenAI", ollama: "Ollama", antigravity: "Google Antigravity", "claude-acp": "Claude Code (ACP)" };
 /** A provider's name in the list (the api provider's is a description: a custom gateway). */
 const nameOf = (p: string) => (p === "api" ? t("desktop.keys.provider.api") : (providerNames[p] ?? p));
 
@@ -122,7 +122,7 @@ const sameChoice = (a: Choice, b: Choice) =>
  * the machine running the service (GetSignIn) and whether Ollama answers
  * there, each asked once per scope (again when asked to: after a change).
  */
-function useProviderFacts(workspace: string, desc: DescribeConfigResponse | undefined): [ProviderFacts | undefined, () => void] {
+function useProviderFacts(workspace: string, desc: DescribeConfigResponse | undefined, org?: EnterpriseState | null): [ProviderFacts | undefined, () => void] {
   const [signIns, setSignIns] = useState<Record<string, SignInStatus | undefined>>({});
   const [ollama, setOllama] = useState<OllamaProbe>();
   const [n, setN] = useState(0);
@@ -144,7 +144,7 @@ function useProviderFacts(workspace: string, desc: DescribeConfigResponse | unde
     };
   }, [workspace, n]);
   const refresh = useCallback(() => setN((x) => x + 1), []);
-  return [desc && { desc, signIns, ollama }, refresh];
+  return [desc && { desc, signIns, ollama, org }, refresh];
 }
 
 /** The outcome of trying a pasted key (CheckApiKey), for the key it was tried with. */
@@ -199,6 +199,7 @@ function tabForProvider(p: string): ProviderTab {
       return "openai";
     case "ollama":
       return "ollama";
+    case "enterprise":
     case "api":
       return "org";
     default:
@@ -208,7 +209,8 @@ function tabForProvider(p: string): ProviderTab {
 
 /**
  * A scope's provider and its sign-in with logical groupings for General,
- * Google (Gemini & Antigravity), Anthropic, OpenAI, Ollama, and Organization.
+ * Google (Gemini & Antigravity), Anthropic, OpenAI, Ollama, and Custom API
+ * (.agents/specs/007 DESK-13).
  */
 export function ProviderSettings({ workspace, compact }: { workspace: string; compact?: boolean }) {
   const snack = useSnackbar();
@@ -232,8 +234,6 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
 
   // The chosen provider's own models: the field never offers another's.
   const catalog = useModelCatalog(workspace, choice.provider);
-  const [facts, refreshFacts] = useProviderFacts(workspace, desc);
-  const keyCheck = useKeyCheck(workspace, choice.provider, choice.method, choice.key);
   // Connected to an organization, its models are the models (spec_053 EN-20).
   const [org, setOrg] = useState<EnterpriseState | null>(null);
   useEffect(() => {
@@ -242,6 +242,8 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
       () => setOrg(null),
     );
   }, [workspace]);
+  const [facts, refreshFacts] = useProviderFacts(workspace, desc, org);
+  const keyCheck = useKeyCheck(workspace, choice.provider, choice.method, choice.key);
 
   // Reads the scope; fresh also starts the choice over from what's saved.
   const load = useCallback(
@@ -283,9 +285,10 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
   };
 
   if (!desc) return <p className="muted">{error || t("desktop.checking")}</p>;
-  const orgModels = org?.url ? <OrganizationModels workspace={workspace} org={org} desc={desc} onSaved={() => void load()} /> : null;
   const allowedOwn = org?.url ? org.ownProviders : null;
-  const shownProviders = allowedOwn ? listedProviders.filter((p) => allowedOwn.some((o) => o.provider === p)) : listedProviders;
+  const shownProviders = allowedOwn
+    ? listedProviders.filter((p) => p === "enterprise" || allowedOwn.some((o) => o.provider === p))
+    : listedProviders.filter((p) => p !== "enterprise");
 
   const keyed = desc.providers.find((p) => p.name === choice.provider);
   const others = authMethods[choice.provider] ?? [];
@@ -340,10 +343,25 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
       snack(t("desktop.keys.default_is_theirs", { provider: nameOf(p) }), { error: true });
       return;
     }
-    const base = desc.activeProviders.length ? desc.activeProviders : listedProviders.filter((x) => ready(x) && menuProviders.includes(x));
+    const base = desc.activeProviders.length ? desc.activeProviders : shownProviders.filter((x) => ready(x) && menuProviders.includes(x));
     const next = on ? [...new Set([...base, p])] : base.filter((x) => x !== p);
+    if (!on && next.length === 0) {
+      snack(t("desktop.keys.default_is_theirs", { provider: nameOf(p) }), { error: true });
+      return;
+    }
     void act(() => config.setConfigValue({ workspace, key: "llm.providers", value: next.join(",") }), t(on ? "desktop.keys.activated" : "desktop.keys.deactivated", { provider: nameOf(p) }));
   };
+  const orgModels = org?.url ? (
+    <OrganizationModels
+      workspace={workspace}
+      org={org}
+      desc={desc}
+      active={isActive("enterprise")}
+      onActivate={() => setActive("enterprise", true)}
+      onDeactivate={() => setActive("enterprise", false)}
+      onSaved={() => void load()}
+    />
+  ) : null;
 
   const isAntigravityActive = saved.provider === "antigravity" || desc.activeProviders.includes("antigravity");
   const disableAntigravity = async () => {
@@ -447,7 +465,8 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
     { value: "anthropic" as const, label: t("desktop.keys.tabs.anthropic") },
     { value: "openai" as const, label: t("desktop.keys.tabs.openai") },
     { value: "ollama" as const, label: t("desktop.keys.tabs.ollama") },
-    { value: "org" as const, label: t("desktop.keys.tabs.org") },
+    // DESK-13: Custom API tab label (replaces Organization on Providers page).
+    { value: "org" as const, label: t("desktop.keys.tabs.api") },
   ];
 
   return (
@@ -465,7 +484,7 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
             pick("anthropic");
           } else if (nextTab === "openai" && choice.provider !== "openai") pick("openai");
           else if (nextTab === "ollama" && choice.provider !== "ollama") pick("ollama");
-          else if (nextTab === "org" && choice.provider !== "api") pick("api");
+          else if (nextTab === "org" && choice.provider !== "api" && choice.provider !== "enterprise") pick(org?.url ? "enterprise" : "api");
         }}
         options={providerTabs}
       />
@@ -1066,7 +1085,23 @@ function ProviderRow({
 /**
  * The organization's models, while Blitz is connected to its service.
  */
-function OrganizationModels({ workspace, org, desc, onSaved }: { workspace: string; org: EnterpriseState; desc: DescribeConfigResponse; onSaved: () => void }) {
+function OrganizationModels({
+  workspace,
+  org,
+  desc,
+  active,
+  onActivate,
+  onDeactivate,
+  onSaved,
+}: {
+  workspace: string;
+  org: EnterpriseState;
+  desc: DescribeConfigResponse;
+  active: boolean;
+  onActivate: () => void;
+  onDeactivate: () => void;
+  onSaved: () => void;
+}) {
   const snack = useSnackbar();
   const [models, setModels] = useState<ListedModel[] | null>(null);
   const [listError, setListError] = useState("");
@@ -1109,10 +1144,12 @@ function OrganizationModels({ workspace, org, desc, onSaved }: { workspace: stri
           name={name}
           state={org.signedIn ? { key: "org_signed_in", params: { email: org.email }, tone: "ok", ready: true } : { key: "org_signed_out", tone: "warn", ready: false }}
           selected
-          inUse
+          inUse={active}
+          active
           busy={busy}
           onSelect={() => {}}
-          onUse={() => {}}
+          onUse={onActivate}
+          onDeactivate={onDeactivate}
         />
       </div>
       <section className="card provider-choice">
@@ -1183,6 +1220,7 @@ function BaseURL({ workspace, p, busy, act }: { workspace: string; p: ProviderCo
  */
 export function ConnectModelCard({ onSetUp }: { onSetUp: () => void }) {
   const [desc, setDesc] = useState<DescribeConfigResponse>();
+  const [org, setOrg] = useState<EnterpriseState | null>(null);
   const [n, setN] = useState(0);
   useEffect(() => {
     let live = true;
@@ -1190,11 +1228,15 @@ export function ConnectModelCard({ onSetUp }: { onSetUp: () => void }) {
       (d) => live && setDesc(d),
       () => undefined,
     );
+    config.getEnterprise({ check: false }).then(
+      (r) => live && setOrg(r.state ?? null),
+      () => live && setOrg(null),
+    );
     return () => {
       live = false;
     };
   }, [n]);
-  const [facts, refresh] = useProviderFacts("", desc);
+  const [facts, refresh] = useProviderFacts("", desc, org);
   useEffect(() => {
     const on = () => {
       setN((x) => x + 1);

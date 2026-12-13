@@ -17,8 +17,10 @@ package runtime
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -71,7 +73,7 @@ const listTimeout = 20 * time.Second
 func ConfiguredProviders(cfg *config.Config) []string {
 	out := setUpProviders(cfg)
 	if active := cfg.LLM.Providers; len(active) > 0 { // spec_061_models MOD-40
-		out = slices.DeleteFunc(out, func(p string) bool { return p != "enterprise" && !slices.Contains(active, p) })
+		out = slices.DeleteFunc(out, func(p string) bool { return !slices.Contains(active, p) })
 	}
 	return out
 }
@@ -91,7 +93,7 @@ func setUpProviders(cfg *config.Config) (out []string) {
 			out = append(org, slices.DeleteFunc(out, func(p string) bool { ok, _ := cfg.Org.Policy.OwnProvider(p); return !ok })...)
 		}()
 	}
-	if cfg.LLM.Gemini.APIKey != "" || cfg.LLM.Gemini.APIKeyCommand != "" || cfg.LLM.Gemini.UsesADC() {
+	if cfg.LLM.Gemini.APIKey != "" || cfg.LLM.Gemini.APIKeyCommand != "" || cfg.LLM.Gemini.UsesADC() || config.ADCFile() != "" || os.Getenv("GEMINI_API_KEY") != "" || os.Getenv("GOOGLE_API_KEY") != "" {
 		out = append(out, "gemini")
 	}
 	a := cfg.LLM.Anthropic
@@ -145,16 +147,16 @@ func ListModels(ctx context.Context, cfg *config.Config, providers ...string) []
 				out[i] = listEnterprise(lctx, cfg)
 				return
 			}
+			if p == "api" {
+				out[i] = listAPI(lctx, cfg, prices)
+				return
+			}
 			ids, err := listProvider(lctx, cfg, p)
 			sort.Strings(ids)
 			pm := ProviderModels{Provider: p, Err: err}
 			switch p {
 			case "bedrock", "azure":
 				pm.Note = "the configured model: " + p + "'s console lists the others"
-			case "api":
-				if cfg.LLM.API.ModelsURLPath() == "" {
-					pm.Note = "the configured models: [llm.api] models_path is none"
-				}
 			}
 			if cfg.Enterprise.URL != "" {
 				// Only the models the organization's policy allows of it (EN-35).
@@ -192,13 +194,23 @@ func listProvider(ctx context.Context, cfg *config.Config, provider string) ([]s
 			return nil, err
 		}
 		var ids []string
-		for m, err := range client.Models.All(ctx) {
+		page, err := client.Models.List(ctx, &genai.ListModelsConfig{QueryBase: genai.Ptr(true), PageSize: 100})
+		for {
 			if err != nil {
+				if errors.Is(err, genai.ErrPageDone) {
+					break
+				}
 				return ids, err
 			}
-			if len(m.SupportedActions) == 0 || contains(m.SupportedActions, "generateContent") {
-				ids = append(ids, strings.TrimPrefix(strings.TrimPrefix(m.Name, "publishers/google/"), "models/"))
+			for _, m := range page.Items {
+				if len(m.SupportedActions) == 0 || contains(m.SupportedActions, "generateContent") {
+					ids = append(ids, strings.TrimPrefix(strings.TrimPrefix(m.Name, "publishers/google/"), "models/"))
+				}
 			}
+			if page.NextPageToken == "" {
+				break
+			}
+			page, err = page.Next(ctx)
 		}
 		return ids, nil
 	case "anthropic":
@@ -217,7 +229,12 @@ func listProvider(ctx context.Context, cfg *config.Config, provider string) ([]s
 	case "azure":
 		return nonEmpty(cfg.LLM.Azure.Model), nil
 	case "api":
-		return listAPIModels(ctx, cfg.LLM.API, pol)
+		models, err := listAPIModels(ctx, cfg, pol)
+		ids := make([]string, len(models))
+		for i, m := range models {
+			ids[i] = m.ID
+		}
+		return ids, err
 	case "antigravity":
 		return listAntigravityModels(ctx, cfg.LLM.Antigravity)
 	case "claude-acp":
@@ -262,6 +279,30 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// listAPI is the api provider's models, preserving display names discovered via
+// JSON path mapping or LLM transform (MDL-114, MDL-116, ENG-07).
+func listAPI(ctx context.Context, cfg *config.Config, prices *UsageTracker) ProviderModels {
+	models, err := listAPIModels(ctx, cfg, policyFrom(cfg.LLM))
+	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+	pm := ProviderModels{Provider: "api", Err: err}
+	if cfg.LLM.API.ModelsURLPath() == "" {
+		pm.Note = "the configured models: [llm.api] models_path is none"
+	}
+	if cfg.Enterprise.URL != "" {
+		_, patterns := cfg.Org.Policy.OwnProvider("api")
+		models = slices.DeleteFunc(models, func(m ListedModel) bool { return !config.ModelAllowed(m.ID, patterns) })
+	}
+	for _, m := range models {
+		if price, ok := prices.price(m.ID); ok {
+			m.Price = &price
+		}
+		info := Info("", "api", m.ID)
+		m.Caps = &enterprise.Capabilities{Tools: info.Tools != ToolsNone, Images: info.Vision, Thinking: info.Thinking != ThinkingNone, Context: info.ContextWindow}
+		pm.Models = append(pm.Models, m)
+	}
+	return pm
 }
 
 // listEnterprise is the organization's models the person may use, at its

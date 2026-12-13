@@ -27,6 +27,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/BurntSushi/toml"
 	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/engine/runtime"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/i18n"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
@@ -97,7 +98,17 @@ func (h configService) DescribeConfig(_ context.Context, r req[pb.DescribeConfig
 // apiSettingsToProto is the api provider's settings for DescribeConfig;
 // config.Describe has already withheld the header values.
 func apiSettingsToProto(a config.APIProviderInfo) *pb.ApiProviderSettings {
-	out := &pb.ApiProviderSettings{BaseUrl: a.BaseURL, TokenScript: a.TokenScript, TokenScriptLanguage: a.TokenScriptLanguage, ModelsPath: a.ModelsPath, Apis: a.APIs, Paths: a.Paths}
+	out := &pb.ApiProviderSettings{
+		BaseUrl:               a.BaseURL,
+		TokenScript:           a.TokenScript,
+		TokenScriptLanguage:   a.TokenScriptLanguage,
+		ModelsPath:            a.ModelsPath,
+		ModelsValuesPath:      a.ModelsValuesPath,
+		ModelsIdPath:          a.ModelsIDPath,
+		ModelsDisplayNamePath: a.ModelsDisplayNamePath,
+		Apis:                  a.APIs,
+		Paths:                 a.Paths,
+	}
 	for _, h := range a.Headers {
 		out.Headers = append(out.Headers, &pb.ApiHeader{Name: h.Name, Value: h.Value, HasValue: h.HasValue})
 	}
@@ -109,7 +120,17 @@ func apiSettingsToProto(a config.APIProviderInfo) *pb.ApiProviderSettings {
 
 // apiSettingsFromProto is the api provider's settings SetProvider saves.
 func apiSettingsFromProto(a *pb.ApiProviderSettings) *config.APIProviderSettings {
-	out := &config.APIProviderSettings{BaseURL: a.BaseUrl, TokenScript: a.TokenScript, TokenScriptLanguage: a.TokenScriptLanguage, ModelsPath: a.ModelsPath, APIs: a.Apis, Paths: a.Paths}
+	out := &config.APIProviderSettings{
+		BaseURL:               a.BaseUrl,
+		TokenScript:           a.TokenScript,
+		TokenScriptLanguage:   a.TokenScriptLanguage,
+		ModelsPath:            a.ModelsPath,
+		ModelsValuesPath:      a.ModelsValuesPath,
+		ModelsIDPath:          a.ModelsIdPath,
+		ModelsDisplayNamePath: a.ModelsDisplayNamePath,
+		APIs:                  a.Apis,
+		Paths:                 a.Paths,
+	}
 	for _, h := range a.Headers {
 		out.Headers = append(out.Headers, config.APIHeader{Name: h.Name, Value: h.Value})
 	}
@@ -124,7 +145,8 @@ func apiSettingsFromProto(a *pb.ApiProviderSettings) *config.APIProviderSettings
 // what any of them couldn't take up (spec_021 SVC-55b).
 func (h configService) changed(ctx context.Context, dir, path string) *pb.ConfigChange {
 	change := &pb.ConfigChange{Path: path}
-	h.s.models.forget() // keys or providers may differ now
+	h.s.models.forget()       // keys or providers may differ now
+	runtime.ForgetLiveCache() // voice live models may differ now
 	if dir == "" {
 		if cfg, err := config.Load(h.s.configDir); err == nil && !cfg.Voice.Enabled {
 			h.s.endVoices() // off at once (spec_063_voice VOX-02)

@@ -23,6 +23,7 @@ Depends on: 001-overview.md, 002-monorepo-toolchain.md, 003-security-sandboxing.
 - `ENG-04`: Context window compaction must summarize or prune historical turn state when token limits approach model thresholds while preserving critical instructions.
 - `ENG-05`: Project instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) must be discovered and loaded into context automatically.
 - `ENG-06`: Tool invocations must be dispatched through the permission and approval brokers before execution.
+- `ENG-07`: **Custom API model discovery fallback**: When the `api` provider's model discovery endpoint (`models_path`) returns a response outside the standard OpenAI/Anthropic/Gemini/Ollama/array shapes, the engine must parse it using user-configured JSON paths (`models_values_path`, `models_id_path`, and optional `models_display_name_path`) when specified, or—when no JSON paths are configured and an available configured LLM exists—send a safely redacted and bounded copy of the response to that LLM to transform it into model IDs and optional display names.
 
 ## Done when
 Agent turns run reliably across all supported model providers, tools execute within sandboxed permissions, and context compaction triggers predictably without crashing or losing prompt state.

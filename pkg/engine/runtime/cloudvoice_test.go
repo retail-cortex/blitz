@@ -500,6 +500,8 @@ func TestCloudVoiceAccess(t *testing.T) {
 	old := googleCredentials
 	t.Cleanup(func() { googleCredentials = old })
 	t.Setenv("GOOGLE_CLOUD_PROJECT", "")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	t.Setenv("CLOUDSDK_CONFIG", t.TempDir())
 	cfg := config.DefaultConfig()
 	creds := func(token error, quota string) {
 		googleCredentials = func() (*auth.Credentials, error) {
@@ -511,8 +513,14 @@ func TestCloudVoiceAccess(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	googleCredentials = func() (*auth.Credentials, error) { return nil, errors.New("none found") }
+	// No ADC file and auth != adc: refused immediately without dialing GCE metadata.
 	_, err := CloudVoiceProject(ctx, cfg, false)
+	assert.ErrorIs(t, err, ErrVoiceNotSetUp)
+	assert.ErrorContains(t, err, "gcloud auth application-default login")
+
+	cfg.LLM.Gemini.Auth = config.AuthADC
+	googleCredentials = func() (*auth.Credentials, error) { return nil, errors.New("none found") }
+	_, err = CloudVoiceProject(ctx, cfg, false)
 	assert.ErrorIs(t, err, ErrVoiceNotSetUp)
 	assert.ErrorContains(t, err, "gcloud auth application-default login")
 
@@ -551,6 +559,14 @@ func TestCloudVoiceAccess(t *testing.T) {
 	require.NoError(t, err)
 	l.Close()
 	cv.Close()
+
+	// Connected to Enterprise, Google Cloud STT/TTS still works because the
+	// text model runs through the organization's gateway.
+	cfg.Enterprise.URL = "https://blitz.example.com"
+	p, err = CloudVoiceProject(ctx, cfg, false)
+	require.NoError(t, err)
+	assert.Equal(t, "set-project", p)
+	cfg.Enterprise.URL = ""
 
 	assert.Equal(t, "en-GB-Chirp3-HD-Aoede", ChirpVoice("en-GB", "Aoede"))
 	assert.Equal(t, "en-US-Chirp3-HD-Kore", ChirpVoice("", ""))

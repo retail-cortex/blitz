@@ -14,9 +14,15 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeVoice, fakeVoiceSettings, setFakeVoice } from "../dev/fakeVoice";
+import { loadModelCatalog, refreshModelCatalog } from "../ModelInput";
 import { actionWords, buttonState, currentConversation, extend, fromPCM16, hearChoice, hearChoices, level, nothingWaiting, sameWaiting, setConversation, toPCM16k, waitingOf, type Conversation } from "./voice";
+
+const listModelsMock = vi.fn();
+vi.mock("../api", () => ({
+  config: { listModels: (...args: unknown[]) => listModelsMock(...args) },
+}));
 
 const conv: Conversation = { dir: "/w", sessionId: "s", id: "v1", phase: "open", state: "listening", muted: false, holding: false, listen: "tap", model: "m", voice: "Kore", heard: "", said: "", error: "" };
 
@@ -182,5 +188,28 @@ describe("the fake voice", () => {
     expect(svc.describeVoice({ workspace: "/w", listModels: false }).engineInUse).toBe("live");
     setFakeVoice("", "voice.engine", "");
     setFakeVoice("", "voice.enabled", "false");
+  });
+});
+
+describe("refreshModelCatalog", () => {
+  it("clears workspace-scoped entries when called with empty workspace", async () => {
+    refreshModelCatalog("");
+    listModelsMock.mockReset();
+    listModelsMock.mockResolvedValue({ defaultProvider: "gemini", providers: [] });
+    try {
+      await loadModelCatalog("/w", "");
+      await loadModelCatalog("/w", "");
+      expect(listModelsMock).toHaveBeenCalledTimes(1);
+
+      refreshModelCatalog("/other");
+      await loadModelCatalog("/w", "");
+      expect(listModelsMock).toHaveBeenCalledTimes(1);
+
+      refreshModelCatalog("");
+      await loadModelCatalog("/w", "");
+      expect(listModelsMock).toHaveBeenCalledTimes(2);
+    } finally {
+      refreshModelCatalog("");
+    }
   });
 });

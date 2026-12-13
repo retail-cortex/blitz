@@ -607,4 +607,29 @@ func TestVoiceEngineAuto(t *testing.T) {
 		_, err = w.StartVoice(context.Background(), VoiceOptions{SessionID: "s2"})
 		assert.ErrorIs(t, err, runtime.ErrVoiceNotSetUp)
 	})
+	t.Run("nothing tuned, live unavailable (e.g. enterprise), Google Cloud set up: falls back to cloud", func(t *testing.T) {
+		w, fc, _ := openCloudVoice(t, func(c *config.Config) {
+			c.Enterprise.URL = "https://blitz.example.com"
+		}, voiceText("Hello from enterprise."))
+		auto(t, w)
+		w.newVoiceModel = func(context.Context, *config.Config) (*runtime.VoiceModel, error) {
+			return nil, fmt.Errorf("%w (your organization is your provider)", runtime.ErrVoiceNotSetUp)
+		}
+		evs := newVoiceEvents()
+		v, err := w.StartVoice(context.Background(), VoiceOptions{SessionID: "s", SummaryOnly: true, OnEvent: evs.on})
+		require.NoError(t, err)
+		assert.Equal(t, config.VoiceEngineCloud, v.Engine())
+		assert.Equal(t, "voice-text", v.ModelID())
+		assert.Equal(t, "summary", evs.next(t, "end").Text)
+		<-v.Done()
+		require.Len(t, fc.said(), 1)
+		assert.Equal(t, []string{"Hello from enterprise."}, fc.said()[0].texts)
+
+		// If Cloud Voice is also unavailable, the live error is returned.
+		w.newCloudVoice = func(context.Context, *config.Config) (*runtime.CloudVoice, error) {
+			return nil, runtime.CloudNotSetUp("no Google Cloud credentials")
+		}
+		_, err = w.StartVoice(context.Background(), VoiceOptions{SessionID: "s2"})
+		assert.ErrorIs(t, err, runtime.ErrVoiceNotSetUp)
+	})
 }

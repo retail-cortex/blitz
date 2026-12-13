@@ -572,8 +572,11 @@ func TestConfigServiceAPIProvider(t *testing.T) {
 	ctx := context.Background()
 
 	settings := &pb.ApiProviderSettings{
-		BaseUrl:     "https://gateway.example.com",
-		TokenScript: "echo t",
+		BaseUrl:               "https://gateway.example.com",
+		TokenScript:           "echo t",
+		ModelsValuesPath:      "result.models",
+		ModelsIdPath:          "code",
+		ModelsDisplayNamePath: "label",
 		Headers: []*pb.ApiHeader{
 			{Name: "X-Api-Key", Value: config.TokenPlaceholder},
 			{Name: "X-Tenant", Value: "secret-tenant"},
@@ -589,6 +592,9 @@ func TestConfigServiceAPIProvider(t *testing.T) {
 	require.NotNil(t, api)
 	assert.Equal(t, "https://gateway.example.com", api.BaseUrl)
 	assert.Equal(t, "echo t", api.TokenScript)
+	assert.Equal(t, "result.models", api.ModelsValuesPath)
+	assert.Equal(t, "code", api.ModelsIdPath)
+	assert.Equal(t, "label", api.ModelsDisplayNamePath)
 	require.Len(t, api.Headers, 2)
 	assert.Equal(t, config.TokenPlaceholder, api.Headers[0].Value, "the placeholder is shown")
 	assert.Equal(t, "", api.Headers[1].Value)

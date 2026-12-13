@@ -101,6 +101,18 @@ type APIConfig struct {
 	// (MDL-115), {{TOKEN_SCRIPT}} as in them. A list on another server
 	// than BaseURL's is sent these alone, never Headers.
 	ModelsHeaders map[string]string `toml:"models_headers"`
+	// ModelsValuesPath is an optional JSON path to the array of model entries
+	// in the model discovery response (e.g. "data", "result.models", or "$"
+	// for a root array; MDL-116, ENG-07).
+	ModelsValuesPath string `toml:"models_values_path"`
+	// ModelsIDPath is an optional JSON path within each model entry to the
+	// model's actual ID / name (e.g. "id", "name", or "model.id"; MDL-116,
+	// ENG-07).
+	ModelsIDPath string `toml:"models_id_path"`
+	// ModelsDisplayNamePath is an optional JSON path within each model entry
+	// to the model's human-readable display name (e.g. "display_name" or
+	// "label"; MDL-116, ENG-07).
+	ModelsDisplayNamePath string `toml:"models_display_name_path"`
 	// APIs is the API each model speaks, by name; "*" is every other
 	// model's. A model in neither is guessed from its name (APIOf).
 	APIs map[string]string `toml:"apis"`
@@ -171,6 +183,14 @@ func (a APIConfig) ModelsURLPath() string {
 		return ""
 	}
 	return cmp.Or(a.ModelsPath, DefaultModelsPath)
+}
+
+// HasModelsMapping reports whether any custom JSON path is configured for
+// parsing the model discovery response (MDL-116, ENG-07).
+func (a APIConfig) HasModelsMapping() bool {
+	return strings.TrimSpace(a.ModelsValuesPath) != "" ||
+		strings.TrimSpace(a.ModelsIDPath) != "" ||
+		strings.TrimSpace(a.ModelsDisplayNamePath) != ""
 }
 
 // ModelsList is the model list's settings (MDL-114, MDL-115): BaseURL
@@ -320,11 +340,26 @@ func (a APIConfig) checkRoutes() error {
 	switch {
 	case a.ModelsPath == "" || a.ModelsPath == NoModelsList:
 	case isURL(a.ModelsPath):
-		return checkModelsURL(a.ModelsPath)
+		if err := checkModelsURL(a.ModelsPath); err != nil {
+			return err
+		}
 	case !strings.HasPrefix(a.ModelsPath, "/"):
 		return fmt.Errorf("[llm.api] models_path %q must start with / (a path under base_url) or be an http or https URL", a.ModelsPath)
 	default:
-		return checkPath("models_path", a.ModelsPath)
+		if err := checkPath("models_path", a.ModelsPath); err != nil {
+			return err
+		}
+	}
+	for _, p := range []struct {
+		key, val string
+	}{
+		{"models_values_path", a.ModelsValuesPath},
+		{"models_id_path", a.ModelsIDPath},
+		{"models_display_name_path", a.ModelsDisplayNamePath},
+	} {
+		if err := CheckJSONPath(p.val); err != nil {
+			return fmt.Errorf("[llm.api] %s: %w", p.key, err)
+		}
 	}
 	return nil
 }
@@ -387,25 +422,31 @@ type APIHeaderInfo struct {
 // APIProviderInfo is the api provider's settings as one scope sets them,
 // header values withheld (CFG-44).
 type APIProviderInfo struct {
-	BaseURL             string
-	TokenScript         string
-	TokenScriptLanguage string
-	Headers             []APIHeaderInfo // sorted by name
-	ModelsPath          string
-	ModelsHeaders       []APIHeaderInfo   // sorted by name (MDL-115)
-	APIs                map[string]string // model → API (MDL-112)
-	Paths               map[string]string // API → path (MDL-113)
+	BaseURL               string
+	TokenScript           string
+	TokenScriptLanguage   string
+	Headers               []APIHeaderInfo // sorted by name
+	ModelsPath            string
+	ModelsHeaders         []APIHeaderInfo   // sorted by name (MDL-115)
+	ModelsValuesPath      string            // JSON path to model list entries (MDL-116)
+	ModelsIDPath          string            // JSON path to model ID (MDL-116)
+	ModelsDisplayNamePath string            // JSON path to model display name (MDL-116)
+	APIs                  map[string]string // model → API (MDL-112)
+	Paths                 map[string]string // API → path (MDL-113)
 }
 
 // describeAPI is the api provider's settings in a scope's file.
 func describeAPI(raw map[string]any) APIProviderInfo {
 	info := APIProviderInfo{
-		BaseURL:             str(lookup(raw, "llm", "api", "base_url")),
-		TokenScript:         str(lookup(raw, "llm", "api", "token_script")),
-		TokenScriptLanguage: str(lookup(raw, "llm", "api", "token_script_language")),
-		ModelsPath:          str(lookup(raw, "llm", "api", "models_path")),
-		APIs:                fileTable(raw, "apis"),
-		Paths:               fileTable(raw, "paths"),
+		BaseURL:               str(lookup(raw, "llm", "api", "base_url")),
+		TokenScript:           str(lookup(raw, "llm", "api", "token_script")),
+		TokenScriptLanguage:   str(lookup(raw, "llm", "api", "token_script_language")),
+		ModelsPath:            str(lookup(raw, "llm", "api", "models_path")),
+		ModelsValuesPath:      str(lookup(raw, "llm", "api", "models_values_path")),
+		ModelsIDPath:          str(lookup(raw, "llm", "api", "models_id_path")),
+		ModelsDisplayNamePath: str(lookup(raw, "llm", "api", "models_display_name_path")),
+		APIs:                  fileTable(raw, "apis"),
+		Paths:                 fileTable(raw, "paths"),
 	}
 	info.Headers = headerInfos(fileHeaders(raw))
 	info.ModelsHeaders = headerInfos(fileTable(raw, "models_headers"))
@@ -465,6 +506,11 @@ type APIProviderSettings struct {
 	// ModelsHeaders sign the model list in place of Headers (MDL-115),
 	// saved as Headers are.
 	ModelsHeaders []APIHeader
+	// ModelsValuesPath, ModelsIDPath and ModelsDisplayNamePath map custom
+	// JSON discovery responses to model entries (MDL-116, ENG-07).
+	ModelsValuesPath      string
+	ModelsIDPath          string
+	ModelsDisplayNamePath string
 }
 
 // edits checks the settings s makes of a scope's file (raw) as the model
@@ -472,19 +518,25 @@ type APIProviderSettings struct {
 func (s APIProviderSettings) edits(raw map[string]any) ([]settingEdit, error) {
 	const table = "llm.api"
 	result := APIConfig{
-		BaseURL:             strings.TrimSpace(s.BaseURL),
-		TokenScript:         strings.TrimSpace(s.TokenScript),
-		TokenScriptLanguage: strings.TrimSpace(s.TokenScriptLanguage),
-		Headers:             map[string]string{},
-		ModelsPath:          strings.TrimSpace(s.ModelsPath),
-		APIs:                trimmedTable(s.APIs),
-		Paths:               trimmedTable(s.Paths),
+		BaseURL:               strings.TrimSpace(s.BaseURL),
+		TokenScript:           strings.TrimSpace(s.TokenScript),
+		TokenScriptLanguage:   strings.TrimSpace(s.TokenScriptLanguage),
+		Headers:               map[string]string{},
+		ModelsPath:            strings.TrimSpace(s.ModelsPath),
+		ModelsValuesPath:      strings.TrimSpace(s.ModelsValuesPath),
+		ModelsIDPath:          strings.TrimSpace(s.ModelsIDPath),
+		ModelsDisplayNamePath: strings.TrimSpace(s.ModelsDisplayNamePath),
+		APIs:                  trimmedTable(s.APIs),
+		Paths:                 trimmedTable(s.Paths),
 	}
 	edits := []settingEdit{
 		{table, "base_url", result.BaseURL},
 		{table, "token_script", result.TokenScript},
 		{table, "token_script_language", result.TokenScriptLanguage},
 		{table, "models_path", result.ModelsPath},
+		{table, "models_values_path", result.ModelsValuesPath},
+		{table, "models_id_path", result.ModelsIDPath},
+		{table, "models_display_name_path", result.ModelsDisplayNamePath},
 	}
 	edits = append(edits, tableEdits("llm.api.apis", fileTable(raw, "apis"), result.APIs)...)
 	edits = append(edits, tableEdits("llm.api.paths", fileTable(raw, "paths"), result.Paths)...)

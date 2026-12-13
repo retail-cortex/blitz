@@ -16,6 +16,7 @@
 
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { config } from "./api";
+import { configChangedEvent, type ConfigChangedDetail } from "./events";
 import { t } from "./i18n";
 import { catalogFrom, checkModelRef, emptyCatalog, modelOptions, type ModelCatalog } from "./models";
 
@@ -27,10 +28,15 @@ const catalogKey = (workspace: string, provider: string) => `${workspace}\n${pro
 
 /** Asks for the workspace's models again (after a provider or key changes). */
 export function refreshModelCatalog(workspace: string) {
+  if (!workspace) {
+    catalogs.clear();
+    return;
+  }
   for (const k of [...catalogs.keys()]) if (k.startsWith(catalogKey(workspace, ""))) catalogs.delete(k);
 }
 
-function loadCatalog(workspace: string, provider: string): Promise<ModelCatalog> {
+/** Loads (or returns the cached) model catalog for workspace and optional provider. */
+export function loadModelCatalog(workspace: string, provider = ""): Promise<ModelCatalog> {
   const key = catalogKey(workspace, provider);
   let p = catalogs.get(key);
   if (!p) {
@@ -53,14 +59,26 @@ function loadCatalog(workspace: string, provider: string): Promise<ModelCatalog>
  */
 export function useModelCatalog(workspace: string, provider = ""): ModelCatalog {
   const [catalog, setCatalog] = useState<ModelCatalog>(emptyCatalog);
+  const [rev, setRev] = useState(0);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const dir = (e as CustomEvent<ConfigChangedDetail>).detail?.dir ?? "";
+      if (!dir || dir === workspace) {
+        refreshModelCatalog(dir);
+        setRev((n) => n + 1);
+      }
+    };
+    window.addEventListener(configChangedEvent, on);
+    return () => window.removeEventListener(configChangedEvent, on);
+  }, [workspace]);
   useEffect(() => {
     let live = true;
     setCatalog(emptyCatalog);
-    void loadCatalog(workspace, provider).then((c) => live && setCatalog(c));
+    void loadModelCatalog(workspace, provider).then((c) => live && setCatalog(c));
     return () => {
       live = false;
     };
-  }, [workspace, provider]);
+  }, [workspace, provider, rev]);
   return catalog;
 }
 

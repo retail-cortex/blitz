@@ -174,7 +174,13 @@ func TestAPIModelList(t *testing.T) {
 		for _, e := range edit {
 			e(&c)
 		}
-		return listAPIModels(context.Background(), c, policyFrom(config.LLMConfig{}))
+		cfg := &config.Config{LLM: config.LLMConfig{API: c}}
+		models, err := listAPIModels(context.Background(), cfg, policyFrom(cfg.LLM))
+		ids := make([]string, len(models))
+		for i, m := range models {
+			ids[i] = m.ID
+		}
+		return ids, err
 	}
 	shapes := map[string]string{
 		"openai":    `{"object":"list","data":[{"id":"gpt-6-luna","object":"model"},{"id":"claude-sonnet-5-5","object":"model"}]}`,
@@ -279,8 +285,9 @@ func TestAPIModelListSharesToken(t *testing.T) {
 	script, runs := tokenScript(t)
 	c := config.APIConfig{BaseURL: g.URL + "/gw", Headers: map[string]string{"X-Api-Key": config.TokenPlaceholder}, TokenScript: script}
 	pol := policyFrom(config.LLMConfig{})
+	cfg := &config.Config{LLM: config.LLMConfig{API: c}}
 	for range 2 {
-		_, err := listAPIModels(context.Background(), c, pol)
+		_, err := listAPIModels(context.Background(), cfg, pol)
 		require.NoError(t, err)
 	}
 	m, err := newAPIModel(context.Background(), c, "gpt-5", pol)
