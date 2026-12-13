@@ -123,9 +123,15 @@ func (c *Core) RunTurn(ctx context.Context, sessionID string, input PromptInput,
 	if sink == nil {
 		return TurnResult{}, fmt.Errorf("%w: event sink is required", ErrInvalidParams)
 	}
+	if c.isClosed() {
+		return TurnResult{}, ErrClosed
+	}
 
 	dir, err := c.sessionCwd(sessionID)
 	if err != nil {
+		return TurnResult{}, err
+	}
+	if err := c.CheckAuth(ctx, dir); err != nil {
 		return TurnResult{}, err
 	}
 	pbTurn, err := c.buildTurn(ctx, dir, input)

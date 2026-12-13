@@ -4,7 +4,7 @@
     "CLI-01": {
       "text": "Cold startup latency of `blitz` must not exceed 50 milliseconds (target ~20 ms).",
       "fingerprint": "d06b2ad1b0aa",
-      "verified_at": "2026-12-05T13:49:08.479618878-06:00",
+      "verified_at": "2026-12-13T16:54:00.426995-06:00",
       "verified_fingerprint": "d06b2ad1b0aa",
       "state": "traced",
       "evidence": [
@@ -23,21 +23,26 @@
         {
           "path": "docs/content/about/specs/_index.md",
           "line": 7,
-          "kind": "test",
+          "kind": "doc",
           "text": "Reverse-engineered from the source at commit `53f8c53`. Specs 001–025 describe behaviour as implemented, with numbered requirements (`CLI-01`, `FS-30`, …) that…"
         },
         {
           "path": "docs/content/about/specs/spec_020_cli.md",
           "line": 96,
-          "kind": "test",
+          "kind": "doc",
           "text": "- **CLI-01** If `-p -` is given, or no `-p` and stdin is not a TTY and `-i` is not set, the prompt is read from stdin (max 10 MiB) and trimmed."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         }
       ]
     },
     "CLI-02": {
       "text": "Interactive REPL mode must support multi-line prompt editing, history search, and slash commands (including `/undo`, `/help`, `/model`, `/doctor`).",
       "fingerprint": "821e2c831f39",
-      "verified_at": "2026-12-05T13:49:08.479618878-06:00",
+      "verified_at": "2026-12-13T16:54:00.426995-06:00",
       "verified_fingerprint": "0367ca4cab74",
       "state": "traced",
       "evidence": [
@@ -50,15 +55,20 @@
         {
           "path": "docs/content/about/specs/spec_020_cli.md",
           "line": 97,
-          "kind": "test",
+          "kind": "doc",
           "text": "- **CLI-02** Positional arguments frame piped input: `args + \"\\n\\n\" + piped` when both exist; args alone or piped alone otherwise."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         }
       ]
     },
     "CLI-03": {
       "text": "Single-argument or piped invocations (e.g. `blitz \"query\"`) must execute non-interactively and exit with distinct exit codes reflecting completion, error, or budget exhaustion.",
       "fingerprint": "355b58edc646",
-      "verified_at": "2026-12-05T13:49:08.479618878-06:00",
+      "verified_at": "2026-12-13T16:54:00.426995-06:00",
       "verified_fingerprint": "355b58edc646",
       "state": "traced",
       "evidence": [
@@ -71,15 +81,20 @@
         {
           "path": "docs/content/about/specs/spec_020_cli.md",
           "line": 98,
-          "kind": "test",
+          "kind": "doc",
           "text": "- **CLI-03** Empty stdin when stdin was to be read is a usage error (\"stdin was empty (use -i …)\")."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         }
       ]
     },
     "CLI-04": {
       "text": "Scriptable output must support raw JSON and streaming line-delimited JSON formats with `--json`.",
       "fingerprint": "d457173abe51",
-      "verified_at": "2026-12-05T13:49:08.479618878-06:00",
+      "verified_at": "2026-12-13T16:54:00.426995-06:00",
       "verified_fingerprint": "63548437fa5d",
       "state": "traced",
       "evidence": [
@@ -92,15 +107,20 @@
         {
           "path": "docs/content/about/specs/spec_020_cli.md",
           "line": 99,
-          "kind": "test",
+          "kind": "doc",
           "text": "- **CLI-04** `-p TEXT` together with positional arguments is a usage error."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         }
       ]
     },
     "CLI-05": {
       "text": "File modifications must display colored unified diffs in the terminal prior to prompting for developer approval.",
       "fingerprint": "cc7192f5c508",
-      "verified_at": "2026-12-05T13:49:08.479618878-06:00",
+      "verified_at": "2026-12-13T16:54:00.426995-06:00",
       "verified_fingerprint": "cc7192f5c508",
       "state": "traced",
       "evidence": [
@@ -113,15 +133,20 @@
         {
           "path": "docs/content/about/specs/spec_020_cli.md",
           "line": 100,
-          "kind": "test",
+          "kind": "doc",
           "text": "- **CLI-05** A run is one-shot iff a prompt exists and `-i` is not set."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         }
       ]
     },
     "CLI-06": {
       "text": "Diagnostic checks via `blitz doctor` must verify environment configuration, API keys, and sandbox functionality.",
       "fingerprint": "e23808ec1e27",
-      "verified_at": "2026-12-05T13:49:08.479618878-06:00",
+      "verified_at": "2026-12-13T16:54:00.426995-06:00",
       "verified_fingerprint": "e23808ec1e27",
       "state": "traced",
       "evidence": [
@@ -134,14 +159,133 @@
         {
           "path": "docs/content/about/specs/spec_020_cli.md",
           "line": 102,
-          "kind": "test",
+          "kind": "doc",
           "text": "- **CLI-06** `--plan`, a non-text `--output-format`, or any of `--max-turns`/`--max-cost-usd`/`--timeout` without a one-shot prompt is a usage error. Negative …"
         },
         {
           "path": "docs/content/about/specs/spec_027_parity.md",
           "line": 132,
-          "kind": "test",
+          "kind": "doc",
           "text": "- **PAR-CLI-01 (P0, S)** ✅ *Done 2026-09-26 (ROADMAP 25.2; now [spec_020_cli](spec_020_cli.md) CLI-06 and [spec_018_workspace](spec_018_workspace.md) WS-29).* …"
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
+        }
+      ]
+    },
+    "CLI-07": {
+      "text": "**Plugin Micro-CLIs (`/plugin` \u0026 `blitz plugin run|trust|config`)**: The CLI and TUI must support running executable plugin micro-CLIs (Python and Go) via `/plugin \u003cname\u003e [subcmd] [args...]` and `blitz plugin run`, enforcing global hash-pinned trust acknowledgement and staged diff confirmation before writing workspace files.",
+      "fingerprint": "4b07ab69e44f",
+      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_fingerprint": "4b07ab69e44f",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/headless.go",
+          "line": 279,
+          "kind": "code",
+          "text": "last = runOneShot(ctx, w, o)     // the run exits with the last turn's code (CLI-07)"
+        },
+        {
+          "path": "apps/cli/headless_test.go",
+          "line": 316,
+          "kind": "test",
+          "text": "// that succeeds is a success (CLI-07; N26 cli-1#5)."
+        },
+        {
+          "path": "apps/cli/internal/tui/commandtree.go",
+          "line": 42,
+          "kind": "code",
+          "text": "SrcPlugins       Source = \"plugins\"   // loaded plugins and their micro-CLI subcommands (CLI-07, PLG-54)"
+        },
+        {
+          "path": "apps/cli/internal/tui/commandtree.go",
+          "line": 154,
+          "kind": "code",
+          "text": "// Implements: CLI-07, PLG-54"
+        },
+        {
+          "path": "apps/cli/internal/tui/complete.go",
+          "line": 48,
+          "kind": "code",
+          "text": "// subcommands (CLI-07, PLG-54)."
+        },
+        {
+          "path": "apps/cli/internal/tui/complete.go",
+          "line": 104,
+          "kind": "code",
+          "text": "// Implements: CLI-07, PLG-54"
+        },
+        {
+          "path": "apps/cli/internal/tui/complete.go",
+          "line": 175,
+          "kind": "code",
+          "text": "// --help; arg \u003e= 2 is plugin-defined arguments (CLI-07, PLG-54)."
+        },
+        {
+          "path": "apps/cli/internal/tui/complete.go",
+          "line": 176,
+          "kind": "code",
+          "text": "// Implements: CLI-07, PLG-54"
+        }
+      ]
+    },
+    "CLI-08": {
+      "text": "**Agent Client Protocol (`blitz acp` \u0026 `blitz login`)**: Provide a thin `blitz acp` stdio subcommand bridging newline-delimited JSON-RPC 2.0 ACP clients (via `coder/acp-go-sdk` v1 with a protocol-agnostic `pkg/acp/bridge` core ready for ACP v2) to `blitzd` over Connect/gRPC without importing `pkg/engine`, together with an interactive `blitz login` subcommand for ACP terminal authentication and first-time provider setup (`spec_069_acp`).",
+      "fingerprint": "7053ec757075",
+      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_fingerprint": "7053ec757075",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/login.go",
+          "line": 29,
+          "kind": "code",
+          "text": "// Implements: CLI-08, ACP-02"
+        },
+        {
+          "path": "apps/cli/login.go",
+          "line": 60,
+          "kind": "code",
+          "text": "// via AuthMethodTerminalInline{Args: [\"login\"]} (Implements: CLI-08, ACP-02)."
+        },
+        {
+          "path": "apps/cli/login_test.go",
+          "line": 34,
+          "kind": "test",
+          "text": "// Implements: CLI-08, ACP-02"
+        },
+        {
+          "path": "apps/cli/login_test.go",
+          "line": 51,
+          "kind": "test",
+          "text": "// at top level in the \"models\" help group with expected flags (Implements: CLI-08, ACP-02)."
+        },
+        {
+          "path": "apps/cli/login_test.go",
+          "line": 74,
+          "kind": "test",
+          "text": "// flag-driven API key setup, including key validation and rejection (Implements: CLI-08, ACP-02)."
+        },
+        {
+          "path": "apps/cli/login_test.go",
+          "line": 113,
+          "kind": "test",
+          "text": "// API-key providers do not modify settings (Implements: CLI-08, ACP-02)."
+        },
+        {
+          "path": "apps/cli/login_test.go",
+          "line": 136,
+          "kind": "test",
+          "text": "// (Implements: CLI-08, ACP-02)."
+        },
+        {
+          "path": "apps/cli/login_test.go",
+          "line": 241,
+          "kind": "test",
+          "text": "// (Implements: CLI-08, ACP-02)."
         }
       ]
     }

@@ -151,6 +151,8 @@ func (c *testACPClient) snapshotElicitRequests() []acp.CreateElicitationRequest 
 
 type acpHarness struct {
 	workspaceDir string
+	homeDir      string
+	configClient pb.ConfigServiceClient
 	client       *testACPClient
 	conn         *acp.ClientSideConnection
 	disconnect   func()
@@ -159,8 +161,23 @@ type acpHarness struct {
 
 func startACPHarness(t *testing.T, mutate func(*config.Config), replies ...*genai.Content) *acpHarness {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	return startACPHarnessWithAuth(t, true, mutate, replies...)
+}
+
+func startACPHarnessWithAuth(t *testing.T, configured bool, mutate func(*config.Config), replies ...*genai.Content) *acpHarness {
+	t.Helper()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
 	t.Setenv("MODENV_PREFIX", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GOOGLE_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	if configured {
+		cfgDir := filepath.Join(homeDir, ".blitz")
+		require.NoError(t, os.MkdirAll(cfgDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(cfgDir, ".env.toml"), []byte("[llm]\nprovider = \"ollama\"\n"), 0o600))
+	}
 
 	storageDir := t.TempDir()
 	imagesDir := t.TempDir()
@@ -184,10 +201,11 @@ func startACPHarness(t *testing.T, mutate func(*config.Config), replies ...*gena
 	})
 	httpSrv := httptest.NewServer(srv.Handler())
 
+	cfgClient := pb.NewConfigServiceClient(http.DefaultClient, httpSrv.URL)
 	clients := DaemonClients{
 		Sessions:   pb.NewSessionServiceClient(http.DefaultClient, httpSrv.URL),
 		Workspaces: pb.NewWorkspaceServiceClient(http.DefaultClient, httpSrv.URL),
-		Config:     pb.NewConfigServiceClient(http.DefaultClient, httpSrv.URL),
+		Config:     cfgClient,
 	}
 
 	c2aReader, c2aWriter := io.Pipe()
@@ -228,6 +246,8 @@ func startACPHarness(t *testing.T, mutate func(*config.Config), replies ...*gena
 
 	return &acpHarness{
 		workspaceDir: workspaceDir,
+		homeDir:      homeDir,
+		configClient: cfgClient,
 		client:       tc,
 		conn:         clientConn,
 		disconnect:   disconnect,

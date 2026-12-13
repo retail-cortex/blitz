@@ -36,6 +36,9 @@ var (
 	ErrSessionNotFound = errors.New("session not found")
 	// ErrClosed indicates the bridge core has been closed.
 	ErrClosed = errors.New("bridge core is closed")
+	// ErrAuthRequired indicates no usable model provider or Enterprise sign-in
+	// is configured in blitzd (Implements: ACP-02).
+	ErrAuthRequired = errors.New("authentication required")
 )
 
 // stopTurnTimeout bounds best-effort StopTurn and fail-closed Approve/Answer
@@ -222,6 +225,12 @@ func (c *Core) trackSession(sessionID, cwd, model string) {
 	if model != "" {
 		st.model = model
 	}
+}
+
+func (c *Core) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
 }
 
 func (c *Core) registerTurn(sessionID, dir, turnID string, cancel context.CancelFunc) error {

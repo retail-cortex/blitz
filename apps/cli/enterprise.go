@@ -71,16 +71,7 @@ are the ones Blitz uses, under its limits.`,
 		Short: "Connect to your organization's service, such as https://blitz.acme.com",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := orgSettings(cmd)
-			if err != nil {
-				return err
-			}
-			o, err := s.Connect(cmd.Context(), args[0])
-			if err != nil {
-				return withCode(exitUsage, err)
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), "✓ "+i18n.T("org.connected", "name", orgName(o), "url", o.URL))
-			return nil
+			return runEnterpriseConnect(cmd, args[0])
 		},
 	}
 	disconnect := &cobra.Command{
@@ -105,25 +96,7 @@ are the ones Blitz uses, under its limits.`,
 		Short: "Sign in with your organization's account, with a code entered in any browser",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			s, err := orgSettings(cmd)
-			if err != nil {
-				return err
-			}
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt) // Ctrl+C stops the sign-in
-			defer stop()
-			out := cmd.OutOrStdout()
-			o, err := s.SignInOrganization(ctx, !browser, func(p client.OrganizationPrompt) {
-				if p.Code != "" {
-					fmt.Fprintln(out, i18n.T("org.login_code", "url", p.URL, "code", p.Code))
-				} else {
-					fmt.Fprintf(out, "%s\n  %s\n", i18n.T("org.login_url"), p.URL)
-				}
-			})
-			if err != nil {
-				return withCode(exitFailure, err)
-			}
-			fmt.Fprintln(out, "✓ "+i18n.T("org.signed_in", "name", orgName(o), "email", o.Email))
-			return askTerms(ctx, cmd, s, orgName(o))
+			return runEnterpriseSignIn(cmd, browser)
 		},
 	}
 	login.Flags().BoolVar(&browser, "browser", false, "Sign in in a browser on this computer instead of with a code")
@@ -294,6 +267,46 @@ origin stays as it was; the organization's is the remote "organization".`,
 	share.Flags().BoolVar(&sharePersonal, "personal", false, "make it yours alone (~<you>/<name>)")
 	cmd.AddCommand(status, connect, disconnect, login, logout, terms, about, workspaces, open, create, share, newEnterpriseJobsCommand(g), newEnterpriseUsageCommand(), newEnterprisePolicyCommand(g), newEnterpriseItemsCommand(), newEnterpriseRefreshCommand(), newEnterpriseConsentCommand(), newEnterpriseNoticesCommand(), newEnterpriseSyncCommand(g))
 	return cmd
+}
+
+// runEnterpriseConnect connects this computer to the organization's Blitz
+// service at url (shared by `blitz enterprise connect` and `blitz login`).
+func runEnterpriseConnect(cmd *cobra.Command, url string) error {
+	s, err := orgSettings(cmd)
+	if err != nil {
+		return err
+	}
+	o, err := s.Connect(cmd.Context(), url)
+	if err != nil {
+		return withCode(exitUsage, err)
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), "✓ "+i18n.T("org.connected", "name", orgName(o), "url", o.URL))
+	return nil
+}
+
+// runEnterpriseSignIn signs in to the connected organization's Blitz service
+// and prompts for any pending terms (shared by `blitz enterprise login` and
+// `blitz login`).
+func runEnterpriseSignIn(cmd *cobra.Command, browser bool) error {
+	s, err := orgSettings(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt) // Ctrl+C stops the sign-in
+	defer stop()
+	out := cmd.OutOrStdout()
+	o, err := s.SignInOrganization(ctx, !browser, func(p client.OrganizationPrompt) {
+		if p.Code != "" {
+			fmt.Fprintln(out, i18n.T("org.login_code", "url", p.URL, "code", p.Code))
+		} else {
+			fmt.Fprintf(out, "%s\n  %s\n", i18n.T("org.login_url"), p.URL)
+		}
+	})
+	if err != nil {
+		return withCode(exitFailure, err)
+	}
+	fmt.Fprintln(out, "✓ "+i18n.T("org.signed_in", "name", orgName(o), "email", o.Email))
+	return askTerms(ctx, cmd, s, orgName(o))
 }
 
 // orgSettings attaches to the Blitz service (starting it if need be) for

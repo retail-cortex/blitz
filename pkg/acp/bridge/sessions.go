@@ -91,6 +91,9 @@ func (c *Core) NewSession(ctx context.Context, cwd string) (*SessionResult, erro
 	if err != nil {
 		return nil, err
 	}
+	if err := c.CheckAuth(ctx, dir); err != nil {
+		return nil, err
+	}
 	resp, err := c.clients.Sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{
 		Workspace: dir,
 	}))

@@ -17,6 +17,7 @@ package bridge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -70,8 +71,25 @@ func (a *v1Agent) supportsFormElicitation() bool {
 	return a.clientCaps.Elicitation != nil && a.clientCaps.Elicitation.Form != nil
 }
 
+func (a *v1Agent) authMethods() []acp.AuthMethod {
+	a.mu.Lock()
+	caps := a.clientCaps
+	a.mu.Unlock()
+	return authMethodsForCaps(caps)
+}
+
+func (a *v1Agent) mapErr(err error) error {
+	if errors.Is(err, ErrAuthRequired) {
+		return acp.NewAuthRequired(map[string]any{
+			"authMethods": a.authMethods(),
+		})
+	}
+	return mapBridgeErr(err)
+}
+
 // Initialize negotiates ACP v1 (protocolVersion: 1, falling back cleanly from
-// v2 clients) and advertises Blitz's capabilities (Implements: ACP-02).
+// v2 clients) and advertises Blitz's capabilities and auth methods
+// (Implements: ACP-02).
 func (a *v1Agent) Initialize(ctx context.Context, params acp.InitializeRequest) (acp.InitializeResponse, error) {
 	a.mu.Lock()
 	a.clientCaps = params.ClientCapabilities
@@ -85,7 +103,7 @@ func (a *v1Agent) Initialize(ctx context.Context, params acp.InitializeRequest) 
 			Title:   acp.Ptr("Blitz"),
 			Version: info.Version,
 		},
-		AuthMethods: []acp.AuthMethod{},
+		AuthMethods: authMethodsForCaps(params.ClientCapabilities),
 		AgentCapabilities: acp.AgentCapabilities{
 			LoadSession: true,
 			PromptCapabilities: acp.PromptCapabilities{
@@ -103,10 +121,25 @@ func (a *v1Agent) Initialize(ctx context.Context, params acp.InitializeRequest) 
 	}, nil
 }
 
-// Authenticate succeeds immediately because blitzd is already authenticated
-// locally (Implements: ACP-02).
-func (a *v1Agent) Authenticate(_ context.Context, _ acp.AuthenticateRequest) (acp.AuthenticateResponse, error) {
-	return acp.AuthenticateResponse{}, nil
+// Authenticate verifies local provider readiness via ConfigService (or triggers
+// Enterprise sign-in when methodId is "enterprise") (Implements: ACP-02).
+func (a *v1Agent) Authenticate(ctx context.Context, params acp.AuthenticateRequest) (acp.AuthenticateResponse, error) {
+	switch methodID := acp.AuthMethodId(strings.TrimSpace(string(params.MethodId))); methodID {
+	case "", authMethodLocal, authMethodBlitzLogin:
+		if err := a.core.CheckAuth(ctx, ""); err != nil {
+			return acp.AuthenticateResponse{}, a.mapErr(err)
+		}
+		return acp.AuthenticateResponse{}, nil
+	case authMethodEnterprise:
+		if err := a.core.AuthenticateEnterprise(ctx); err != nil {
+			return acp.AuthenticateResponse{}, a.mapErr(err)
+		}
+		return acp.AuthenticateResponse{}, nil
+	default:
+		return acp.AuthenticateResponse{}, acp.NewInvalidParams(map[string]any{
+			"error": fmt.Sprintf("unknown auth method %q", methodID),
+		})
+	}
 }
 
 // Logout is a no-op for the local daemon bridge.
@@ -119,7 +152,7 @@ func (a *v1Agent) Logout(_ context.Context, _ acp.LogoutRequest) (acp.LogoutResp
 func (a *v1Agent) NewSession(ctx context.Context, params acp.NewSessionRequest) (acp.NewSessionResponse, error) {
 	res, err := a.core.NewSession(ctx, params.Cwd)
 	if err != nil {
-		return acp.NewSessionResponse{}, mapBridgeErr(err)
+		return acp.NewSessionResponse{}, a.mapErr(err)
 	}
 	a.emitAvailableCommands(ctx, acp.SessionId(res.ID), res.Commands)
 	return acp.NewSessionResponse{
@@ -287,7 +320,7 @@ func (a *v1Agent) Prompt(ctx context.Context, params acp.PromptRequest) (acp.Pro
 	input := toPromptInput(params.Prompt)
 	res, err := a.core.RunTurn(ctx, string(params.SessionId), input, sink)
 	if err != nil {
-		return acp.PromptResponse{}, mapBridgeErr(err)
+		return acp.PromptResponse{}, a.mapErr(err)
 	}
 	resp := acp.PromptResponse{
 		StopReason: toACPStopReason(res.StopReason),
@@ -486,6 +519,8 @@ func mapBridgeErr(err error) error {
 		return nil
 	}
 	switch {
+	case errors.Is(err, ErrAuthRequired):
+		return acp.NewAuthRequired(nil)
 	case errors.Is(err, ErrInvalidParams):
 		return acp.NewInvalidParams(map[string]any{"error": err.Error()})
 	case errors.Is(err, ErrSessionNotFound):
