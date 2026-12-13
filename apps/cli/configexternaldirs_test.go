@@ -127,20 +127,27 @@ func TestCLIExternalDirsOnlineService(t *testing.T) {
 	out, err := runBlitz(t, "-d", ws, "config", "external-dirs", "add", ext)
 	require.NoError(t, err, out)
 
-	// Open workspace via Attach, then mutate -> CLI prints reopened notice.
+	// Open workspace via Attach, then mutate -> CLI updates in place without closing.
 	_, err = client.Attach(ctx, sock, ws, nil)
 	require.NoError(t, err)
 	out, err = runBlitz(t, "-d", ws, "config", "external-dirs", "set-mode", ext, "rw")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "closed so the next turn")
+	assert.Contains(t, out, "rw")
+	assert.NotContains(t, out, "closed so the next turn")
 
-	out, err = runBlitz(t, "-d", ws, "config", "external-dirs", "list")
+	out, err = runBlitz(t, "-d", ws, "config", "external-dirs", "list", "--json")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, config.CanonicalSandboxPath(ws, ext))
+	var listed client.ExternalDirsList
+	require.NoError(t, json.Unmarshal([]byte(out), &listed))
+	assert.False(t, listed.NeedsReopen)
+	require.Len(t, listed.Dirs, 1)
+	assert.Equal(t, config.CanonicalSandboxPath(ws, ext), listed.Dirs[0].Path)
+	assert.True(t, listed.Dirs[0].Active)
 
 	out, err = runBlitz(t, "-d", ws, "config", "external-dirs", "remove", ext)
 	require.NoError(t, err, out)
 	assert.Contains(t, out, ext)
+	assert.NotContains(t, out, "closed so the next turn")
 
 	for _, args := range [][]string{
 		{"add", testOSRoot(ws)},

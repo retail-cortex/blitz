@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/ostrash"
@@ -69,10 +71,12 @@ type WorkspaceOptions struct {
 // patterns are refused even inside a root. Each root is an os.Root, which
 // rejects ".." traversal and symlinks leaving the root at the OS level.
 type Workspace struct {
-	roots       []*fsRoot // roots[0] is the workspace
-	readOnly    string    // why the workspace is read-only ("" when it isn't)
-	blocked     *PathMatcher
-	hidden      *PathMatcher
+	mu          sync.RWMutex
+	updateMu    sync.Mutex
+	primary     *fsRoot // immutable primary workspace root (roots[0])
+	state       *rootState
+	closed      bool
+	readOnly    string // why the workspace is read-only ("" when it isn't)
 	maxFileSize int64
 	checkpoints *Checkpoints // nil when disabled
 	locks       pathLocks
@@ -81,9 +85,105 @@ type Workspace struct {
 }
 
 type fsRoot struct {
-	dir      string // absolute, symlink-resolved
-	root     *os.Root
-	writable bool
+	dir       string // absolute, symlink-resolved
+	root      *os.Root
+	writable  bool
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func (r *fsRoot) close() error {
+	r.closeOnce.Do(func() {
+		if r.root != nil {
+			r.closeErr = r.root.Close()
+		}
+	})
+	return r.closeErr
+}
+
+type rootState struct {
+	roots   []*fsRoot // roots[0] is primary
+	blocked *PathMatcher
+	hidden  *PathMatcher
+	refs    atomic.Int64
+}
+
+func newRootState(roots []*fsRoot, blocked, hidden *PathMatcher) *rootState {
+	st := &rootState{roots: roots, blocked: blocked, hidden: hidden}
+	st.refs.Store(1)
+	return st
+}
+
+func (st *rootState) retain() { st.refs.Add(1) }
+
+func (st *rootState) release() error {
+	if st == nil || st.refs.Add(-1) != 0 {
+		return nil
+	}
+	return st.closeExternal()
+}
+
+func (st *rootState) closeExternal() error {
+	var errs []error
+	for i := 1; i < len(st.roots); i++ {
+		errs = append(errs, st.roots[i].close())
+	}
+	return errors.Join(errs...)
+}
+
+func (st *rootState) rootDirs() []string {
+	out := make([]string, 0, len(st.roots))
+	for _, r := range st.roots {
+		out = append(out, r.dir)
+	}
+	return out
+}
+
+func (st *rootState) writableDirs() []string {
+	var out []string
+	for _, r := range st.roots {
+		if r.writable {
+			out = append(out, r.dir)
+		}
+	}
+	return out
+}
+
+func (st *rootState) keptFromModel(abs string) (string, bool) {
+	if pat, ok := st.blocked.Match(abs); ok {
+		return pat, true
+	}
+	return st.hidden.Match(abs)
+}
+
+func (st *rootState) locate(abs string) (location, bool) {
+	var best *fsRoot
+	var bestRel string
+	for _, r := range st.roots {
+		rel, ok := relIn(r.dir, abs)
+		if !ok {
+			continue
+		}
+		if best == nil || len(r.dir) > len(best.dir) {
+			best, bestRel = r, rel
+		}
+	}
+	return location{root: best, rel: bestRel}, best != nil
+}
+
+func (w *Workspace) retainState() *rootState {
+	if w == nil {
+		return nil
+	}
+	w.mu.RLock()
+	st := w.state
+	if st != nil && !w.closed {
+		st.retain()
+	} else {
+		st = nil
+	}
+	w.mu.RUnlock()
+	return st
 }
 
 // location is a resolved path: a root plus a clean path relative to it.
@@ -94,41 +194,24 @@ type location struct {
 
 func (l location) abs() string { return filepath.Join(l.root.dir, l.rel) }
 
-// OpenWorkspace opens the workspace and any additional roots. Additional
-// roots that don't exist are an error, so a typo can't silently widen or
-// narrow the sandbox.
-func OpenWorkspace(opts WorkspaceOptions) (*Workspace, error) {
-	if opts.Dir == "" {
-		opts.Dir = "."
+func openRootDir(dir string, writable bool) (*fsRoot, error) {
+	real, err := canonicalDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox root %q: %w", dir, err)
 	}
-	w := &Workspace{maxFileSize: opts.MaxFileSize, readOnly: opts.ReadOnly, reads: &ReadLog{}, systemTrash: opts.SystemTrash}
-	if w.maxFileSize <= 0 {
-		w.maxFileSize = DefaultMaxFileSize
+	root, err := os.OpenRoot(real)
+	if err != nil {
+		return nil, fmt.Errorf("open sandbox root %q: %w", real, err)
 	}
+	return &fsRoot{dir: real, root: root, writable: writable}, nil
+}
 
-	add := func(dir string, writable bool) error {
-		real, err := canonicalDir(dir)
-		if err != nil {
-			return fmt.Errorf("sandbox root %q: %w", dir, err)
-		}
-		root, err := os.OpenRoot(real)
-		if err != nil {
-			return fmt.Errorf("open sandbox root %q: %w", real, err)
-		}
-		w.roots = append(w.roots, &fsRoot{dir: real, root: root, writable: writable})
-		return nil
-	}
-	if err := add(opts.Dir, opts.ReadOnly == ""); err != nil {
-		return nil, err
-	}
-	// Additional roots are relative to the workspace.
-	base := w.roots[0].dir
+func openExternalRoots(base string, allowedPaths, readOnlyPaths []string) ([]*fsRoot, error) {
 	roSeen := map[string]bool{}
-	roCanon := make([]string, 0, len(opts.ReadOnlyPaths))
-	for _, d := range opts.ReadOnlyPaths {
+	roCanon := make([]string, 0, len(readOnlyPaths))
+	for _, d := range readOnlyPaths {
 		real, err := canonicalDir(resolveIn(base, d))
 		if err != nil {
-			w.Close()
 			return nil, fmt.Errorf("sandbox root %q: %w", d, err)
 		}
 		key := real
@@ -141,10 +224,17 @@ func OpenWorkspace(opts WorkspaceOptions) (*Workspace, error) {
 		roSeen[key] = true
 		roCanon = append(roCanon, real)
 	}
-	for _, d := range opts.AllowedPaths {
+	var roots []*fsRoot
+	cleanup := func() {
+		for _, r := range roots {
+			_ = r.close()
+		}
+	}
+	rwSeen := map[string]bool{}
+	for _, d := range allowedPaths {
 		real, err := canonicalDir(resolveIn(base, d))
 		if err != nil {
-			w.Close()
+			cleanup()
 			return nil, fmt.Errorf("sandbox root %q: %w", d, err)
 		}
 		key := real
@@ -152,61 +242,152 @@ func OpenWorkspace(opts WorkspaceOptions) (*Workspace, error) {
 			key = strings.ToLower(key)
 		}
 		// Explicit read-only entries win over read-write on overlap.
-		if roSeen[key] {
+		if roSeen[key] || rwSeen[key] {
 			continue
 		}
-		if err := add(real, true); err != nil {
-			w.Close()
+		rwSeen[key] = true
+		r, err := openRootDir(real, true)
+		if err != nil {
+			cleanup()
 			return nil, err
 		}
+		roots = append(roots, r)
 	}
 	for _, real := range roCanon {
-		if err := add(real, false); err != nil {
-			w.Close()
+		r, err := openRootDir(real, false)
+		if err != nil {
+			cleanup()
 			return nil, err
 		}
+		roots = append(roots, r)
 	}
+	return roots, nil
+}
 
-	blocked, err := NewPathMatcher(opts.BlockedPaths, w.RootDirs())
+func buildRootState(primary *fsRoot, allowedPaths, readOnlyPaths, blockedPaths, hiddenPaths []string) (*rootState, error) {
+	ext, err := openExternalRoots(primary.dir, allowedPaths, readOnlyPaths)
 	if err != nil {
-		w.Close()
 		return nil, err
 	}
-	w.blocked = blocked
-	if w.hidden, err = NewPathMatcher(opts.HiddenPaths, w.RootDirs()); err != nil {
-		w.Close()
+	closeExt := func() {
+		for _, r := range ext {
+			_ = r.close()
+		}
+	}
+	roots := make([]*fsRoot, 0, 1+len(ext))
+	roots = append(roots, primary)
+	roots = append(roots, ext...)
+	dirs := make([]string, len(roots))
+	for i, r := range roots {
+		dirs[i] = r.dir
+	}
+	blocked, err := NewPathMatcher(blockedPaths, dirs)
+	if err != nil {
+		closeExt()
 		return nil, err
+	}
+	hidden, err := NewPathMatcher(hiddenPaths, dirs)
+	if err != nil {
+		closeExt()
+		return nil, err
+	}
+	return newRootState(roots, blocked, hidden), nil
+}
+
+// OpenWorkspace opens the workspace and any additional roots. Additional
+// roots that don't exist are an error, so a typo can't silently widen or
+// narrow the sandbox.
+func OpenWorkspace(opts WorkspaceOptions) (*Workspace, error) {
+	if opts.Dir == "" {
+		opts.Dir = "."
+	}
+	primary, err := openRootDir(opts.Dir, opts.ReadOnly == "")
+	if err != nil {
+		return nil, err
+	}
+	st, err := buildRootState(primary, opts.AllowedPaths, opts.ReadOnlyPaths, opts.BlockedPaths, opts.HiddenPaths)
+	if err != nil {
+		_ = primary.close()
+		return nil, err
+	}
+	w := &Workspace{
+		primary:     primary,
+		state:       st,
+		maxFileSize: opts.MaxFileSize,
+		readOnly:    opts.ReadOnly,
+		reads:       &ReadLog{},
+		systemTrash: opts.SystemTrash,
+	}
+	if w.maxFileSize <= 0 {
+		w.maxFileSize = DefaultMaxFileSize
 	}
 	return w, nil
+}
+
+// UpdateExternalRoots atomically swaps external roots and path matchers while
+// keeping the primary workspace root open and untouched. If opening any new
+// root or compiling matchers fails, the existing roots remain active.
+func (w *Workspace) UpdateExternalRoots(allowedPaths, readOnlyPaths, blockedPaths, hiddenPaths []string) error {
+	if w == nil {
+		return errors.New("workspace is nil")
+	}
+	w.updateMu.Lock()
+	defer w.updateMu.Unlock()
+
+	w.mu.RLock()
+	closed := w.closed
+	primary := w.primary
+	w.mu.RUnlock()
+	if closed || primary == nil {
+		return os.ErrClosed
+	}
+
+	next, err := buildRootState(primary, allowedPaths, readOnlyPaths, blockedPaths, hiddenPaths)
+	if err != nil {
+		return err
+	}
+
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		_ = next.closeExternal()
+		return os.ErrClosed
+	}
+	prev := w.state
+	w.state = next
+	w.mu.Unlock()
+
+	_ = prev.release()
+	return nil
 }
 
 // ReadOnly is why the workspace itself is read-only ("" when it isn't).
 func (w *Workspace) ReadOnly() string { return w.readOnly }
 
 // Dir returns the absolute workspace path.
-func (w *Workspace) Dir() string { return w.roots[0].dir }
+func (w *Workspace) Dir() string { return w.primary.dir }
 
 // MaxFileSize returns the per-file read limit in bytes.
 func (w *Workspace) MaxFileSize() int64 { return w.maxFileSize }
 
 // RootDirs returns every root directory, workspace first.
 func (w *Workspace) RootDirs() []string {
-	out := make([]string, 0, len(w.roots))
-	for _, r := range w.roots {
-		out = append(out, r.dir)
+	st := w.retainState()
+	if st == nil {
+		return nil
 	}
-	return out
+	defer st.release()
+	return st.rootDirs()
 }
 
 // WritableDirs returns the roots that may be written to.
 func (w *Workspace) WritableDirs() []string {
-	var out []string
-	for _, r := range w.roots {
-		if r.writable {
-			out = append(out, r.dir)
-		}
+	st := w.retainState()
+	if st == nil {
+		return nil
 	}
-	return out
+	defer st.release()
+	return st.writableDirs()
 }
 
 // ExternalRoot describes an additional root mounted beside the primary workspace.
@@ -218,11 +399,16 @@ type ExternalRoot struct {
 // ExternalRoots returns the configured external roots (excluding the primary
 // workspace at roots[0]) in mount order along with their writable mode.
 func (w *Workspace) ExternalRoots() []ExternalRoot {
-	if w == nil || len(w.roots) <= 1 {
+	st := w.retainState()
+	if st == nil {
 		return nil
 	}
-	out := make([]ExternalRoot, 0, len(w.roots)-1)
-	for _, r := range w.roots[1:] {
+	defer st.release()
+	if len(st.roots) <= 1 {
+		return nil
+	}
+	out := make([]ExternalRoot, 0, len(st.roots)-1)
+	for _, r := range st.roots[1:] {
 		out = append(out, ExternalRoot{Dir: r.dir, Writable: r.writable})
 	}
 	return out
@@ -230,11 +416,16 @@ func (w *Workspace) ExternalRoots() []ExternalRoot {
 
 // ExternalRootDirs returns the directory paths of configured external roots in mount order.
 func (w *Workspace) ExternalRootDirs() []string {
-	if w == nil || len(w.roots) <= 1 {
+	st := w.retainState()
+	if st == nil {
 		return nil
 	}
-	out := make([]string, 0, len(w.roots)-1)
-	for _, r := range w.roots[1:] {
+	defer st.release()
+	if len(st.roots) <= 1 {
+		return nil
+	}
+	out := make([]string, 0, len(st.roots)-1)
+	for _, r := range st.roots[1:] {
 		out = append(out, r.dir)
 	}
 	return out
@@ -242,8 +433,13 @@ func (w *Workspace) ExternalRootDirs() []string {
 
 // ReadOnlyDirs returns the read-only roots.
 func (w *Workspace) ReadOnlyDirs() []string {
+	st := w.retainState()
+	if st == nil {
+		return nil
+	}
+	defer st.release()
 	var out []string
-	for _, r := range w.roots {
+	for _, r := range st.roots {
 		if !r.writable {
 			out = append(out, r.dir)
 		}
@@ -262,30 +458,58 @@ func (w *Workspace) Reads() *ReadLog {
 
 // Blocked returns the blocked-path matcher: what neither the file tools
 // nor the OS sandbox's commands read or write.
-func (w *Workspace) Blocked() *PathMatcher { return w.blocked }
+func (w *Workspace) Blocked() *PathMatcher {
+	st := w.retainState()
+	if st == nil {
+		return nil
+	}
+	defer st.release()
+	return st.blocked
+}
 
 // KeptFromModel reports the pattern that keeps abs's contents from the
 // model, blocked or hidden, if any.
 func (w *Workspace) KeptFromModel(abs string) (string, bool) {
-	if pat, ok := w.blocked.Match(abs); ok {
-		return pat, true
+	st := w.retainState()
+	if st == nil {
+		return "", false
 	}
-	return w.hidden.Match(abs)
+	defer st.release()
+	return st.keptFromModel(abs)
 }
 
 // Close releases all root handles.
 func (w *Workspace) Close() error {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		return nil
+	}
+	w.closed = true
+	st := w.state
+	w.state = nil
+	w.mu.Unlock()
+
 	var errs []error
-	for _, r := range w.roots {
-		errs = append(errs, r.root.Close())
+	if w.primary != nil {
+		errs = append(errs, w.primary.close())
+	}
+	if st != nil {
+		for _, r := range st.roots[1:] {
+			errs = append(errs, r.close())
+		}
+		st.refs.Add(-1)
 	}
 	return errors.Join(errs...)
 }
 
-// resolve maps a caller-supplied path to the most specific root containing
+// resolveState maps a caller-supplied path to the most specific root containing
 // it and enforces write access and blocked patterns. Relative paths are
 // relative to the workspace.
-func (w *Workspace) resolve(p string, write bool) (location, error) {
+func (w *Workspace) resolveState(st *rootState, p string, write bool) (location, error) {
 	p = config.ExpandHome(p)
 	if p == "" {
 		p = "."
@@ -296,43 +520,25 @@ func (w *Workspace) resolve(p string, write bool) (location, error) {
 		if escapesRoot(clean) {
 			return location{}, fmt.Errorf("%w: %q", ErrOutsideWorkspace, p)
 		}
-		abs = filepath.Join(w.roots[0].dir, clean)
+		abs = filepath.Join(st.roots[0].dir, clean)
 	}
 	abs = filepath.Clean(abs)
 
-	loc, ok := w.locate(abs)
+	loc, ok := st.locate(abs)
 	if !ok {
 		// The caller may have used a non-canonical spelling of a root
 		// (e.g. /var vs /private/var on macOS).
 		if resolved, err := resolveExistingPrefix(abs); err == nil {
-			loc, ok = w.locate(resolved)
+			loc, ok = st.locate(resolved)
 		}
 	}
 	if !ok {
-		return location{}, fmt.Errorf("%w: %q is not under %s", ErrOutsideWorkspace, p, strings.Join(w.RootDirs(), ", "))
+		return location{}, fmt.Errorf("%w: %q is not under %s", ErrOutsideWorkspace, p, strings.Join(st.rootDirs(), ", "))
 	}
-	if err := w.check(loc, write); err != nil {
+	if err := w.checkState(st, loc, write); err != nil {
 		return location{}, err
 	}
 	return loc, nil
-}
-
-// locate finds the deepest root containing abs, so a read-only root nested
-// inside the workspace takes precedence. Where the file system ignores
-// case, so does the match: VENDOR/x.go is inside the read-only vendor.
-func (w *Workspace) locate(abs string) (location, bool) {
-	var best *fsRoot
-	var bestRel string
-	for _, r := range w.roots {
-		rel, ok := relIn(r.dir, abs)
-		if !ok {
-			continue
-		}
-		if best == nil || len(r.dir) > len(best.dir) {
-			best, bestRel = r, rel
-		}
-	}
-	return location{root: best, rel: bestRel}, best != nil
 }
 
 // relIn is abs relative to dir, and whether abs is dir or inside it,
@@ -352,21 +558,22 @@ func relIn(dir, abs string) (string, bool) {
 	return "", false
 }
 
-func (w *Workspace) check(loc location, write bool) error {
+func (w *Workspace) checkState(st *rootState, loc location, write bool) error {
 	if write && !loc.root.writable {
-		if loc.root == w.roots[0] && w.readOnly != "" {
+		if loc.root == st.roots[0] && w.readOnly != "" {
 			return fmt.Errorf("%w: %s: %s", ErrReadOnlyPath, w.display(loc.abs()), w.readOnly)
 		}
 		return fmt.Errorf("%w: %s", ErrReadOnlyPath, w.display(loc.abs()))
 	}
-	if pat, blocked := w.blocked.Match(loc.abs()); blocked {
+	if pat, blocked := st.blocked.Match(loc.abs()); blocked {
 		return fmt.Errorf("%w (%s): %s", ErrBlockedPath, pat, w.display(loc.abs()))
 	}
-	if write && loc.root.writable && isGitControlPath(loc.abs(), w.WritableDirs()) {
+	writableDirs := st.writableDirs()
+	if write && loc.root.writable && isGitControlPath(loc.abs(), writableDirs) {
 		return fmt.Errorf("%w: %s", ErrGitControl, w.display(loc.abs()))
 	}
 	// A hidden file may be written (made), never read.
-	if pat, hidden := w.hidden.Match(loc.abs()); hidden && !write {
+	if pat, hidden := st.hidden.Match(loc.abs()); hidden && !write {
 		return fmt.Errorf("%w (%s): %s", ErrHiddenPath, pat, w.display(loc.abs()))
 	}
 	// A symlink can point at a blocked or read-only location that the
@@ -374,17 +581,17 @@ func (w *Workspace) check(loc location, write bool) error {
 	// made yet is checked where its folder really is: a new file through a
 	// linked folder lands in the folder the link leads to.
 	if real, err := resolveExistingPrefix(loc.abs()); err == nil && real != loc.abs() {
-		if pat, blocked := w.blocked.Match(real); blocked {
+		if pat, blocked := st.blocked.Match(real); blocked {
 			return fmt.Errorf("%w (%s via symlink): %s", ErrBlockedPath, pat, w.display(loc.abs()))
 		}
-		if pat, hidden := w.hidden.Match(real); hidden && !write {
+		if pat, hidden := st.hidden.Match(real); hidden && !write {
 			return fmt.Errorf("%w (%s via symlink): %s", ErrHiddenPath, pat, w.display(loc.abs()))
 		}
 		if write {
-			if target, ok := w.locate(real); ok && !target.root.writable {
+			if target, ok := st.locate(real); ok && !target.root.writable {
 				return fmt.Errorf("%w (via symlink): %s", ErrReadOnlyPath, w.display(loc.abs()))
 			}
-			if target, ok := w.locate(real); ok && target.root.writable && isGitControlPath(real, w.WritableDirs()) {
+			if target, ok := st.locate(real); ok && target.root.writable && isGitControlPath(real, writableDirs) {
 				return fmt.Errorf("%w (via symlink): %s", ErrGitControl, w.display(loc.abs()))
 			}
 		}
@@ -394,7 +601,7 @@ func (w *Workspace) check(loc location, write bool) error {
 
 // display renders abs relative to the workspace when inside it, else absolute.
 func (w *Workspace) display(abs string) string {
-	if rel, err := filepath.Rel(w.roots[0].dir, abs); err == nil && !escapesRoot(rel) {
+	if rel, err := filepath.Rel(w.primary.dir, abs); err == nil && !escapesRoot(rel) {
 		return rel
 	}
 	return abs
@@ -403,7 +610,12 @@ func (w *Workspace) display(abs string) string {
 // Rel resolves p for reading and returns its display form: relative to the
 // workspace when inside it, otherwise absolute.
 func (w *Workspace) Rel(p string) (string, error) {
-	loc, err := w.resolve(p, false)
+	st := w.retainState()
+	if st == nil {
+		return "", os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, false)
 	if err != nil {
 		return "", err
 	}
@@ -414,7 +626,12 @@ func (w *Workspace) Rel(p string) (string, error) {
 // it before asking for approval so users aren't asked to approve a write the
 // sandbox would refuse anyway.
 func (w *Workspace) WritablePath(p string) (string, error) {
-	loc, err := w.resolve(p, true)
+	st := w.retainState()
+	if st == nil {
+		return "", os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, true)
 	if err != nil {
 		return "", err
 	}
@@ -424,7 +641,12 @@ func (w *Workspace) WritablePath(p string) (string, error) {
 // Abs resolves p for reading and returns its absolute path after verifying,
 // through os.Root, that it exists and does not escape via symlinks.
 func (w *Workspace) Abs(p string) (string, error) {
-	loc, err := w.resolve(p, false)
+	st := w.retainState()
+	if st == nil {
+		return "", os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, false)
 	if err != nil {
 		return "", err
 	}
@@ -436,7 +658,12 @@ func (w *Workspace) Abs(p string) (string, error) {
 
 // Stat stats p.
 func (w *Workspace) Stat(p string) (fs.FileInfo, error) {
-	loc, err := w.resolve(p, false)
+	st := w.retainState()
+	if st == nil {
+		return nil, os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, false)
 	if err != nil {
 		return nil, err
 	}
@@ -445,7 +672,12 @@ func (w *Workspace) Stat(p string) (fs.FileInfo, error) {
 
 // Open opens p for reading.
 func (w *Workspace) Open(p string) (*os.File, error) {
-	loc, err := w.resolve(p, false)
+	st := w.retainState()
+	if st == nil {
+		return nil, os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, false)
 	if err != nil {
 		return nil, err
 	}
@@ -494,7 +726,12 @@ func (w *Workspace) CreateExclusive(ctx context.Context, p string, data []byte) 
 // createExclusive is CreateExclusive with the file's mode (a moved file
 // keeps its own, its executable bit included).
 func (w *Workspace) createExclusive(ctx context.Context, p string, data []byte, mode fs.FileMode) error {
-	loc, err := w.resolve(p, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, true)
 	if err != nil {
 		return err
 	}
@@ -540,7 +777,12 @@ func (w *Workspace) createExclusive(ctx context.Context, p string, data []byte, 
 // If p is itself a symlink, the target is rewritten in place (through
 // os.Root, so it must stay inside the root) rather than replacing the link.
 func (w *Workspace) WriteFileAtomic(ctx context.Context, p string, data []byte) error {
-	loc, err := w.resolve(p, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, true)
 	if err != nil {
 		return err
 	}
@@ -703,7 +945,12 @@ func (w *Workspace) UsesSystemTrash() bool { return w.systemTrash && ostrash.Ava
 
 // RemoveFile deletes a single non-directory entry.
 func (w *Workspace) RemoveFile(ctx context.Context, p string) error {
-	loc, err := w.resolve(p, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, true)
 	if err != nil {
 		return err
 	}
@@ -763,7 +1010,12 @@ func (w *Workspace) snapshot(ctx context.Context, loc location) bool {
 // restore puts abs back into state st, with content data, without
 // checkpointing.
 func (w *Workspace) restore(abs string, st fileState, data []byte) error {
-	loc, err := w.resolve(abs, true)
+	rst := w.retainState()
+	if rst == nil {
+		return os.ErrClosed
+	}
+	defer rst.release()
+	loc, err := w.resolveState(rst, abs, true)
 	if err != nil {
 		return err
 	}
@@ -796,7 +1048,12 @@ func (e WalkEntry) Open() (fs.File, error) { return e.fsys.Open(e.fsPath) }
 // Walk visits p and everything beneath it in lexical order, skipping blocked
 // and hidden entries. fn may return fs.SkipDir or fs.SkipAll.
 func (w *Workspace) Walk(p string, fn func(WalkEntry) error) error {
-	loc, err := w.resolve(p, false)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, false)
 	if err != nil {
 		return err
 	}
@@ -811,7 +1068,7 @@ func (w *Workspace) Walk(p string, fn func(WalkEntry) error) error {
 		}
 		abs := filepath.Join(loc.root.dir, filepath.FromSlash(path))
 		if path != start {
-			if _, kept := w.KeptFromModel(abs); kept {
+			if _, kept := st.keptFromModel(abs); kept {
 				if d.IsDir() {
 					return fs.SkipDir
 				}
@@ -824,8 +1081,13 @@ func (w *Workspace) Walk(p string, fn func(WalkEntry) error) error {
 
 // Describe summarises the sandbox for display.
 func (w *Workspace) Describe() []string {
+	st := w.retainState()
+	if st == nil {
+		return nil
+	}
+	defer st.release()
 	lines := []string{"workspace (rw): " + w.Dir()}
-	extra := append([]*fsRoot(nil), w.roots[1:]...)
+	extra := append([]*fsRoot(nil), st.roots[1:]...)
 	sort.Slice(extra, func(i, j int) bool { return extra[i].dir < extra[j].dir })
 	for _, r := range extra {
 		mode := "ro"
@@ -834,10 +1096,10 @@ func (w *Workspace) Describe() []string {
 		}
 		lines = append(lines, fmt.Sprintf("allowed (%s): %s", mode, r.dir))
 	}
-	if pats := w.blocked.Patterns(); len(pats) > 0 {
+	if pats := st.blocked.Patterns(); len(pats) > 0 {
 		lines = append(lines, "blocked: "+strings.Join(pats, ", "))
 	}
-	if pats := w.hidden.Patterns(); len(pats) > 0 {
+	if pats := st.hidden.Patterns(); len(pats) > 0 {
 		lines = append(lines, "hidden (commands use them; file tools don't read them): "+strings.Join(pats, ", "))
 	}
 	return lines
@@ -849,7 +1111,12 @@ func (w *Workspace) Describe() []string {
 // read-only workspace or root, or on a blocked path) and made through
 // os.Root, so a link in the way can't lead it out of the workspace.
 func (w *Workspace) OwnDir(p string, perm os.FileMode) (string, error) {
-	loc, err := w.resolve(p, true)
+	st := w.retainState()
+	if st == nil {
+		return "", os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, true)
 	if err != nil {
 		return "", err
 	}
@@ -863,7 +1130,12 @@ func (w *Workspace) OwnDir(p string, perm os.FileMode) (string, error) {
 // file tools (a git hook): as a file tool's write, and with its real
 // location, links resolved, inside the workspace.
 func (w *Workspace) CheckOwnFile(p string) error {
-	loc, err := w.resolve(p, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.resolveState(st, p, true)
 	if err != nil {
 		return err
 	}

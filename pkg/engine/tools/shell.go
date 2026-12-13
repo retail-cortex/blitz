@@ -187,9 +187,7 @@ func runShellCommand(ctx context.Context, cfg ShellConfig, input RunShellCommand
 	// Unsafe mode runs the command outside the OS sandbox (APR-14e): the
 	// rest of its environment (the guard, the scrubbed variables) stays.
 	if run != nil && cfg.Hooks != nil && cfg.Hooks.ModeOf(ctx) == api.ModeUnsafe {
-		unsandboxed := *run
-		unsandboxed.Sandbox = nil
-		run = &unsandboxed
+		run = run.withoutSandbox()
 	}
 	cmd, err := run.shellCommand(cmdCtx, input.Command)
 	switch {

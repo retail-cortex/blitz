@@ -138,16 +138,22 @@ func TestExternalDirsServiceLifecycleAndAudit(t *testing.T) {
 		assert.True(t, d.Active, "expected %s to be active after open", d.Path)
 	}
 
-	// Mutating an idle open workspace closes it cleanly (reopened=true).
+	// Mutating an open workspace updates it in place (reopened=false, active=true).
 	addRW, err := w.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
 		Workspace: ws,
 		Path:      rwExt,
 		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_WRITE,
 	}))
 	require.NoError(t, err)
-	assert.True(t, addRW.Msg.Reopened)
+	assert.False(t, addRW.Msg.Reopened)
 	assert.False(t, addRW.Msg.NeedsReopen)
-	assert.Empty(t, s.openDirs())
+	assert.NotEmpty(t, s.openDirs(), "AddExternalDir on an open workspace must keep it open")
+	for _, d := range addRW.Msg.Dirs {
+		assert.True(t, d.Active, "expected %s to be active immediately after in-place reload", d.Path)
+	}
+	sbAfterAdd, err := w.GetSandbox(ctx, connect.NewRequest(&pb.GetSandboxRequest{Workspace: ws}))
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(sbAfterAdd.Msg.Summary, "\n"), config.CanonicalSandboxPath(ws, rwExt))
 
 	// Typed error reason checks.
 	_, err = w.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
@@ -213,7 +219,7 @@ func TestExternalDirsBusyReopenAndSaveConfigFile(t *testing.T) {
 
 	for stream.Receive() {
 		if ar := stream.Msg().Event.GetApprovalRequest(); ar != nil {
-			// While turn runs: AddExternalDir persists and sets needs_reopen=true.
+			// While turn runs: AddExternalDir updates in place without closing or disrupting the turn.
 			res, aerr := c.workspaces.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
 				Workspace: ws,
 				Path:      ext,
@@ -221,22 +227,30 @@ func TestExternalDirsBusyReopenAndSaveConfigFile(t *testing.T) {
 			}))
 			require.NoError(t, aerr)
 			assert.False(t, res.Msg.Reopened)
-			assert.True(t, res.Msg.NeedsReopen)
+			assert.False(t, res.Msg.NeedsReopen)
+			assert.NotEmpty(t, s.openDirs())
 
 			listRes, lerr := c.workspaces.ListExternalDirs(ctx, connect.NewRequest(&pb.ListExternalDirsRequest{Workspace: ws}))
 			require.NoError(t, lerr)
-			assert.True(t, listRes.Msg.NeedsReopen)
+			assert.False(t, listRes.Msg.NeedsReopen)
 			require.Len(t, listRes.Msg.Dirs, 1)
-			assert.False(t, listRes.Msg.Dirs[0].Active, "new dir is not mounted until reopen")
+			assert.True(t, listRes.Msg.Dirs[0].Active, "new dir is active immediately while turn runs")
 
-			// SaveConfigFile mutating sandbox.read_only_paths also reports busy problem instead of tearing down active turn.
+			// SaveConfigFile mutating sandbox.read_only_paths also updates in place without disrupting the active turn.
 			saveRes, serr := c.config.SaveConfigFile(ctx, connect.NewRequest(&pb.SaveConfigFileRequest{
 				Workspace: ws,
 				Text:      fmt.Sprintf("[sandbox]\nread_only_paths = [%s, %s]\n", strconv.Quote(ext), strconv.Quote(ext2)),
 			}))
 			require.NoError(t, serr)
-			require.NotEmpty(t, saveRes.Msg.Change.Problems)
-			assert.Contains(t, saveRes.Msg.Change.Problems[0], "reopening the workspace when idle")
+			assert.Empty(t, saveRes.Msg.Change.Problems)
+
+			listAfterSave, lerr := c.workspaces.ListExternalDirs(ctx, connect.NewRequest(&pb.ListExternalDirsRequest{Workspace: ws}))
+			require.NoError(t, lerr)
+			assert.False(t, listAfterSave.Msg.NeedsReopen)
+			require.Len(t, listAfterSave.Msg.Dirs, 2)
+			for _, d := range listAfterSave.Msg.Dirs {
+				assert.True(t, d.Active, "saved dir %s must be active immediately", d.Path)
+			}
 
 			_, err = c.sessions.Approve(ctx, connect.NewRequest(&pb.ApproveRequest{
 				Workspace: ws,
@@ -247,29 +261,30 @@ func TestExternalDirsBusyReopenAndSaveConfigFile(t *testing.T) {
 		}
 	}
 
-	// Once turn finishes, UpdateExternalDir closes the now-idle workspace cleanly.
+	// UpdateExternalDir updates ext to rw in place, keeping the workspace open.
 	updRes, err := c.workspaces.UpdateExternalDir(ctx, connect.NewRequest(&pb.UpdateExternalDirRequest{
 		Workspace: ws,
 		Path:      ext,
 		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_WRITE,
 	}))
 	require.NoError(t, err)
-	assert.True(t, updRes.Msg.Reopened)
+	assert.False(t, updRes.Msg.Reopened)
 	assert.False(t, updRes.Msg.NeedsReopen)
-	assert.Empty(t, s.openDirs())
-
-	// SaveConfigFile on workspace scope removing sandbox path closes idle reopened workspace cleanly.
-	_, err = c.workspaces.GetSandbox(ctx, connect.NewRequest(&pb.GetSandboxRequest{Workspace: ws}))
-	require.NoError(t, err)
 	assert.NotEmpty(t, s.openDirs())
 
+	// SaveConfigFile on workspace scope removing sandbox paths updates in place without closing.
 	saveIdle, err := c.config.SaveConfigFile(ctx, connect.NewRequest(&pb.SaveConfigFileRequest{
 		Workspace: ws,
 		Text:      "[ui]\ntheme = \"dark\"\n",
 	}))
 	require.NoError(t, err)
 	assert.Empty(t, saveIdle.Msg.Change.Problems)
-	assert.Empty(t, s.openDirs(), "SaveConfigFile changing sandbox.* must close idle open workspace")
+	assert.NotEmpty(t, s.openDirs(), "SaveConfigFile changing sandbox.* must keep workspace open")
+
+	listEmpty, err := c.workspaces.ListExternalDirs(ctx, connect.NewRequest(&pb.ListExternalDirsRequest{Workspace: ws}))
+	require.NoError(t, err)
+	assert.Empty(t, listEmpty.Msg.Dirs)
+	assert.False(t, listEmpty.Msg.NeedsReopen)
 }
 
 func TestExternalDirAuditWithCaller(t *testing.T) {
@@ -325,7 +340,7 @@ func TestExternalDirsErrorAndCLIDedupPaths(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 
-	// Add then open workspace so RemoveExternalDir captures openAudit and reopens.
+	// Add then open workspace so RemoveExternalDir captures openAudit and reloads in place.
 	_, err = h.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
 		Workspace: ws,
 		Path:      ext,
@@ -345,7 +360,9 @@ func TestExternalDirsErrorAndCLIDedupPaths(t *testing.T) {
 		Path:      ext,
 	}))
 	require.NoError(t, err)
-	assert.True(t, remRes.Msg.Reopened)
+	assert.False(t, remRes.Msg.Reopened)
+	assert.False(t, remRes.Msg.NeedsReopen)
+	assert.NotEmpty(t, s.openDirs())
 
 	// Malformed workspace TOML surfaces INVALID_EXTERNAL_DIR on ListExternalDirs.
 	wsToml := filepath.Join(config.WorkspaceSettingsDir(s.configDir, ws), ".env.toml")

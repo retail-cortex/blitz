@@ -190,6 +190,7 @@ export function ExternalDirSettings({ dir }: { dir: string }) {
       setDirs(res.dirs);
       setNeedsReopen(res.needsReopen);
       configChanged({ dir });
+      filesTouched({ dir });
       snack(t(res.reopened ? "desktop.extdirs.reopened" : okKey));
     } catch (e) {
       setError(message(e));
@@ -239,6 +240,7 @@ export function ExternalDirSettings({ dir }: { dir: string }) {
       }
       if (anySucceeded) {
         configChanged({ dir });
+        filesTouched({ dir });
         snack(t(anyReopened ? "desktop.extdirs.reopened" : "desktop.extdirs.added"));
       }
     } finally {
@@ -293,7 +295,9 @@ export function ExternalDirSettings({ dir }: { dir: string }) {
         <div className="stack" style={{ gap: 8 }}>
           <div className="extdirs-configured-head">
             <span className="t-title-sm spacer">{t("desktop.extdirs.configured_title")}</span>
-            <Button small variant={reloadNeeded ? "filled" : "tonal"} icon={mdiRefresh} disabled={busy} onClick={() => void reloadWorkspace()}>{t("desktop.extdirs.reload_workspace")}</Button>
+            {reloadNeeded && (
+              <Button small variant="filled" icon={mdiRefresh} disabled={busy} onClick={() => void reloadWorkspace()}>{t("desktop.extdirs.reload_workspace")}</Button>
+            )}
           </div>
           <div className="list">
             {dirs.map((d) => {

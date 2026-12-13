@@ -701,6 +701,16 @@ type fileIndex struct {
 	truncated bool
 }
 
+// invalidateFileIndex clears the cached file list so the next FindFiles /
+// FindPaths walk immediately reflects updated external roots.
+func (w *Workspace) invalidateFileIndex() {
+	w.index.mu.Lock()
+	w.index.at = time.Time{}
+	w.index.paths = nil
+	w.index.truncated = false
+	w.index.mu.Unlock()
+}
+
 // FilesTruncated reports whether the workspace's last file listing (Go
 // to file, @mentions) stopped at its limit, so a file past it isn't
 // found (N26 engine-top-1#14: it said nothing).

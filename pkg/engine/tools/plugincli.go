@@ -69,9 +69,11 @@ type PluginCLI struct {
 	binCacheDir string
 	redactor    *redact.Redactor
 
-	boxOnce sync.Once
-	box     ScriptBox
-	boxErr  error
+	boxMu       sync.Mutex
+	boxBuilt    bool
+	boxInjected bool
+	box         ScriptBox
+	boxErr      error
 
 	buildMu    sync.Mutex
 	buildLocks map[string]*sync.Mutex
@@ -99,9 +101,25 @@ func NewPluginCLI(cfg PluginCLIConfig) *PluginCLI {
 	}
 	if cfg.Box != nil {
 		p.box = cfg.Box
-		p.boxOnce.Do(func() {})
+		p.boxBuilt = true
+		p.boxInjected = true
 	}
 	return p
+}
+
+// SetBlocked updates the blocked-path matcher used by future plugin sandboxes.
+func (p *PluginCLI) SetBlocked(m *PathMatcher) {
+	if p == nil {
+		return
+	}
+	p.boxMu.Lock()
+	defer p.boxMu.Unlock()
+	p.boxCfg.Blocked = m
+	if !p.boxInjected {
+		p.boxBuilt = false
+		p.box = nil
+		p.boxErr = nil
+	}
 }
 
 // Box returns the ScriptBox used to execute plugin micro-CLIs, initialized lazily.
@@ -110,7 +128,12 @@ func (p *PluginCLI) Box() (ScriptBox, error) {
 	if p == nil {
 		return nil, errors.New("plugin CLI runner is nil")
 	}
-	p.boxOnce.Do(func() { p.box, _, p.boxErr = NewScriptBox(p.boxCfg) })
+	p.boxMu.Lock()
+	defer p.boxMu.Unlock()
+	if !p.boxBuilt {
+		p.box, _, p.boxErr = NewScriptBox(p.boxCfg)
+		p.boxBuilt = true
+	}
 	return p.box, p.boxErr
 }
 

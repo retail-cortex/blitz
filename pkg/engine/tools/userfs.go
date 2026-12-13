@@ -64,6 +64,11 @@ func UserPath(p string) (string, error) {
 // path): "blocked" (a hidden file's too: the agent never reads it),
 // "read_only", or "" when the agent may read and write it.
 func (w *Workspace) AgentRule(p string) string {
+	st := w.retainState()
+	if st == nil {
+		return "blocked"
+	}
+	defer st.release()
 	p = config.ExpandHome(p)
 	var abs string
 	if filepath.IsAbs(p) {
@@ -73,12 +78,12 @@ func (w *Workspace) AgentRule(p string) string {
 		if escapesRoot(clean) {
 			return "blocked"
 		}
-		abs = filepath.Join(w.Dir(), clean)
+		abs = filepath.Join(st.roots[0].dir, clean)
 	}
-	loc, ok := w.locate(abs)
+	loc, ok := st.locate(abs)
 	if !ok {
 		if resolved, err := resolveExistingPrefix(abs); err == nil {
-			loc, ok = w.locate(resolved)
+			loc, ok = st.locate(resolved)
 		}
 	}
 	if !ok {
@@ -87,10 +92,10 @@ func (w *Workspace) AgentRule(p string) string {
 	// Check read policy (blocked, hidden, and symlink targets) independently of
 	// write permission so blocked files inside read-only roots never return
 	// "read_only".
-	if err := w.check(loc, false); errors.Is(err, ErrBlockedPath) {
+	if err := w.checkState(st, loc, false); errors.Is(err, ErrBlockedPath) {
 		return "blocked"
 	}
-	err := w.check(loc, true)
+	err := w.checkState(st, loc, true)
 	switch {
 	case errors.Is(err, ErrBlockedPath):
 		return "blocked"
@@ -102,7 +107,12 @@ func (w *Workspace) AgentRule(p string) string {
 
 // UserReadDir lists the directory p across primary or configured external roots.
 func (w *Workspace) UserReadDir(p string) ([]fs.DirEntry, error) {
-	loc, err := w.userLocation(p, false)
+	st := w.retainState()
+	if st == nil {
+		return nil, os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, false)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +121,12 @@ func (w *Workspace) UserReadDir(p string) ([]fs.DirEntry, error) {
 
 // UserStat stats p (following a symlink, which must stay inside its owning root).
 func (w *Workspace) UserStat(p string) (fs.FileInfo, error) {
-	loc, err := w.userLocation(p, false)
+	st := w.retainState()
+	if st == nil {
+		return nil, os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, false)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +136,12 @@ func (w *Workspace) UserStat(p string) (fs.FileInfo, error) {
 // UserReadFile reads the regular file p if it's at most limit bytes;
 // larger, it returns the file's information and ErrTooLarge.
 func (w *Workspace) UserReadFile(p string, limit int64) ([]byte, fs.FileInfo, error) {
-	loc, err := w.userLocation(p, false)
+	st := w.retainState()
+	if st == nil {
+		return nil, nil, os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -158,7 +178,12 @@ var ErrTooLarge = errors.New("file too large")
 // set, runs under the lock with the file's current content (nil, false
 // when it doesn't exist) and can refuse the write.
 func (w *Workspace) UserWriteFile(ctx context.Context, p string, data []byte, check func(current []byte, exists bool) error) error {
-	loc, err := w.userLocation(p, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, true)
 	if err != nil {
 		return err
 	}
@@ -185,7 +210,12 @@ func (w *Workspace) UserWriteFile(ctx context.Context, p string, data []byte, ch
 
 // UserMkdir creates the folder p (and missing parents); it must not exist.
 func (w *Workspace) UserMkdir(p string) error {
-	loc, err := w.userLocation(p, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, true)
 	if err != nil {
 		return err
 	}
@@ -200,18 +230,23 @@ func (w *Workspace) UserMkdir(p string) error {
 
 // UserRename moves from to to within the same root; to must not exist.
 func (w *Workspace) UserRename(ctx context.Context, from, to string) error {
-	fromLoc, err := w.userLocation(from, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	fromLoc, err := w.userLocationState(st, from, true)
 	if err != nil {
 		return err
 	}
-	toLoc, err := w.userLocation(to, true)
+	toLoc, err := w.userLocationState(st, to, true)
 	if err != nil {
 		return err
 	}
 	if fromLoc.rel == "." || toLoc.rel == "." {
 		return errors.New("can't rename the workspace")
 	}
-	if w.containsReadOnlyRoot(fromLoc) {
+	if w.containsReadOnlyRootState(st, fromLoc) {
 		return fmt.Errorf("%w: %s", ErrReadOnlyPath, w.display(fromLoc.abs()))
 	}
 	if fromLoc.root != toLoc.root {
@@ -239,11 +274,16 @@ func (w *Workspace) UserRename(ctx context.Context, from, to string) error {
 // which must not exist; a symbolic link is copied as a link. Folders are
 // made as the copy goes, and a copy that fails partway is taken back.
 func (w *Workspace) UserCopy(ctx context.Context, from, to string) error {
-	fromLoc, err := w.userLocation(from, false)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	fromLoc, err := w.userLocationState(st, from, false)
 	if err != nil {
 		return err
 	}
-	toLoc, err := w.userLocation(to, true)
+	toLoc, err := w.userLocationState(st, to, true)
 	if err != nil {
 		return err
 	}
@@ -327,7 +367,12 @@ func (w *Workspace) UserCopy(ctx context.Context, from, to string) error {
 // file beside it (its folders made), which UserAppend fills and
 // UserFinishUpload puts in place. It returns the hidden file's path.
 func (w *Workspace) UserCreateUpload(p string) (string, error) {
-	loc, err := w.userLocation(p, true)
+	st := w.retainState()
+	if st == nil {
+		return "", os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, true)
 	if err != nil {
 		return "", err
 	}
@@ -349,7 +394,7 @@ func (w *Workspace) UserCreateUpload(p string) (string, error) {
 	if err := f.Close(); err != nil {
 		return "", err
 	}
-	if loc.root == w.roots[0] {
+	if loc.root == st.roots[0] {
 		return tmp, nil
 	}
 	return w.display(filepath.Join(loc.root.dir, tmp)), nil
@@ -357,7 +402,12 @@ func (w *Workspace) UserCreateUpload(p string) (string, error) {
 
 // UserAppend adds data to the end of the upload tmp.
 func (w *Workspace) UserAppend(tmp string, data []byte) error {
-	loc, err := w.userLocation(tmp, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, tmp, true)
 	if err != nil {
 		return err
 	}
@@ -375,14 +425,19 @@ func (w *Workspace) UserAppend(tmp string, data []byte) error {
 // UserFinishUpload puts the upload tmp at p, under p's lock. p must
 // not exist unless replace, and a folder is never replaced.
 func (w *Workspace) UserFinishUpload(ctx context.Context, tmp, p string, replace bool) error {
-	dstLoc, err := w.userLocation(p, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	dstLoc, err := w.userLocationState(st, p, true)
 	if err != nil {
 		return err
 	}
 	if dstLoc.rel == "." {
 		return errors.New("path must name a file")
 	}
-	tmpLoc, err := w.userLocation(tmp, true)
+	tmpLoc, err := w.userLocationState(st, tmp, true)
 	if err != nil {
 		return err
 	}
@@ -430,7 +485,12 @@ func (w *Workspace) UserFinishUpload(ctx context.Context, tmp, p string, replace
 
 // UserDiscardUpload removes the unfinished upload tmp.
 func (w *Workspace) UserDiscardUpload(tmp string) {
-	if loc, err := w.userLocation(tmp, true); err == nil && loc.rel != "." {
+	st := w.retainState()
+	if st == nil {
+		return
+	}
+	defer st.release()
+	if loc, err := w.userLocationState(st, tmp, true); err == nil && loc.rel != "." {
 		_ = loc.root.root.Remove(loc.rel)
 	}
 }
@@ -440,14 +500,19 @@ func (w *Workspace) UserDiscardUpload(tmp string) {
 // ostrash.ErrUnavailable when there's none. The folders above it must be
 // the owning root's own, not links out of it.
 func (w *Workspace) UserTrash(ctx context.Context, p string) (string, error) {
-	loc, err := w.userLocation(p, true)
+	st := w.retainState()
+	if st == nil {
+		return "", os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, true)
 	if err != nil {
 		return "", err
 	}
 	if loc.rel == "." {
 		return "", errors.New("can't delete the workspace")
 	}
-	if w.containsReadOnlyRoot(loc) {
+	if w.containsReadOnlyRootState(st, loc) {
 		return "", fmt.Errorf("%w: %s", ErrReadOnlyPath, w.display(loc.abs()))
 	}
 	unlock, err := w.lockPaths(ctx, w.display(loc.abs()))
@@ -465,7 +530,12 @@ func (w *Workspace) UserTrash(ctx context.Context, p string) (string, error) {
 // UserRestoreTrashed puts what UserTrash moved to where back at p,
 // which must not exist.
 func (w *Workspace) UserRestoreTrashed(ctx context.Context, where, p string) error {
-	loc, err := w.userLocation(p, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, true)
 	if err != nil {
 		return err
 	}
@@ -493,14 +563,19 @@ func (w *Workspace) UserRestoreTrashed(ctx context.Context, where, p string) err
 
 // UserRemove deletes p, a folder with everything in it.
 func (w *Workspace) UserRemove(ctx context.Context, p string) error {
-	loc, err := w.userLocation(p, true)
+	st := w.retainState()
+	if st == nil {
+		return os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, true)
 	if err != nil {
 		return err
 	}
 	if loc.rel == "." {
 		return errors.New("can't delete the workspace")
 	}
-	if w.containsReadOnlyRoot(loc) {
+	if w.containsReadOnlyRootState(st, loc) {
 		return fmt.Errorf("%w: %s", ErrReadOnlyPath, w.display(loc.abs()))
 	}
 	unlock, err := w.lockPaths(ctx, w.display(loc.abs()))

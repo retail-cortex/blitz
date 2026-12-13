@@ -205,11 +205,20 @@ type Workspace struct {
 	summaryQueued map[string]bool
 	// search is the workspace's open index (nil: off); searchSettings are
 	// the [search] settings it follows, searchProblem why they don't apply
-	// in full. searchMu guards the three.
+	// in full. searchMu guards them and searchExtRoots. searchReloadMu
+	// serializes closeSearch+openSearch across ReloadSearch and
+	// ReloadExternalDirs.
+	searchReloadMu sync.Mutex
 	searchMu       sync.Mutex
 	search         *searchState
 	searchSettings config.SearchConfig
+	searchExtRoots []string
 	searchProblem  string
+	// reloadExtMu serializes ReloadExternalDirs calls.
+	reloadExtMu sync.Mutex
+	// cliAddDirs records non-persisted AllowedPaths present at Open (--add-dir)
+	// so disk settings reloads preserve them.
+	cliAddDirs []string
 	// ideasRunning: suggestions are being written (guarded by ideasMu).
 	ideasMu      sync.Mutex
 	ideasRunning bool
@@ -316,6 +325,21 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 	}
 	// Skills' scripts on disk run unasked only once reviewed (SK-108).
 	cfg.Skills.Policy.Reviewed = skillTrust(cfg).Reviewed
+	// Record non-persisted AllowedPaths supplied at Open (e.g. --add-dir) so
+	// settingswatch reloads preserve them when .env.toml changes on disk.
+	if persisted, err := config.EffectiveExternalDirs(cfg.Dir, dir); err == nil {
+		persistedKeys := make(map[string]bool, len(persisted))
+		for _, e := range persisted {
+			if k := config.CanonicalSandboxKey(dir, e.Path); k != "" {
+				persistedKeys[k] = true
+			}
+		}
+		for _, p := range cfg.Sandbox.AllowedPaths {
+			if k := config.CanonicalSandboxKey(dir, p); k != "" && !persistedKeys[k] {
+				w.cliAddDirs = append(w.cliAddDirs, p)
+			}
+		}
+	}
 	w.loadProject(cfg, o.TrustProject || cfg.Blitz.TrustWorkspace, o.Warn)
 	w.loadPlugins(cfg, o.Warn)
 
