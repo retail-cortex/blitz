@@ -330,4 +330,54 @@ func TestSettle(t *testing.T) {
 		branches := runGit(t, dir, "branch", "--list", w.Branch)
 		assert.Empty(t, strings.TrimSpace(branches))
 	})
+
+	t.Run("squash-merged branch deleted with forceDeleteBranch", func(t *testing.T) {
+		dir := cleanRepo(t)
+		w, err := Create(dir, "squash-wt", "")
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(w.Path, "sq.go"), []byte("package main\n"), 0o644))
+		runGit(t, w.Path, "add", "sq.go")
+		runGit(t, w.Path, "commit", "-q", "-m", "squash commit")
+		runGit(t, dir, "merge", "--squash", w.Branch)
+		runGit(t, dir, "commit", "-q", "-m", "squashed")
+
+		require.NoError(t, SettleBranch(dir, "squash-wt", true, true))
+		assert.NoDirExists(t, w.Path)
+		branches := runGit(t, dir, "branch", "--list", w.Branch)
+		assert.Empty(t, strings.TrimSpace(branches))
+	})
+
+	t.Run("force settles dirty worktree and Ahead reports commits and subject", func(t *testing.T) {
+		dir := cleanRepo(t)
+		w, err := Create(dir, "ahead-wt", "")
+		require.NoError(t, err)
+		ahead, subj := Ahead(dir, w)
+		assert.Zero(t, ahead)
+		assert.Empty(t, subj)
+
+		require.NoError(t, os.WriteFile(filepath.Join(w.Path, "one.go"), []byte("package main\n"), 0o644))
+		runGit(t, w.Path, "add", "one.go")
+		runGit(t, w.Path, "commit", "-q", "-m", "feat: first commit")
+		require.NoError(t, os.WriteFile(filepath.Join(w.Path, "two.go"), []byte("package main\n"), 0o644))
+		runGit(t, w.Path, "add", "two.go")
+		runGit(t, w.Path, "commit", "-q", "-m", "feat: latest subject")
+
+		ahead, subj = Ahead(dir, w)
+		assert.Equal(t, 2, ahead)
+		assert.Equal(t, "feat: latest subject", subj)
+
+		assert.Equal(t, []any{0, ""}, func() []any { a, s := Ahead(dir, Worktree{}); return []any{a, s} }())
+		assert.Equal(t, []any{0, ""}, func() []any { a, s := Ahead("", Worktree{Branch: "blitz/missing"}); return []any{a, s} }())
+
+		// Make tracked file dirty, then force-settle.
+		require.NoError(t, os.WriteFile(filepath.Join(w.Path, "main.go"), []byte("package main // dirty\n"), 0o644))
+		require.NoError(t, SettleWithOptions(dir, "ahead-wt", SettleOptions{
+			Force:             true,
+			DeleteBranch:      true,
+			ForceDeleteBranch: true,
+		}))
+		assert.NoDirExists(t, w.Path)
+		branches := runGit(t, dir, "branch", "--list", w.Branch)
+		assert.Empty(t, strings.TrimSpace(branches))
+	})
 }

@@ -109,14 +109,16 @@ func (w *Workspace) acquireSearch() (*searchState, func()) {
 // it up to date in the background until it's closed. Off, or a failure,
 // leaves search off (with a warning, kept for the status).
 func (w *Workspace) openSearch(ctx context.Context) {
-	sc := w.cfg.Search
+	cfg := w.settings()
+	sc := cfg.Search
+	extRoots := w.externalRootSlashes()
 	w.searchMu.Lock()
-	w.searchSettings, w.searchProblem = sc, ""
+	w.searchSettings, w.searchExtRoots, w.searchProblem = sc, extRoots, ""
 	w.searchMu.Unlock()
 	if !sc.Enabled {
 		return
 	}
-	dir := config.WorkspaceSettingsDir(w.cfg.Dir, w.Dir())
+	dir := config.WorkspaceSettingsDir(cfg.Dir, w.Dir())
 	if dir == "" {
 		return
 	}
@@ -141,15 +143,15 @@ func (w *Workspace) openSearch(ctx context.Context) {
 	}
 	var opts []search.Option
 	if ref := sc.EmbeddingModel; ref != "" {
-		if e, err := newEmbedder(ctx, w.cfg, ref); err != nil {
+		if e, err := newEmbedder(ctx, cfg, ref); err != nil {
 			st.problems = append(st.problems, i18n.T("search.embed_failed", "model", ref, "error", err))
 		} else {
 			opts = append(opts, search.WithEmbedder(redactingEmbedder{Embedder: e, redact: w.secretRedactor()}))
 		}
 	}
 	if sc.Enrich {
-		ref := cmp.Or(sc.EnrichModel, w.cfg.Suggestions.Model, w.cfg.Permissions.Auto.Model)
-		if llm, err := w.newModel(ctx, w.settings(), ref); err != nil {
+		ref := cmp.Or(sc.EnrichModel, cfg.Suggestions.Model, cfg.Permissions.Auto.Model)
+		if llm, err := w.newModel(ctx, cfg, ref); err != nil {
 			st.problems = append(st.problems, i18n.T("search.enrich_failed", "error", err))
 		} else {
 			opts = append(opts, search.WithEnricher(describer{llm: llm, redact: w.secretRedactor()}, sc.EnrichDailyLimit, w.Busy))
@@ -160,7 +162,7 @@ func (w *Workspace) openSearch(ctx context.Context) {
 			filepath.Join(dir, "search"),
 			w.searchAllowed,
 			graph.WithWorkspaceDir(w.Dir()),
-			graph.WithExternalRoots(w.externalRootSlashes()),
+			graph.WithExternalRoots(extRoots),
 			graph.WithMaxNodes(sc.GraphMaxNodes),
 			graph.WithPaused(w.Busy),
 		)
@@ -174,7 +176,7 @@ func (w *Workspace) openSearch(ctx context.Context) {
 	for _, p := range st.problems {
 		w.warn(p)
 	}
-	st.index, err = search.Open(filepath.Join(dir, "search"), sources, w.searchAllowed, append([]search.Option{search.WithExternalRoots(w.externalRootSlashes())}, opts...)...)
+	st.index, err = search.Open(filepath.Join(dir, "search"), sources, w.searchAllowed, append([]search.Option{search.WithExternalRoots(extRoots)}, opts...)...)
 	if err != nil {
 		if st.graph != nil {
 			st.graph.Close()
@@ -263,19 +265,41 @@ func (w *Workspace) closeSearch() {
 	st.root.Close()
 }
 
-// ReloadSearch applies cfg's [search] settings while the workspace is open:
-// changed, the index is closed and opened again with them (an embedding
-// model or the describer started or stopped); the same, nothing happens.
+// ReloadSearch applies cfg's [search] settings (and any changed external
+// roots) while the workspace is open: changed, the index is closed and opened
+// again with them (an embedding model or the describer started or stopped); the
+// same, nothing happens.
 func (w *Workspace) ReloadSearch(cfg *config.Config) {
+	w.searchReloadMu.Lock()
+	defer w.searchReloadMu.Unlock()
+	extRoots := w.externalRootSlashes()
 	w.searchMu.Lock()
-	same := reflect.DeepEqual(w.searchSettings, cfg.Search)
+	same := reflect.DeepEqual(w.searchSettings, cfg.Search) && slices.Equal(w.searchExtRoots, extRoots)
 	w.searchMu.Unlock()
 	if same {
 		return
 	}
 	w.closeSearch()
 	w.setSettings(func(c *config.Config) { c.Search = cfg.Search })
-	w.openSearch(w.bgCtx)
+	if w.bgCtx != nil {
+		w.openSearch(w.bgCtx)
+	}
+}
+
+func (w *Workspace) reloadSearchForExternalRoots() {
+	w.searchReloadMu.Lock()
+	defer w.searchReloadMu.Unlock()
+	extRoots := w.externalRootSlashes()
+	w.searchMu.Lock()
+	same := slices.Equal(w.searchExtRoots, extRoots)
+	w.searchMu.Unlock()
+	if same {
+		return
+	}
+	w.closeSearch()
+	if w.bgCtx != nil {
+		w.openSearch(w.bgCtx)
+	}
 }
 
 // searchAllowed keeps blocked paths (deny read rules, .env and the like)

@@ -26,6 +26,7 @@ export function ConversationStream({
   shown,
   running,
   turnStart,
+  expandTools = false,
   dir,
   sessionId,
   sessionTitle,
@@ -37,6 +38,7 @@ export function ConversationStream({
   shown: Entry[];
   running: boolean;
   turnStart: number;
+  expandTools?: boolean;
   dir: string;
   sessionId: string;
   sessionTitle?: string;
@@ -50,7 +52,7 @@ export function ConversationStream({
       {groupTools(shown).map((g) =>
         g.kind === "tools" ? (
           <div key={g.at}>
-            <ToolGroup tools={g.tools} live={running && g.at >= turnStart} />
+            <ToolGroup tools={g.tools} live={running && g.at >= turnStart} expandTools={expandTools} />
             {g.tools.map((x) =>
               x.name === "invoke_agent" && typeof x.result?.task_id === "string" ? (
                 <TaskCard key={x.result.task_id} dir={dir} sessionId={sessionId} id={x.result.task_id} />

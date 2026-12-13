@@ -102,7 +102,8 @@ describe("the fake service", () => {
     }
     await expect(workspaces.updateExternalDir({ workspace: ws, path: before.dirs[0].path, mode: 2 })).rejects.toThrow("global entry is read-only");
     const added = await workspaces.addExternalDir({ workspace: ws, path: extra, mode: 1 });
-    expect(added.reopened).toBe(true);
+    expect(added.reopened).toBe(false);
+    expect(added.needsReopen).toBe(false);
     expect(added.dirs.some((d) => d.path === extra)).toBe(true);
     const updated = await workspaces.updateExternalDir({ workspace: ws, path: extra, mode: 2 });
     expect(updated.dirs.find((d) => d.path === extra)?.mode).toBe(2);

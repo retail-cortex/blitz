@@ -261,6 +261,9 @@ func (w *Workspace) takeSessionContext(id string) string {
 // session from another workspace can be loaded by ID.
 func (w *Workspace) LoadSession(ref string) (s api.SessionInfo, branched bool, err error) {
 	prev := w.storage.Active()
+	if prev != nil && prev.ID == ref {
+		return sessionInfo(prev), false, nil
+	}
 	r, branched, err := w.storage.Open(ref)
 	if err != nil {
 		return api.SessionInfo{}, false, err

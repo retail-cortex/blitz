@@ -52,6 +52,15 @@ type GitMethods = Pick<
 
 /** Git, branch, merge, commit, checkpoint, and diff RPC handlers for WorkspaceService. */
 export function fakeWorkspaceGitHandlers(): GitMethods {
+  const fakeWorktrees: {
+    name: string;
+    path: string;
+    branch: string;
+    missing: boolean;
+    dirty: boolean;
+    commitsAhead: number;
+    subject: string;
+  }[] = [];
   return {
     listCheckpoints: () => ({ checkpoints: [{ id: 2, label: "Fix the coupon rounding", time: now(), files: ["internal/cart/discount.go", "internal/cart/discount_test.go"] }] }),
     undo: () => ({ label: "Fix the coupon rounding", restored: ["internal/cart/discount.go"] }),
@@ -117,7 +126,7 @@ export function fakeWorkspaceGitHandlers(): GitMethods {
       fakeGitState.branch = branch;
       return { status: fakeGitStatus() };
     },
-    mergeBranch: async ({ branch }) => {
+    mergeBranch: async ({ branch, squash }) => {
       await sleep(500);
       if (branch === fakeGitState.branch) throw fakeError("that's the current branch", "MERGE_SELF");
       if (branch === "spike/lazy-totals") {
@@ -126,24 +135,29 @@ export function fakeWorkspaceGitHandlers(): GitMethods {
         fakeGitState.remote.merging = branch;
         return { outcome: PullOutcome.CONFLICTS, commits: 3, status: fakeGitStatus() };
       }
-      fakeGitState.remote.ahead += 2;
-      return { outcome: PullOutcome.FAST_FORWARD, commits: 2, status: fakeGitStatus() };
+      fakeGitState.remote.ahead += squash ? 1 : 2;
+      return { outcome: squash ? PullOutcome.MERGED : PullOutcome.FAST_FORWARD, commits: 2, status: fakeGitStatus() };
     },
-    listWorktrees: () => ({ worktrees: [] }),
+    listWorktrees: () => ({ worktrees: fakeWorktrees.map((w) => ({ ...w })) }),
     createWorktree: ({ workspace, name }) => {
       const wt = name || `wt-${Date.now().toString(36)}`;
-      return {
-        worktree: {
-          name: wt,
-          path: `${workspace}/.blitz/worktrees/${wt}`,
-          branch: `blitz/${wt}`,
-          missing: false,
-          dirty: false,
-        },
-        hookOutput: "",
+      const info = {
+        name: wt,
+        path: `${workspace}/.blitz/worktrees/${wt}`,
+        branch: `blitz/${wt}`,
+        missing: false,
+        dirty: false,
+        commitsAhead: 0,
+        subject: "",
       };
+      fakeWorktrees.push(info);
+      return { worktree: info, hookOutput: "" };
     },
-    settleWorktree: () => ({ hookOutput: "" }),
+    settleWorktree: ({ name }) => {
+      const idx = fakeWorktrees.findIndex((w) => w.name === name);
+      if (idx >= 0) fakeWorktrees.splice(idx, 1);
+      return { hookOutput: "" };
+    },
     getPullRequest: ({ baseRef }) => ({
       branch: fakeGitState.branch,
       baseBranch: baseRef || "main",

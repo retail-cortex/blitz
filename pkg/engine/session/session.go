@@ -518,6 +518,21 @@ func (s *Storage) Load(id string) (*SessionRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.active != nil && s.active.ID == id && !s.unsaved {
+		if isSnoozeExpired(s.active, nowFunc()) {
+			s.active.Lifecycle = LifecycleActive
+			s.active.SnoozeUntil = time.Time{}
+			if !s.unsaved {
+				if err := s.writeMeta(s.active); err != nil {
+					return nil, err
+				}
+			}
+		}
+		cp := *s.active
+		cp.Messages = append([]Message(nil), s.active.Messages...)
+		return &cp, nil
+	}
+
 	rec, err := s.readMeta(id)
 	if errors.Is(err, os.ErrNotExist) {
 		rec, err = s.readLegacy(id)
@@ -776,7 +791,10 @@ func (s *Storage) SetWorktree(id, name, path, branch string) error {
 		s.active.Worktree = name
 		s.active.WorktreePath = path
 		s.active.WorktreeBranch = branch
-		if s.unsaved {
+		// Worktree sessions provision a real git worktree & branch on disk, so
+		// persist metadata immediately so ListWorkspace surfaces them before the
+		// first message (Implements: DESK-07, SES-60).
+		if s.unsaved && name == "" {
 			return nil
 		}
 		return s.writeMeta(s.active)
@@ -1057,7 +1075,7 @@ func (s *Storage) List() ([]*SessionRecord, error) {
 		}
 		if rec, err := s.readMeta(strings.TrimSuffix(name, metaSuffix)); err == nil {
 			seen[rec.ID] = true
-			if rec.MessageCount == 0 && !s.hasEvents(rec.ID) {
+			if rec.MessageCount == 0 && !s.hasEvents(rec.ID) && (rec.Worktree == "" || rec.Lifecycle == LifecycleSettled) {
 				continue // an empty chat, saved before chats were saved lazily
 			}
 			if isSnoozeExpired(rec, now) {
@@ -1114,6 +1132,9 @@ func (s *Storage) RemoveEmpty() (int, error) {
 		}
 		rec, err := s.readMeta(strings.TrimSuffix(name, metaSuffix))
 		if err != nil || rec.MessageCount != 0 || rec.Title != "" || s.hasEvents(rec.ID) || s.hasMessages(rec.ID) {
+			continue
+		}
+		if rec.Worktree != "" && rec.Lifecycle != LifecycleSettled {
 			continue
 		}
 		if s.active != nil && s.active.ID == rec.ID {

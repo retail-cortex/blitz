@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { Code, ConnectError } from "@connectrpc/connect";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { sessions, workspaces } from "../api";
 import { message, reason } from "../errors";
@@ -29,6 +30,7 @@ import type { SettleWorktreeOptions } from "./SessionChrome";
 export function useSessionOps({
   dir,
   sessionDir,
+  sessionTitle = "",
   list,
   show,
   reload,
@@ -43,6 +45,7 @@ export function useSessionOps({
 }: {
   dir: string;
   sessionDir: string;
+  sessionTitle?: string;
   list: SessionInfo[];
   show: (s: SessionInfo) => void;
   reload: () => Promise<void>;
@@ -78,14 +81,46 @@ export function useSessionOps({
       await refreshList();
     } catch (e) {
       fail(e);
+      snack(message(e), { error: true });
     }
+  };
+
+  const commitWorktreeChanges = async (worktreeDir: string, fallbackMessage: string): Promise<string> => {
+    let changed = 0;
+    try {
+      changed = (await workspaces.getGitStatus({ workspace: worktreeDir })).changed;
+    } catch (e) {
+      if (e instanceof ConnectError && e.code === Code.Unimplemented) return fallbackMessage;
+      throw e;
+    }
+    if (changed <= 0) return fallbackMessage;
+    let commitMsg = fallbackMessage;
+    try {
+      const draft = await workspaces.draftCommit({ workspace: worktreeDir, stageAll: true });
+      if (draft.files.length === 0) return fallbackMessage;
+      if (draft.message.trim()) commitMsg = draft.message.trim();
+    } catch (e) {
+      if (!(e instanceof ConnectError && e.code === Code.Unimplemented)) throw e;
+    }
+    await workspaces.commit({ workspace: worktreeDir, message: commitMsg });
+    return commitMsg;
   };
 
   const settleWorktree = async (name: string, opts?: SettleWorktreeOptions) => {
     const branch = opts?.branch || `blitz/${name}`;
+    const squash = opts?.squash ?? true;
     try {
       if (opts?.merge) {
-        const res = await workspaces.mergeBranch({ workspace: dir, branch });
+        let commitMsg = (opts.commitMessage || sessionTitle || `Merge ${branch}`).trim();
+        if (sessionDir !== dir) {
+          commitMsg = await commitWorktreeChanges(sessionDir, commitMsg);
+        }
+        const res = await workspaces.mergeBranch({
+          workspace: dir,
+          branch,
+          squash,
+          message: squash ? commitMsg : "",
+        });
         filesTouched({ dir });
         if (res.outcome === PullOutcome.CONFLICTS) {
           snack(t("desktop.chat.worktree_merge_conflicts", { branch }), { error: true });
@@ -93,7 +128,12 @@ export function useSessionOps({
           return;
         }
       }
-      await workspaces.settleWorktree({ workspace: dir, name, deleteBranch: !!opts?.deleteBranch });
+      await workspaces.settleWorktree({
+        workspace: dir,
+        name,
+        deleteBranch: !!opts?.deleteBranch,
+        forceDeleteBranch: !!opts?.deleteBranch && !!opts?.merge && squash,
+      });
       filesTouched({ dir });
       snack(opts?.merge ? t("desktop.chat.worktree_merged_settled", { branch, name }) : t("desktop.chat.worktree_settled", { name }));
       // Return focus to the main checkout session now that the worktree is removed.
@@ -124,21 +164,59 @@ export function useSessionOps({
     }
   };
 
-  const remove = async (targets: SessionInfo[]) => {
+  const remove = async (targets: SessionInfo[], removeWorktrees = false) => {
     setDeleting(null);
     let done = 0;
     const failed: string[] = [];
+    const deletedWorktrees = new Set<string>();
     for (const s of targets) {
       try {
         await sessions.deleteSession({ workspace: dir, sessionId: s.id });
         done++;
+        if (removeWorktrees && s.worktree && s.lifecycle !== "settled") {
+          deletedWorktrees.add(s.worktree);
+        }
       } catch (e) {
         failed.push(`${chatTitle(s)}: ${message(e)}`);
       }
     }
+    let skippedDirty = 0;
+    let settledAny = false;
+    if (deletedWorktrees.size > 0) {
+      try {
+        const { worktrees } = await workspaces.listWorktrees({ workspace: dir });
+        for (const wt of worktrees) {
+          if (!deletedWorktrees.has(wt.name)) continue;
+          if (!wt.missing && wt.dirty) {
+            skippedDirty++;
+            continue;
+          }
+          try {
+            await workspaces.settleWorktree({
+              workspace: dir,
+              name: wt.name,
+              deleteBranch: wt.commitsAhead === 0,
+              forceDeleteBranch: false,
+            });
+            settledAny = true;
+          } catch (e) {
+            failed.push(`${wt.name}: ${message(e)}`);
+          }
+        }
+      } catch (e) {
+        failed.push(message(e));
+      }
+      if (settledAny) filesTouched({ dir });
+    }
     const deleted = done === 0 ? "" : done === 1 && targets.length === 1 ? t("desktop.chat.deleted", { title: chatTitle(targets[0]) }) : tn("desktop.chat.deleted_n", done);
-    if (failed.length) snack([deleted, tn("desktop.chat.delete_failed", failed.length, { reason: failed.join("; ") })].filter(Boolean).join(". "), { error: true });
-    else snack(deleted);
+    const skipped = skippedDirty > 0 ? tn("desktop.chat.delete_worktrees_skipped", skippedDirty) : "";
+    if (failed.length) {
+      snack([deleted, skipped, tn("desktop.chat.delete_failed", failed.length, { reason: failed.join("; ") })].filter(Boolean).join(". "), { error: true });
+    } else if (skipped) {
+      snack([deleted, skipped].filter(Boolean).join(". "));
+    } else {
+      snack(deleted);
+    }
     await refreshList();
   };
 

@@ -129,6 +129,9 @@ describe("normalizePrefs", () => {
     expect(normalizePrefs({}).advanced).toBe(false); // simple until asked
     expect(normalizePrefs({ advanced: true }).advanced).toBe(true);
     expect(normalizePrefs({ advanced: "yes" }).advanced).toBe(false);
+    expect(normalizePrefs({}).expand_tools).toBe(false);
+    expect(normalizePrefs({ expand_tools: true }).expand_tools).toBe(true);
+    expect(normalizePrefs({ expand_tools: "yes" }).expand_tools).toBe(false);
     expect(normalizePrefs({ chat_sidebar_pinned: true }).chat_sidebar_pinned).toBe(true);
     expect(normalizePrefs({}).chat_sidebar_pinned).toBe(false);
     expect(normalizePrefs({ width: "readable" }).width).toBe("readable");

@@ -151,6 +151,11 @@ func (h configService) changed(ctx context.Context, dir, path string) *pb.Config
 			if perr := w.ReloadPermissions(cfg); perr != nil {
 				problem(w, "permission rules not reloaded", perr)
 			}
+			extCfg := *cfg
+			extCfg.Sandbox.AllowedPaths = append(slices.Clone(cfg.Sandbox.AllowedPaths), h.s.cliAddDirs...)
+			if eerr := w.ReloadExternalDirs(&extCfg); eerr != nil {
+				problem(w, "external directories not reloaded", eerr)
+			}
 			w.ReloadSearch(cfg)
 			w.ReloadPersonality(ctx, cfg)
 			w.ReloadWorkerPolicy(cfg)
@@ -366,8 +371,10 @@ func (h configService) SaveConfigFile(ctx context.Context, r req[pb.SaveConfigFi
 		if err == nil && config.ExternalDirsEqual(prev, after) {
 			continue
 		}
-		if cerr := h.s.closeWorkspace(wsDir); cerr != nil {
-			busyProblems = append(busyProblems, fmt.Sprintf("%s: external directory changes require reopening the workspace when idle (%v)", wsDir, cerr))
+		if w, ok := h.s.lookupOpenWorkspace(wsDir); ok {
+			if rerr := h.s.reloadExternalDirsInPlace(wsDir, w); rerr != nil {
+				busyProblems = append(busyProblems, fmt.Sprintf("%s: external directory changes could not be applied in place (%v)", wsDir, rerr))
+			}
 		}
 	}
 	change := h.changed(ctx, dir, path)

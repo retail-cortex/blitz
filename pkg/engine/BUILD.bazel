@@ -284,6 +284,7 @@ go_test(
         "event_test.go",
         "export_test.go",
         "extensions_test.go",
+        "external_dirs_reload_test.go",
         "files_external_test.go",
         "files_test.go",
         "filewatch_test.go",

@@ -97,16 +97,18 @@ export function useConversationEvents({
   }, [dir, sessionDir, showWaiting]);
 
   // Implements: DESK-07, DSK-111 — allow switching sessions while turns run in parallel.
+  const loadRef = useRef(load);
+  loadRef.current = load;
   useEffect(() => {
     const f = (e: Event) => {
       const d = (e as CustomEvent<LoadSessionDetail>).detail;
       if (d.dir !== dir && d.dir !== sessionDir) return;
       e.preventDefault(); // taken
-      void load(d.id);
+      void loadRef.current(d.id);
     };
     window.addEventListener(loadSessionEvent, f);
     return () => window.removeEventListener(loadSessionEvent, f);
-  });
+  }, [dir, sessionDir]);
 
   // The Files view adds a file or folder to the next prompt, or starts a
   // conversation about it.

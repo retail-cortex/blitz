@@ -48,16 +48,21 @@ func IsGitPathComponent(name string) bool {
 // root directory ("" for primary), whether it sits in an external root, and
 // whether writes are disallowed by read-only policy.
 func (w *Workspace) ResolveUserPath(p string) (osPath, slashPath, rootDir string, external, readOnly bool, err error) {
-	loc, err := w.userLocation(p, false)
+	st := w.retainState()
+	if st == nil {
+		return "", "", "", false, false, os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, false)
 	if err != nil {
 		return "", "", "", false, false, err
 	}
 	disp := w.display(loc.abs())
-	external = !within(w.roots[0].dir, loc.root.dir)
+	external = !within(st.roots[0].dir, loc.root.dir)
 	if external {
 		rootDir = filepath.ToSlash(loc.root.dir)
 	}
-	readOnly = w.isLocationReadOnly(loc)
+	readOnly = w.isLocationReadOnlyState(st, loc)
 	return disp, filepath.ToSlash(disp), rootDir, external, readOnly, nil
 }
 
@@ -83,59 +88,74 @@ func (w *Workspace) UserRootDir(p string) string {
 // nested read-only root beneath it, so deleting/trashing/renaming p would
 // delete or detach read-only content.
 func (w *Workspace) UserContainsReadOnly(p string) bool {
-	loc, err := w.userLocation(p, false)
+	st := w.retainState()
+	if st == nil {
+		return false
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, false)
 	if err != nil {
 		return false
 	}
-	return w.containsReadOnlyRoot(loc)
+	return w.containsReadOnlyRootState(st, loc)
 }
 
 // UserIsRoot reports whether p resolves directly to the top directory of its
 // owning root (primary or external) rather than a subdirectory.
 func (w *Workspace) UserIsRoot(p string) bool {
-	loc, err := w.userLocation(p, false)
+	st := w.retainState()
+	if st == nil {
+		return false
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, false)
 	return err == nil && loc.rel == "."
 }
 
 // UserOpen opens the readable file at p through its owning *os.Root.
 func (w *Workspace) UserOpen(p string) (*os.File, error) {
-	loc, err := w.userLocation(p, false)
+	st := w.retainState()
+	if st == nil {
+		return nil, os.ErrClosed
+	}
+	defer st.release()
+	loc, err := w.userLocationState(st, p, false)
 	if err != nil {
 		return nil, err
 	}
 	return loc.root.root.Open(loc.rel)
 }
 
-func (w *Workspace) isLocationReadOnly(loc location) bool {
+func (w *Workspace) isLocationReadOnlyState(st *rootState, loc location) bool {
 	if w.readOnly != "" || !loc.root.writable {
 		return true
 	}
 	if real, err := resolveExistingPrefix(loc.abs()); err == nil && real != loc.abs() {
-		if target, ok := w.locate(real); ok && !target.root.writable {
+		if target, ok := st.locate(real); ok && !target.root.writable {
 			return true
 		}
 	}
 	return false
 }
 
-func (w *Workspace) userLocation(p string, write bool) (location, error) {
+func (w *Workspace) userLocationState(st *rootState, p string, write bool) (location, error) {
 	if p == "" {
 		p = "."
 	}
 	var loc location
 	if filepath.IsAbs(p) || IsAbsExternalPath(p) {
 		if !filepath.IsAbs(p) {
-			return location{}, fmt.Errorf("%w: %q is not under %s", ErrOutsideWorkspace, p, strings.Join(w.RootDirs(), ", "))
+			return location{}, fmt.Errorf("%w: %q is not under %s", ErrOutsideWorkspace, p, strings.Join(st.rootDirs(), ", "))
 		}
 		abs := filepath.Clean(filepath.FromSlash(p))
-		found, ok := w.locate(abs)
+		found, ok := st.locate(abs)
 		if !ok {
 			if resolved, err := resolveExistingPrefix(abs); err == nil {
-				found, ok = w.locate(resolved)
+				found, ok = st.locate(resolved)
 			}
 		}
 		if !ok {
-			return location{}, fmt.Errorf("%w: %q is not under %s", ErrOutsideWorkspace, p, strings.Join(w.RootDirs(), ", "))
+			return location{}, fmt.Errorf("%w: %q is not under %s", ErrOutsideWorkspace, p, strings.Join(st.rootDirs(), ", "))
 		}
 		loc = found
 	} else {
@@ -143,49 +163,49 @@ func (w *Workspace) userLocation(p string, write bool) (location, error) {
 		if err != nil {
 			return location{}, err
 		}
-		abs := filepath.Join(w.roots[0].dir, rel)
-		found, ok := w.locate(abs)
+		abs := filepath.Join(st.roots[0].dir, rel)
+		found, ok := st.locate(abs)
 		if !ok {
 			if resolved, err := resolveExistingPrefix(abs); err == nil {
-				found, ok = w.locate(resolved)
+				found, ok = st.locate(resolved)
 			}
 		}
 		if !ok {
-			found = location{root: w.roots[0], rel: rel}
+			found = location{root: st.roots[0], rel: rel}
 		}
 		loc = found
 	}
 
-	if err := w.checkGitComponent(loc); err != nil {
+	if err := w.checkGitComponentState(st, loc); err != nil {
 		return location{}, err
 	}
 	if real, err := resolveExistingPrefix(loc.abs()); err == nil && real != loc.abs() {
-		if target, ok := w.locate(real); ok {
-			if err := w.checkGitComponent(target); err != nil {
+		if target, ok := st.locate(real); ok {
+			if err := w.checkGitComponentState(st, target); err != nil {
 				return location{}, err
 			}
 		}
 	}
 	if write {
-		if err := w.userWritableLoc(loc); err != nil {
+		if err := w.userWritableLocState(st, loc); err != nil {
 			return location{}, err
 		}
 	}
 	return loc, nil
 }
 
-func (w *Workspace) checkGitComponent(loc location) error {
+func (w *Workspace) checkGitComponentState(st *rootState, loc location) error {
 	if loc.rel == "." {
 		return nil
 	}
 	first, _, _ := strings.Cut(loc.rel, string(filepath.Separator))
-	if first == ".git" || ((caseInsensitiveFS || loc.root != w.roots[0]) && IsGitPathComponent(first)) {
+	if first == ".git" || ((caseInsensitiveFS || loc.root != st.roots[0]) && IsGitPathComponent(first)) {
 		return ErrGitDir
 	}
 	return nil
 }
 
-func (w *Workspace) userWritableLoc(loc location) error {
+func (w *Workspace) userWritableLocState(st *rootState, loc location) error {
 	if w.readOnly != "" {
 		return fmt.Errorf("%w: %s", ErrReadOnlyPath, w.readOnly)
 	}
@@ -193,21 +213,21 @@ func (w *Workspace) userWritableLoc(loc location) error {
 		return fmt.Errorf("%w: %s", ErrReadOnlyPath, w.display(loc.abs()))
 	}
 	if real, err := resolveExistingPrefix(loc.abs()); err == nil && real != loc.abs() {
-		target, ok := w.locate(real)
+		target, ok := st.locate(real)
 		if !ok {
 			return fmt.Errorf("%w: %s points outside the workspace", ErrOutsideWorkspace, w.display(loc.abs()))
 		}
 		if !target.root.writable {
 			return fmt.Errorf("%w (via symlink): %s", ErrReadOnlyPath, w.display(loc.abs()))
 		}
-		if err := w.checkGitComponent(target); err != nil {
+		if err := w.checkGitComponentState(st, target); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (w *Workspace) containsReadOnlyRoot(loc location) bool {
+func (w *Workspace) containsReadOnlyRootState(st *rootState, loc location) bool {
 	abs := loc.abs()
 	info, err := os.Lstat(abs)
 	if err != nil || !info.IsDir() {
@@ -217,7 +237,7 @@ func (w *Workspace) containsReadOnlyRoot(loc location) bool {
 	if err != nil {
 		resolved = abs
 	}
-	for _, r := range w.roots {
+	for _, r := range st.roots {
 		if !r.writable && r != loc.root && (within(abs, r.dir) || within(resolved, r.dir)) {
 			return true
 		}

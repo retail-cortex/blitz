@@ -156,7 +156,7 @@ export const viewEvent = "blitz:view";
 /** Which workspace, and which view to show ("chat" and "editor" close what's over the editor). */
 export interface ViewDetail {
   dir: string;
-  view: "chat" | "editor" | "changes" | "workers" | "workflows" | "processes" | "pictures" | "studio";
+  view: "chat" | "editor" | "changes" | "workers" | "workflows" | "processes" | "pictures" | "studio" | "worktrees";
   /** Studio: the section to open (the agent's open studio, spec_060 DRV-31). */
   studio?: string;
   /** Pictures: a first prompt, a workspace picture to start from, a folder to save in (spec_058 PIC-10). */

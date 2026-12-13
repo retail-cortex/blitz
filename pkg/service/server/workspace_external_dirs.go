@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -131,7 +132,13 @@ func (s *Server) mutateExternalDir(
 		return externalDirMutationResult{}, externalDirAPIError(err, rawPath)
 	}
 
-	reopened, needsReopen := s.reopenAfterExternalDirChange(ws, wasOpen)
+	reopened, needsReopen := false, false
+	if wasOpen {
+		if rerr := s.reloadExternalDirsInPlace(ws, existing); rerr != nil {
+			slog.Warn("reloading external directories in place", "workspace", ws, "error", rerr)
+			needsReopen = true
+		}
+	}
 	s.logExternalDirAudit(ctx, ws, action, canonTarget, mode, reopened, needsReopen, openAudit, nil)
 
 	dirs, currentNeedsReopen, _, listErr := s.resolveExternalDirsState(ws)
@@ -145,14 +152,16 @@ func (s *Server) mutateExternalDir(
 	}, nil
 }
 
-func (s *Server) reopenAfterExternalDirChange(ws string, wasOpen bool) (reopened, needsReopen bool) {
-	if !wasOpen {
-		return false, false
+func (s *Server) reloadExternalDirsInPlace(ws string, w *workspace) error {
+	if w == nil {
+		return nil
 	}
-	if err := s.closeWorkspace(ws); err != nil {
-		return false, true
+	cfg, err := config.LoadWorkspace(s.configDir, ws)
+	if err != nil {
+		return err
 	}
-	return true, false
+	cfg.Sandbox.AllowedPaths = append(slices.Clone(cfg.Sandbox.AllowedPaths), s.cliAddDirs...)
+	return w.ReloadExternalDirs(cfg)
 }
 
 func (s *Server) resolveExternalDirsState(ws string) (dirs []*pb.ExternalDir, needsReopen bool, warnings []string, err error) {

@@ -151,16 +151,20 @@ func (w *Workspace) watchSettings() *settingsWatch {
 				}
 			}
 			if rulesChanged || approvalsChanged {
-				w.settingsMu.Lock()
-				listeners := slices.Collect(maps.Values(w.settingsListeners))
-				w.settingsMu.Unlock()
-				for _, f := range listeners {
-					f()
-				}
+				w.notifySettingsChanged()
 			}
 		}
 	}()
 	return sw
+}
+
+func (w *Workspace) notifySettingsChanged() {
+	w.settingsMu.Lock()
+	listeners := slices.Collect(maps.Values(w.settingsListeners))
+	w.settingsMu.Unlock()
+	for _, f := range listeners {
+		f()
+	}
 }
 
 // close stops the watch and waits for it.
@@ -181,6 +185,11 @@ func (w *Workspace) reloadRules() {
 	}
 	if err := w.ReloadPermissions(cfg); err != nil {
 		w.warn("reloading the permission rules: " + err.Error())
+	}
+	extCfg := *cfg
+	extCfg.Sandbox.AllowedPaths = append(slices.Clone(cfg.Sandbox.AllowedPaths), w.cliAddDirs...)
+	if err := w.ReloadExternalDirs(&extCfg); err != nil {
+		w.warn("reloading external directories: " + err.Error())
 	}
 	w.ReloadSearch(cfg)
 	w.ReloadPersonality(context.Background(), cfg)

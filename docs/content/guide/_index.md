@@ -21,6 +21,7 @@ So "workspace settings" are yours and private; "project settings" travel with th
 | [Models](models.md) | Retries, fallback models, per-agent models, per-model settings, cost |
 | [Model tiering & savings](model-tiering.md) | Complexity-based tier routing, dynamic effort dialing, escalation, edge compression, and cost-per-task savings |
 | [Agents and tools](agents.md) | Using and switching agents, agency, a model per agent, writing your own, delegation, the tools |
+| [Working in parallel (worktrees)](worktrees.md) | Give a chat its own separate copy of your project so you can run tasks in parallel without touching your main folder |
 | [MCP servers](mcp.md) | Adding a server's tools, its approvals, prompts and resources, and what to do when one misbehaves |
 | [Agent Client Protocol](acp.md) | Driving Blitz from ACP-compatible editors (Zed, JetBrains, Neovim, Conductor) over standard I/O |
 | [Connectors](connectors.md) | The systems your agents reach, set up in Studio; add your own kinds with a YAML descriptor |

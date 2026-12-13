@@ -61,9 +61,10 @@ type SkillScripts struct {
 	cacheDir string      // storage_uri scripts' cache ("": ~/.blitz/skill-cache)
 	boxCfg   ScriptBoxConfig
 
-	boxOnce sync.Once
-	box     ScriptBox
-	boxErr  error
+	boxMu    sync.Mutex
+	boxBuilt bool
+	box      ScriptBox
+	boxErr   error
 }
 
 // NewSkillScripts sets up script runs for the skills of provider.
@@ -71,10 +72,28 @@ func NewSkillScripts(provider *skills.Provider, policy config.SkillPolicy, ws *W
 	return &SkillScripts{provider: provider, policy: policy, ws: ws, hooks: hooks, envs: envs, nodes: NewNodeEnvs("", policy.Packages.NPM), boxCfg: boxCfg}
 }
 
+// SetBlocked updates the blocked-path matcher used by future script sandboxes.
+func (s *SkillScripts) SetBlocked(m *PathMatcher) {
+	if s == nil {
+		return
+	}
+	s.boxMu.Lock()
+	defer s.boxMu.Unlock()
+	s.boxCfg.Blocked = m
+	s.boxBuilt = false
+	s.box = nil
+	s.boxErr = nil
+}
+
 // Box returns the script sandbox, set up on first use (a gVisor test run
 // takes a moment).
 func (s *SkillScripts) Box() (ScriptBox, error) {
-	s.boxOnce.Do(func() { s.box, _, s.boxErr = NewScriptBox(s.boxCfg) })
+	s.boxMu.Lock()
+	defer s.boxMu.Unlock()
+	if !s.boxBuilt {
+		s.box, _, s.boxErr = NewScriptBox(s.boxCfg)
+		s.boxBuilt = true
+	}
 	return s.box, s.boxErr
 }
 

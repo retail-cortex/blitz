@@ -230,8 +230,39 @@ func adaptRequestWithPrune(o Origin, req *model.LLMRequest, prune bool) *model.L
 		signCurrentCalls(cp.Contents)
 	case "anthropic":
 		cp.Contents = flattenForeignLoop(cp.Contents)
+	case "openai":
+		cp.Contents = closeInterruptedToolLoops(cp.Contents)
 	}
 	return &cp
+}
+
+// closeInterruptedToolLoops inserts a brief assistant placeholder when a
+// FunctionResponse turn is followed directly by a user prompt turn (e.g. an
+// interrupted or canceled turn before the model replied). Gateways translating
+// OpenAI Responses input to Gemini reject function_call_output followed
+// immediately by a user message without an intervening model turn.
+func closeInterruptedToolLoops(cs []*genai.Content) []*genai.Content {
+	hasFR := func(c *genai.Content) bool {
+		return c != nil && slices.ContainsFunc(c.Parts, func(p *genai.Part) bool { return p != nil && p.FunctionResponse != nil })
+	}
+	needsClose := false
+	for i := 0; i+1 < len(cs); i++ {
+		if hasFR(cs[i]) && isUserPromptTurn(cs[i+1]) {
+			needsClose = true
+			break
+		}
+	}
+	if !needsClose {
+		return cs
+	}
+	out := make([]*genai.Content, 0, len(cs)+1)
+	for i, c := range cs {
+		out = append(out, c)
+		if i+1 < len(cs) && hasFR(c) && isUserPromptTurn(cs[i+1]) {
+			out = append(out, genai.NewContentFromText("[Turn interrupted before replying.]", genai.RoleModel))
+		}
+	}
+	return out
 }
 
 // wireTool is the pattern a tool's name matches for every API Blitz

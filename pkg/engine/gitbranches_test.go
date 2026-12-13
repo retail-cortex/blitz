@@ -306,3 +306,75 @@ func TestBranchActionsRefuseRepoConfigCommands(t *testing.T) {
 	_, err = w.CreateBranch(ctx, "new")
 	assert.ErrorAs(t, err, &rc, "create")
 }
+
+// Implements: DESK-07, DSK-112
+func TestMergeBranchSquash(t *testing.T) {
+	t.Run("squashes multiple commits into one single commit on main", func(t *testing.T) {
+		w, _ := remoteRepos(t)
+		ctx := context.Background()
+		dir := w.Dir()
+		beforeCount := strings.TrimSpace(gitOut(t, dir, "rev-list", "--count", "HEAD"))
+
+		gitOut(t, dir, "switch", "-q", "-c", "blitz/wt-one")
+		commitIn(t, dir, "a.txt", "a1\n", "step 1", false)
+		commitIn(t, dir, "b.txt", "b1\n", "step 2", false)
+		gitOut(t, dir, "switch", "-q", "main")
+
+		res, err := w.MergeBranchOptions(ctx, "blitz/wt-one", MergeOptions{
+			Squash:  true,
+			Message: "feat: single squashed commit",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, PullMerged, res.Outcome)
+		assert.Equal(t, 2, res.Commits)
+		assert.Equal(t, "a1\n", read(t, dir, "a.txt"))
+		assert.Equal(t, "b1\n", read(t, dir, "b.txt"))
+		assert.Equal(t, "feat: single squashed commit", strings.TrimSpace(gitOut(t, dir, "log", "-1", "--format=%s")))
+		assert.False(t, w.isMerge(ctx, w.head(ctx)), "squash commit should have a single parent")
+		afterCount := strings.TrimSpace(gitOut(t, dir, "rev-list", "--count", "HEAD"))
+		assert.NotEqual(t, beforeCount, afterCount)
+		// Exactly 1 commit added compared to beforeCount.
+		assert.Equal(t, "1", strings.TrimSpace(gitOut(t, dir, "rev-list", "--count", "HEAD~1..HEAD")))
+	})
+
+	t.Run("up-to-date branch returns PullUpToDate", func(t *testing.T) {
+		w, _ := remoteRepos(t)
+		gitOut(t, w.Dir(), "branch", "blitz/wt-empty")
+		res, err := w.MergeBranchOptions(context.Background(), "blitz/wt-empty", MergeOptions{Squash: true})
+		require.NoError(t, err)
+		assert.Equal(t, PullUpToDate, res.Outcome)
+	})
+
+	t.Run("squash conflicts resolve via ResolveConflict/CompleteMerge and abort via reset --merge", func(t *testing.T) {
+		w, _ := remoteRepos(t)
+		ctx := context.Background()
+		dir := w.Dir()
+		gitOut(t, dir, "switch", "-q", "-c", "blitz/wt-conflict")
+		commitIn(t, dir, "f.txt", "one\nwt\nthree\n", "wt edit", false)
+		gitOut(t, dir, "switch", "-q", "main")
+		commitIn(t, dir, "f.txt", "one\nmain\nthree\n", "main edit", false)
+
+		res, err := w.MergeBranchOptions(ctx, "blitz/wt-conflict", MergeOptions{Squash: true})
+		require.NoError(t, err)
+		assert.Equal(t, PullConflicts, res.Outcome)
+		assert.Equal(t, api.GitMerging, res.Status.Operation)
+		assert.Equal(t, []string{"f.txt"}, res.Status.Conflicts)
+
+		// AbortMerge cleanly resets a conflicted --squash merge.
+		aborted, err := w.AbortMerge(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, aborted.Operation)
+		assert.Empty(t, aborted.Conflicts)
+
+		// Re-run squash merge and resolve + complete.
+		res, err = w.MergeBranchOptions(ctx, "blitz/wt-conflict", MergeOptions{Squash: true})
+		require.NoError(t, err)
+		assert.Equal(t, PullConflicts, res.Outcome)
+		_, err = w.ResolveConflict(ctx, "f.txt", TakeTheirs)
+		require.NoError(t, err)
+		done, err := w.CompleteMerge(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, done.Operation)
+		assert.Equal(t, "one\nwt\nthree\n", read(t, dir, "f.txt"))
+	})
+}

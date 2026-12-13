@@ -17,7 +17,7 @@
 import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { sessions, workspaces } from "../api";
 import { runInSession } from "../backgroundRuns";
-import { configChanged } from "../events";
+import { configChanged, filesTouched } from "../events";
 import type { ApprovalRequest, Decision, Question } from "../gen/blitz/v1/turn_pb";
 import { t } from "../i18n";
 import type { Entry } from "../turns";
@@ -88,6 +88,7 @@ export function useBackgroundTasks({
               setTaskRequests((list) => (list.some((x) => x.id === r.id) ? list : [...list, r]));
             } else if (k?.case === "settingsChanged") {
               configChanged({ dir }); // rules or approvals changed on disk: views refresh
+              filesTouched({ dir });
             } else if (k?.case === "resolved") {
               setTaskRequests((list) => list.filter((x) => x.id !== k.value));
             } else if (k?.case === "task" && ["done", "failed", "stopped"].includes(k.value.state)) {

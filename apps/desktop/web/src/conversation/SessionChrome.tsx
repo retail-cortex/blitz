@@ -31,7 +31,7 @@ import {
 } from "@mdi/js";
 import { Button, Dialog, Field, Icon, IconButton, Menu, type MenuEntry } from "@blitz/webui";
 import { workspaces } from "../api";
-import { setupCommand } from "../events";
+import { setupCommand, showView } from "../events";
 import type { SessionInfo } from "../gen/blitz/v1/session_pb";
 import type { GetSuggestionsResponse } from "../gen/blitz/v1/workspace_pb";
 import { chatTitle, HistoryMenu, type LifecycleChange } from "../HistoryMenu";
@@ -43,6 +43,10 @@ import { pollMs, shouldPoll, welcomeTiles, type TileAction } from "../suggestion
 export interface SettleWorktreeOptions {
   /** Merge the worktree branch into the parent checkout before settling. */
   merge?: boolean;
+  /** Squash the worktree changes into a single commit on the parent checkout (defaults to true when merge is true). */
+  squash?: boolean;
+  /** Optional commit message for the squashed merge commit. */
+  commitMessage?: string;
   /** Delete the blitz/<name> branch after worktree removal if merged. */
   deleteBranch?: boolean;
   /** Branch name of the worktree (defaults to blitz/<name>). */
@@ -53,15 +57,18 @@ export interface SettleWorktreeOptions {
 // Implements: DESK-07, DSK-110, DSK-111, DSK-112
 export function SessionBar({
   dir,
+  rootDir,
   session,
   list,
   running,
   runningSessions,
   waitingSessions,
   backgroundSessions,
+  advanced = true,
   onNew,
   onNewWorktree,
   onSettleWorktree,
+  onManageWorktrees,
   onLoad,
   onRename,
   onDelete,
@@ -72,6 +79,8 @@ export function SessionBar({
 }: {
   /** Effective workspace or worktree directory (for worktree PR status/creation; Implements: DESK-09, DSK-121, DSK-122). */
   dir?: string;
+  /** Repository root directory (used for opening the Worktrees drawer; defaults to dir). */
+  rootDir?: string;
   session?: SessionInfo;
   list: SessionInfo[];
   running: boolean;
@@ -81,11 +90,15 @@ export function SessionBar({
   waitingSessions?: ReadonlySet<string>;
   /** Sessions with an active background run (Implements: DESK-10, DSK-124). */
   backgroundSessions?: ReadonlySet<string>;
+  /** Whether advanced mode is active (gates worktree creation and management entries). */
+  advanced?: boolean;
   onNew: () => void;
   /** Starts a new session in an isolated git worktree (Implements: DESK-07, DSK-110). */
   onNewWorktree?: (name?: string, baseRef?: string) => void | Promise<void>;
   /** Settles (and optionally merges) the active worktree (Implements: DESK-07, DSK-112). */
   onSettleWorktree?: (name: string, opts?: SettleWorktreeOptions) => void | Promise<void>;
+  /** Opens the Worktrees management drawer for the repository root. */
+  onManageWorktrees?: () => void;
   onLoad: (id: string) => void;
   onRename: (t: string) => void;
   onDelete: (s: SessionInfo[]) => void;
@@ -100,6 +113,7 @@ export function SessionBar({
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const [wtDialog, setWtDialog] = useState(false);
+  const [creatingWt, setCreatingWt] = useState(false);
   const [settling, setSettling] = useState(false);
   const untitled = session?.title ? "" : t("desktop.chat.new");
   const commit = () => {
@@ -111,6 +125,15 @@ export function SessionBar({
   const wtName = session?.worktree ?? "";
   const wtBranch = session?.worktreeBranch || (wtName ? `blitz/${wtName}` : "");
   const wtPath = session?.worktreePath ?? "";
+  const runNewWorktree = async (name?: string, baseRef?: string) => {
+    if (!onNewWorktree || creatingWt) return;
+    setCreatingWt(true);
+    try {
+      await (name !== undefined || baseRef !== undefined ? onNewWorktree(name, baseRef) : onNewWorktree());
+    } finally {
+      setCreatingWt(false);
+    }
+  };
   const runSettle = async (opts: SettleWorktreeOptions) => {
     if (!wtName || !onSettleWorktree) return;
     setSettling(true);
@@ -129,11 +152,13 @@ export function SessionBar({
             label: t("desktop.chat.new_worktree"),
             detail: t("desktop.chat.new_worktree_detail"),
             icon: mdiSourceBranchPlus,
-            onSelect: () => void onNewWorktree(),
+            disabled: creatingWt,
+            onSelect: () => void runNewWorktree(),
           },
           {
             label: t("desktop.chat.new_worktree_custom"),
             icon: mdiSourceBranch,
+            disabled: creatingWt,
             onSelect: () => setWtDialog(true),
           },
         ]
@@ -166,6 +191,17 @@ export function SessionBar({
           disabled: running || settling || !onSettleWorktree,
           onSelect: () => void runSettle({ merge: false, deleteBranch: true }),
         },
+        ...(advanced
+          ? [
+              "divider" as const,
+              {
+                label: t("desktop.chat.worktree_manage"),
+                detail: t("desktop.chat.worktree_manage_detail"),
+                icon: mdiSourceBranch,
+                onSelect: () => (onManageWorktrees ? onManageWorktrees() : showView({ dir: rootDir || dir || "", view: "worktrees" })),
+              },
+            ]
+          : []),
       ]
     : [];
 
@@ -237,13 +273,14 @@ export function SessionBar({
         runningSessions={runningSessions}
         waitingSessions={waitingSessions}
         backgroundSessions={backgroundSessions}
+        advanced={advanced}
         onLoad={onLoad}
         onDelete={onDelete}
         onUpdateLifecycle={onUpdateLifecycle}
         pinned={sidebar?.pinned}
         onTogglePin={sidebar?.toggle}
       />
-      {onNewWorktree ? (
+      {onNewWorktree && advanced ? (
         <span className="session-new-split">
           <IconButton icon={mdiPlus} label={t("desktop.chat.new")} variant="filled" className="split-primary" onClick={onNew} />
           <Menu
@@ -260,12 +297,12 @@ export function SessionBar({
       ) : (
         <IconButton icon={mdiPlus} label={t("desktop.chat.new")} variant="filled" onClick={onNew} />
       )}
-      {wtDialog && onNewWorktree && (
+      {wtDialog && onNewWorktree && advanced && (
         <NewWorktreeDialog
           onCancel={() => setWtDialog(false)}
           onCreate={(name, baseRef) => {
             setWtDialog(false);
-            void onNewWorktree(name, baseRef);
+            void runNewWorktree(name, baseRef);
           }}
         />
       )}
@@ -395,8 +432,11 @@ export function DeleteSessionsDialog({
 }: {
   deleting: SessionInfo[];
   onCancel: () => void;
-  onConfirm: (list: SessionInfo[]) => void;
+  onConfirm: (list: SessionInfo[], removeWorktrees?: boolean) => void;
 }) {
+  const [removeWorktrees, setRemoveWorktrees] = useState(false);
+  const hasUnsettledWorktree = deleting.some((s) => Boolean(s.worktree) && s.lifecycle !== "settled");
+
   return (
     <Dialog
       title={deleting.length === 1 ? t("desktop.chat.delete_title", { title: chatTitle(deleting[0]) }) : tn("desktop.chat.delete_n_title", deleting.length)}
@@ -405,7 +445,7 @@ export function DeleteSessionsDialog({
       footer={
         <>
           <Button onClick={onCancel}>{t("desktop.cancel")}</Button>
-          <Button variant="filled" danger onClick={() => onConfirm(deleting)}>
+          <Button variant="filled" danger onClick={() => onConfirm(deleting, removeWorktrees)}>
             {deleting.length === 1 ? t("desktop.chat.delete") : tn("desktop.chat.delete_n", deleting.length)}
           </Button>
         </>
@@ -418,6 +458,12 @@ export function DeleteSessionsDialog({
             <li key={s.id}>{chatTitle(s)}</li>
           ))}
         </ul>
+      )}
+      {hasUnsettledWorktree && (
+        <label className="delete-worktree-opt t-body-sm">
+          <input type="checkbox" checked={removeWorktrees} onChange={(e) => setRemoveWorktrees(e.target.checked)} />
+          <span>{t("desktop.chat.delete_remove_worktrees")}</span>
+        </label>
       )}
     </Dialog>
   );

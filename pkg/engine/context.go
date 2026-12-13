@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/retail-cortex/blitz/pkg/api"
@@ -229,6 +230,63 @@ func (w *Workspace) ExternalRoots() []tools.ExternalRoot {
 		return nil
 	}
 	return w.tools.Workspace().ExternalRoots()
+}
+
+func sameSandboxMounts(a, b config.SandboxConfig) bool {
+	return slices.Equal(a.AllowedPaths, b.AllowedPaths) &&
+		slices.Equal(a.ReadOnlyPaths, b.ReadOnlyPaths) &&
+		slices.Equal(a.BlockedPaths, b.BlockedPaths) &&
+		slices.Equal(a.HiddenPaths, b.HiddenPaths) &&
+		slices.Equal(a.ShellWritablePaths, b.ShellWritablePaths) &&
+		a.Shell == b.Shell &&
+		a.AllowNetwork == b.AllowNetwork
+}
+
+// ReloadExternalDirs updates the open workspace's external directories, file
+// sandbox, OS shell sandbox, file index, search index, knowledge graph, and
+// agent instructions in place without closing or restarting the workspace.
+func (w *Workspace) ReloadExternalDirs(cfg *config.Config) error {
+	if w == nil || cfg == nil {
+		return nil
+	}
+	w.reloadExtMu.Lock()
+	defer w.reloadExtMu.Unlock()
+
+	if sameSandboxMounts(w.settings().Sandbox, cfg.Sandbox) {
+		return nil
+	}
+
+	beforeRoots := w.ExternalRoots()
+	beforeSlashes := w.externalRootSlashes()
+
+	if w.tools != nil {
+		if err := w.tools.ReloadExternalRoots(cfg); err != nil {
+			return err
+		}
+	}
+	w.setSettings(func(c *config.Config) {
+		c.Sandbox.AllowedPaths = slices.Clone(cfg.Sandbox.AllowedPaths)
+		c.Sandbox.ReadOnlyPaths = slices.Clone(cfg.Sandbox.ReadOnlyPaths)
+		c.Sandbox.BlockedPaths = slices.Clone(cfg.Sandbox.BlockedPaths)
+		c.Sandbox.HiddenPaths = slices.Clone(cfg.Sandbox.HiddenPaths)
+		c.Sandbox.Shell = cfg.Sandbox.Shell
+		c.Sandbox.ShellWritablePaths = slices.Clone(cfg.Sandbox.ShellWritablePaths)
+		c.Sandbox.AllowNetwork = cfg.Sandbox.AllowNetwork
+	})
+	w.invalidateFileIndex()
+
+	afterRoots := w.ExternalRoots()
+	afterSlashes := w.externalRootSlashes()
+	if !slices.Equal(beforeSlashes, afterSlashes) {
+		w.reloadSearchForExternalRoots()
+	}
+	if !slices.Equal(beforeRoots, afterRoots) && w.engine != nil {
+		if err := w.engine.SetInstructions(context.Background(), w.instructions()); err != nil {
+			w.warn("updating instructions after external directory change: " + err.Error())
+		}
+	}
+	w.notifySettingsChanged()
+	return nil
 }
 
 // LoadImage reads an image from the workspace for a prompt.

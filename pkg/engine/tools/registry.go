@@ -50,8 +50,11 @@ import (
 // Registry manages initialized ADK tools and the resources they share.
 // Tools are registered once at construction and never mutated afterwards.
 type Registry struct {
-	tools     map[string]tool.Tool
-	workspace *Workspace
+	tools            map[string]tool.Tool
+	workspace        *Workspace
+	reloadMu         sync.Mutex
+	configDir        string
+	defaultShellMode string
 	// orgActive is whether the settings connect to an organization: unsafe
 	// mode isn't offered then (APR-14e).
 	orgActive       bool
@@ -250,6 +253,45 @@ func NewRegistry(cfg *config.Config, agentReg *agents.Registry, skillProv *skill
 	return NewRegistryWithOptions(cfg, agentReg, skillProv)
 }
 
+func blockedPathsForConfig(cfg *config.Config, rules *PermissionRules) []string {
+	var blocked []string
+	if cfg != nil {
+		blocked = slices.Clone(cfg.Sandbox.BlockedPaths)
+	}
+	if rules != nil {
+		blocked = append(blocked, rules.Patterns(RuleRead, EffectDeny)...)
+	}
+	if cfg != nil {
+		blocked = append(blocked, settingsBlocked(cfg.Dir)...)
+		// The ant command's sign-in (~/.config/anthropic) is Blitz's own when
+		// Claude signs in with it, and only then readable by what the model runs.
+		if !cfg.LLM.Anthropic.UsesOAuth() {
+			if dir, _ := cfg.LLM.Anthropic.OAuthProfile(); dir != "" {
+				blocked = append(blocked, dir)
+			}
+		}
+	}
+	return blocked
+}
+
+func buildOSSandbox(ws *Workspace, sb config.SandboxConfig) (*OSSandbox, error) {
+	// Shell-only writable dirs are optional; missing ones are skipped.
+	writable := append(ws.WritableDirs(), DefaultShellWritableDirs()...)
+	for _, d := range sb.ShellWritablePaths {
+		if real, err := canonicalDir(resolveIn(ws.Dir(), d)); err == nil {
+			writable = append(writable, real)
+		}
+	}
+	return NewOSSandbox(OSSandboxSpec{
+		Mode:         ShellSandboxMode(sb.Shell),
+		WritableDirs: writable,
+		ReadOnlyDirs: append(ws.ReadOnlyDirs(), lspDriverDirs()...),
+		ScanDirs:     ws.RootDirs(),
+		Blocked:      ws.Blocked(),
+		AllowNetwork: sb.AllowNetwork,
+	})
+}
+
 // NewRegistryWithOptions initializes all standard Blitz tools with optional
 // overrides such as a shared ProcessManager.
 func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skillProv *skills.Provider, opts ...RegistryOption) (*Registry, error) {
@@ -269,18 +311,10 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 	}
 	// deny read(...) rules are blocked paths: the file tools and the OS
 	// sandbox hide them from then on.
-	blocked := append(slices.Clone(sb.BlockedPaths), rules.Patterns(RuleRead, EffectDeny)...)
 	// Blitz's own settings, wherever they were read from: the defaults
 	// name ~/.blitz, and MODENV_PREFIX or --config puts them elsewhere
 	// (security review enterprise#4).
-	blocked = append(blocked, settingsBlocked(cfg.Dir)...)
-	// The ant command's sign-in (~/.config/anthropic) is Blitz's own when
-	// Claude signs in with it, and only then readable by what the model runs.
-	if !cfg.LLM.Anthropic.UsesOAuth() {
-		if dir, _ := cfg.LLM.Anthropic.OAuthProfile(); dir != "" {
-			blocked = append(blocked, dir)
-		}
-	}
+	blocked := blockedPathsForConfig(cfg, rules)
 	ws, err := OpenWorkspace(WorkspaceOptions{
 		Dir:           cfg.Tools.WorkspaceDir,
 		AllowedPaths:  sb.AllowedPaths,
@@ -316,21 +350,7 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		ws.Close()
 		return nil, err
 	}
-	// Shell-only writable dirs are optional; missing ones are skipped.
-	writable := append(ws.WritableDirs(), DefaultShellWritableDirs()...)
-	for _, d := range sb.ShellWritablePaths {
-		if real, err := canonicalDir(resolveIn(ws.Dir(), d)); err == nil {
-			writable = append(writable, real)
-		}
-	}
-	osb, err := NewOSSandbox(OSSandboxSpec{
-		Mode:         ShellSandboxMode(sb.Shell),
-		WritableDirs: writable,
-		ReadOnlyDirs: append(ws.ReadOnlyDirs(), lspDriverDirs()...),
-		ScanDirs:     ws.RootDirs(),
-		Blocked:      ws.Blocked(),
-		AllowNetwork: sb.AllowNetwork,
-	})
+	osb, err := buildOSSandbox(ws, sb)
 	if err != nil {
 		ws.Close()
 		return nil, err
@@ -339,6 +359,7 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		slog.Warn("tools.shell_timeout_seconds is over the limit", "set", cfg.Tools.ShellTimeoutSeconds, "used", int(maxShellTimeout/time.Second))
 	}
 	env := &ExecEnv{Sandbox: osb, ScrubEnv: sb.ScrubEnv, Dir: ws.Dir(), Shell: shell}
+	env.SetSandbox(osb)
 	// Signed in with Google's ADC, and sharing it (sandbox.share_adc): the
 	// model's commands get a copy of it (gcloud's directory stays blocked,
 	// and the variable scrubbed).
@@ -379,8 +400,10 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		pm.SetLimits(ProcessLimitsFrom(cfg.Processes))
 	}
 	r := &Registry{
-		tools:     make(map[string]tool.Tool),
-		workspace: ws,
+		tools:            make(map[string]tool.Tool),
+		workspace:        ws,
+		configDir:        cfg.Dir,
+		defaultShellMode: sb.Shell,
 		hooks: NewHooks(Policy{
 			Mode:                mode,
 			AutoApproveCommands: cfg.Tools.AutoApproveCommands,
@@ -808,28 +831,64 @@ func (r *Registry) Checkpoints() *Checkpoints { return r.checkpoints }
 // Processes returns the background process manager.
 func (r *Registry) Processes() *ProcessManager { return r.processes }
 
+// ReloadExternalRoots updates the workspace's external roots and path
+// matchers in place and rebuilds the OS shell sandbox to match cfg.
+func (r *Registry) ReloadExternalRoots(cfg *config.Config) error {
+	if r == nil || r.workspace == nil {
+		return nil
+	}
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+
+	eff := *cfg
+	eff.Dir = cmp.Or(cfg.Dir, r.configDir)
+	eff.Sandbox.Shell = cmp.Or(cfg.Sandbox.Shell, r.defaultShellMode)
+
+	blocked := blockedPathsForConfig(&eff, r.rules)
+	if err := r.workspace.UpdateExternalRoots(eff.Sandbox.AllowedPaths, eff.Sandbox.ReadOnlyPaths, blocked, eff.Sandbox.HiddenPaths); err != nil {
+		return err
+	}
+	osb, err := buildOSSandbox(r.workspace, eff.Sandbox)
+	if err != nil {
+		return err
+	}
+	if r.exec != nil {
+		r.exec.SetSandbox(osb)
+	}
+	b := r.workspace.Blocked()
+	r.skillScripts.SetBlocked(b)
+	if p := r.PluginCLI(); p != nil {
+		p.SetBlocked(b)
+	}
+	return nil
+}
+
 // SandboxSummary describes the active file, command, and OS sandbox policy.
 func (r *Registry) SandboxSummary() []string {
 	lines := r.workspace.Describe()
 	lines = append(lines, r.policy.Describe()...)
-	lines = append(lines, "shell OS sandbox: "+r.exec.Sandbox.Status())
+	lines = append(lines, "shell OS sandbox: "+r.exec.currentSandbox().Status())
 	return lines
 }
 
 // SandboxWarnings returns active warnings surfaced by the shell sandbox (for
 // example, Linux blocked-path scan truncation caps once tripped).
 func (r *Registry) SandboxWarnings() []string {
-	if r == nil || r.exec == nil || r.exec.Sandbox == nil {
+	if r == nil || r.exec == nil {
 		return nil
 	}
-	if w := r.exec.Sandbox.LimitWarning(); w != "" {
+	sb := r.exec.currentSandbox()
+	if sb == nil {
+		return nil
+	}
+	if w := sb.LimitWarning(); w != "" {
 		return []string{w}
 	}
 	return nil
 }
 
 // ShellSandbox returns the OS sandbox used for commands.
-func (r *Registry) ShellSandbox() *OSSandbox { return r.exec.Sandbox }
+func (r *Registry) ShellSandbox() *OSSandbox { return r.exec.currentSandbox() }
 
 // Close kills background processes and MCP servers and releases the workspace root.
 func (r *Registry) Close() error {

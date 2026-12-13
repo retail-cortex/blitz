@@ -1069,3 +1069,52 @@ func TestStorageUncoveredBranches(t *testing.T) {
 		assert.False(t, woke)
 	})
 }
+
+// Implements: DESK-07, SRV-06, SES-60
+func TestUnsavedWorktreeSessionPersistedAndListed(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewStorage(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Release() })
+
+	repo := filepath.Join(t.TempDir(), "repo")
+	wt1 := filepath.Join(repo, ".blitz", "worktrees", "wt-empty")
+	s.SetWorkspace(wt1)
+
+	rec, err := s.CreateSession("session-wt-empty", "", "blitz")
+	require.NoError(t, err)
+	require.NoError(t, s.SetWorktree(rec.ID, "wt-empty", wt1, "blitz/wt-empty"))
+
+	// Even with 0 messages, ListWorkspace on the parent repo includes the new worktree thread.
+	listed, err := s.ListWorkspace(repo)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, rec.ID, listed[0].ID)
+	assert.Equal(t, "wt-empty", listed[0].Worktree)
+
+	// Load on the active session preserves its in-memory active state without error.
+	activeLoaded, err := s.Load(rec.ID)
+	require.NoError(t, err)
+	assert.Equal(t, rec.ID, activeLoaded.ID)
+	assert.Equal(t, "wt-empty", activeLoaded.Worktree)
+
+	// RemoveEmpty preserves active worktree sessions even when another session is active.
+	_, err = s.CreateSession("session-other", "", "blitz")
+	require.NoError(t, err)
+	removed, err := s.RemoveEmpty()
+	require.NoError(t, err)
+	assert.Equal(t, 0, removed)
+
+	listedAfter, err := s.ListWorkspace(repo)
+	require.NoError(t, err)
+	require.Len(t, listedAfter, 1)
+	assert.Equal(t, rec.ID, listedAfter[0].ID)
+
+	// Settling a 0-message worktree session removes it from active listing and allows RemoveEmpty cleanup.
+	settled := LifecycleSettled
+	_, err = s.SetLifecycle(rec.ID, LifecycleUpdate{Lifecycle: &settled})
+	require.NoError(t, err)
+	listedSettled, err := s.ListWorkspace(repo)
+	require.NoError(t, err)
+	assert.Empty(t, listedSettled)
+}

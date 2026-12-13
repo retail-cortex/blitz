@@ -44,7 +44,7 @@ import { usePromptQueue, type QueuedPrompt } from "./conversation/usePromptQueue
 import { usePromptStash } from "./conversation/usePromptStash";
 import { useSessionOps } from "./conversation/useSessionOps";
 import { isUnavailable, message, reason } from "./errors";
-import { configChangedEvent, filesTouched, openSettings, takePendingLoad, type ConfigChangedDetail } from "./events";
+import { configChangedEvent, filesTouched, openSettings, showView, takePendingLoad, type ConfigChangedDetail } from "./events";
 import { dragType, treeDrag } from "./files/tree";
 import type { SessionInfo } from "./gen/blitz/v1/session_pb";
 import { Decision, type Task, type Usage } from "./gen/blitz/v1/turn_pb";
@@ -56,7 +56,7 @@ import { PluginDiffDialog, PluginTrustDialog } from "./PluginDialog";
 import { plainReason } from "./providerStatus";
 import { ShellRunContext, shellLine } from "./shellRun";
 import type { CommandContext } from "./slashCommands";
-import { useApp } from "./state";
+import { useAdvanced, useApp } from "./state";
 import { publishStatus, tiersOf } from "./status";
 import { fromMessages, latestTurn, turnAnswers, withTools, type Entry } from "./turns";
 import { VoiceBar, VoiceButton } from "./voice/VoiceControls";
@@ -100,6 +100,7 @@ export function Conversation({
   const dockEl = useContext(ComposerDock);
   const dockRef = useRef<HTMLDivElement>(null);
   const { prefs, update, setActivity, registerStop } = useApp();
+  const advanced = useAdvanced();
   const snack = useSnackbar();
   const [list, setList] = useState<SessionInfo[]>([]);
   const [session, setSession] = useState<SessionInfo>();
@@ -115,7 +116,9 @@ export function Conversation({
   const pending = waits[0] ?? null;
   const [turnUsage, setTurnUsage] = useState("");
   const [total, setTotal] = useState<Usage>();
-  useEffect(() => onActiveSessionChange?.(session), [session, onActiveSessionChange]);
+  useEffect(() => {
+    onActiveSessionChange?.(session);
+  }, [session, onActiveSessionChange]);
   // The status bar shows the session's usage, and the last turn's.
   useEffect(() => publishStatus(dir, { total, turn: turnUsage }), [dir, total, turnUsage]);
   useEffect(() => publishStatus(dir, { conversationModel: session?.model || undefined, sessionId: session?.id }), [dir, session?.model, session?.id]);
@@ -181,17 +184,20 @@ export function Conversation({
     }
   }, [dir, fail]);
 
+  const sessionDirRef = useRef(sessionDir);
+  sessionDirRef.current = sessionDir;
+
   const refreshTotal = useCallback(
     async (workspace?: string) => {
       try {
-        const r = await sessions.getUsage({ workspace: workspace || sessionDir });
+        const r = await sessions.getUsage({ workspace: workspace || sessionDirRef.current });
         setTotal(r.usage);
         publishStatus(dir, { threshold: r.threshold, autoCompact: r.autoCompact, byModel: r.byModel });
       } catch {
         // the total is a nicety
       }
     },
-    [dir, sessionDir],
+    [dir],
   );
 
   // Sync hook ref so show() can restore an in-flight turn keyed by sessionId (DSK-111).
@@ -229,19 +235,28 @@ export function Conversation({
     await refreshList();
   }, [sessionDir, show, refreshList]);
 
+  const initRef = useRef({ show, refreshList, fail });
+  initRef.current = { show, refreshList, fail };
+
+  // Initialize the workspace's active session once per dir (never re-run on worktree sessionDir transitions).
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       try {
         // A session asked for before the workspace opened (the inbox).
         const waiting = takePendingLoad(dir);
         const active = waiting ? (await sessions.loadSession({ workspace: dir, ref: waiting })).session : (await sessions.getActiveSession({ workspace: dir })).session;
-        show(active ?? (await sessions.newSession({ workspace: dir })).session!);
-        await refreshList();
+        if (cancelled) return;
+        initRef.current.show(active ?? (await sessions.newSession({ workspace: dir })).session!);
+        await initRef.current.refreshList();
       } catch (e) {
-        fail(e);
+        if (!cancelled) initRef.current.fail(e);
       }
     })();
-  }, [dir, show, refreshList, fail]);
+    return () => {
+      cancelled = true;
+    };
+  }, [dir]);
 
   // A closed (or remounted) workspace's activity goes with it.
   useEffect(() => () => setActivity(dir, null), [dir, setActivity]);
@@ -464,6 +479,7 @@ export function Conversation({
   const { newSession, newWorktreeSession, settleWorktree, load, remove, rename, updateLifecycle, rewind } = useSessionOps({
     dir,
     sessionDir,
+    sessionTitle: session?.title ?? "",
     list,
     show,
     reload,
@@ -675,7 +691,7 @@ export function Conversation({
     return () => window.clearTimeout(timer);
   }, [list, refreshList]);
 
-  // Where the latest turn starts: its tool groups stay open while it runs.
+  // Where the latest turn starts: its tool groups may expand while it runs.
   const turnStart = latestTurn(shown);
 
   return (
@@ -716,15 +732,18 @@ export function Conversation({
         <div className="chat-main">
           <SessionBar
             dir={sessionDir}
+            rootDir={dir}
             session={session}
             list={list}
             running={running}
             runningSessions={runningSessions}
             waitingSessions={effectiveWaitingSessions}
             backgroundSessions={backgroundSessions}
+            advanced={advanced}
             onNew={newSession}
             onNewWorktree={newWorktreeSession}
             onSettleWorktree={settleWorktree}
+            onManageWorktrees={() => showView({ dir, view: "worktrees" })}
             onLoad={load}
             onRename={rename}
             onDelete={setDeleting}
@@ -766,6 +785,7 @@ export function Conversation({
                   shown={shown}
                   running={running}
                   turnStart={turnStart}
+                  expandTools={prefs.expand_tools}
                   dir={sessionDir}
                   sessionId={session?.id ?? ""}
                   sessionTitle={session?.title}
@@ -811,6 +831,7 @@ export function Conversation({
               runningSessions={runningSessions}
               waitingSessions={effectiveWaitingSessions}
               backgroundSessions={backgroundSessions}
+              advanced={advanced}
               onLoad={load}
               onDelete={setDeleting}
               onUpdateLifecycle={updateLifecycle}
@@ -834,7 +855,7 @@ export function Conversation({
           onClose={() => setReasoningOpen(false)}
         />
       )}
-      {deleting && <DeleteSessionsDialog deleting={deleting} onCancel={() => setDeleting(null)} onConfirm={(l) => void remove(l)} />}
+      {deleting && <DeleteSessionsDialog deleting={deleting} onCancel={() => setDeleting(null)} onConfirm={(l, removeWorktrees) => void remove(l, removeWorktrees)} />}
       {forceRewind && (
         <ForceRewindDialog
           conflict={forceRewind}

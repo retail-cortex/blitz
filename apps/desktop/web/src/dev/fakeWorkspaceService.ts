@@ -84,7 +84,7 @@ export function fakeWorkspaceService(options: FakeWorkspaceServiceOptions = {}):
       }
       const next = [...list, { path: clean, mode: mode || ExternalDirMode.READ_ONLY, scope: ExternalDirScope.WORKSPACE, active: true }];
       externalDirs.set(workspace, next);
-      return { dirs: next, reopened: true, needsReopen: false };
+      return { dirs: next, reopened: false, needsReopen: false };
     },
     updateExternalDir: ({ workspace, path, mode }) => {
       const list = extDirsFor(workspace);
@@ -93,7 +93,7 @@ export function fakeWorkspaceService(options: FakeWorkspaceServiceOptions = {}):
       if (found.scope === ExternalDirScope.GLOBAL) throw new ConnectError("global entry is read-only", Code.FailedPrecondition);
       const next = list.map((d) => (d.path === path ? { ...d, mode } : d));
       externalDirs.set(workspace, next);
-      return { dirs: next, reopened: true, needsReopen: false };
+      return { dirs: next, reopened: false, needsReopen: false };
     },
     removeExternalDir: ({ workspace, path }) => {
       const list = extDirsFor(workspace);
@@ -102,7 +102,7 @@ export function fakeWorkspaceService(options: FakeWorkspaceServiceOptions = {}):
       if (found.scope === ExternalDirScope.GLOBAL) throw new ConnectError("global entry is read-only", Code.FailedPrecondition);
       const next = list.filter((d) => d.path !== path);
       externalDirs.set(workspace, next);
-      return { dirs: next, reopened: true, needsReopen: false };
+      return { dirs: next, reopened: false, needsReopen: false };
     },
     pinModel: ({ agent, ref }) => ({ agent, model: ref }),
     unpinModel: ({ agent, workspace }) => ({ agent, model: state(workspace).settings.model }),

@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/activity"
@@ -34,7 +35,8 @@ import (
 // in its own process group, optionally wrapped in the OS sandbox, and guarded
 // so the group is killed if Blitz exits for any reason.
 type ExecEnv struct {
-	Sandbox *OSSandbox
+	Sandbox     *OSSandbox
+	sandboxSlot *atomic.Pointer[OSSandbox]
 	// ScrubEnv lists environment variable names (globs allowed, e.g.
 	// "*_API_KEY") removed from every child process, so commands the model
 	// runs can't read Blitz's own credentials.
@@ -48,6 +50,41 @@ type ExecEnv struct {
 	Credentials []Credential
 	// Shell runs command strings (shellCommand): bash when unset.
 	Shell CommandShell
+}
+
+// SetSandbox atomically updates the OS sandbox used for future commands.
+func (e *ExecEnv) SetSandbox(sb *OSSandbox) {
+	if e == nil {
+		return
+	}
+	if e.sandboxSlot == nil {
+		e.sandboxSlot = &atomic.Pointer[OSSandbox]{}
+	}
+	e.sandboxSlot.Store(sb)
+}
+
+func (e *ExecEnv) currentSandbox() *OSSandbox {
+	if e == nil {
+		return nil
+	}
+	if e.sandboxSlot != nil {
+		if sb := e.sandboxSlot.Load(); sb != nil {
+			return sb
+		}
+	}
+	return e.Sandbox
+}
+
+func (e *ExecEnv) withoutSandbox() *ExecEnv {
+	if e == nil {
+		return nil
+	}
+	return &ExecEnv{
+		ScrubEnv:    e.ScrubEnv,
+		Dir:         e.Dir,
+		Credentials: e.Credentials,
+		Shell:       e.Shell,
+	}
 }
 
 // Credential is a file a process gets a copy of: Path gives the file as
@@ -163,9 +200,11 @@ type guardedCmd struct {
 
 // command prepares argv to run under ctx. A nil ExecEnv runs unsandboxed.
 func (e *ExecEnv) command(ctx context.Context, argv []string) (*guardedCmd, error) {
+	var sb *OSSandbox
 	if e != nil {
+		sb = e.currentSandbox()
 		var err error
-		if argv, err = e.Sandbox.wrapCtx(ctx, argv); err != nil {
+		if argv, err = sb.wrapCtx(ctx, argv); err != nil {
 			return nil, err // ended while the sandbox got ready: nothing started
 		}
 	}
@@ -212,7 +251,7 @@ func (e *ExecEnv) command(ctx context.Context, argv []string) (*guardedCmd, erro
 	configureProcessGroup(cmd)
 	cmd.WaitDelay = shellWaitDelay
 	if e != nil {
-		done, err := e.Sandbox.prepareCmd(cmd)
+		done, err := sb.prepareCmd(cmd)
 		if err != nil {
 			release()
 			if childEnd != nil {

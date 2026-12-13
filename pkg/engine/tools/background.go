@@ -222,9 +222,7 @@ func (m *ProcessManager) start(execEnv *ExecEnv, session, command, cwd string, w
 		run = m.exec
 	}
 	if unsandboxed && run != nil {
-		copied := *run
-		copied.Sandbox = nil
-		run = &copied
+		run = run.withoutSandbox()
 	}
 	cmd, err := run.shellCommand(ctx, command)
 	if err != nil {

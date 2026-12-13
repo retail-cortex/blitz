@@ -201,12 +201,26 @@ func (w *Workspace) CreateBranch(ctx context.Context, name string) (api.GitStatu
 	return w.GitStatus(ctx)
 }
 
+// MergeOptions configures MergeBranchOptions.
+type MergeOptions struct {
+	// Squash merges branch changes into a single commit on the current branch.
+	Squash bool
+	// Message overrides the commit message when Squash is true.
+	Message string
+}
+
 // MergeBranch merges branch name (local or a remote's) into the current
 // one: a fast-forward when it can, else a merge commit with git's message,
 // keeping uncommitted changes (--autostash). A merge that stops on
 // conflicts isn't an error: its outcome is PullConflicts, and it waits for
 // ResolveConflict and CompleteMerge (or AbortMerge).
 func (w *Workspace) MergeBranch(ctx context.Context, name string) (MergeResult, error) {
+	return w.MergeBranchOptions(ctx, name, MergeOptions{})
+}
+
+// MergeBranchOptions merges branch name into the current branch, optionally
+// squashing all changes into a single commit (Implements: DESK-07, DSK-112).
+func (w *Workspace) MergeBranchOptions(ctx context.Context, name string, opts MergeOptions) (MergeResult, error) {
 	before, err := w.branchStart(ctx)
 	if err != nil {
 		return MergeResult{Status: before}, err
@@ -219,10 +233,15 @@ func (w *Workspace) MergeBranch(ctx context.Context, name string) (MergeResult, 
 		return MergeResult{Status: before}, ErrMergeSelf
 	}
 	head := w.head(ctx)
-	// The full ref, so a tag of the same name isn't merged instead (git
-	// prefers refs/tags); git's message for the short name, so the merge
-	// commit says "Merge branch 'feature'".
-	_, mergeErr := w.gitRemote(ctx, "merge", "--no-edit", "--autostash", "--no-stat", "-m", mergeMessage(name, remote, before.Branch), "--end-of-options", ref)
+	var mergeErr error
+	if opts.Squash {
+		_, mergeErr = w.gitRemote(ctx, "merge", "--squash", "--autostash", "--no-stat", "--end-of-options", ref)
+	} else {
+		// The full ref, so a tag of the same name isn't merged instead (git
+		// prefers refs/tags); git's message for the short name, so the merge
+		// commit says "Merge branch 'feature'".
+		_, mergeErr = w.gitRemote(ctx, "merge", "--no-edit", "--autostash", "--no-stat", "-m", mergeMessage(name, remote, before.Branch), "--end-of-options", ref)
+	}
 	after, err := w.GitStatus(ctx)
 	if err != nil {
 		return MergeResult{}, err
@@ -234,6 +253,26 @@ func (w *Workspace) MergeBranch(ctx context.Context, name string) (MergeResult, 
 			return res, nil
 		}
 		return res, fmt.Errorf("git merge: %w", mergeErr)
+	}
+	if opts.Squash {
+		if _, diffErr := w.gitDo(ctx, nil, "diff", "--cached", "--quiet"); diffErr == nil {
+			res.Outcome = PullUpToDate
+			return res, nil
+		}
+		msg := strings.TrimSpace(opts.Message)
+		if msg == "" {
+			msg = fmt.Sprintf("Squash merge branch '%s'", name)
+		}
+		if _, cerr := w.gitRemote(ctx, "commit", "--no-edit", "-m", msg); cerr != nil {
+			return res, fmt.Errorf("git commit: %w", cerr)
+		}
+		afterCommit, err := w.GitStatus(ctx)
+		if err != nil {
+			return MergeResult{}, err
+		}
+		res.Status = afterCommit
+		res.Outcome = PullMerged
+		return res, nil
 	}
 	switch now := w.head(ctx); {
 	case now == head:

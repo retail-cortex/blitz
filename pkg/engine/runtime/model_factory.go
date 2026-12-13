@@ -527,7 +527,7 @@ func (m *MockLLM) GenerateContent(ctx context.Context, req *model.LLMRequest, st
 
 		var content *genai.Content
 		if idx < len(m.Responses) {
-			content = m.Responses[idx]
+			content = cloneContent(m.Responses[idx])
 		} else {
 			content = genai.NewContentFromText("Done.", genai.RoleModel)
 		}
@@ -557,6 +557,24 @@ func (m *MockLLM) GenerateContent(ctx context.Context, req *model.LLMRequest, st
 		}
 		yield(resp, nil)
 	}
+}
+
+// cloneContent returns a shallow copy of content with its own Parts slice and
+// Part structs so concurrent calls sharing a scripted reply never race.
+func cloneContent(c *genai.Content) *genai.Content {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	cp.Parts = make([]*genai.Part, len(c.Parts))
+	for i, p := range c.Parts {
+		if p == nil {
+			continue
+		}
+		np := *p
+		cp.Parts[i] = &np
+	}
+	return &cp
 }
 
 // onlyText is content's text when it has nothing else.

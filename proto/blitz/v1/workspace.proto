@@ -2920,6 +2920,10 @@ message MergeBranchRequest {
   string workspace = 1;
   // The branch to merge into the current one, as ListBranches names it.
   string branch = 2;
+  // Squash the branch's changes into a single commit on the current branch.
+  bool squash = 3;
+  // Optional commit message when squash is true.
+  string message = 4;
 }
 
 // Response message for WorkspaceService.MergeBranch.
@@ -2945,6 +2949,10 @@ message WorktreeInfo {
   bool missing = 4;
   // True when tracked files in the worktree have uncommitted changes.
   bool dirty = 5;
+  // Number of commits on branch not reachable from the repository HEAD.
+  int32 commits_ahead = 6;
+  // Subject of the latest commit on branch when commits_ahead > 0.
+  string subject = 7;
 }
 
 // Request message for WorkspaceService.ListWorktrees.
@@ -2978,8 +2986,12 @@ message SettleWorktreeRequest {
   string workspace = 1;
   // Short name of the worktree to settle.
   string name = 2;
-  // Delete the blitz/<name> branch after removal if it is fully merged.
+  // Delete the blitz/<name> branch after removal if it is fully merged (or forced when force_delete_branch is true).
   bool delete_branch = 3;
+  // Force-delete the blitz/<name> branch (used after a squash merge where commits are not reachable from HEAD).
+  bool force_delete_branch = 4;
+  // Force-remove the worktree even if it has uncommitted changes.
+  bool force = 5;
 }
 
 // Response message for WorkspaceService.SettleWorktree.
