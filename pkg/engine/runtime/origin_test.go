@@ -504,7 +504,9 @@ func TestEngineCacheSafePruning(t *testing.T) {
 	assert.Nil(t, bStatus)
 
 	// History shrink (n < pruneCut) resets pruneCut cleanly.
-	assert.Equal(t, 0, f.eng.pruneCutFor("s1", 2))
+	cut, switched := f.eng.pruneCutFor("s1", "", 2)
+	assert.Equal(t, 0, cut)
+	assert.False(t, switched)
 
 	// TruncateSession and ForgetSession clear cache state.
 	f.eng.cacheStateMu.Lock()
@@ -578,4 +580,400 @@ func TestAdaptRequestClosesInterruptedToolLoop(t *testing.T) {
 	assert.Equal(t, genai.RoleModel, got.Contents[3].Role)
 	assert.Equal(t, genai.RoleUser, got.Contents[4].Role)
 	assert.Equal(t, "try again", got.Contents[4].Parts[0].Text)
+}
+
+func TestPrunePartAtSwitch(t *testing.T) {
+	arch := newObsArchive("")
+	archive := func(_, _, raw string) string { return arch.Archive("s-switch", raw) }
+
+	tests := []struct {
+		name       string
+		fr         *genai.FunctionResponse
+		idx        int
+		lastEdit   map[string]int
+		callArgs   map[string]any
+		isLastFail bool
+		archive    observationArchiver
+		check      func(t *testing.T, got map[string]any)
+	}{
+		{
+			name: "skips already archived observation",
+			fr: &genai.FunctionResponse{
+				Name:     "read_file",
+				Response: map[string]any{"observation_id": "obs_existing", "content": "x"},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				assert.Nil(t, got)
+			},
+		},
+		{
+			name: "read_file superseded by later edit",
+			fr: &genai.FunctionResponse{
+				Name:     "read_file",
+				Response: map[string]any{"path": "pkg/a.go", "content": "old body", "total_lines": 12},
+			},
+			idx:      2,
+			lastEdit: map[string]int{"pkg/a.go": 5},
+			archive:  archive,
+			check: func(t *testing.T, got map[string]any) {
+				require.NotNil(t, got)
+				assert.Equal(t, "pkg/a.go", got["path"])
+				assert.Equal(t, 12, got["total_lines"])
+				assert.Nil(t, got["content"])
+				assert.Contains(t, got["status"], "superseded by a later edit")
+			},
+		},
+		{
+			name: "read_file archived without total_lines",
+			fr: &genai.FunctionResponse{
+				Name:     "read_file",
+				Response: map[string]any{"path": "pkg/b.go", "content": "package b"},
+			},
+			idx:     2,
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				require.NotNil(t, got)
+				assert.Equal(t, "pkg/b.go", got["path"])
+				assert.NotContains(t, got, "total_lines")
+				assert.NotEmpty(t, got["observation_id"])
+				assert.Contains(t, got["status"], "read_file(pkg/b.go)")
+			},
+		},
+		{
+			name: "read_file empty content returns nil",
+			fr: &genai.FunctionResponse{
+				Name:     "read_file",
+				Response: map[string]any{"path": "pkg/empty.go", "content": ""},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				assert.Nil(t, got)
+			},
+		},
+		{
+			name: "run_shell_command archived with exit_code and command",
+			fr: &genai.FunctionResponse{
+				Name:     "run_shell_command",
+				Response: map[string]any{"exit_code": 0, "output": "ok\nall tests passed"},
+			},
+			callArgs: map[string]any{"command": "bazel test //..."},
+			archive:  archive,
+			check: func(t *testing.T, got map[string]any) {
+				require.NotNil(t, got)
+				assert.Equal(t, 0, got["exit_code"])
+				assert.Equal(t, "bazel test //...", got["command"])
+				assert.NotEmpty(t, got["observation_id"])
+				assert.Contains(t, got["status"], "run_shell_command(bazel test //...)")
+			},
+		},
+		{
+			name: "run_shell_command already has status returns nil",
+			fr: &genai.FunctionResponse{
+				Name:     "run_shell_command",
+				Response: map[string]any{"exit_code": 0, "output": "pruned", "status": "already pruned"},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				assert.Nil(t, got)
+			},
+		},
+		{
+			name: "web_fetch archived using resp url",
+			fr: &genai.FunctionResponse{
+				Name:     "web_fetch",
+				Response: map[string]any{"url": "https://example.com/a", "content": "<html>hello</html>"},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				require.NotNil(t, got)
+				assert.Equal(t, "https://example.com/a", got["url"])
+				assert.NotEmpty(t, got["observation_id"])
+				assert.Contains(t, got["status"], "web_fetch(https://example.com/a)")
+			},
+		},
+		{
+			name: "web_fetch archived using callArgs url fallback and nil archiver",
+			fr: &genai.FunctionResponse{
+				Name:     "web_fetch",
+				Response: map[string]any{"content": "<html>body</html>"},
+			},
+			callArgs: map[string]any{"url": "https://example.com/from-args"},
+			archive:  nil,
+			check: func(t *testing.T, got map[string]any) {
+				require.NotNil(t, got)
+				assert.Equal(t, "https://example.com/from-args", got["url"])
+				assert.Nil(t, got["observation_id"])
+				assert.Contains(t, got["status"], "output pruned across model switch")
+			},
+		},
+		{
+			name: "search tool archived with target",
+			fr: &genai.FunctionResponse{
+				Name:     "list_files",
+				Response: map[string]any{"directory": "pkg/engine", "files": []string{"a.go"}},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				require.NotNil(t, got)
+				assert.Equal(t, "pkg/engine", got["target"])
+				assert.NotEmpty(t, got["observation_id"])
+				assert.Contains(t, got["status"], "list_files(pkg/engine)")
+			},
+		},
+		{
+			name: "search tool without target omits target key",
+			fr: &genai.FunctionResponse{
+				Name:     "glob",
+				Response: map[string]any{"files": []string{"x.go"}},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				require.NotNil(t, got)
+				assert.NotContains(t, got, "target")
+				assert.NotEmpty(t, got["observation_id"])
+			},
+		},
+		{
+			name: "search tool with unmarshalable response returns nil",
+			fr: &genai.FunctionResponse{
+				Name:     "search_workspace",
+				Response: map[string]any{"bad": make(chan int)},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				assert.Nil(t, got)
+			},
+		},
+		{
+			name: "browser omits screenshot on switch",
+			fr: &genai.FunctionResponse{
+				Name:     "browser",
+				Response: map[string]any{"image_uri": "file:///shot.png", "note": "Loaded. The screenshot follows this result."},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				require.NotNil(t, got)
+				assert.NotContains(t, got, "image_uri")
+				assert.Equal(t, "Loaded.  [earlier browser screenshot omitted]", got["note"])
+			},
+		},
+		{
+			name: "browser without image_uri returns nil",
+			fr: &genai.FunctionResponse{
+				Name:     "browser",
+				Response: map[string]any{"title": "Example"},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				assert.Nil(t, got)
+			},
+		},
+		{
+			name: "unhandled tool returns nil",
+			fr: &genai.FunctionResponse{
+				Name:     "create_file",
+				Response: map[string]any{"path": "new.go", "success": true},
+			},
+			archive: archive,
+			check: func(t *testing.T, got map[string]any) {
+				assert.Nil(t, got)
+			},
+		},
+		{
+			name: "latest failed observation preserved verbatim",
+			fr: &genai.FunctionResponse{
+				Name:     "run_shell_command",
+				Response: map[string]any{"exit_code": 1, "output": "boom"},
+			},
+			isLastFail: true,
+			archive:    archive,
+			check: func(t *testing.T, got map[string]any) {
+				assert.Nil(t, got)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := prunePartAtSwitch(tc.fr, tc.idx, tc.lastEdit, tc.callArgs, tc.isLastFail, tc.archive)
+			tc.check(t, got)
+		})
+	}
+}
+
+func TestOmitBrowserScreenshot(t *testing.T) {
+	tests := []struct {
+		name       string
+		resp       map[string]any
+		shouldOmit bool
+		wantNil    bool
+		wantNote   string
+	}{
+		{
+			name:       "shouldOmit false returns nil",
+			resp:       map[string]any{"image_uri": "file:///a.png"},
+			shouldOmit: false,
+			wantNil:    true,
+		},
+		{
+			name:       "missing image_uri returns nil",
+			resp:       map[string]any{"note": "ok"},
+			shouldOmit: true,
+			wantNil:    true,
+		},
+		{
+			name:       "omits image_uri and annotates note",
+			resp:       map[string]any{"image_uri": "file:///a.png", "note": "The screenshot follows this result."},
+			shouldOmit: true,
+			wantNote:   "[earlier browser screenshot omitted]",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := omitBrowserScreenshot(tc.resp, tc.shouldOmit)
+			if tc.wantNil {
+				assert.Nil(t, got)
+				return
+			}
+			require.NotNil(t, got)
+			assert.NotContains(t, got, "image_uri")
+			assert.Equal(t, tc.wantNote, got["note"])
+		})
+	}
+}
+
+func TestMaskFailedObservationAndTarget(t *testing.T) {
+	arch := newObsArchive("")
+	archive := func(_, _, raw string) string { return arch.Archive("s-fail", raw) }
+
+	tests := []struct {
+		name         string
+		fr           *genai.FunctionResponse
+		callArgs     map[string]any
+		archive      observationArchiver
+		wantArchived string
+		wantStatus   string
+		wantPath     string
+		wantExit     any
+	}{
+		{
+			name: "output and error archived together",
+			fr: &genai.FunctionResponse{
+				Name:     "run_shell_command",
+				Response: map[string]any{"exit_code": 2, "error": "exit status 2", "output": "compiler error"},
+			},
+			callArgs:     map[string]any{"command": "go build ./..."},
+			archive:      archive,
+			wantArchived: "error: exit status 2\ncompiler error",
+			wantStatus:   "older failed run_shell_command(go build ./...) output archived across model switch",
+			wantExit:     2,
+		},
+		{
+			name: "content and error archived with path from callArgs",
+			fr: &genai.FunctionResponse{
+				Name:     "read_file",
+				Response: map[string]any{"error": "truncated", "content": "partial file"},
+			},
+			callArgs:     map[string]any{"path": "pkg/foo.go"},
+			archive:      archive,
+			wantArchived: "error: truncated\npartial file",
+			wantStatus:   "older failed read_file(pkg/foo.go) output archived across model switch",
+			wantPath:     "pkg/foo.go",
+		},
+		{
+			name: "content only archived with path from resp",
+			fr: &genai.FunctionResponse{
+				Name:     "web_fetch",
+				Response: map[string]any{"path": "doc.html", "content": "502 bad gateway"},
+			},
+			archive:      archive,
+			wantArchived: "502 bad gateway",
+			wantStatus:   "older failed web_fetch(doc.html) output archived across model switch",
+			wantPath:     "doc.html",
+		},
+		{
+			name: "default json payload without archiver falls back to pruned status",
+			fr: &genai.FunctionResponse{
+				Name:     "replace_in_file",
+				Response: map[string]any{"error": "target not found"},
+			},
+			callArgs:   map[string]any{"path": "main.go"},
+			archive:    nil,
+			wantStatus: "older failed replace_in_file(main.go) output pruned across model switch",
+			wantPath:   "main.go",
+		},
+		{
+			name: "archiver returning empty id falls back to pruned status",
+			fr: &genai.FunctionResponse{
+				Name:     "grep",
+				Response: map[string]any{"error": "invalid regex"},
+			},
+			archive:    func(_, _, _ string) string { return "" },
+			wantStatus: "older failed grep output pruned across model switch",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := maskFailedObservation(tc.fr, tc.callArgs, tc.archive)
+			require.NotNil(t, got)
+			assert.Contains(t, got["status"], tc.wantStatus)
+			if tc.wantPath != "" {
+				assert.Equal(t, tc.wantPath, got["path"])
+			}
+			if tc.wantExit != nil {
+				assert.Equal(t, tc.wantExit, got["exit_code"])
+			}
+			if tc.wantArchived != "" {
+				obsID, _ := got["observation_id"].(string)
+				require.NotEmpty(t, obsID)
+				recalled, err := arch.Recall("s-fail", obsID, 0, 4000)
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantArchived, recalled.Text)
+			} else {
+				assert.Nil(t, got["observation_id"])
+			}
+		})
+	}
+
+	t.Run("observationTarget precedence and fallbacks", func(t *testing.T) {
+		targetTests := []struct {
+			name     string
+			resp     map[string]any
+			callArgs map[string]any
+			want     string
+		}{
+			{
+				name:     "callArgs named key wins over resp",
+				resp:     map[string]any{"path": "resp.go"},
+				callArgs: map[string]any{"path": "args.go"},
+				want:     "args.go",
+			},
+			{
+				name:     "resp named key used when callArgs missing",
+				resp:     map[string]any{"directory": "pkg/api"},
+				callArgs: map[string]any{"other": 1},
+				want:     "pkg/api",
+			},
+			{
+				name:     "falls back to argsSummary when only unnamed callArgs exist",
+				resp:     map[string]any{"ok": true},
+				callArgs: map[string]any{"limit": 10},
+				want:     `{"limit":10}`,
+			},
+			{
+				name:     "returns empty when neither has target",
+				resp:     map[string]any{"ok": true},
+				callArgs: nil,
+				want:     "",
+			},
+		}
+		for _, tt := range targetTests {
+			t.Run(tt.name, func(t *testing.T) {
+				assert.Equal(t, tt.want, observationTarget("tool", tt.resp, tt.callArgs))
+			})
+		}
+	})
 }

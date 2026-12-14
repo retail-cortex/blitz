@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
@@ -226,6 +227,15 @@ var stepPrompts = map[string]string{
 // judge it there, as any turn), then judges the rules it names that those
 // didn't: a failing block rule stops the workflow, revise asks once for a
 // better answer, warn says so.
+//
+// Consecutive steps with the same (agent, modelKey) share their session so the
+// prompt cache stays hot, replacing duplicated input matching the immediately
+// preceding step's output with a concise pointer. Non-consecutive returns to an
+// earlier (agent, modelKey) in the same workflow (e.g. Mid -> Frontier -> Mid)
+// reuse that tuple's already-warm session while passing the intervening step's
+// output in full. First-time heterogeneous (agent, modelKey) steps run in an
+// isolated ephemeral step session with parent obsArchive read access (via
+// WithOwnerSession) unless ShareHistory is true (Implements: WF-04a).
 func (w *Workspace) agentStep(ctx context.Context, sessionID string, f flows.Flow, n flows.Node, in string, on func(api.Event)) (string, error) {
 	// A job's workflow: its steps are the job's run, on its agent and
 	// model (WK-43); a step's own agent comes after, so it wins.
@@ -242,11 +252,34 @@ func (w *Workspace) agentStep(ctx context.Context, sessionID string, f flows.Flo
 		}
 		opts = append(opts, runtime.WithAgent(n.Agent))
 	}
+	st := flowStorage(ctx, w)
+	resolvedAgent := cmp.Or(agent, w.engine.ActiveAgent())
+	var resolveOpts []runtime.ExecOption
+	if convOpts, err := w.conversationModel(ctx, st, sessionID); err == nil {
+		resolveOpts = append(resolveOpts, convOpts...)
+	}
+	resolveOpts = append(resolveOpts, sessionTiers(w.settings(), st, sessionID)...)
+	resolveOpts = append(resolveOpts, opts...)
+	resolvedModelKey := w.engine.ResolveModelKey(resolvedAgent, resolveOpts...)
+
+	tracker := flowTrackerFrom(ctx)
+	targetSession, isolated, deduplicateInput := sessionID, false, false
+	if tracker != nil {
+		targetSession, isolated, deduplicateInput = tracker.plan(sessionID, resolvedAgent, resolvedModelKey, in, n.ShareHistory)
+	}
+	if isolated {
+		opts = append(opts, runtime.WithIsolatedSession(targetSession), runtime.WithOwnerSession(sessionID))
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "You're the step %q of the workflow %q.\n\n", cmp.Or(n.Title, n.ID), f.Name)
 	fmt.Fprintf(&b, stepPrompts[n.Type], strings.TrimSpace(n.Instructions))
 	if strings.TrimSpace(in) != "" {
-		fmt.Fprintf(&b, "\n\nThe input:\n\n%s", in)
+		if deduplicateInput {
+			b.WriteString("\n\nUse your previous step's output above as the input.")
+		} else {
+			fmt.Fprintf(&b, "\n\nThe input:\n\n%s", in)
+		}
 	}
 	var list []*skills.Skill
 	for _, s := range n.Skills {
@@ -256,7 +289,6 @@ func (w *Workspace) agentStep(ctx context.Context, sessionID string, f flows.Flo
 	}
 	b.WriteString(skillNote(list))
 	label := fmt.Sprintf("/%s › %s", f.Name, cmp.Or(n.Title, n.ID))
-	st := flowStorage(ctx, w)
 	res, err := w.run(ctx, sessionID, turn{Turn: api.Turn{Text: label, Prompt: b.String()}, run: run, agent: agent}, on, st, opts...)
 	w.meterTurn(ctx, agent, res)
 	if err != nil {
@@ -296,6 +328,9 @@ func (w *Workspace) agentStep(ctx context.Context, sessionID string, f flows.Flo
 		default:
 			on(api.Event{Notice: &api.Notice{Text: i18n.T("flow.rule_warned", "rule", r.Name, "reason", v.Reason)}})
 		}
+	}
+	if tracker != nil {
+		tracker.record(resolvedAgent, resolvedModelKey, targetSession, out)
 	}
 	return out, nil
 }
@@ -437,4 +472,88 @@ func flowStorage(ctx context.Context, w *Workspace) *session.Storage {
 		return st
 	}
 	return w.storage
+}
+
+// flowTrackerKey carries a workflow run's flowStepTracker so consecutive agent
+// steps (including across called workflows) coordinate session reuse and
+// input deduplication (Implements: WF-04a).
+type flowTrackerKey struct{}
+
+type flowStepTracker struct {
+	mu        sync.Mutex
+	runID     string
+	hasStep   bool
+	agent     string
+	modelKey  string
+	output    string
+	sessionID string
+	sessions  map[string]string
+	seq       int
+	ephemeral []string
+}
+
+func flowStepKey(agent, modelKey string) string {
+	return agent + "|" + modelKey
+}
+
+func withFlowTracker(ctx context.Context, t *flowStepTracker) context.Context {
+	if t == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, flowTrackerKey{}, t)
+}
+
+func flowTrackerFrom(ctx context.Context) *flowStepTracker {
+	t, _ := ctx.Value(flowTrackerKey{}).(*flowStepTracker)
+	return t
+}
+
+// plan decides which ADK session an agent step runs on, whether it is isolated
+// from sharedSession, and whether its input matches the immediately preceding
+// step's output already present in that session. Non-consecutive returns to an
+// earlier (agent, modelKey) reuse that tuple's warm session from earlier in
+// the workflow run instead of allocating a new cold ephemeral session
+// (Implements: WF-04a).
+func (t *flowStepTracker) plan(sharedSession, agent, modelKey, in string, shareHistory bool) (targetSession string, isolated bool, deduplicateInput bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.hasStep {
+		return sharedSession, false, false
+	}
+	if t.agent == agent && t.modelKey == modelKey {
+		sess := cmp.Or(t.sessionID, sharedSession)
+		return sess, sess != sharedSession, strings.TrimSpace(in) != "" && in == t.output
+	}
+	if shareHistory {
+		return sharedSession, false, false
+	}
+	if prevSess, ok := t.sessions[flowStepKey(agent, modelKey)]; ok && prevSess != "" {
+		return prevSess, prevSess != sharedSession, false
+	}
+	t.seq++
+	id := fmt.Sprintf("flowstep-%s-%d", cmp.Or(t.runID, "run"), t.seq)
+	t.ephemeral = append(t.ephemeral, id)
+	return id, true, false
+}
+
+func (t *flowStepTracker) record(agent, modelKey, sessionID, output string) {
+	t.mu.Lock()
+	t.hasStep = true
+	t.agent = agent
+	t.modelKey = modelKey
+	t.sessionID = sessionID
+	t.output = output
+	if sessionID != "" {
+		if t.sessions == nil {
+			t.sessions = map[string]string{}
+		}
+		t.sessions[flowStepKey(agent, modelKey)] = sessionID
+	}
+	t.mu.Unlock()
+}
+
+func (t *flowStepTracker) ephemeralIDs() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.ephemeral)
 }

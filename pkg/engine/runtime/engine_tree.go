@@ -217,6 +217,13 @@ func (e *Engine) newTreeSubAgent(spec *agents.AgentSpec, llm model.LLM, toolsets
 // of reg.
 func (e *Engine) agentConfig(reg *tools.Registry, spec *agents.AgentSpec, llm model.LLM, instruction string, subAgents []agent.Agent, toolsets []tool.Toolset, extra ...tool.Tool) llmagent.Config {
 	list := reg.GetToolsForAgent(spec.Tools)
+	if e.obs != nil && len(spec.Tools) > 0 {
+		for _, t := range reg.GetToolsForAgent([]string{"recall_observation"}) {
+			if !slices.ContainsFunc(list, func(x tool.Tool) bool { return x.Name() == t.Name() }) {
+				list = append(list, t)
+			}
+		}
+	}
 	for _, t := range extra {
 		if !slices.ContainsFunc(list, func(x tool.Tool) bool { return x.Name() == t.Name() }) {
 			list = append(list, t)

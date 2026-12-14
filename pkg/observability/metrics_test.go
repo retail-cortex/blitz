@@ -64,10 +64,14 @@ func TestMetrics(t *testing.T) {
 	RecordTierEscalation(ctx, "mid", "frontier", "failures")
 	RecordTierEscalation(ctx, "", "frontier", "failures") // no-op when empty
 	RecordTierEscalation(ctx, "mid", "", "budget")        // no-op when empty
-	// Cost-per-finished-task histograms (Implements: TIER-13).
+	// Cost-per-finished-task histograms and switch cache tax counter (Implements: TIER-13).
 	RecordTaskOutcome(ctx, "coder", "mid", false, "ok", 0.042, 3)
 	RecordTaskOutcome(ctx, "coder", "mid", false, "ok", 0.018, 2)
 	RecordTaskOutcome(ctx, "coder", "mid", true, "error", 0.12, 0) // no-op when calls <= 0
+	RecordTierSwitchCacheTax(ctx, "claude-sonnet-5", "claude-opus-5", 3200)
+	RecordTierSwitchCacheTax(ctx, "", "claude-opus-5", 100)              // no-op when from empty
+	RecordTierSwitchCacheTax(ctx, "claude-sonnet-5", "", 100)            // no-op when to empty
+	RecordTierSwitchCacheTax(ctx, "claude-sonnet-5", "claude-opus-5", 0) // no-op when tokens <= 0
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(ctx, &rm))
@@ -113,6 +117,7 @@ func TestMetrics(t *testing.T) {
 	assert.Equal(t, map[string]float64{"kind=tool,mode=coding": 1200}, sums["blitz.optimizer.chars_saved"])
 	assert.Equal(t, map[string]float64{"agent=coder,model=claude-sonnet-5,tier=mid": 1}, sums["blitz.tier.calls"])
 	assert.Equal(t, map[string]float64{"from_tier=mid,reason=failures,to_tier=frontier": 1}, sums["blitz.tier.escalations"])
+	assert.Equal(t, map[string]float64{"from_model=claude-sonnet-5,to_model=claude-opus-5": 3200}, sums["blitz.tier.switch_cache_tax"])
 	ttftPt := hists["blitz.model.ttft"]["model=gemini-3.8-flash"]
 	assert.Equal(t, uint64(1), ttftPt.Count)
 	assert.InDelta(t, 0.25, ttftPt.Sum, 1e-9)

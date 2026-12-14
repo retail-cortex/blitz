@@ -32,19 +32,20 @@ import (
 var (
 	metricsOnce sync.Once
 	instruments struct {
-		sessions        metric.Int64Counter
-		turns           metric.Int64Counter
-		tokens          metric.Int64Counter
-		cost            metric.Float64Counter
-		toolCalls       metric.Int64Counter
-		approvals       metric.Int64Counter
-		optimized       metric.Int64Counter
-		tierCalls       metric.Int64Counter
-		tierEscalations metric.Int64Counter
-		ttft            metric.Float64Histogram
-		cacheHitRatio   metric.Float64Histogram
-		taskCost        metric.Float64Histogram
-		taskCalls       metric.Int64Histogram
+		sessions           metric.Int64Counter
+		turns              metric.Int64Counter
+		tokens             metric.Int64Counter
+		cost               metric.Float64Counter
+		toolCalls          metric.Int64Counter
+		approvals          metric.Int64Counter
+		optimized          metric.Int64Counter
+		tierCalls          metric.Int64Counter
+		tierEscalations    metric.Int64Counter
+		tierSwitchCacheTax metric.Int64Counter
+		ttft               metric.Float64Histogram
+		cacheHitRatio      metric.Float64Histogram
+		taskCost           metric.Float64Histogram
+		taskCalls          metric.Int64Histogram
 	}
 )
 
@@ -61,6 +62,7 @@ func meter() {
 		instruments.optimized, _ = m.Int64Counter("blitz.optimizer.chars_saved", metric.WithDescription("Characters the session optimizer kept out of model requests, by mode and kind"), metric.WithUnit("{char}"))
 		instruments.tierCalls, _ = m.Int64Counter("blitz.tier.calls", metric.WithDescription("Model calls routed by complexity tier, agent, and model"), metric.WithUnit("{call}"))
 		instruments.tierEscalations, _ = m.Int64Counter("blitz.tier.escalations", metric.WithDescription("Model tier escalations, by source tier, target tier, and reason"), metric.WithUnit("{escalation}"))
+		instruments.tierSwitchCacheTax, _ = m.Int64Counter("blitz.tier.switch_cache_tax", metric.WithDescription("Uncached prefill tokens incurred when switching models mid-session"), metric.WithUnit("{token}"))
 		instruments.approvals, _ = m.Int64Counter("blitz.approval.decisions", metric.WithDescription("Approval decisions, by action kind and how they were made"), metric.WithUnit("{decision}"))
 		instruments.ttft, _ = m.Float64Histogram("blitz.model.ttft", metric.WithDescription("Time to first token from model calls, by model"), metric.WithUnit("s"))
 		instruments.cacheHitRatio, _ = m.Float64Histogram("blitz.cache.hit_ratio", metric.WithDescription("Fraction of input tokens served from prompt cache, by model"), metric.WithUnit("1"))
@@ -197,4 +199,18 @@ func RecordTaskOutcome(ctx context.Context, agent, tier string, escalated bool, 
 		instruments.taskCost.Record(ctx, costUSD, attrs)
 	}
 	instruments.taskCalls.Record(ctx, calls, attrs)
+}
+
+// RecordTierSwitchCacheTax counts uncached prefill tokens (cache creation +
+// uncached input) incurred when a session switches from fromModel to toModel
+// (Implements: TIER-13).
+func RecordTierSwitchCacheTax(ctx context.Context, fromModel, toModel string, tokens int64) {
+	if fromModel == "" || toModel == "" || tokens <= 0 {
+		return
+	}
+	meter()
+	instruments.tierSwitchCacheTax.Add(ctx, tokens, metric.WithAttributes(
+		attribute.String("from_model", fromModel),
+		attribute.String("to_model", toModel),
+	))
 }

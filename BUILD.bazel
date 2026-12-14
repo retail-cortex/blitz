@@ -30,6 +30,8 @@ load("@npm//:defs.bzl", "npm_link_all_packages")
 # Coding agents' worktrees, copies of this repository inside it
 # (.claude/worktrees), which would make every package twice.
 # gazelle:exclude .claude
+# Gitignored scratch space for drafts and test data.
+# gazelle:exclude .agents/scratch
 
 # The npm packages' store, for the page and the extension (pnpm-lock.yaml).
 npm_link_all_packages(name = "node_modules")

@@ -34,6 +34,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/genai"
 )
 
 func writeFlow(t *testing.T, w *Workspace, name, content string) {
@@ -640,4 +641,324 @@ func TestWorkerRunsWorkflow(t *testing.T) {
 			assert.Equal(t, "save", r.FailedStep)
 		}
 	}
+}
+
+// TestWorkflowStepDeduplicationAndCrossModelIsolation verifies WF-04a:
+//   - Consecutive same-(agent, modelKey) steps run on the shared session
+//     (preserving hot prefix caches) and replace duplicated previous-step
+//     output with a concise pointer; when a non-agent step produces distinct
+//     input, the full input is passed.
+//   - Heterogeneous (agent, modelKey) steps run in an isolated ephemeral step
+//     session seeded only with step instructions, input, and skills, with
+//     parent obsArchive read access via recall_observation, recording only the
+//     step's final output into the workflow transcript.
+//   - Setting share_history: true opts a heterogeneous step into the shared
+//     session history.
+func TestWorkflowStepDeduplicationAndCrossModelIsolation(t *testing.T) {
+	requestTexts := func(req *model.LLMRequest) []string {
+		var out []string
+		for _, c := range req.Contents {
+			if c == nil {
+				continue
+			}
+			var sb strings.Builder
+			for _, p := range c.Parts {
+				if p != nil && p.Text != "" {
+					sb.WriteString(p.Text)
+				}
+			}
+			out = append(out, sb.String())
+		}
+		return out
+	}
+
+	t.Run("consecutive same-(agent, modelKey) deduplicates matching input on shared session", func(t *testing.T) {
+		const step1Out = "STEP1-UNIQUE-DRAFT-OUTPUT-PAYLOAD"
+		w, llm := openTestWith(t, configtest.RunTools,
+			text(step1Out),
+			text("STEP2-REFINED-OUTPUT"),
+			text("STEP3-AFTER-FILE-OUTPUT"),
+		)
+		require.NoError(t, os.WriteFile(filepath.Join(w.Dir(), "extra.txt"), []byte("EXTRA-FILE-CONTENT"), 0o644))
+		writeFlow(t, w, "same-agent", `nodes:
+  - {id: s1, type: agent, title: Draft, instructions: Draft the document.}
+  - {id: s2, type: refine, title: Polish, instructions: Make it crisp.}
+  - {id: rd, type: read_file, path: extra.txt}
+  - {id: s3, type: agent, title: Finalize, instructions: Incorporate the file.}
+edges:
+  - {from: s1, to: s2}
+  - {from: s2, to: rd}
+  - {from: rd, to: s3}
+`)
+		s := newSession(t, w)
+		res, err := w.Run(context.Background(), s.ID, api.Turn{Text: "/same-agent initial topic", Command: true}, func(api.Event) {})
+		require.NoError(t, err)
+		assert.Equal(t, "STEP3-AFTER-FILE-OUTPUT", res.Output)
+		require.Len(t, llm.Requests, 3)
+
+		// Step 2 stays on the shared session (sees Step 1 user + model messages)
+		// and replaces the duplicated Step 1 output with a concise pointer.
+		req2 := requestTexts(llm.Requests[1])
+		require.GreaterOrEqual(t, len(req2), 3, "step 2 should share session history with step 1")
+		assert.Contains(t, req2[1], step1Out, "step 1 output is already in shared session history")
+		last2 := req2[len(req2)-1]
+		assert.Contains(t, last2, "Use your previous step's output above as the input.")
+		assert.NotContains(t, last2, "The input:\n\n"+step1Out, "must not duplicate previous step output")
+
+		// Step 3 receives distinct input from read_file, so full input is included
+		// while still staying on the shared session.
+		req3 := requestTexts(llm.Requests[2])
+		require.Greater(t, len(req3), len(req2), "step 3 stays on the same shared session")
+		last3 := req3[len(req3)-1]
+		assert.Contains(t, last3, "The input:\n\nEXTRA-FILE-CONTENT")
+		assert.NotContains(t, last3, "Use your previous step's output above as the input.")
+	})
+
+	t.Run("heterogeneous (agent, modelKey) isolates ephemeral session and allows recall_observation", func(t *testing.T) {
+		const step1Out = "MID-STEP1-SUMMARY"
+		const step2Out = "FRONTIER-STEP2-VERDICT"
+		const step3Out = "FRONTIER-STEP3-FINAL"
+
+		w, llmMid := openTestWith(t, configtest.RunTools, text(step1Out))
+		// Pin planning-agent to a distinct Frontier mock model so coder (mid) ->
+		// planning-agent (frontier) is a heterogeneous (agent, modelKey) handoff.
+		llmFrontier := runtime.NewMockLLM("claude-opus-5", text(step2Out), text(step3Out))
+		require.NoError(t, w.engine.PinModel(context.Background(), "planning-agent", llmFrontier))
+
+		writeFlow(t, w, "hetero", `nodes:
+  - {id: s1, type: agent, agent: coder, title: Implement, instructions: Implement the feature.}
+  - {id: s2, type: agent, agent: planning-agent, title: Review, instructions: Review the implementation.}
+  - {id: s3, type: refine, agent: planning-agent, title: Summarize, instructions: Condense the review.}
+edges:
+  - {from: s1, to: s2}
+  - {from: s2, to: s3}
+`)
+		s := newSession(t, w)
+		res, err := w.Run(context.Background(), s.ID, api.Turn{Text: "/hetero build widget", Command: true}, func(api.Event) {})
+		require.NoError(t, err)
+		assert.Equal(t, step3Out, res.Output)
+
+		require.Len(t, llmMid.Requests, 1)
+		require.Len(t, llmFrontier.Requests, 2)
+
+		// Step 2 (frontier) runs in a clean isolated ephemeral session: only 1
+		// user message seeded with instructions + step 1 output, zero raw history
+		// from step 1's shared session.
+		req2 := requestTexts(llmFrontier.Requests[0])
+		require.Len(t, req2, 1, "heterogeneous step must run in isolated ephemeral session")
+		assert.Contains(t, req2[0], "Review the implementation.")
+		assert.Contains(t, req2[0], "The input:\n\n"+step1Out)
+		assert.NotContains(t, req2[0], "Implement the feature.", "must not leak step 1 raw prompt")
+
+		// Step 3 uses the same (planning-agent, claude-opus-5) as Step 2: reuses
+		// Step 2's ephemeral session (hot cache) and deduplicates Step 2's output.
+		req3 := requestTexts(llmFrontier.Requests[1])
+		require.Len(t, req3, 3, "consecutive same-model step after isolated step reuses its session")
+		assert.Contains(t, req3[2], "Use your previous step's output above as the input.")
+		assert.NotContains(t, req3[2], "The input:\n\n"+step2Out)
+
+		// Workflow transcript on s.ID records all steps' final outputs, while
+		// s.ID's ADK event log only holds Step 1 (ephemeral steps never polluted it).
+		rec, err := w.storage.Load(s.ID)
+		require.NoError(t, err)
+		var modelMsgs []string
+		for _, m := range rec.Messages {
+			if m.Role == "model" {
+				modelMsgs = append(modelMsgs, m.Content)
+			}
+		}
+		assert.Equal(t, []string{step1Out, step2Out, step3Out}, modelMsgs)
+		assert.Equal(t, 2, w.engine.EventCount(context.Background(), s.ID),
+			"shared ADK session should contain only Step 1 user+model events, not isolated steps")
+	})
+
+	t.Run("isolated heterogeneous step can recall parent session archived observations", func(t *testing.T) {
+		bigContent := strings.Repeat("alpha-planning-line\n", 200)
+		// Run Turn 1 as coder on gemini-3.8-flash so coder's read_file response
+		// stays in s.ID; then pin coder to claude-sonnet-5 so the next coder turn
+		// crosses a model switch on s.ID and archives read_file into s.ID's
+		// obsArchive. Finally run a heterogeneous workflow (coder -> planning-agent)
+		// where planning-agent runs in an isolated ephemeral step session with
+		// WithOwnerSession(s.ID) and recalls the parent's obs_<sha256>.
+		w, llmBase := openTestWith(t, configtest.RunTools,
+			&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "read_file", Args: map[string]any{"path": "big.txt"}}}}},
+			text("INITIAL-READ-DONE"),
+		)
+		require.NoError(t, os.WriteFile(filepath.Join(w.Dir(), "big.txt"), []byte(bigContent), 0o644))
+		require.NoError(t, w.engine.SetActiveAgent(context.Background(), "coder"))
+
+		s := newSession(t, w)
+		_, err := w.Run(context.Background(), s.ID, api.Turn{Text: "read big.txt"}, func(api.Event) {})
+		require.NoError(t, err)
+		require.Len(t, llmBase.Requests, 2)
+
+		// Switch coder to claude-sonnet-5 and run a workflow step on s.ID so the
+		// cross-model switch archives big.txt's read_file payload into s.ID's obsArchive.
+		llmMid := runtime.NewMockLLM("claude-sonnet-5", text("STEP1-MID-SUMMARY"))
+		require.NoError(t, w.engine.PinModel(context.Background(), "coder", llmMid))
+		var archivedObsID string
+		writeFlow(t, w, "archive-step", `nodes:
+  - {id: s1, type: agent, agent: coder, title: Summarize, instructions: Summarize what was read.}
+`)
+		_, err = w.Run(context.Background(), s.ID, api.Turn{Text: "/archive-step", Command: true}, func(api.Event) {})
+		require.NoError(t, err)
+		require.Len(t, llmMid.Requests, 1)
+		for _, c := range llmMid.Requests[0].Contents {
+			for _, p := range c.Parts {
+				if p != nil && p.FunctionResponse != nil && p.FunctionResponse.Name == "read_file" {
+					archivedObsID, _ = p.FunctionResponse.Response["observation_id"].(string)
+				}
+			}
+		}
+		require.Regexp(t, `^obs_[0-9a-f]{64}$`, archivedObsID, "parent session should have archived read_file payload")
+
+		// Now run a heterogeneous workflow (coder -> planning-agent): Step 2 runs
+		// in an isolated ephemeral step session with WithOwnerSession(s.ID) and
+		// invokes recall_observation to retrieve archivedObsID from parent s.ID.
+		llmMid2 := runtime.NewMockLLM("claude-sonnet-5", text("STEP1-HANDOFF-SUMMARY"))
+		require.NoError(t, w.engine.PinModel(context.Background(), "coder", llmMid2))
+		llmFrontier := runtime.NewMockLLM("claude-opus-5",
+			&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+				ID:   "r1",
+				Name: "recall_observation",
+				Args: map[string]any{"observation_id": archivedObsID},
+			}}}},
+			text("FRONTIER-RECALLED-OK"),
+		)
+		require.NoError(t, w.engine.PinModel(context.Background(), "planning-agent", llmFrontier))
+
+		writeFlow(t, w, "recall-check", `nodes:
+  - {id: s1, type: agent, agent: coder, title: Prepare, instructions: Prepare summary.}
+  - {id: s2, type: agent, agent: planning-agent, title: Review, instructions: Recall parent observation and review.}
+edges:
+  - {from: s1, to: s2}
+`)
+		res, err := w.Run(context.Background(), s.ID, api.Turn{Text: "/recall-check go", Command: true}, func(api.Event) {})
+		require.NoError(t, err)
+		assert.Equal(t, "FRONTIER-RECALLED-OK", res.Output)
+		require.Len(t, llmFrontier.Requests, 2)
+
+		// First Frontier request is isolated (only 1 user message, no raw parent history).
+		req1 := requestTexts(llmFrontier.Requests[0])
+		require.Len(t, req1, 1)
+		assert.NotContains(t, req1[0], "alpha-planning-line")
+
+		// Second Frontier request carries the recall_observation tool response read
+		// from parent s.ID's obsArchive via WithOwnerSession.
+		var recallResp map[string]any
+		for _, c := range llmFrontier.Requests[1].Contents {
+			for _, p := range c.Parts {
+				if p != nil && p.FunctionResponse != nil && p.FunctionResponse.Name == "recall_observation" {
+					recallResp = p.FunctionResponse.Response
+				}
+			}
+		}
+		require.NotNil(t, recallResp)
+		assert.Empty(t, recallResp["error"])
+		assert.Contains(t, recallResp["text"], "alpha-planning-line")
+	})
+
+	t.Run("share_history: true opts heterogeneous step into shared session history", func(t *testing.T) {
+		const step1Out = "MID-SHARED-OUTPUT"
+		w, llmMid := openTestWith(t, configtest.RunTools, text(step1Out))
+		llmFrontier := runtime.NewMockLLM("claude-opus-5", text("FRONTIER-WITH-HISTORY"))
+		require.NoError(t, w.engine.PinModel(context.Background(), "planning-agent", llmFrontier))
+
+		writeFlow(t, w, "shared-opt-in", `nodes:
+  - {id: s1, type: agent, agent: coder, title: Draft, instructions: Draft the plan.}
+  - {id: s2, type: agent, agent: planning-agent, share_history: true, title: Audit, instructions: Audit everything above.}
+edges:
+  - {from: s1, to: s2}
+`)
+		s := newSession(t, w)
+		res, err := w.Run(context.Background(), s.ID, api.Turn{Text: "/shared-opt-in go", Command: true}, func(api.Event) {})
+		require.NoError(t, err)
+		assert.Equal(t, "FRONTIER-WITH-HISTORY", res.Output)
+
+		require.Len(t, llmMid.Requests, 1)
+		require.Len(t, llmFrontier.Requests, 1)
+		req := requestTexts(llmFrontier.Requests[0])
+		require.GreaterOrEqual(t, len(req), 3, "share_history: true must include prior shared-session history")
+		assert.Contains(t, req[0], "Draft the plan.")
+		assert.Contains(t, req[1], step1Out)
+		assert.Contains(t, req[len(req)-1], "The input:\n\n"+step1Out)
+	})
+
+	t.Run("non-consecutive Mid -> Frontier -> Mid reuses Step 1 warm sharedSession without cold allocation", func(t *testing.T) {
+		const step1Out = "MID-STEP1-INITIAL-IMPL"
+		const step2Out = "FRONTIER-STEP2-REVIEW-NOTES"
+		const step3Out = "MID-STEP3-APPLIED-FIXES"
+
+		w, llmMid := openTestWith(t, configtest.RunTools, text(step1Out), text(step3Out))
+		llmFrontier := runtime.NewMockLLM("claude-opus-5", text(step2Out))
+		require.NoError(t, w.engine.PinModel(context.Background(), "planning-agent", llmFrontier))
+
+		writeFlow(t, w, "mid-frontier-mid", `nodes:
+  - {id: s1, type: agent, agent: coder, title: Implement, instructions: Implement the widget.}
+  - {id: s2, type: agent, agent: planning-agent, title: Review, instructions: Review the widget diff.}
+  - {id: s3, type: agent, agent: coder, title: Fix, instructions: Apply the review feedback.}
+edges:
+  - {from: s1, to: s2}
+  - {from: s2, to: s3}
+`)
+		s := newSession(t, w)
+		res, err := w.Run(context.Background(), s.ID, api.Turn{Text: "/mid-frontier-mid widget", Command: true}, func(api.Event) {})
+		require.NoError(t, err)
+		assert.Equal(t, step3Out, res.Output)
+
+		require.Len(t, llmMid.Requests, 2)
+		require.Len(t, llmFrontier.Requests, 1)
+
+		// Step 2 (Frontier) runs in an isolated ephemeral session with only its own prompt + Step 1 output.
+		req2 := requestTexts(llmFrontier.Requests[0])
+		require.Len(t, req2, 1, "Step 2 Frontier must run in isolated ephemeral session")
+		assert.Contains(t, req2[0], "The input:\n\n"+step1Out)
+		assert.NotContains(t, req2[0], "Implement the widget.")
+
+		// Step 3 (Mid) lands back on Step 1's warm sharedSession (sees Step 1 user+model
+		// history) and receives Step 2's output in full (no deduplication pointer since
+		// an intervening Frontier step produced it).
+		req3 := requestTexts(llmMid.Requests[1])
+		require.Len(t, req3, 3, "Step 3 Mid must reuse Step 1's warm sharedSession")
+		assert.Contains(t, req3[0], "Implement the widget.")
+		assert.Contains(t, req3[1], step1Out)
+		assert.Contains(t, req3[2], "Apply the review feedback.")
+		assert.Contains(t, req3[2], "The input:\n\n"+step2Out)
+		assert.NotContains(t, req3[2], "Use your previous step's output above as the input.")
+
+		// Shared ADK session holds Step 1 (2 events) + Step 3 (2 events) = 4 events,
+		// confirming Step 3 reused s.ID rather than allocating a cold flowstep- session
+		// and Step 2 never polluted s.ID.
+		assert.Equal(t, 4, w.engine.EventCount(context.Background(), s.ID))
+
+		// Direct tracker check: Mid -> Frontier -> Mid -> Frontier allocates exactly
+		// one ephemeral session (Step 2) and reuses it on Step 4, with zero cold
+		// allocation on Step 3.
+		tr := &flowStepTracker{runID: "run-mfm"}
+		sess1, iso1, dedup1 := tr.plan("shared", "coder", "mid-model", "widget", false)
+		assert.Equal(t, "shared", sess1)
+		assert.False(t, iso1)
+		assert.False(t, dedup1)
+		tr.record("coder", "mid-model", sess1, step1Out)
+
+		sess2, iso2, dedup2 := tr.plan("shared", "planning-agent", "frontier-model", step1Out, false)
+		assert.Equal(t, "flowstep-run-mfm-1", sess2)
+		assert.True(t, iso2)
+		assert.False(t, dedup2)
+		tr.record("planning-agent", "frontier-model", sess2, step2Out)
+
+		sess3, iso3, dedup3 := tr.plan("shared", "coder", "mid-model", step2Out, false)
+		assert.Equal(t, "shared", sess3)
+		assert.False(t, iso3)
+		assert.False(t, dedup3)
+		tr.record("coder", "mid-model", sess3, step3Out)
+
+		sess4, iso4, dedup4 := tr.plan("shared", "planning-agent", "frontier-model", step3Out, false)
+		assert.Equal(t, "flowstep-run-mfm-1", sess4)
+		assert.True(t, iso4)
+		assert.False(t, dedup4)
+
+		assert.Equal(t, []string{"flowstep-run-mfm-1"}, tr.ephemeralIDs(),
+			"only one ephemeral session should be allocated across Mid -> Frontier -> Mid -> Frontier")
+	})
 }

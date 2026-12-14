@@ -193,3 +193,36 @@ func TestSaveChecksDrafts(t *testing.T) {
 		})
 	}
 }
+
+// TestShareHistoryYAML verifies share_history parses strictly from YAML,
+// defaults to false (omitted on marshal), and round-trips when true
+// (Implements: WF-04a).
+func TestShareHistoryYAML(t *testing.T) {
+	raw := `nodes:
+  - id: a
+    type: agent
+    agent: coder
+    instructions: Draft the change.
+  - id: b
+    type: agent
+    agent: planning-agent
+    share_history: true
+    instructions: Review with full history.
+edges:
+  - {from: a, to: b}
+`
+	f := Parse("review", "", []byte(raw))
+	require.Empty(t, f.Problem)
+	require.Len(t, f.Nodes, 2)
+	assert.False(t, f.Nodes[0].ShareHistory)
+	assert.True(t, f.Nodes[1].ShareHistory)
+
+	marshaled, err := Text(f)
+	require.NoError(t, err)
+	assert.Contains(t, marshaled, "share_history: true")
+
+	roundTrip := Parse("review", "", []byte(marshaled))
+	require.Empty(t, roundTrip.Problem)
+	assert.False(t, roundTrip.Nodes[0].ShareHistory)
+	assert.True(t, roundTrip.Nodes[1].ShareHistory)
+}

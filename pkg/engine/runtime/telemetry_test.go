@@ -266,6 +266,115 @@ func TestUsageChargeCacheMissEvent(t *testing.T) {
 	assert.Equal(t, int64(2400), gotWrite)
 }
 
+// TestUsageChargeTierSwitchCacheTax verifies Charge emits a structured
+// tier.switch_cache_tax span event whenever a conversational turn switches
+// models and incurs uncached prefill tokens (cache creation + uncached input),
+// ignoring same-model calls and out-of-band non-turn calls, and isolating
+// detection per cache scope (Implements: TIER-13).
+func TestUsageChargeTierSwitchCacheTax(t *testing.T) {
+	tel, spans := testTelemetry()
+	spans.Reset()
+
+	tr := NewUsageTracker(nil)
+	ctx, span := otel.Tracer(observability.ServiceName).Start(context.Background(), "switch-cache-tax-test")
+
+	// 1. Initial call on Mid: no prior model, no switch tax event.
+	tr.Charge(ctx, Charge{
+		Session:     "s-switch",
+		Model:       "claude-sonnet-5",
+		Purpose:     api.PurposeTurn,
+		Usage:       &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 3000, CandidatesTokenCount: 100},
+		CacheWrites: 2500,
+	})
+	// 2. Same model call: no switch tax event.
+	tr.Charge(ctx, Charge{
+		Session: "s-switch",
+		Model:   "claude-sonnet-5",
+		Purpose: api.PurposeTurn,
+		Usage:   &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 3200, CachedContentTokenCount: 3000, CandidatesTokenCount: 80},
+	})
+	// 3. Out-of-band review call on another model: must not emit switch tax or overwrite turn model.
+	tr.Charge(ctx, Charge{
+		Session: "s-switch",
+		Model:   "claude-haiku-4-5",
+		Purpose: api.PurposeReview,
+		Usage:   &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 1200, CandidatesTokenCount: 20},
+	})
+	// 4. Cross-model switch to Frontier with uncached prefill (3500 cache write + 1000 uncached input = 4500).
+	tr.Charge(ctx, Charge{
+		Session:     "s-switch",
+		Model:       "claude-opus-5",
+		Purpose:     api.PurposeTurn,
+		Usage:       &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 5000, CachedContentTokenCount: 500, CandidatesTokenCount: 150},
+		CacheWrites: 3500,
+	})
+	// 5. Sub-agent scope starts on Mid (first call in its scope -> no event), then promotes to Frontier.
+	tr.Charge(ctx, Charge{
+		Session:     "s-switch",
+		Scope:       "subagent-coder-1",
+		Model:       "claude-sonnet-5",
+		Purpose:     api.PurposeTurn,
+		Usage:       &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 2000, CandidatesTokenCount: 50},
+		CacheWrites: 2000,
+	})
+	tr.Charge(ctx, Charge{
+		Session:     "s-switch",
+		Scope:       "subagent-coder-1",
+		Model:       "claude-opus-5",
+		Purpose:     api.PurposeTurn,
+		Usage:       &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 2800, CandidatesTokenCount: 90},
+		CacheWrites: 2200,
+	})
+	tr.Forget("subagent-coder-1")
+
+	span.End()
+	tel.Flush(context.Background())
+
+	var events []sdktrace.Event
+	for _, s := range spans.GetSpans() {
+		if s.Name == "switch-cache-tax-test" {
+			for _, ev := range s.Events {
+				if ev.Name == "tier.switch_cache_tax" {
+					events = append(events, ev)
+				}
+			}
+		}
+	}
+	require.Len(t, events, 2, "expected one event for main session switch and one for sub-agent promotion")
+
+	readAttrs := func(ev sdktrace.Event) (from, to string, write, uncached, total int64) {
+		for _, kv := range ev.Attributes {
+			switch string(kv.Key) {
+			case "from_model":
+				from = kv.Value.AsString()
+			case "to_model":
+				to = kv.Value.AsString()
+			case "cache_creation_tokens":
+				write = kv.Value.AsInt64()
+			case "uncached_input_tokens":
+				uncached = kv.Value.AsInt64()
+			case "total_uncached_prefill_tokens":
+				total = kv.Value.AsInt64()
+			}
+		}
+		return
+	}
+
+	from, to, write, uncached, total := readAttrs(events[0])
+	assert.Equal(t, "claude-sonnet-5", from)
+	assert.Equal(t, "claude-opus-5", to)
+	assert.Equal(t, int64(3500), write)
+	assert.Equal(t, int64(1000), uncached)
+	assert.Equal(t, int64(4500), total)
+
+	from, to, write, uncached, total = readAttrs(events[1])
+	assert.Equal(t, "claude-sonnet-5", from)
+	assert.Equal(t, "claude-opus-5", to)
+	assert.Equal(t, int64(2200), write)
+	assert.Equal(t, int64(600), uncached)
+	assert.Equal(t, int64(2800), total)
+}
+
 type multiChunkModel struct {
 	name string
 }

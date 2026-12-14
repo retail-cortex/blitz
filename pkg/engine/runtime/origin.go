@@ -580,7 +580,7 @@ func isFailedObservation(toolName string, resp map[string]any) bool {
 			return true
 		}
 	}
-	return toolName == "run_shell_command" && exitCode(resp) != 0
+	return (toolName == "run_shell_command" || toolName == "run_skill_script") && exitCode(resp) != 0
 }
 
 // pruneRequestContents returns a copy of contents with superseded read_file
@@ -588,7 +588,7 @@ func isFailedObservation(toolName string, resp map[string]any) bool {
 // screenshots stubbed out for the outgoing request (Implements: CA-28a, WEB-36a).
 // Stored session events are never mutated in place.
 func pruneRequestContents(contents []*genai.Content) []*genai.Content {
-	return pruneRequestContentsWithArchive(contents, len(contents), nil)
+	return pruneRequestContentsWithSwitch(contents, len(contents), 0, nil)
 }
 
 // pruneRequestContentsBefore prunes only entries at index < cut (computing
@@ -596,18 +596,33 @@ func pruneRequestContents(contents []*genai.Content) []*genai.Content {
 // contents[cut:] byte-for-byte untouched so active warm turns remain
 // append-only and preserve the prompt cache prefix.
 func pruneRequestContentsBefore(contents []*genai.Content, cut int) []*genai.Content {
-	return pruneRequestContentsWithArchive(contents, cut, nil)
+	return pruneRequestContentsWithSwitch(contents, cut, 0, nil)
 }
 
 // pruneRequestContentsWithArchive behaves like pruneRequestContentsBefore, and
 // when archive is non-nil, preserves failed observations unpruned while archiving
 // successful large run_shell_command and web_fetch outputs before stubbing them.
 func pruneRequestContentsWithArchive(contents []*genai.Content, cut int, archive observationArchiver) []*genai.Content {
+	return pruneRequestContentsWithSwitch(contents, cut, 0, archive)
+}
+
+// pruneRequestContentsWithSwitch prunes entries at index < cut. For entries at
+// index < switchCut (which crossed a cold cross-model switch boundary), it
+// additionally masks exploration/read/search outputs and older failed tool
+// outputs into archive under obs_<sha256> while preserving the most recent
+// failure in contents[:switchCut] verbatim. Entries at [switchCut:cut] receive
+// standard idle-turn pruning, and contents[cut:] is left byte-for-byte intact.
+func pruneRequestContentsWithSwitch(contents []*genai.Content, cut, switchCut int, archive observationArchiver) []*genai.Content {
 	if len(contents) == 0 || cut <= 0 {
 		return contents
 	}
 	if cut > len(contents) {
 		cut = len(contents)
+	}
+	if switchCut < 0 {
+		switchCut = 0
+	} else if switchCut > cut {
+		switchCut = cut
 	}
 	turnsAfter := make([]int, cut)
 	turns := 0
@@ -627,6 +642,30 @@ func pruneRequestContentsWithArchive(contents []*genai.Content, cut int, archive
 			if p != nil && p.FunctionResponse != nil {
 				for _, path := range editedPathsOf(p.FunctionResponse) {
 					lastEdit[path] = i
+				}
+			}
+		}
+	}
+
+	var callArgsByID map[string]map[string]any
+	lastFailIdx, lastFailPart := -1, -1
+	if switchCut > 0 {
+		callArgsByID = map[string]map[string]any{}
+		for i := 0; i < switchCut; i++ {
+			c := contents[i]
+			if c == nil {
+				continue
+			}
+			for j, p := range c.Parts {
+				if p == nil {
+					continue
+				}
+				if p.FunctionCall != nil && p.FunctionCall.ID != "" {
+					callArgsByID[p.FunctionCall.ID] = p.FunctionCall.Args
+				}
+				if p.FunctionResponse != nil && p.FunctionResponse.Response != nil &&
+					isFailedObservation(p.FunctionResponse.Name, p.FunctionResponse.Response) {
+					lastFailIdx, lastFailPart = i, j
 				}
 			}
 		}
@@ -663,62 +702,11 @@ func pruneRequestContentsWithArchive(contents []*genai.Content, cut int, archive
 				continue
 			}
 			fr := p.FunctionResponse
-			resp := fr.Response
 			var newResp map[string]any
-			switch fr.Name {
-			case "read_file":
-				path, _ := resp["path"].(string)
-				content, _ := resp["content"].(string)
-				if path != "" && content != "" {
-					if editIdx, ok := lastEdit[filepath.Clean(path)]; ok && editIdx > i {
-						newResp = map[string]any{
-							"path":        path,
-							"total_lines": resp["total_lines"],
-							"status":      "superseded by a later edit in this conversation; read_file again if you need the current content",
-						}
-					}
-				}
-			case "run_shell_command":
-				output, _ := resp["output"].(string)
-				if turnsAfter[i] > prunedShellTurns && len(output) > prunedShellMinBytes && resp["status"] == nil {
-					if archive != nil && isFailedObservation("run_shell_command", resp) {
-						break
-					}
-					newResp = maps.Clone(resp)
-					newResp["status"] = "output pruned from earlier turn (first and last lines below)"
-					if archive != nil {
-						if obsID := archive("run_shell_command", "output", output); obsID != "" {
-							newResp["observation_id"] = obsID
-							newResp["status"] = fmt.Sprintf("output pruned from earlier turn (first and last lines below; full %d chars archived as %s — call recall_observation to inspect)", utf8.RuneCountInString(output), obsID)
-						}
-					}
-					newResp["output"] = pruneLargeText(output)
-				}
-			case "web_fetch":
-				content, _ := resp["content"].(string)
-				if turnsAfter[i] > prunedShellTurns && len(content) > prunedShellMinBytes && resp["status"] == nil {
-					if archive != nil && isFailedObservation("web_fetch", resp) {
-						break
-					}
-					newResp = maps.Clone(resp)
-					newResp["status"] = "content pruned from earlier turn (first and last lines below)"
-					if archive != nil {
-						if obsID := archive("web_fetch", "content", content); obsID != "" {
-							newResp["observation_id"] = obsID
-							newResp["status"] = fmt.Sprintf("content pruned from earlier turn (first and last lines below; full %d chars archived as %s — call recall_observation to inspect)", utf8.RuneCountInString(content), obsID)
-						}
-					}
-					newResp["content"] = pruneLargeText(content)
-				}
-			case "browser":
-				uri, _ := resp["image_uri"].(string)
-				if turnsAfter[i] > prunedScreenshotTurn && uri != "" {
-					newResp = maps.Clone(resp)
-					delete(newResp, "image_uri")
-					note, _ := newResp["note"].(string)
-					note = strings.TrimSpace(strings.ReplaceAll(note, "The screenshot follows this result.", "") + " [earlier browser screenshot omitted]")
-					newResp["note"] = note
-				}
+			if i < switchCut {
+				newResp = prunePartAtSwitch(fr, i, lastEdit, callArgsByID[fr.ID], i == lastFailIdx && j == lastFailPart, archive)
+			} else {
+				newResp = prunePartStandard(fr, i, turnsAfter[i], lastEdit, archive)
 			}
 			if newResp != nil {
 				copyPartsFrom(j)
@@ -745,4 +733,239 @@ func pruneRequestContentsWithArchive(contents []*genai.Content, cut int, archive
 		return out
 	}
 	return contents
+}
+
+// prunePartStandard applies standard idle-turn pruning (superseded read_file,
+// aged voluminous shell/web_fetch outputs, aged browser screenshots).
+func prunePartStandard(fr *genai.FunctionResponse, idx, turnsAfter int, lastEdit map[string]int, archive observationArchiver) map[string]any {
+	resp := fr.Response
+	switch fr.Name {
+	case "read_file":
+		path, _ := resp["path"].(string)
+		content, _ := resp["content"].(string)
+		if path != "" && content != "" {
+			if editIdx, ok := lastEdit[filepath.Clean(path)]; ok && editIdx > idx {
+				return map[string]any{
+					"path":        path,
+					"total_lines": resp["total_lines"],
+					"status":      "superseded by a later edit in this conversation; read_file again if you need the current content",
+				}
+			}
+		}
+	case "run_shell_command":
+		output, _ := resp["output"].(string)
+		if turnsAfter > prunedShellTurns && len(output) > prunedShellMinBytes && resp["status"] == nil {
+			if archive != nil && isFailedObservation("run_shell_command", resp) {
+				return nil
+			}
+			newResp := maps.Clone(resp)
+			newResp["status"] = "output pruned from earlier turn (first and last lines below)"
+			if archive != nil {
+				if obsID := archive("run_shell_command", "output", output); obsID != "" {
+					newResp["observation_id"] = obsID
+					newResp["status"] = fmt.Sprintf("output pruned from earlier turn (first and last lines below; full %d chars archived as %s — call recall_observation to inspect)", utf8.RuneCountInString(output), obsID)
+				}
+			}
+			newResp["output"] = pruneLargeText(output)
+			return newResp
+		}
+	case "web_fetch":
+		content, _ := resp["content"].(string)
+		if turnsAfter > prunedShellTurns && len(content) > prunedShellMinBytes && resp["status"] == nil {
+			if archive != nil && isFailedObservation("web_fetch", resp) {
+				return nil
+			}
+			newResp := maps.Clone(resp)
+			newResp["status"] = "content pruned from earlier turn (first and last lines below)"
+			if archive != nil {
+				if obsID := archive("web_fetch", "content", content); obsID != "" {
+					newResp["observation_id"] = obsID
+					newResp["status"] = fmt.Sprintf("content pruned from earlier turn (first and last lines below; full %d chars archived as %s — call recall_observation to inspect)", utf8.RuneCountInString(content), obsID)
+				}
+			}
+			newResp["content"] = pruneLargeText(content)
+			return newResp
+		}
+	case "browser":
+		return omitBrowserScreenshot(resp, turnsAfter > prunedScreenshotTurn)
+	}
+	return nil
+}
+
+// prunePartAtSwitch applies cold cross-model-switch masking: superseded
+// read_file results, exploration/read/search/shell/web payloads, and older
+// failed tool outputs (preserving the most recent failure verbatim) are
+// archived into obsArchive and replaced with concise stubs naming tool,
+// args/path, and observation_id.
+func prunePartAtSwitch(fr *genai.FunctionResponse, idx int, lastEdit map[string]int, callArgs map[string]any, isLastFail bool, archive observationArchiver) map[string]any {
+	resp := fr.Response
+	if resp["observation_id"] != nil {
+		return nil
+	}
+	if isFailedObservation(fr.Name, resp) {
+		if isLastFail {
+			return nil // preserve the most recent failure verbatim
+		}
+		return maskFailedObservation(fr, callArgs, archive)
+	}
+	switch fr.Name {
+	case "read_file":
+		path, _ := resp["path"].(string)
+		content, _ := resp["content"].(string)
+		if path != "" && content != "" {
+			if editIdx, ok := lastEdit[filepath.Clean(path)]; ok && editIdx > idx {
+				return map[string]any{
+					"path":        path,
+					"total_lines": resp["total_lines"],
+					"status":      "superseded by a later edit in this conversation; read_file again if you need the current content",
+				}
+			}
+			stub := map[string]any{"path": path}
+			if tl, ok := resp["total_lines"]; ok {
+				stub["total_lines"] = tl
+			}
+			attachArchivedStub(stub, fr.Name, path, "content", content, archive)
+			return stub
+		}
+	case "run_shell_command":
+		output, _ := resp["output"].(string)
+		if output != "" && resp["status"] == nil {
+			stub := map[string]any{}
+			if code, ok := resp["exit_code"]; ok {
+				stub["exit_code"] = code
+			}
+			target := observationTarget(fr.Name, resp, callArgs)
+			if cmd, _ := callArgs["command"].(string); cmd != "" {
+				stub["command"] = textutil.Ellipsize(cmd, 120)
+			}
+			attachArchivedStub(stub, fr.Name, target, "output", output, archive)
+			return stub
+		}
+	case "web_fetch":
+		content, _ := resp["content"].(string)
+		if content != "" && resp["status"] == nil {
+			stub := map[string]any{}
+			target := observationTarget(fr.Name, resp, callArgs)
+			if u, _ := resp["url"].(string); u != "" {
+				stub["url"] = u
+			} else if u, _ := callArgs["url"].(string); u != "" {
+				stub["url"] = u
+			}
+			attachArchivedStub(stub, fr.Name, target, "content", content, archive)
+			return stub
+		}
+	case "grep", "search_workspace", "list_files", "glob", "graph_workspace", "lsp", "web_search":
+		if resp["status"] == nil {
+			rawBytes, err := json.Marshal(resp)
+			if err != nil || len(rawBytes) == 0 {
+				return nil
+			}
+			stub := map[string]any{}
+			target := observationTarget(fr.Name, resp, callArgs)
+			if target != "" {
+				stub["target"] = target
+			}
+			attachArchivedStub(stub, fr.Name, target, "result", string(rawBytes), archive)
+			return stub
+		}
+	case "browser":
+		return omitBrowserScreenshot(resp, true)
+	}
+	return nil
+}
+
+func omitBrowserScreenshot(resp map[string]any, shouldOmit bool) map[string]any {
+	if !shouldOmit {
+		return nil
+	}
+	uri, _ := resp["image_uri"].(string)
+	if uri == "" {
+		return nil
+	}
+	newResp := maps.Clone(resp)
+	delete(newResp, "image_uri")
+	note, _ := newResp["note"].(string)
+	note = strings.TrimSpace(strings.ReplaceAll(note, "The screenshot follows this result.", "") + " [earlier browser screenshot omitted]")
+	newResp["note"] = note
+	return newResp
+}
+
+func attachArchivedStub(stub map[string]any, toolName, target, field, raw string, archive observationArchiver) {
+	label := toolName
+	if target != "" {
+		label += "(" + target + ")"
+	}
+	if archive != nil {
+		if obsID := archive(toolName, field, raw); obsID != "" {
+			stub["observation_id"] = obsID
+			stub["status"] = fmt.Sprintf("%s output archived across model switch (%d chars as %s) — call recall_observation to inspect", label, utf8.RuneCountInString(raw), obsID)
+			return
+		}
+	}
+	stub["status"] = fmt.Sprintf("%s output pruned across model switch (%d chars)", label, utf8.RuneCountInString(raw))
+}
+
+func maskFailedObservation(fr *genai.FunctionResponse, callArgs map[string]any, archive observationArchiver) map[string]any {
+	resp := fr.Response
+	errMsg, _ := resp["error"].(string)
+	output, _ := resp["output"].(string)
+	content, _ := resp["content"].(string)
+	var raw string
+	switch {
+	case output != "" && errMsg != "":
+		raw = "error: " + errMsg + "\n" + output
+	case output != "":
+		raw = output
+	case content != "" && errMsg != "":
+		raw = "error: " + errMsg + "\n" + content
+	case content != "":
+		raw = content
+	default:
+		b, _ := json.Marshal(resp)
+		raw = string(b)
+	}
+	target := observationTarget(fr.Name, resp, callArgs)
+	stub := map[string]any{}
+	if p, _ := resp["path"].(string); p != "" {
+		stub["path"] = p
+	} else if p, _ := callArgs["path"].(string); p != "" {
+		stub["path"] = p
+	}
+	if cmd, _ := callArgs["command"].(string); cmd != "" {
+		stub["command"] = textutil.Ellipsize(cmd, 120)
+	}
+	if code := exitCode(resp); code != 0 {
+		stub["exit_code"] = code
+	}
+	if errMsg != "" {
+		stub["error"] = textutil.Ellipsize(errMsg, 160)
+	}
+	label := fr.Name
+	if target != "" {
+		label += "(" + target + ")"
+	}
+	if archive != nil && raw != "" {
+		if obsID := archive(fr.Name, "error_output", raw); obsID != "" {
+			stub["observation_id"] = obsID
+			stub["status"] = fmt.Sprintf("older failed %s output archived across model switch (%d chars as %s) — call recall_observation to inspect", label, utf8.RuneCountInString(raw), obsID)
+			return stub
+		}
+	}
+	stub["status"] = fmt.Sprintf("older failed %s output pruned across model switch", label)
+	return stub
+}
+
+func observationTarget(_ string, resp, callArgs map[string]any) string {
+	for _, key := range []string{"path", "command", "url", "query", "pattern", "directory", "folder", "operation"} {
+		if s, _ := callArgs[key].(string); strings.TrimSpace(s) != "" {
+			return textutil.Ellipsize(strings.TrimSpace(s), 120)
+		}
+		if s, _ := resp[key].(string); strings.TrimSpace(s) != "" {
+			return textutil.Ellipsize(strings.TrimSpace(s), 120)
+		}
+	}
+	if len(callArgs) > 0 {
+		return textutil.Ellipsize(argsSummary(callArgs), 120)
+	}
+	return ""
 }

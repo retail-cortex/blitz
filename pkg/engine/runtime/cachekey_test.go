@@ -265,3 +265,93 @@ func TestOpenAIModelCacheKeyIntegration(t *testing.T) {
 		assert.NotContains(t, bodies[1], "prompt_cache_key")
 	})
 }
+
+// TestSubagentStablePromptCacheKey verifies TIER-09: repeated invocations of
+// the same sub-agent on the same parent session and model derive the same
+// stable prompt_cache_key from <parentSessionID>:<agentName>:<modelID> instead
+// of the unique subagent-<agent>-<seq> ID, while distinct agents, sessions, or
+// promoted models isolate into separate keys.
+func TestSubagentStablePromptCacheKey(t *testing.T) {
+	runMW := func(ctx context.Context, body string) map[string]any {
+		t.Helper()
+		var gotBody []byte
+		req := httptest.NewRequest(http.MethodPost, "https://api.openai.com/v1/responses", strings.NewReader(body)).WithContext(ctx)
+		resp, err := openAICacheKeyMiddleware(req, func(r *http.Request) (*http.Response, error) {
+			gotBody, _ = io.ReadAll(r.Body)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		})
+		require.NoError(t, err)
+		require.NotNil(t, resp)
+		var doc map[string]any
+		_ = json.Unmarshal(gotBody, &doc)
+		return doc
+	}
+
+	t.Run("middleware derives stable key from parentSession:agent:model across unique subagent IDs", func(t *testing.T) {
+		ctx1 := stubADKSessionCtx{
+			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-1", "coder"),
+			sess:    stubADKSession{id: "subagent-coder-1"},
+		}
+		ctx2 := stubADKSessionCtx{
+			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-1", "coder"),
+			sess:    stubADKSession{id: "subagent-coder-2"},
+		}
+		ctxOtherAgent := stubADKSessionCtx{
+			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-1", "qa"),
+			sess:    stubADKSession{id: "subagent-qa-3"},
+		}
+		ctxOtherParent := stubADKSessionCtx{
+			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-2", "coder"),
+			sess:    stubADKSession{id: "subagent-coder-4"},
+		}
+
+		doc1 := runMW(ctx1, `{"model":"gpt-5","input":"first"}`)
+		doc2 := runMW(ctx2, `{"model":"gpt-5","input":"second"}`)
+		docPromoted := runMW(ctx1, `{"model":"gpt-5.4-pro","input":"promoted"}`)
+		docOtherAgent := runMW(ctxOtherAgent, `{"model":"gpt-5","input":"qa"}`)
+		docOtherParent := runMW(ctxOtherParent, `{"model":"gpt-5","input":"other"}`)
+
+		wantCoderMid := cacheKeyForSession("parent-sess-1:coder:gpt-5")
+		assert.Equal(t, wantCoderMid, doc1["prompt_cache_key"])
+		assert.Equal(t, wantCoderMid, doc2["prompt_cache_key"], "repeated sub-agent invocations must reuse cache key")
+		assert.Equal(t, cacheKeyForSession("parent-sess-1:coder:gpt-5.4-pro"), docPromoted["prompt_cache_key"])
+		assert.NotEqual(t, doc1["prompt_cache_key"], docPromoted["prompt_cache_key"], "model promotion must isolate cache key")
+		assert.NotEqual(t, doc1["prompt_cache_key"], docOtherAgent["prompt_cache_key"], "distinct sub-agents must isolate cache key")
+		assert.NotEqual(t, doc1["prompt_cache_key"], docOtherParent["prompt_cache_key"], "distinct parent sessions must isolate cache key")
+	})
+
+	t.Run("InvokeSubagent reuses stable prompt_cache_key across repeated invocations", func(t *testing.T) {
+		okResponses := `{"id":"resp_1","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","id":"m1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"subagent done","annotations":[]}]}]}`
+		var capturedKeys []any
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(r.Body)
+			var doc map[string]any
+			_ = json.Unmarshal(b, &doc)
+			capturedKeys = append(capturedKeys, doc["prompt_cache_key"])
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(okResponses)),
+			}, nil
+		})}
+		oaiLLM, err := newOpenAIModelFor(context.Background(), "gpt-5", "sk-test", "https://api.openai.com/v1", openaimodel.APIResponses,
+			option.WithHTTPClient(client), option.WithMaxRetries(0))
+		require.NoError(t, err)
+
+		f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("coder", oaiLLM)}})
+		parentCtx := context.WithValue(context.Background(), runStateKey{}, &runState{sessionID: "parent-conv-99"})
+
+		out1, err := f.eng.InvokeSubagent(parentCtx, "coder", "task one")
+		require.NoError(t, err)
+		assert.Equal(t, "subagent done", out1)
+
+		out2, err := f.eng.InvokeSubagent(parentCtx, "coder", "task two")
+		require.NoError(t, err)
+		assert.Equal(t, "subagent done", out2)
+
+		require.Len(t, capturedKeys, 2)
+		want := cacheKeyForSession("parent-conv-99:coder:gpt-5")
+		assert.Equal(t, want, capturedKeys[0])
+		assert.Equal(t, want, capturedKeys[1], "second sub-agent invocation must send identical prompt_cache_key")
+	})
+}

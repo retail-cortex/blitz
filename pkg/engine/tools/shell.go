@@ -265,6 +265,16 @@ func WithOwnerSession(ctx context.Context, session string) context.Context {
 	return context.WithValue(ctx, ownerSessionKey{}, session)
 }
 
+// OwnerSession returns the owning parent session ID set via WithOwnerSession,
+// or "" when ctx does not carry an owner session.
+func OwnerSession(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	s, _ := ctx.Value(ownerSessionKey{}).(string)
+	return s
+}
+
 // sessionOf is the session a tool call counts for: the owner a sub-agent
 // was given, else the one an agent's context says; "" for any other.
 func sessionOf(ctx context.Context) (id string) {

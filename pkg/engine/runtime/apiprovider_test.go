@@ -129,7 +129,7 @@ func apiTestModelNamed(t *testing.T, g *fakeGateway, name, script string, retrie
 	for _, e := range edit {
 		e(&c)
 	}
-	m, err := newAPIModel(context.Background(), c, name, policyFrom(config.LLMConfig{MaxRetries: retries}))
+	m, err := newAPIModel(context.Background(), c, name, policyFrom(config.LLMConfig{MaxRetries: retries}), "")
 	require.NoError(t, err)
 	return m
 }
@@ -561,7 +561,7 @@ const (
 // gateway takes the others and signed the same way; its answers are read
 // as Anthropic's; its settings are Anthropic's (MDL-100b, MDL-107).
 func TestAPIProviderClaude(t *testing.T) {
-	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-from-the-environment")
+	t.Setenv("ANTHROPIC_API_KEY", "env-key-for-test")
 	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
 	toolRequest := func() *model.LLMRequest {
 		req := helloRequest()
@@ -639,7 +639,7 @@ func TestAPIProviderBuild(t *testing.T) {
 	assert.Equal(t, "static", g.requests()[0].Header.Get("X-Api-Key"))
 	assert.Equal(t, "openai", providerOf(m))
 
-	_, err = newAPIModel(context.Background(), config.APIConfig{BaseURL: g.URL}, "gpt-5", policyFrom(config.LLMConfig{}))
+	_, err = newAPIModel(context.Background(), config.APIConfig{BaseURL: g.URL}, "gpt-5", policyFrom(config.LLMConfig{}), "")
 	assert.ErrorContains(t, err, "at least one header")
 
 	cfg := config.DefaultConfig()

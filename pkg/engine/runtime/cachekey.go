@@ -26,7 +26,35 @@ import (
 	"github.com/openai/openai-go/v3/option"
 )
 
-type skipCacheKeyKey struct{}
+type (
+	skipCacheKeyKey  struct{}
+	subagentCacheKey struct{}
+)
+
+// subagentCacheIdentity identifies a delegated sub-agent's stable prompt-cache
+// routing bucket: <parentSessionID>:<agentName>:<modelID> (Implements: TIER-09).
+type subagentCacheIdentity struct {
+	parentSessionID string
+	agentName       string
+}
+
+// withSubagentCacheIdentity attaches parentSessionID and agentName to ctx so
+// openAICacheKeyMiddleware derives a stable prompt_cache_key across repeated
+// invocations of the same sub-agent on the same model (Implements: TIER-09).
+func withSubagentCacheIdentity(ctx context.Context, parentSessionID, agentName string) context.Context {
+	if parentSessionID == "" || agentName == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, subagentCacheKey{}, subagentCacheIdentity{
+		parentSessionID: parentSessionID,
+		agentName:       agentName,
+	})
+}
+
+func subagentCacheIdentityFrom(ctx context.Context) (subagentCacheIdentity, bool) {
+	id, ok := ctx.Value(subagentCacheKey{}).(subagentCacheIdentity)
+	return id, ok && id.parentSessionID != "" && id.agentName != ""
+}
 
 // withSkipCacheKey marks ctx so openAICacheKeyMiddleware does not inject
 // prompt_cache_key (e.g. for remote Ollama servers that reject unknown fields).
@@ -69,9 +97,13 @@ func openAICacheKeyMiddleware(req *http.Request, next option.MiddlewareNext) (*h
 	if !strings.HasSuffix(path, "/responses") && !strings.HasSuffix(path, "/chat/completions") {
 		return next(req)
 	}
-	sessionID := cacheKeySessionID(req.Context())
-	if sessionID == "" {
-		return next(req)
+	sub, isSub := subagentCacheIdentityFrom(req.Context())
+	sessionID := ""
+	if !isSub {
+		sessionID = cacheKeySessionID(req.Context())
+		if sessionID == "" {
+			return next(req)
+		}
 	}
 	body, err := io.ReadAll(req.Body)
 	_ = req.Body.Close()
@@ -87,11 +119,23 @@ func openAICacheKeyMiddleware(req *http.Request, next option.MiddlewareNext) (*h
 		setBody(req, body)
 		return next(req)
 	}
-	// Isolate OpenAI prompt_cache_key per session + tier when model tiering
-	// tags an active tier on ctx (Implements: TIER-09).
-	keyInput := sessionID
-	if tier := activeTierFrom(req.Context()); tier != "" {
-		keyInput = sessionID + ":" + tier
+	// Derive a stable prompt_cache_key: for sub-agents use
+	// <parentSessionID>:<agentName>:<modelID> so repeated invocations reuse
+	// cached system instructions and tool definitions; otherwise isolate per
+	// session + tier when model tiering tags an active tier on ctx
+	// (Implements: TIER-09).
+	var keyInput string
+	if isSub {
+		var modelID string
+		if rawModel, exists := doc["model"]; exists {
+			_ = json.Unmarshal(rawModel, &modelID)
+		}
+		keyInput = sub.parentSessionID + ":" + sub.agentName + ":" + modelID
+	} else {
+		keyInput = sessionID
+		if tier := activeTierFrom(req.Context()); tier != "" {
+			keyInput = sessionID + ":" + tier
+		}
 	}
 	rawKey, err := json.Marshal(cacheKeyForSession(keyInput))
 	if err != nil {

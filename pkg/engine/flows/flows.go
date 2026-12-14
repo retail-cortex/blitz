@@ -183,6 +183,10 @@ type Node struct {
 	// Rules are rules the step's output must pass (judged, as after-agent
 	// gates are: spec_041_gates).
 	Rules []string `yaml:"rules,omitempty"`
+	// ShareHistory lets an agent step run on the workflow's shared chat
+	// session even when its agent or model differs from the previous step,
+	// opting out of cross-model step isolation (Implements: WF-04a).
+	ShareHistory bool `yaml:"share_history,omitempty"`
 	// Skill and ScriptName are a script step's script; Args its arguments.
 	Skill      string   `yaml:"skill,omitempty"`
 	ScriptName string   `yaml:"script,omitempty"`

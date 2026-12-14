@@ -100,7 +100,9 @@ func TestDynamicEffortForCurve(t *testing.T) {
 				}
 				st.turns.Store(tc.turns)
 				st.tierFailures.Store(tc.fails)
-				st.tierEscalated.Store(tc.escalated)
+				if tc.escalated {
+					st.escalationStage.Store(escalationAdvised)
+				}
 				ctx = context.WithValue(ctx, runStateKey{}, st)
 			}
 			assert.Equal(t, tc.want, dynamicEffortFor(ctx, tc.info, tc.req))
@@ -193,7 +195,7 @@ func TestSettingsModelDynamicEffortIntegration(t *testing.T) {
 		sm := &settingsModel{inner: inner, provider: "anthropic", configured: "anthropic"}
 
 		st := &runState{tiers: tiers.Settings{Enabled: &on}}
-		st.tierEscalated.Store(true)
+		st.escalationStage.Store(escalationPromoted)
 		spanCtx, span := tp.Tracer("test").Start(context.Background(), "turn")
 		ctx := withActiveTier(context.WithValue(spanCtx, runStateKey{}, st), tiers.Frontier)
 
@@ -250,7 +252,7 @@ func TestSettingsModelDynamicEffortIntegration(t *testing.T) {
 				inner := &effortCaptureLLM{name: "claude-opus-5"}
 				sm := &settingsModel{inner: inner, provider: "anthropic", configured: "anthropic"}
 				st := &runState{tiers: tiers.Settings{Enabled: &on}}
-				st.tierEscalated.Store(true)
+				st.escalationStage.Store(escalationPromoted)
 				ctx := withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tiers.Frontier)
 				if tc.lookup != nil {
 					ctx = withSettingsLookup(ctx, tc.lookup)

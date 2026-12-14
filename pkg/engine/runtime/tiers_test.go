@@ -639,3 +639,127 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 		assert.Equal(t, "", qualifyTierRef("gemini", "openai", ""))
 	})
 }
+
+func TestResolveModelKey(t *testing.T) {
+	newEngineForKey := func(t *testing.T, provider string, tiersEnabled bool, base model.LLM, extraCfg func(*config.Config)) *Engine {
+		t.Helper()
+		cfg := config.DefaultConfig()
+		cfg.LLM.Provider = provider
+		cfg.Tiers.Enabled = tiersEnabled
+		if extraCfg != nil {
+			extraCfg(cfg)
+		}
+		agentReg, err := agents.NewRegistry()
+		require.NoError(t, err)
+		skillProv, err := skills.NewProvider()
+		require.NoError(t, err)
+		toolReg, err := tools.NewRegistry(cfg, agentReg, skillProv)
+		require.NoError(t, err)
+		eng, err := NewEngine(context.Background(), cfg, agentReg, skillProv, toolReg, base)
+		require.NoError(t, err)
+		return eng
+	}
+
+	explicit := &settingsModel{inner: NewMockLLM("claude-opus-5"), provider: "anthropic", configured: "anthropic"}
+	pinned := &settingsModel{inner: NewMockLLM("gpt-5-pinned"), provider: "openai", configured: "openai"}
+	convGemini := &settingsModel{inner: NewMockLLM("gemini-4-neon"), provider: "gemini", configured: "gemini"}
+	baseOpenAI := &settingsModel{inner: NewMockLLM("gpt-5"), provider: "openai", configured: "openai"}
+
+	tests := []struct {
+		name      string
+		setup     func(t *testing.T) *Engine
+		agentName string
+		opts      []ExecOption
+		want      string
+	}{
+		{
+			name: "WithModel override wins over everything",
+			setup: func(t *testing.T) *Engine {
+				return newEngineForKey(t, "openai", true, baseOpenAI, nil)
+			},
+			agentName: "coder",
+			opts:      []ExecOption{WithModel(explicit), WithTierOverride(tiers.Lightweight)},
+			want:      "anthropic/claude-opus-5",
+		},
+		{
+			name: "pinned agent model wins over tiers and conversation model",
+			setup: func(t *testing.T) *Engine {
+				eng := newEngineForKey(t, "openai", true, baseOpenAI, nil)
+				require.NoError(t, eng.PinModel(context.Background(), "coder", pinned))
+				return eng
+			},
+			agentName: "coder",
+			opts:      []ExecOption{WithConversationModel(convGemini), WithTierOverride(tiers.Frontier)},
+			want:      "openai/gpt-5-pinned",
+		},
+		{
+			name: "tiers disabled uses conversation model when provided",
+			setup: func(t *testing.T) *Engine {
+				return newEngineForKey(t, "openai", false, baseOpenAI, nil)
+			},
+			agentName: "coder",
+			opts:      []ExecOption{WithConversationModel(convGemini)},
+			want:      "gemini/gemini-4-neon",
+		},
+		{
+			name: "tiers enabled with WithTierOverride resolves Frontier",
+			setup: func(t *testing.T) *Engine {
+				return newEngineForKey(t, "openai", true, baseOpenAI, nil)
+			},
+			agentName: "blitz",
+			opts:      []ExecOption{WithTierOverride(tiers.Frontier)},
+			want:      "openai/gpt-5.4-pro",
+		},
+		{
+			name: "tiers enabled resolves agent default tier using conversation model provider",
+			setup: func(t *testing.T) *Engine {
+				return newEngineForKey(t, "openai", true, baseOpenAI, nil)
+			},
+			agentName: "web-retriever",
+			opts:      []ExecOption{WithConversationModel(convGemini)},
+			want:      "gemini/gemini-3.8-flash",
+		},
+		{
+			name: "tiers enabled falls back to cfg ModelName when base llm is nil",
+			setup: func(t *testing.T) *Engine {
+				eng := newEngineForKey(t, "openai", true, baseOpenAI, func(c *config.Config) {
+					c.LLM.OpenAI.Model = "gpt-5"
+				})
+				eng.mu.Lock()
+				eng.llm = nil
+				eng.mu.Unlock()
+				return eng
+			},
+			agentName: "web-retriever",
+			want:      "openai/gpt-5-mini",
+		},
+		{
+			name: "tiers enabled with empty provider returns bare model name",
+			setup: func(t *testing.T) *Engine {
+				eng := newEngineForKey(t, "openai", true, NewMockLLM("custom-mid"), func(c *config.Config) {
+					c.Tiers.Frontier = "custom-frontier"
+				})
+				eng.cfg.LLM.Provider = ""
+				return eng
+			},
+			agentName: "blitz",
+			opts:      []ExecOption{WithTierOverride(tiers.Frontier)},
+			want:      "custom-frontier",
+		},
+		{
+			name: "tiers disabled falls back to base model key",
+			setup: func(t *testing.T) *Engine {
+				return newEngineForKey(t, "openai", false, baseOpenAI, nil)
+			},
+			agentName: "",
+			want:      "openai/gpt-5",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := tc.setup(t)
+			assert.Equal(t, tc.want, eng.ResolveModelKey(tc.agentName, tc.opts...))
+		})
+	}
+}

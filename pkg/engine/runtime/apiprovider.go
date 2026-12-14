@@ -153,12 +153,12 @@ type apiProvider struct {
 // newAPIModel builds the api provider's model from its settings. The token
 // script isn't run here (MDL-103): a short-lived token isn't spent before a
 // session needs it.
-func newAPIModel(ctx context.Context, c config.APIConfig, name string, pol retryPolicy) (model.LLM, error) {
+func newAPIModel(ctx context.Context, c config.APIConfig, name string, pol retryPolicy, cacheTTL string) (model.LLM, error) {
 	p, err := newAPIProvider(c, apiFormats[c.APIOf(cmp.Or(name, c.Model))])
 	if err != nil {
 		return nil, err
 	}
-	return buildAPIModel(ctx, p, name, pol)
+	return buildAPIModel(ctx, p, name, pol, cacheTTL)
 }
 
 // newAPIProvider signs requests in format with c, which it checks first;
@@ -197,8 +197,9 @@ func gatewayTokens(c config.APIConfig, fetch func(context.Context) (string, erro
 }
 
 // buildAPIModel is the model p signs the requests of: name, else the
-// settings' model.
-func buildAPIModel(ctx context.Context, p *apiProvider, name string, pol retryPolicy) (model.LLM, error) {
+// settings' model. cacheTTL propagates [llm.anthropic] cache_ttl for
+// Anthropic Messages API models (Implements: TIER-09).
+func buildAPIModel(ctx context.Context, p *apiProvider, name string, pol retryPolicy, cacheTTL string) (model.LLM, error) {
 	name = cmp.Or(name, p.cfg.Model)
 	p.model = name
 	if p.format.stripsBody() && rejectsSampling(name) {
@@ -214,6 +215,9 @@ func buildAPIModel(ctx context.Context, p *apiProvider, name string, pol retryPo
 			"headers", slices.Sorted(maps.Keys(p.cfg.Headers)), "token_script", p.cfg.UsesToken(), "organization", p.source != nil)
 	}
 	if p.format == formatMessages {
+		if err := validateAnthropicCacheTTL(cacheTTL); err != nil {
+			return nil, err
+		}
 		// No credentials or base URL from the environment; no server-side
 		// fallback, which needs Anthropic's own API.
 		opts := append(pol.anthropicOptions(),
@@ -221,7 +225,7 @@ func buildAPIModel(ctx context.Context, p *apiProvider, name string, pol retryPo
 			anthropicoption.WithAPIKey(apiPlaceholderKey),
 			anthropicoption.WithBaseURL(baseURL),
 			anthropicoption.WithMiddleware(p.middleware))
-		inner := &anthropicModel{client: anthropic.NewClient(opts...), name: name, fallbacks: "off"}
+		inner := &anthropicModel{client: anthropic.NewClient(opts...), name: name, fallbacks: "off", cacheTTL: cacheTTL}
 		return &apiModel{inner: inner, p: p}, nil
 	}
 	if p.format.google() {

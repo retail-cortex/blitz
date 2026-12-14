@@ -45,11 +45,20 @@ type UsageTracker struct {
 	// unpriced is, per session, the models it called that have no price
 	// (not those of calls that reported no usage, whose model has one).
 	unpriced map[string]map[string]bool
+	// lastModel tracks the last turn model served per cache scope so cross-model
+	// switches emit tier.switch_cache_tax telemetry (Implements: TIER-13).
+	lastModel map[string]string
 }
 
 // NewUsageTracker creates a tracker with the given price table.
 func NewUsageTracker(pricing map[string]config.ModelPrice) *UsageTracker {
-	return &UsageTracker{pricing: pricing, sessions: map[string]*api.Usage{}, now: time.Now, unpriced: map[string]map[string]bool{}}
+	return &UsageTracker{
+		pricing:   pricing,
+		sessions:  map[string]*api.Usage{},
+		now:       time.Now,
+		unpriced:  map[string]map[string]bool{},
+		lastModel: map[string]string{},
+	}
 }
 
 // UnpricedModels are the models session called that have no price, so
@@ -94,6 +103,10 @@ func (t *UsageTracker) SetCatalogPrices(f func(model string) (config.ModelPrice,
 // it was for, who answered and what it used.
 type Charge struct {
 	Session string
+	// Scope identifies the prompt-cache history stream (defaults to Session
+	// when empty), allowing sub-agents and isolated workflow steps to detect
+	// model switches within their own history without colliding with the parent.
+	Scope string
 	// Task is the background task it ran for, if any; its own total is
 	// kept too, for its cost cap.
 	Task    string
@@ -127,6 +140,7 @@ func (t *UsageTracker) Charge(ctx context.Context, c Charge) api.Call {
 			))
 		}
 	}
+	t.recordSwitchCacheTax(ctx, c, call)
 	if c.Task != "" {
 		t.add(c.Task, call.Usage)
 	}
@@ -139,6 +153,55 @@ func (t *UsageTracker) Charge(ctx context.Context, c Charge) api.Call {
 		t.mu.Unlock()
 	}
 	return call
+}
+
+// recordSwitchCacheTax emits a structured tier.switch_cache_tax span event,
+// debug log, and OTel counter whenever a conversational turn switches models
+// and incurs uncached prefill tokens (cache creation + uncached input)
+// (Implements: TIER-13).
+func (t *UsageTracker) recordSwitchCacheTax(ctx context.Context, c Charge, call api.Call) {
+	if call.Purpose != api.PurposeTurn || call.Model == "" {
+		return
+	}
+	scope := cmp.Or(c.Scope, c.Session)
+	if scope == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.lastModel == nil {
+		t.lastModel = map[string]string{}
+	}
+	prevModel := t.lastModel[scope]
+	t.lastModel[scope] = call.Model
+	t.mu.Unlock()
+	if prevModel == "" || prevModel == call.Model {
+		return
+	}
+	cacheCreation := call.Usage.CacheWrite
+	uncachedInput := max(call.Usage.Input-call.Usage.Cached-cacheCreation, 0)
+	prefillTax := cacheCreation + uncachedInput
+	if prefillTax <= 0 {
+		return
+	}
+	observability.RecordTierSwitchCacheTax(ctx, prevModel, call.Model, prefillTax)
+	slog.DebugContext(ctx, "tier.switch_cache_tax",
+		"session", c.Session,
+		"scope", scope,
+		"from_model", prevModel,
+		"to_model", call.Model,
+		"cache_creation_tokens", cacheCreation,
+		"uncached_input_tokens", uncachedInput,
+		"total_uncached_prefill_tokens", prefillTax,
+	)
+	if span := trace.SpanFromContext(ctx); span.IsRecording() {
+		span.AddEvent("tier.switch_cache_tax", trace.WithAttributes(
+			attribute.String("from_model", prevModel),
+			attribute.String("to_model", call.Model),
+			attribute.Int64("cache_creation_tokens", cacheCreation),
+			attribute.Int64("uncached_input_tokens", uncachedInput),
+			attribute.Int64("total_uncached_prefill_tokens", prefillTax),
+		))
+	}
 }
 
 // bill prices c as a ledger entry, without adding it to any total.
@@ -290,6 +353,7 @@ func (t *UsageTracker) Forget(ids ...string) {
 	defer t.mu.Unlock()
 	for _, id := range ids {
 		delete(t.sessions, id)
+		delete(t.lastModel, id)
 	}
 }
 

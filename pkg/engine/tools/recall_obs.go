@@ -74,8 +74,16 @@ func NewRecallObservationTool(r *Registry) (tool.Tool, error) {
 			if recall == nil {
 				return RecallObservationOutput{Error: errObservationArchiveOff.Error()}, nil
 			}
-			out, err := recall(ctx, ctx.SessionID(), in.ObservationID, in.Offset, in.Limit)
+			sessionID := ctx.SessionID()
+			out, err := recall(ctx, sessionID, in.ObservationID, in.Offset, in.Limit)
 			if err != nil {
+				// Fall back read-only to the owner/parent session's archive so
+				// delegated sub-agents can recall archived parent observations.
+				if owner := OwnerSession(ctx); owner != "" && owner != sessionID {
+					if parentOut, perr := recall(ctx, owner, in.ObservationID, in.Offset, in.Limit); perr == nil {
+						return parentOut, nil
+					}
+				}
 				return RecallObservationOutput{Error: err.Error()}, nil
 			}
 			return out, nil

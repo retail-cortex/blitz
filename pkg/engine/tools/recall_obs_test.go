@@ -124,3 +124,43 @@ func TestRecallObservationTool(t *testing.T) {
 		})
 	}
 }
+
+func TestRecallObservationOwnerSessionFallback(t *testing.T) {
+	obsID := "obs_" + strings.Repeat("b", 64)
+	r := &Registry{}
+	var tried []string
+	r.SetObservationRecaller(func(_ context.Context, sessionID, observationID string, offset, limit int) (RecallObservationOutput, error) {
+		tried = append(tried, sessionID)
+		if sessionID == "parent-plan-sess" && observationID == obsID {
+			return RecallObservationOutput{
+				ObservationID:   observationID,
+				Offset:          offset,
+				TotalCharacters: 12,
+				OffsetUnit:      "unicode_code_points",
+				Text:            "plan excerpt",
+			}, nil
+		}
+		return RecallObservationOutput{}, errors.New("unknown observation in this session")
+	})
+
+	tl := toolOf(t)(NewRecallObservationTool(r))
+	// Sub-agent session misses locally and falls back read-only to OwnerSession.
+	parentCtx := WithOwnerSession(context.Background(), "parent-plan-sess")
+	assert.Equal(t, "parent-plan-sess", OwnerSession(parentCtx))
+	assert.Equal(t, "", OwnerSession(context.Background()))
+
+	ctx := obsTestContext(parentCtx, "subagent-coder-1")
+	out, err := tl.Run(ctx, map[string]any{"observation_id": obsID})
+	require.NoError(t, err)
+	assert.Empty(t, errOf(out))
+	assert.Equal(t, "plan excerpt", out["text"])
+	assert.Equal(t, []string{"subagent-coder-1", "parent-plan-sess"}, tried)
+
+	// Unrelated session without OwnerSession still fails cleanly.
+	tried = nil
+	otherCtx := obsTestContext(context.Background(), "other-sess")
+	out2, err := tl.Run(otherCtx, map[string]any{"observation_id": obsID})
+	require.NoError(t, err)
+	assert.Contains(t, errOf(out2), "unknown observation in this session")
+	assert.Equal(t, []string{"other-sess"}, tried)
+}
