@@ -69,6 +69,8 @@ func IsPDFPath(p string) bool {
 	return strings.HasSuffix(strings.ToLower(p), ".pdf")
 }
 
+var newPDFReader = pdf.NewReader
+
 func open(data []byte) (r *pdf.Reader, err error) {
 	if !IsPDF(data) {
 		return nil, ErrNotPDF
@@ -78,7 +80,7 @@ func open(data []byte) (r *pdf.Reader, err error) {
 			r, err = nil, fmt.Errorf("unreadable PDF: %v", x)
 		}
 	}()
-	r, err = pdf.NewReader(bytes.NewReader(data), int64(len(data)))
+	r, err = newPDFReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		if strings.Contains(err.Error(), "encrypt") {
 			return nil, errors.New("the PDF is password-protected")
@@ -129,6 +131,12 @@ func UseHelper() {
 	}
 }
 
+var (
+	serveIn  io.Reader = os.Stdin
+	serveOut io.Writer = os.Stdout
+	exitFunc           = os.Exit
+)
+
 // MaybeServe answers as the helper and exits, when this process was
 // started as one; otherwise it returns at once.
 func MaybeServe() {
@@ -137,7 +145,7 @@ func MaybeServe() {
 		return
 	}
 	maxChars, _ := strconv.Atoi(v)
-	os.Exit(serve(os.Stdin, os.Stdout, maxChars))
+	exitFunc(serve(serveIn, serveOut, maxChars))
 }
 
 // helperResult is the helper's answer, as JSON on its stdout.

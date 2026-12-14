@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/go-pdf/fpdf"
+	"github.com/ledongthuc/pdf"
 	"github.com/retail-cortex/blitz/pkg/engine/mdpdf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -295,4 +296,137 @@ func emptyPDF() []byte {
 func TestNoPages(t *testing.T) {
 	_, err := Pages(emptyPDF())
 	assert.ErrorContains(t, err, "no pages")
+}
+
+// buildPDF assembles a minimal PDF from indirect objects and trailer entries.
+func buildPDF(objs []string, trailerExtra string) []byte {
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objs))
+	for i, o := range objs {
+		offsets[i] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
+	for _, o := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", o)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R %s>>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, trailerExtra, xref)
+	return b.Bytes()
+}
+
+func encryptedPDF() []byte {
+	pad := strings.Repeat("a", 32)
+	extra := fmt.Sprintf("/ID [(0123456789abcdef)] /Encrypt << /Filter /Standard /V 1 /R 2 /Length 40 /O (%s) /U (%s) /P 0 >> ", pad, pad)
+	return buildPDF([]string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>"}, extra)
+}
+
+func badPageContentPDF() []byte {
+	stream := "BT Tf ET"
+	return buildPDF([]string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream),
+	}, "")
+}
+
+func TestOpenErrors(t *testing.T) {
+	origReader := newPDFReader
+	t.Cleanup(func() { newPDFReader = origReader })
+
+	tests := []struct {
+		name    string
+		setup   func()
+		data    []byte
+		wantErr string
+	}{
+		{
+			name:    "not a PDF",
+			setup:   func() { newPDFReader = origReader },
+			data:    []byte("plain text"),
+			wantErr: "not a PDF",
+		},
+		{
+			name:    "password-protected PDF",
+			setup:   func() { newPDFReader = origReader },
+			data:    encryptedPDF(),
+			wantErr: "password-protected",
+		},
+		{
+			name: "reader panic recovered",
+			setup: func() {
+				newPDFReader = func(io.ReaderAt, int64) (*pdf.Reader, error) {
+					panic("parser boom")
+				}
+			},
+			data:    []byte("%PDF-1.7\n"),
+			wantErr: "unreadable PDF: parser boom",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.setup()
+			_, err := open(tc.data)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestPanicRecoveryHelpers(t *testing.T) {
+	tests := []struct {
+		name string
+		call func() error
+	}{
+		{
+			name: "countPages recovers panic",
+			call: func() error {
+				_, err := countPages(nil)
+				return err
+			},
+		},
+		{
+			name: "pageTexts recovers panic",
+			call: func() error {
+				_, _, err := pageTexts(context.Background(), nil, 0)
+				return err
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.ErrorContains(t, tc.call(), "unreadable PDF")
+		})
+	}
+}
+
+func TestPagePlainTextErrorFallback(t *testing.T) {
+	text, pages, err := Text(context.Background(), badPageContentPDF(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pages)
+	assert.Contains(t, text, "(this page's text couldn't be read)")
+}
+
+func TestMaybeServeInProcess(t *testing.T) {
+	origIn, origOut, origExit := serveIn, serveOut, exitFunc
+	t.Cleanup(func() { serveIn, serveOut, exitFunc = origIn, origOut, origExit })
+
+	var out bytes.Buffer
+	exitCode := -1
+	serveIn = bytes.NewReader(makePDF(t, "served text"))
+	serveOut = &out
+	exitFunc = func(code int) { exitCode = code }
+	t.Setenv(helperEnv, "50")
+
+	MaybeServe()
+
+	assert.Equal(t, 0, exitCode)
+	var res helperResult
+	require.NoError(t, json.Unmarshal(out.Bytes(), &res))
+	assert.Contains(t, res.Text, "served text")
+	assert.Equal(t, 1, res.Pages)
+	assert.Empty(t, res.Error)
 }

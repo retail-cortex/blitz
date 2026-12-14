@@ -32,7 +32,7 @@ func LoginShell() string {
 	if s := os.Getenv("SHELL"); s != "" {
 		return s
 	}
-	if runtime.GOOS == "darwin" {
+	if goos == "darwin" {
 		return "/bin/zsh"
 	}
 	return "/bin/sh"
@@ -43,6 +43,8 @@ func LoginShell() string {
 const pathMarker = "BLITZ_PATH="
 
 var (
+	// goos is runtime.GOOS (tests override it to check other platforms).
+	goos = runtime.GOOS
 	// timeout bounds the shell's run (tests shorten it).
 	timeout = 5 * time.Second
 	// waitDelay bounds the wait, once the shell is stopped, for what its
@@ -117,7 +119,7 @@ func Merge(user, own []string) []string {
 // installed in (nvm, Homebrew, ~/go/bin). It returns how many folders
 // were added. Windows has no login shell to ask: nothing changes there.
 func AdoptUserPath() int {
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		return 0
 	}
 	own := filepath.SplitList(os.Getenv("PATH"))

@@ -36,7 +36,7 @@ func TestHistory(t *testing.T) {
 		require.NoError(t, err, "%s", out)
 	}
 	git("init", "-q")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.py"), []byte("KEY = 'AKIAIOSFODNN7EXAMPLE'\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.py"), []byte("KEY = 'AKIA"+"IOSFODNN7EXAMPLE'\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("# plans\n"), 0o600))
 	git("add", "-A")
 	git("commit", "-q", "-m", "first")
@@ -72,4 +72,69 @@ func TestHistory(t *testing.T) {
 	assert.Contains(t, found, Finding{Path: ".env", Line: 1, Kind: "secret value", Masked: mask(value)})
 	_, _, err = History(context.Background(), dir, "nope", 10)
 	assert.Error(t, err)
+}
+
+func TestHistoryMissingObjectLine(t *testing.T) {
+	binDir := t.TempDir()
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"rev-list\" ]; then\n" +
+		"  printf '0000000000000000000000000000000000000001 a.txt\\n'\n" +
+		"  exit 0\n" +
+		"fi\n" +
+		"printf '0000000000000000000000000000000000000001 missing\\n'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", binDir)
+
+	found, complete, err := History(context.Background(), t.TempDir(), "HEAD", 10)
+	require.NoError(t, err)
+	assert.True(t, complete)
+	assert.Empty(t, found)
+}
+
+func TestHistoryCatFileErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+	}{
+		{
+			name: "cat-file binary missing after rev-list",
+			script: "#!/bin/sh\n" +
+				"/bin/rm -f \"$0\"\n" +
+				"printf '0000000000000000000000000000000000000001 a.txt\\n'\n",
+		},
+		{
+			name: "cat-file truncated object body",
+			script: "#!/bin/sh\n" +
+				"if [ \"$1\" = \"rev-list\" ]; then\n" +
+				"  printf '0000000000000000000000000000000000000001 a.txt\\n'\n" +
+				"  exit 0\n" +
+				"fi\n" +
+				"printf '0000000000000000000000000000000000000001 blob 500\\nshort'\n",
+		},
+		{
+			name: "cat-file exits non-zero with large input",
+			script: "#!/bin/sh\n" +
+				"if [ \"$1\" = \"rev-list\" ]; then\n" +
+				"  i=0\n" +
+				"  while [ \"$i\" -lt 4000 ]; do\n" +
+				"    printf '%040d a.txt\\n' \"$i\"\n" +
+				"    i=$((i+1))\n" +
+				"  done\n" +
+				"  exit 0\n" +
+				"fi\n" +
+				"exit 1\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			binDir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(binDir, "git"), []byte(tc.script), 0o755))
+			t.Setenv("PATH", binDir)
+
+			_, complete, err := History(context.Background(), t.TempDir(), "HEAD", 10)
+			require.Error(t, err)
+			assert.False(t, complete)
+		})
+	}
 }

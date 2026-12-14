@@ -15,6 +15,7 @@
 package atomicfile
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -215,4 +216,70 @@ func TestReadJSONOrQuarantineSetsAsideCorruptFile(t *testing.T) {
 	data, rerr := os.ReadFile(p + ".damaged")
 	require.NoError(t, rerr)
 	assert.Equal(t, "{not json", string(data))
+}
+
+type fakeTempFile struct {
+	name     string
+	writeErr error
+	chmodErr error
+	syncErr  error
+	closeErr error
+	closed   bool
+}
+
+func (f *fakeTempFile) Name() string                { return f.name }
+func (f *fakeTempFile) Write(p []byte) (int, error) { return len(p), f.writeErr }
+func (f *fakeTempFile) Chmod(fs.FileMode) error     { return f.chmodErr }
+func (f *fakeTempFile) Sync() error                 { return f.syncErr }
+func (f *fakeTempFile) Close() error {
+	f.closed = true
+	return f.closeErr
+}
+
+func TestWriteTempFileErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    func(name string) *fakeTempFile
+		wantErr string
+	}{
+		{
+			name:    "write error",
+			file:    func(name string) *fakeTempFile { return &fakeTempFile{name: name, writeErr: errors.New("disk full")} },
+			wantErr: "disk full",
+		},
+		{
+			name: "chmod error",
+			file: func(name string) *fakeTempFile {
+				return &fakeTempFile{name: name, chmodErr: errors.New("chmod denied")}
+			},
+			wantErr: "chmod denied",
+		},
+		{
+			name:    "sync error",
+			file:    func(name string) *fakeTempFile { return &fakeTempFile{name: name, syncErr: errors.New("io error")} },
+			wantErr: "io error",
+		},
+		{
+			name: "close error",
+			file: func(name string) *fakeTempFile {
+				return &fakeTempFile{name: name, closeErr: errors.New("close failed")}
+			},
+			wantErr: "close failed",
+		},
+	}
+
+	orig := createTemp
+	t.Cleanup(func() { createTemp = orig })
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ft := tc.file(filepath.Join(dir, ".tmp"))
+			createTemp = func(string, string) (tempFile, error) { return ft, nil }
+
+			err := Write(filepath.Join(dir, "out.txt"), []byte("hello"), 0o600)
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.True(t, ft.closed)
+		})
+	}
 }

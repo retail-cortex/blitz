@@ -225,3 +225,126 @@ func TestRefusalsTranslated(t *testing.T) {
 	assert.ErrorContains(t, OpenDocument("/tmp/run.sh"), "solo se abren imágenes")
 	assert.ErrorContains(t, RevealPath("relative"), "no es una ruta absoluta")
 }
+
+func TestOpenCommandFor(t *testing.T) {
+	tests := []struct {
+		name     string
+		goos     string
+		wantBase string
+	}{
+		{name: "darwin", goos: "darwin", wantBase: "open"},
+		{name: "windows", goos: "windows", wantBase: "explorer"},
+		{name: "linux", goos: "linux", wantBase: "xdg-open"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := openCommandFor(tc.goos, "/tmp/doc.pdf")
+			assert.Equal(t, tc.wantBase, filepath.Base(cmd.Path))
+			assert.Equal(t, []string{"/tmp/doc.pdf"}, cmd.Args[1:])
+		})
+	}
+}
+
+func TestOpenDocumentLstatError(t *testing.T) {
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "spec.pdf")
+	require.NoError(t, os.WriteFile(doc, []byte("pdf"), 0o600))
+
+	orig := lstat
+	lstat = func(string) (os.FileInfo, error) { return nil, errors.New("stat vanished") }
+	t.Cleanup(func() { lstat = orig })
+
+	err := OpenDocument(doc)
+	require.ErrorContains(t, err, "stat vanished")
+}
+
+func TestRevealForSuccess(t *testing.T) {
+	orig := revealCmd
+	revealCmd = func(ctx context.Context, _, _ string) *exec.Cmd {
+		return exec.CommandContext(ctx, "true")
+	}
+	t.Cleanup(func() { revealCmd = orig })
+
+	tests := []struct {
+		name string
+		call func() error
+	}{
+		{name: "darwin", call: func() error { return revealFor("darwin", "/tmp/a") }},
+		{name: "linux", call: func() error { return revealFor("linux", "/tmp/a") }},
+		{name: "default wrapper", call: func() error { return reveal("/tmp/a") }},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, tc.call())
+		})
+	}
+}
+
+func TestRevealForErrors(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-bin")
+	orig := revealCmd
+	revealCmd = func(ctx context.Context, _, _ string) *exec.Cmd {
+		return exec.CommandContext(ctx, missing)
+	}
+	t.Cleanup(func() { revealCmd = orig })
+
+	tests := []struct {
+		name string
+		goos string
+	}{
+		{name: "darwin start error", goos: "darwin"},
+		{name: "linux run error", goos: "linux"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Error(t, revealFor(tc.goos, "/tmp/a"))
+		})
+	}
+}
+
+func TestFolderHandler(t *testing.T) {
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nprintf 'org.kde.dolphin.desktop\\n'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "xdg-mime"), []byte(script), 0o755))
+
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "xdg-mime found", path: binDir, want: "org.kde.dolphin.desktop\n"},
+		{name: "xdg-mime missing", path: t.TempDir(), want: ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", tc.path)
+			assert.Equal(t, tc.want, folderHandler())
+		})
+	}
+}
+
+func TestDetectFileManager(t *testing.T) {
+	orig := folderHandler
+	folderHandler = func() string { return "org.kde.dolphin.desktop\n" }
+	t.Cleanup(func() { folderHandler = orig })
+
+	tests := []struct {
+		name string
+		goos string
+		want string
+	}{
+		{name: "darwin", goos: "darwin", want: "Finder"},
+		{name: "windows", goos: "windows", want: "File Explorer"},
+		{name: "linux", goos: "linux", want: "Dolphin"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, detectFileManager(tc.goos))
+		})
+	}
+}

@@ -23,13 +23,24 @@ import (
 	"os"
 )
 
+type appendFile interface {
+	Stat() (fs.FileInfo, error)
+	ReadAt([]byte, int64) (int, error)
+	Write([]byte) (int, error)
+	Close() error
+}
+
+var openAppendFile = func(path string, perm fs.FileMode) (appendFile, error) {
+	return os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, perm)
+}
+
 // Append writes line and a newline at the end of the file at path,
 // making it with perm. When the file's last line was torn (a crash left
 // it without its newline), a newline goes first: the record starts a
 // line of its own, so readers that skip a bad line skip only the torn
 // one, not this one too.
 func Append(path string, perm fs.FileMode, line []byte) error {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, perm)
+	f, err := openAppendFile(path, perm)
 	if err != nil {
 		return err
 	}
@@ -49,7 +60,7 @@ func Append(path string, perm fs.FileMode, line []byte) error {
 }
 
 // tornTail reports whether f is non-empty and doesn't end in a newline.
-func tornTail(f *os.File) (bool, error) {
+func tornTail(f appendFile) (bool, error) {
 	info, err := f.Stat()
 	if err != nil || info.Size() == 0 {
 		return false, err

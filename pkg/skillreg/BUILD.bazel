@@ -30,7 +30,10 @@ go_library(
 
 go_test(
     name = "skillreg_test",
-    srcs = ["skillreg_test.go"],
+    srcs = [
+        "edge_test.go",
+        "skillreg_test.go",
+    ],
     embed = [":skillreg"],
     deps = [
         "//pkg/secrets",

@@ -15,7 +15,9 @@
 package socket
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -179,4 +181,67 @@ func TestClientNamesTheFrontEnd(t *testing.T) {
 	Front = "cli"
 	assert.Equal(t, "cli", get(""))
 	assert.Equal(t, "vscode", get("vscode"), "a request that names its own keeps it")
+}
+
+func failOnMode(target os.FileMode, msg string, fallback func(string, os.FileMode) error) func(string, os.FileMode) error {
+	return func(p string, mode os.FileMode) error {
+		if mode == target {
+			return errors.New(msg)
+		}
+		return fallback(p, mode)
+	}
+}
+
+func TestListenRestrictErrors(t *testing.T) {
+	orig := restrict
+	t.Cleanup(func() { restrict = orig })
+
+	tests := []struct {
+		name     string
+		failMode os.FileMode
+		wantErr  string
+	}{
+		{name: "directory chmod fails", failMode: 0o700, wantErr: "chmod dir failed"},
+		{name: "socket chmod fails", failMode: 0o600, wantErr: "chmod sock failed"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(shortTemp(t), "newdir", "b.sock")
+			restrict = failOnMode(tc.failMode, tc.wantErr, orig)
+
+			l, err := Listen(path)
+			assert.Nil(t, l)
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.False(t, Running(path))
+		})
+	}
+}
+
+func TestWindowsRestrictAndIsSocket(t *testing.T) {
+	origGOOS := goos
+	t.Cleanup(func() { goos = origGOOS })
+
+	t.Run("defaultRestrict is a no-op on windows", func(t *testing.T) {
+		goos = "windows"
+		require.NoError(t, defaultRestrict(filepath.Join(t.TempDir(), "missing"), 0o600))
+	})
+
+	tests := []struct {
+		name string
+		os   string
+		mode fs.FileMode
+		want bool
+	}{
+		{name: "windows irregular is socket", os: "windows", mode: fs.ModeIrregular, want: true},
+		{name: "linux irregular is not socket", os: "linux", mode: fs.ModeIrregular, want: false},
+		{name: "unix mode socket", os: "darwin", mode: fs.ModeSocket, want: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			goos = tc.os
+			assert.Equal(t, tc.want, isSocket(tc.mode))
+		})
+	}
 }
