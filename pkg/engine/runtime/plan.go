@@ -112,6 +112,7 @@ func CarryOutPrompt(planFile string) string {
 	if planFile != "" {
 		s += " The plan is saved in " + planFile + "."
 	}
+	s += " Earlier planning tool outputs archived with an observation_id can be retrieved on demand via recall_observation(observation_id)."
 	return s
 }
 

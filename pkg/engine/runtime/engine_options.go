@@ -198,3 +198,18 @@ func WithTierOverride(tier string) ExecOption {
 // WithObservationDir sets the directory used to persist session-scoped tool
 // observations pruned from earlier turns (empty keeps them in memory only).
 func WithObservationDir(dir string) Option { return func(e *Engine) { e.obsDir = dir } }
+
+// WithIsolatedSession runs Execute in stepSessionID's ADK event history
+// instead of the parent sessionID while keeping usage accounting, audit
+// records, and observation recall fallback attached to sessionID
+// (Implements: WF-04a).
+func WithIsolatedSession(stepSessionID string) ExecOption {
+	return func(s *runState) { s.adkSessionID = stepSessionID }
+}
+
+// WithOwnerSession tags the Execute run's context with ownerSessionID via
+// tools.WithOwnerSession so tools such as recall_observation can fall back
+// read-only to the owning parent session's archive (Implements: WF-04a).
+func WithOwnerSession(ownerSessionID string) ExecOption {
+	return func(s *runState) { s.ownerSession = ownerSessionID }
+}

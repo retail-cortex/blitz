@@ -453,3 +453,56 @@ func (s *tierAwareStubLLM) GenerateContent(ctx context.Context, _ *model.LLMRequ
 		}, nil)
 	}
 }
+
+// TestAskModelCappedOneShot verifies that askModelCapped (and Ask) tag ctx as
+// one-shot (isOneShot(ctx) == true) and send zero tool declarations
+// (req.Tools == nil and req.Config.Tools == nil) so normal one-shot prompts
+// stay compact and below Gemini 4's 4,096-token implicit-cache surcharge floor.
+func TestAskModelCappedOneShot(t *testing.T) {
+	assert.False(t, isOneShot(context.Background()), "plain context must not be marked one-shot")
+
+	var capturedCtx context.Context
+	var capturedReq *model.LLMRequest
+	stub := &captureOneShotLLM{
+		name:  "gemini-4-pro",
+		reply: "compact diagnosis",
+		onReq: func(ctx context.Context, req *model.LLMRequest) {
+			capturedCtx = ctx
+			capturedReq = req
+		},
+	}
+
+	f := newEngineWith(t, fixtureOpts{})
+	text, err := f.eng.askModelCapped(context.Background(), stub, "diagnose concisely", "failure dossier", 500)
+	require.NoError(t, err)
+	assert.Equal(t, "compact diagnosis", text)
+	require.NotNil(t, capturedCtx)
+	require.NotNil(t, capturedReq)
+	assert.True(t, isOneShot(capturedCtx), "askModelCapped must tag ctx with withOneShot")
+	assert.Nil(t, capturedReq.Tools, "askModelCapped must send zero req.Tools")
+	require.NotNil(t, capturedReq.Config)
+	assert.Nil(t, capturedReq.Config.Tools, "askModelCapped must send zero Config.Tools declarations")
+	assert.Equal(t, int32(500), capturedReq.Config.MaxOutputTokens)
+}
+
+type captureOneShotLLM struct {
+	name  string
+	reply string
+	onReq func(context.Context, *model.LLMRequest)
+}
+
+func (c *captureOneShotLLM) Name() string                     { return c.name }
+func (c *captureOneShotLLM) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+func (c *captureOneShotLLM) GenerateContent(ctx context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	if c.onReq != nil {
+		c.onReq(ctx, req)
+	}
+	return func(yield func(*model.LLMResponse, error) bool) {
+		yield(&model.LLMResponse{
+			Content:      genai.NewContentFromText(c.reply, genai.RoleModel),
+			ModelVersion: c.name,
+			TurnComplete: true,
+		}, nil)
+	}
+}

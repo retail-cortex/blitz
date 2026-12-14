@@ -114,11 +114,19 @@ func (m *anthropicModel) requestOptions(ctx context.Context) []option.RequestOpt
 // state per session). Otherwise, with no api_key the SDK resolves credentials itself
 // (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, `ant auth login` profiles,
 // workload identity).
-func newAnthropicModel(ctx context.Context, cfg config.AnthropicConfig, name string, opts ...option.RequestOption) (*anthropicModel, error) {
-	switch cfg.CacheTTL {
+// validateAnthropicCacheTTL checks that ttl is empty, "5m", "1h", or "off".
+func validateAnthropicCacheTTL(ttl string) error {
+	switch ttl {
 	case "", "5m", "1h", "off":
+		return nil
 	default:
-		return nil, fmt.Errorf("unknown [llm.anthropic] cache_ttl %q (5m, 1h or off)", cfg.CacheTTL)
+		return fmt.Errorf("unknown [llm.anthropic] cache_ttl %q (5m, 1h or off)", ttl)
+	}
+}
+
+func newAnthropicModel(ctx context.Context, cfg config.AnthropicConfig, name string, opts ...option.RequestOption) (*anthropicModel, error) {
+	if err := validateAnthropicCacheTTL(cfg.CacheTTL); err != nil {
+		return nil, err
 	}
 	fb := cmp.Or(cfg.Fallbacks, "default")
 	clientFB := false

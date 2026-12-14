@@ -48,7 +48,11 @@ const credentialTimeout = 30 * time.Second
 
 // newBedrockModel is Claude on Amazon Bedrock, signed with the AWS
 // credentials the standard chain finds (or AWS_BEARER_TOKEN_BEDROCK).
-func newBedrockModel(ctx context.Context, cfg config.BedrockConfig, name string, opts ...anthropicoption.RequestOption) (*anthropicModel, error) {
+// cacheTTL propagates [llm.anthropic] cache_ttl (Implements: TIER-09).
+func newBedrockModel(ctx context.Context, cfg config.BedrockConfig, name, cacheTTL string, opts ...anthropicoption.RequestOption) (*anthropicModel, error) {
+	if err := validateAnthropicCacheTTL(cacheTTL); err != nil {
+		return nil, err
+	}
 	name = cmp.Or(name, cfg.Model)
 	if name == "" {
 		return nil, errors.New("[llm.bedrock] model: the Bedrock model or inference profile, e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0")
@@ -78,7 +82,7 @@ func newBedrockModel(ctx context.Context, cfg config.BedrockConfig, name string,
 		}
 	}
 	client := anthropic.NewClient(append(opts, bedrock.WithConfig(aws))...)
-	return &anthropicModel{client: client, name: name, fallbacks: "off",
+	return &anthropicModel{client: client, name: name, fallbacks: "off", cacheTTL: cacheTTL,
 		authHint: "check the AWS credentials (aws sso login, aws configure or AWS_BEARER_TOKEN_BEDROCK) and [llm.bedrock]"}, nil
 }
 
@@ -119,7 +123,9 @@ func isClaude(name string) bool { return strings.HasPrefix(strings.ToLower(name)
 
 // newAzureModel is a model deployed on Azure: Claude through Microsoft
 // Foundry, others through Azure OpenAI's v1 API (which speaks OpenAI's).
-func newAzureModel(ctx context.Context, cfg config.AzureConfig, name string, pol retryPolicy) (model.LLM, error) {
+// cacheTTL propagates [llm.anthropic] cache_ttl for Claude deployments
+// (Implements: TIER-09).
+func newAzureModel(ctx context.Context, cfg config.AzureConfig, name string, pol retryPolicy, cacheTTL string) (model.LLM, error) {
 	name = cmp.Or(name, cfg.Model)
 	if name == "" {
 		return nil, errors.New("[llm.azure] model: the deployment to use")
@@ -129,6 +135,9 @@ func newAzureModel(ctx context.Context, cfg config.AzureConfig, name string, pol
 		return nil, fmt.Errorf("unknown [llm.azure] auth %q (api_key or entra)", cfg.Auth)
 	}
 	if isClaude(name) {
+		if err := validateAnthropicCacheTTL(cacheTTL); err != nil {
+			return nil, err
+		}
 		fc := foundry.ClientConfig{APIKey: cfg.APIKey, Resource: cfg.Resource, BaseURL: cfg.AnthropicBaseURL}
 		if fc.BaseURL != "" {
 			fc.Resource = ""
@@ -144,7 +153,7 @@ func newAzureModel(ctx context.Context, cfg config.AzureConfig, name string, pol
 		if err != nil {
 			return nil, fmt.Errorf("[llm.azure]: %w", err)
 		}
-		return &anthropicModel{client: anthropic.NewClient(client.Options...), name: name, fallbacks: "off",
+		return &anthropicModel{client: anthropic.NewClient(client.Options...), name: name, fallbacks: "off", cacheTTL: cacheTTL,
 			authHint: "check [llm.azure] api_key, or the Entra sign-in (az login) with auth = \"entra\""}, nil
 	}
 

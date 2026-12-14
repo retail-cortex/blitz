@@ -452,3 +452,58 @@ func (e *Engine) modelForAgent(ctx context.Context, spec *agents.AgentSpec, expl
 	}
 	return m, tier
 }
+
+// ResolveModelKey returns the normalized provider/model key that Execute would
+// run agentName on given opts (honoring agent pins, run-wide WithModel,
+// conversation model, and model tiering without constructing tier models).
+// Used by workflow orchestration to distinguish consecutive same-model steps
+// from heterogeneous cross-model steps (Implements: WF-04a).
+func (e *Engine) ResolveModelKey(agentName string, opts ...ExecOption) string {
+	st := &runState{agent: agentName}
+	for _, o := range opts {
+		o(st)
+	}
+	e.mu.RLock()
+	active := cmp.Or(st.agent, e.active)
+	pinned, isPinned := e.agentModels[active]
+	baseLLM := e.llm
+	e.mu.RUnlock()
+
+	if st.model != nil {
+		return modelKeyOf(st.model, e.cfg)
+	}
+	if isPinned {
+		return modelKeyOf(pinned, e.cfg)
+	}
+	fallback := baseLLM
+	if st.conversationModel != nil {
+		fallback = st.conversationModel
+	}
+	resolved := e.resolvedTiers(st)
+	if resolved.IsEnabled() {
+		tierToUse := ""
+		if tiers.ValidTier(st.tierOverride) {
+			tierToUse = st.tierOverride
+		} else if spec, ok := e.agentReg.Get(active); ok && tiers.ValidTier(spec.Tier) {
+			tierToUse = spec.Tier
+		}
+		if tierToUse != "" {
+			activeModel := ""
+			if fallback != nil {
+				activeModel = fallback.Name()
+			}
+			if activeModel == "" && e.cfg != nil {
+				activeModel = e.cfg.ModelName()
+			}
+			provider := providerForModel(fallback, e.cfg)
+			if ref := ResolveTierRef(e.cfg, resolved, provider, activeModel, tierToUse, e.listedModelIDs()); ref != "" {
+				p, m := ParseModelRef(ref, provider)
+				if p != "" {
+					return p + "/" + m
+				}
+				return m
+			}
+		}
+	}
+	return modelKeyOf(fallback, e.cfg)
+}

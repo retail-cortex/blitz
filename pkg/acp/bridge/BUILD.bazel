@@ -18,6 +18,7 @@ go_library(
     name = "bridge",
     srcs = [
         "approvals.go",
+        "auth.go",
         "config.go",
         "core.go",
         "prompt.go",
@@ -42,6 +43,7 @@ go_test(
     name = "bridge_test",
     size = "small",
     srcs = [
+        "bridge_auth_test.go",
         "bridge_permissions_test.go",
         "bridge_sessions_test.go",
         "bridge_test.go",

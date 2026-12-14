@@ -323,3 +323,118 @@ func TestEngineObservationArchiveWarmCachePrefixStability(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(coldPrefix), string(warmPrefix))
 }
+
+func TestPruneCutAdvancesOnModelSwitch(t *testing.T) {
+	f := newEngineWith(t, fixtureOpts{opts: []Option{WithObservationDir(t.TempDir())}}, textContent("ok"))
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	f.eng.now = func() time.Time { return now }
+
+	// Turn 1 on mid model initializes cache state with cut=0.
+	cut, switched := f.eng.pruneCutFor("s-sw", "openai/gpt-5", 4)
+	assert.Equal(t, 0, cut)
+	assert.False(t, switched)
+
+	// Turn 2 on same mid model inside warmCacheWindow stays frozen.
+	now = now.Add(15 * time.Second)
+	cut, switched = f.eng.pruneCutFor("s-sw", "openai/gpt-5", 8)
+	assert.Equal(t, 0, cut)
+	assert.False(t, switched)
+
+	// Turn 3 switches to frontier model only 5s later: cut advances immediately.
+	now = now.Add(5 * time.Second)
+	cut, switchCut, switched := f.eng.pruneHorizonFor("s-sw", "openai/gpt-5.4-pro", 10)
+	assert.Equal(t, 10, cut)
+	assert.Equal(t, 10, switchCut)
+	assert.True(t, switched)
+
+	// Turn 4 warm on frontier model keeps both cut and switchCut frozen at 10.
+	now = now.Add(10 * time.Second)
+	cut, switchCut, switched = f.eng.pruneHorizonFor("s-sw", "openai/gpt-5.4-pro", 14)
+	assert.Equal(t, 10, cut)
+	assert.Equal(t, 10, switchCut)
+	assert.False(t, switched)
+
+	// Verify model-switch masking archives read_file, grep, older failures, and
+	// preserves the most recent failure verbatim.
+	history := []*genai.Content{
+		genai.NewContentFromText("fix the tests", genai.RoleUser),
+		{Role: genai.RoleModel, Parts: []*genai.Part{
+			{FunctionCall: &genai.FunctionCall{ID: "c-read", Name: "read_file", Args: map[string]any{"path": "pkg/foo.go"}}},
+			{FunctionCall: &genai.FunctionCall{ID: "c-grep", Name: "grep", Args: map[string]any{"query": "Foo"}}},
+		}},
+		{Role: genai.RoleUser, Parts: []*genai.Part{
+			{FunctionResponse: &genai.FunctionResponse{ID: "c-read", Name: "read_file", Response: map[string]any{
+				"path": "pkg/foo.go", "total_lines": 50, "content": "package pkg\nfunc Foo() int { return 1 }\n",
+			}}},
+			{FunctionResponse: &genai.FunctionResponse{ID: "c-grep", Name: "grep", Response: map[string]any{
+				"matches": []any{map[string]any{"file": "pkg/foo.go", "line_number": 2, "content": "func Foo() int { return 1 }"}},
+			}}},
+		}},
+		{Role: genai.RoleModel, Parts: []*genai.Part{
+			{FunctionCall: &genai.FunctionCall{ID: "c-fail-1", Name: "run_shell_command", Args: map[string]any{"command": "go test ./pkg"}}},
+		}},
+		{Role: genai.RoleUser, Parts: []*genai.Part{
+			{FunctionResponse: &genai.FunctionResponse{ID: "c-fail-1", Name: "run_shell_command", Response: map[string]any{
+				"exit_code": 1, "output": "FAIL old error output line 1\nFAIL old error output line 2",
+			}}},
+		}},
+		{Role: genai.RoleModel, Parts: []*genai.Part{
+			{FunctionCall: &genai.FunctionCall{ID: "c-fail-2", Name: "run_shell_command", Args: map[string]any{"command": "go test ./pkg -v"}}},
+		}},
+		{Role: genai.RoleUser, Parts: []*genai.Part{
+			{FunctionResponse: &genai.FunctionResponse{ID: "c-fail-2", Name: "run_shell_command", Response: map[string]any{
+				"exit_code": 1, "output": "FAIL latest error must stay verbatim",
+			}}},
+		}},
+	}
+
+	archive := func(_, _, raw string) string { return f.eng.obs.Archive("s-sw", raw) }
+	pruned := pruneRequestContentsWithSwitch(history, len(history), len(history), archive)
+
+	// read_file masked and archived.
+	readResp := pruned[2].Parts[0].FunctionResponse.Response
+	assert.Nil(t, readResp["content"])
+	readObsID, _ := readResp["observation_id"].(string)
+	require.Regexp(t, `^obs_[0-9a-f]{64}$`, readObsID)
+	assert.Contains(t, readResp["status"], "read_file(pkg/foo.go)")
+	assert.Contains(t, readResp["status"], readObsID)
+	recalledRead, err := f.eng.RecallObservation(context.Background(), "s-sw", readObsID, 0, 4000)
+	require.NoError(t, err)
+	assert.Contains(t, recalledRead.Text, "func Foo() int")
+
+	// grep masked and archived.
+	grepResp := pruned[2].Parts[1].FunctionResponse.Response
+	assert.Nil(t, grepResp["matches"])
+	grepObsID, _ := grepResp["observation_id"].(string)
+	require.Regexp(t, `^obs_[0-9a-f]{64}$`, grepObsID)
+	assert.Contains(t, grepResp["status"], "grep(Foo)")
+	recalledGrep, err := f.eng.RecallObservation(context.Background(), "s-sw", grepObsID, 0, 4000)
+	require.NoError(t, err)
+	assert.Contains(t, recalledGrep.Text, "pkg/foo.go")
+
+	// Older failed shell command masked and archived with tool, command, and obsID.
+	oldFailResp := pruned[4].Parts[0].FunctionResponse.Response
+	assert.Nil(t, oldFailResp["output"])
+	oldFailObsID, _ := oldFailResp["observation_id"].(string)
+	require.Regexp(t, `^obs_[0-9a-f]{64}$`, oldFailObsID)
+	assert.Equal(t, "go test ./pkg", oldFailResp["command"])
+	assert.Contains(t, oldFailResp["status"], "older failed run_shell_command")
+	assert.Contains(t, oldFailResp["status"], oldFailObsID)
+	recalledOldFail, err := f.eng.RecallObservation(context.Background(), "s-sw", oldFailObsID, 0, 4000)
+	require.NoError(t, err)
+	assert.Equal(t, "FAIL old error output line 1\nFAIL old error output line 2", recalledOldFail.Text)
+
+	// Most recent failure preserved verbatim.
+	latestFailResp := pruned[6].Parts[0].FunctionResponse.Response
+	assert.Equal(t, "FAIL latest error must stay verbatim", latestFailResp["output"])
+	assert.Nil(t, latestFailResp["observation_id"])
+
+	// Subsequent warm turn (same switchCut) produces byte-for-byte identical prefix.
+	extended := append(append([]*genai.Content(nil), history...), genai.NewContentFromText("next turn", genai.RoleUser))
+	prunedNext := pruneRequestContentsWithSwitch(extended, len(history), len(history), archive)
+	b1, err := json.Marshal(pruned)
+	require.NoError(t, err)
+	b2, err := json.Marshal(prunedNext[:len(history)])
+	require.NoError(t, err)
+	assert.Equal(t, string(b1), string(b2), "prefix through switchCut must stay byte-for-byte identical on warm turns")
+}

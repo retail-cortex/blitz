@@ -310,13 +310,13 @@ func buildProviderModel(ctx context.Context, cfg *config.Config, provider, model
 		return newAnthropicModel(ctx, a, modelName, pol.anthropicOptions()...)
 
 	case "bedrock":
-		return newBedrockModel(ctx, cfg.LLM.Bedrock, modelName, pol.anthropicOptions()...)
+		return newBedrockModel(ctx, cfg.LLM.Bedrock, modelName, cfg.LLM.Anthropic.CacheTTL, pol.anthropicOptions()...)
 
 	case "azure":
-		return newAzureModel(ctx, cfg.LLM.Azure, modelName, pol)
+		return newAzureModel(ctx, cfg.LLM.Azure, modelName, pol, cfg.LLM.Anthropic.CacheTTL)
 
 	case "api":
-		return newAPIModel(ctx, cfg.LLM.API, modelName, pol)
+		return newAPIModel(ctx, cfg.LLM.API, modelName, pol, cfg.LLM.Anthropic.CacheTTL)
 
 	case "antigravity":
 		return newAntigravityModel(ctx, cfg.LLM.Antigravity, modelName)

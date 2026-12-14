@@ -72,11 +72,13 @@ type spyTierLLM struct {
 	name      string
 	reply     string
 	err       error
+	usage     *genai.GenerateContentResponseUsageMetadata
 	mu        sync.Mutex
 	calls     int
 	lastMax   int32
 	lastTier  string
 	lastInput string
+	requests  []*model.LLMRequest
 }
 
 func (s *spyTierLLM) Name() string                     { return s.name }
@@ -85,14 +87,17 @@ func (s *spyTierLLM) Capabilities() model.Capabilities { return model.Capabiliti
 func (s *spyTierLLM) GenerateContent(ctx context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
 	s.mu.Lock()
 	s.calls++
-	if req != nil && req.Config != nil {
-		s.lastMax = req.Config.MaxOutputTokens
+	if req != nil {
+		s.requests = append(s.requests, req)
+		if req.Config != nil {
+			s.lastMax = req.Config.MaxOutputTokens
+		}
+		if len(req.Contents) > 0 && len(req.Contents[0].Parts) > 0 {
+			s.lastInput = req.Contents[0].Parts[0].Text
+		}
 	}
 	s.lastTier = activeTierFrom(ctx)
-	if req != nil && len(req.Contents) > 0 && len(req.Contents[0].Parts) > 0 {
-		s.lastInput = req.Contents[0].Parts[0].Text
-	}
-	reply, err := s.reply, s.err
+	reply, err, usage := s.reply, s.err, s.usage
 	s.mu.Unlock()
 	return func(yield func(*model.LLMResponse, error) bool) {
 		if err != nil {
@@ -100,9 +105,10 @@ func (s *spyTierLLM) GenerateContent(ctx context.Context, req *model.LLMRequest,
 			return
 		}
 		yield(&model.LLMResponse{
-			Content:      genai.NewContentFromText(reply, genai.RoleModel),
-			ModelVersion: s.name,
-			TurnComplete: true,
+			Content:       genai.NewContentFromText(reply, genai.RoleModel),
+			ModelVersion:  s.name,
+			TurnComplete:  true,
+			UsageMetadata: usage,
 		}, nil)
 	}
 }
@@ -356,12 +362,21 @@ func TestBudgetCapEscalation(t *testing.T) {
 	require.Len(t, req.Contents, 2)
 	assert.Contains(t, req.Contents[1].Parts[0].Text, "Stop retrying the migration")
 
-	// Turn 4 (80%): already escalated, does not trigger again.
-	req2 := &model.LLMRequest{Contents: orig}
+	// Turn 4 (80%): already advised; does not call Frontier again and persists
+	// the advice at the exact same index so Mid's prefix cache stays hot.
+	turn4Contents := []*genai.Content{
+		orig[0],
+		genai.NewContentFromText("I will inspect schema.sql", genai.RoleModel),
+		genai.NewContentFromText("continue", genai.RoleUser),
+	}
+	req2 := &model.LLMRequest{Contents: turn4Contents}
 	_, err = eng.beforeModel(ac, req2)
 	require.NoError(t, err)
 	assert.Equal(t, 1, frontier.calls)
-	assert.Len(t, req2.Contents, 1)
+	require.Len(t, req2.Contents, 4, "advice must persist durably on turn T+1")
+	assert.Equal(t, req.Contents[0], req2.Contents[0])
+	assert.Equal(t, req.Contents[1].Parts[0].Text, req2.Contents[1].Parts[0].Text, "prefix through advice index must stay identical across turns")
+	assert.Len(t, turn4Contents, 3, "caller slice must not be mutated")
 
 	// No failures -> does not escalate even at 60%.
 	stClean := &runState{sessionID: "s2", maxTurns: 5}
@@ -384,7 +399,7 @@ func TestVerifyDiffAsymmetricReview(t *testing.T) {
 	t.Run("appends Frontier Review when Mid-Tier coder modifies files", func(t *testing.T) {
 		savedDiff := gitDiffFn
 		t.Cleanup(func() { gitDiffFn = savedDiff })
-		gitDiffFn = func(context.Context, string, int) string {
+		gitDiffFn = func(context.Context, string, int, []string) string {
 			return "diff --git a/foo.go b/foo.go\n+func Foo() int { return 42 }\n"
 		}
 
@@ -447,7 +462,7 @@ func TestVerifyDiffAsymmetricReview(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				savedDiff := gitDiffFn
 				t.Cleanup(func() { gitDiffFn = savedDiff })
-				gitDiffFn = func(context.Context, string, int) string { return tc.diff }
+				gitDiffFn = func(context.Context, string, int, []string) string { return tc.diff }
 
 				cfg := config.DefaultConfig()
 				cfg.Tools.WorkspaceDir = t.TempDir()
@@ -495,8 +510,8 @@ func TestVerifyDiffAsymmetricReview(t *testing.T) {
 // non-git directories cleanly (Implements: TIER-08).
 func TestRunGitDiff(t *testing.T) {
 	ctx := context.Background()
-	assert.Empty(t, runGitDiff(ctx, "", 1024))
-	assert.Empty(t, runGitDiff(ctx, t.TempDir(), 1024), "non-git directory returns empty")
+	assert.Empty(t, runGitDiff(ctx, "", 1024, nil))
+	assert.Empty(t, runGitDiff(ctx, t.TempDir(), 1024, nil), "non-git directory returns empty")
 
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
@@ -514,15 +529,22 @@ func TestRunGitDiff(t *testing.T) {
 	}
 	run("init")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o600))
-	run("add", "a.txt")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "unrelated.txt"), []byte("orig\n"), 0o600))
+	run("add", "a.txt", "unrelated.txt")
 	run("commit", "-m", "init")
-	assert.Empty(t, runGitDiff(ctx, dir, 1024), "clean working tree")
+	assert.Empty(t, runGitDiff(ctx, dir, 1024, nil), "clean working tree")
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello world changed line\n"), 0o600))
-	diff := runGitDiff(ctx, dir, 1024)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "unrelated.txt"), []byte("dirty unrelated\n"), 0o600))
+	diff := runGitDiff(ctx, dir, 1024, nil)
 	assert.Contains(t, diff, "+hello world changed line")
+	assert.Contains(t, diff, "+dirty unrelated")
 
-	short := runGitDiff(ctx, dir, 30)
+	scoped := runGitDiff(ctx, dir, 1024, []string{"a.txt"})
+	assert.Contains(t, scoped, "+hello world changed line")
+	assert.NotContains(t, scoped, "dirty unrelated", "scoped diff must exclude untouched dirty files")
+
+	short := runGitDiff(ctx, dir, 30, []string{"a.txt"})
 	assert.LessOrEqual(t, len(short), 35)
 }
 
@@ -587,14 +609,16 @@ func TestEscalatingModelLiveSwap(t *testing.T) {
 		assert.Equal(t, tiers.Frontier, frontier.inner.(*spyTierLLM).lastTier)
 	})
 
-	t.Run("InvokeSubagent swaps mid endpoint to frontier mid-run after repeated failures", func(t *testing.T) {
+	t.Run("InvokeSubagent advises on Stage 1 then swaps mid endpoint to frontier on Stage 2 post-advisor failure", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.Tools.WorkspaceDir = t.TempDir()
 		cfg.LLM.Provider = "openai"
 		cfg.Tiers.Enabled = true
 		cfg.Tiers.EscalateAfterFailures = 2
 
-		// Mid-tier coder makes two failing read_file calls on missing files.
+		// Mid-tier coder makes two failing read_file calls (Stage 1 Advisor),
+		// stays on Mid to retry with a third failing read_file (Stage 2 Promote),
+		// then Frontier takes over directly without an extra diagnosis call.
 		midCalls := 0
 		midLLM := NewMockLLM("gpt-5",
 			&genai.Content{
@@ -609,12 +633,17 @@ func TestEscalatingModelLiveSwap(t *testing.T) {
 					ID: "fc-2", Name: "read_file", Args: map[string]any{"path": "missing2.txt"},
 				}}},
 			},
+			&genai.Content{
+				Role: genai.RoleModel,
+				Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+					ID: "fc-3", Name: "read_file", Args: map[string]any{"path": "missing3.txt"},
+				}}},
+			},
 			genai.NewContentFromText("unexpected mid fallback", genai.RoleModel),
 		)
 		midSpy := &countingLLM{inner: midLLM, calls: &midCalls}
 
-		// Frontier handles both the escalation diagnosis call AND the promoted
-		// recovery turn of the sub-agent!
+		// Frontier handles Stage 1 Advisor (1 call) + Stage 2 promoted recovery turn (1 call).
 		frontier := &spyTierLLM{name: "gpt-5.4-pro", reply: "Recovered directly on Frontier."}
 		eng := newEscalationTestEngine(t, cfg, midSpy,
 			WithTierBuilder(func(_ context.Context, ref string) (model.LLM, error) {
@@ -628,8 +657,8 @@ func TestEscalatingModelLiveSwap(t *testing.T) {
 		out, err := eng.InvokeSubagent(context.Background(), "coder", "fix missing files")
 		require.NoError(t, err)
 		assert.Equal(t, "Recovered directly on Frontier.", out)
-		assert.Equal(t, 2, midCalls, "mid handled only the 2 turns before promotion")
-		assert.Equal(t, 2, frontier.calls, "frontier handled diagnosis + promoted recovery turn")
+		assert.Equal(t, 3, midCalls, "mid stayed active after Stage 1 advice until Stage 2 post-advisor failure")
+		assert.Equal(t, 2, frontier.calls, "frontier handled Stage 1 advisor + Stage 2 promoted recovery turn (no extra diagnosis on Stage 2)")
 		assert.Equal(t, tiers.Frontier, frontier.lastTier)
 	})
 
@@ -794,4 +823,559 @@ func TestTaskOutcomeTelemetryAndAudit(t *testing.T) {
 	// Zero-call run skips emitting KindTaskOutcome.
 	eng.recordTaskOutcome(context.Background(), &runState{sessionID: "s0"}, "blitz", tiers.Mid, nil)
 	eng.recordTaskOutcome(context.Background(), nil, "blitz", tiers.Mid, nil)
+}
+
+// TestTwoStageEscalationAdvisorThenPromote verifies the two-stage escalation
+// state machine (Stage 1: Frontier Advisor with compact Failure Dossier keeping
+// Mid's cache hot; Stage 2: direct Pruned Promote to Frontier on post-advisor
+// failure with no extra blind askModelCapped call) and confirms askModelCapped
+// usage rolls up into runState and KindTaskOutcome (Implements: TIER-05, TIER-13).
+func TestTwoStageEscalationAdvisorThenPromote(t *testing.T) {
+	savedDiff := gitDiffFn
+	t.Cleanup(func() { gitDiffFn = savedDiff })
+	var diffPaths [][]string
+	gitDiffFn = func(_ context.Context, _ string, _ int, paths []string) string {
+		diffPaths = append(diffPaths, append([]string(nil), paths...))
+		return "diff --git a/app.go b/app.go\n+func broken() {}\n"
+	}
+
+	auditDir := t.TempDir()
+	logger, err := audit.Open(auditDir, redact.New())
+	require.NoError(t, err)
+
+	cfg := config.DefaultConfig()
+	cfg.Tools.WorkspaceDir = t.TempDir()
+	cfg.LLM.Provider = "openai"
+	cfg.Tiers.Enabled = true
+	cfg.Tiers.EscalateAfterFailures = 2
+	cfg.Pricing = map[string]config.ModelPrice{
+		"gpt-5":       {InputPerMTok: 10, OutputPerMTok: 20},
+		"gpt-5.4-pro": {InputPerMTok: 50, OutputPerMTok: 100},
+	}
+
+	// Mid-tier coder writes app.go, hits 2 failing reads -> Stage 1 Advisor
+	// runs while Mid stays active; Mid tries a 3rd failing read -> Stage 2
+	// promotes directly to Frontier, whose first turn sees pruned history.
+	midLLM := &pricedMockLLM{
+		name: "gpt-5",
+		replies: []*genai.Content{
+			{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+				ID: "w-1", Name: "create_file", Args: map[string]any{"path": "app.go", "content": "package app\n"},
+			}}}},
+			{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+				ID: "f-1", Name: "read_file", Args: map[string]any{"path": "missing-1.go"},
+			}}}},
+			{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+				ID: "f-2", Name: "read_file", Args: map[string]any{"path": "missing-2.go"},
+			}}}},
+			{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+				ID: "f-3", Name: "read_file", Args: map[string]any{"path": "missing-3.go"},
+			}}}},
+			genai.NewContentFromText("unexpected mid finish", genai.RoleModel),
+		},
+	}
+	frontier := &spyTierLLM{
+		name:  "gpt-5.4-pro",
+		reply: "Frontier recovered cleanly.",
+		usage: &genai.GenerateContentResponseUsageMetadata{
+			PromptTokenCount:     500,
+			CandidatesTokenCount: 200,
+		},
+	}
+
+	eng := newEscalationTestEngine(t, cfg, midLLM,
+		WithTierBuilder(func(_ context.Context, ref string) (model.LLM, error) {
+			if ref == "gpt-5.4-pro" {
+				return frontier, nil
+			}
+			return midLLM, nil
+		}),
+	)
+	eng.toolReg.Hooks().SetAudit(logger)
+
+	out, err := eng.InvokeSubagent(context.Background(), "coder", "Fix missing imports in app.go")
+	require.NoError(t, err)
+	assert.Equal(t, "Frontier recovered cleanly.", out)
+
+	// Mid handled 4 turns (create_file, fail1, fail2 -> Stage 1 Advisor, fail3 -> Stage 2 Promote).
+	assert.Equal(t, 4, midLLM.idx)
+	// Frontier handled exactly 2 calls: Stage 1 Advisor + Stage 2 promoted turn (no extra askModelCapped).
+	require.Equal(t, 2, frontier.calls)
+
+	// Stage 1 Advisor received compact Failure Dossier with goal, scoped diff, prior attempt, and latest failure.
+	require.Len(t, frontier.requests, 2)
+	advisorPrompt := frontier.requests[0].Contents[0].Parts[0].Text
+	assert.Contains(t, advisorPrompt, "Fix missing imports in app.go")
+	assert.Contains(t, advisorPrompt, "Touched files: app.go")
+	assert.Contains(t, advisorPrompt, "+func broken() {}")
+	assert.Contains(t, advisorPrompt, "missing-1.go")
+	assert.Contains(t, advisorPrompt, "missing-2.go")
+	require.NotEmpty(t, diffPaths)
+	assert.Equal(t, []string{"app.go"}, diffPaths[0], "Failure Dossier git diff must be scoped to touched files")
+
+	// Stage 2 promoted Frontier turn received pruned history: older failures (f-1, f-2) masked, latest failure (f-3) verbatim.
+	promotedReq := frontier.requests[1]
+	respByID := map[string]map[string]any{}
+	for _, c := range promotedReq.Contents {
+		for _, p := range c.Parts {
+			if p != nil && p.FunctionResponse != nil {
+				respByID[p.FunctionResponse.ID] = p.FunctionResponse.Response
+			}
+		}
+	}
+	assert.NotEmpty(t, respByID["f-1"]["observation_id"], "older failure f-1 must be archived on model switch")
+	assert.NotEmpty(t, respByID["f-2"]["observation_id"], "older failure f-2 must be archived on model switch")
+	assert.Nil(t, respByID["f-3"]["observation_id"], "most recent failure f-3 must stay verbatim")
+
+	// Verify askModelCapped (Stage 1 Advisor) tokens & cost rolled up into KindTaskOutcome.
+	entries := audit.Read(auditDir, "", time.Now().Add(-time.Hour))
+	var outcome *audit.Entry
+	for i := range entries {
+		if entries[i].Kind == audit.KindTaskOutcome && entries[i].Agent == "coder" {
+			outcome = &entries[i]
+		}
+	}
+	require.NotNil(t, outcome)
+	assert.Equal(t, true, outcome.Args["escalated"])
+	// 4 Mid calls (4*1000 in, 4*500 out, 4*$0.02=$0.08) + 2 Frontier calls (2*500 in, 2*200 out, 2*$0.045=$0.09) = 6 calls, 5000 in, 2400 out, $0.17.
+	assert.EqualValues(t, 6, outcome.Args["calls"], "task_outcome must include Advisor askModelCapped call")
+	assert.EqualValues(t, 5000, outcome.Args["input_tokens"])
+	assert.EqualValues(t, 2400, outcome.Args["output_tokens"])
+	assert.InDelta(t, 0.17, outcome.Args["cost_usd"], 1e-6)
+}
+
+// TestVerifyDiffSkippedAfterPromotionAndScoped verifies that InvokeSubagent:
+//   - skips redundant verify_diff when the sub-agent was promoted to Frontier, and
+//   - passes only touchedFiles to gitDiffFn when verify_diff does run (Implements: TIER-08).
+func TestVerifyDiffSkippedAfterPromotionAndScoped(t *testing.T) {
+	t.Run("skips verify_diff when sub-agent promoted to Frontier", func(t *testing.T) {
+		savedDiff := gitDiffFn
+		t.Cleanup(func() { gitDiffFn = savedDiff })
+		var diffCalls int
+		gitDiffFn = func(_ context.Context, _ string, _ int, _ []string) string {
+			diffCalls++
+			return "diff --git a/foo.go b/foo.go\n+func Foo() {}\n"
+		}
+
+		cfg := config.DefaultConfig()
+		cfg.Tools.WorkspaceDir = t.TempDir()
+		cfg.LLM.Provider = "openai"
+		cfg.Tiers.Enabled = true
+		cfg.Tiers.VerifyDiff = true
+		cfg.Tiers.EscalateAfterFailures = 1
+
+		// Write foo.go, fail once (Stage 1 Advisor), fail again (Stage 2 Promote), Frontier completes.
+		midLLM := NewMockLLM("gpt-5",
+			&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+				ID: "w-1", Name: "create_file", Args: map[string]any{"path": "foo.go", "content": "package foo\n"},
+			}}}},
+			&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+				ID: "f-1", Name: "read_file", Args: map[string]any{"path": "nope1.go"},
+			}}}},
+			&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+				ID: "f-2", Name: "read_file", Args: map[string]any{"path": "nope2.go"},
+			}}}},
+		)
+		frontier := &spyTierLLM{name: "gpt-5.4-pro", reply: "Fixed on Frontier."}
+		eng := newEscalationTestEngine(t, cfg, midLLM,
+			WithTierBuilder(func(_ context.Context, ref string) (model.LLM, error) {
+				if ref == "gpt-5.4-pro" {
+					return frontier, nil
+				}
+				return midLLM, nil
+			}),
+		)
+
+		out, err := eng.InvokeSubagent(context.Background(), "coder", "Fix foo.go")
+		require.NoError(t, err)
+		assert.Equal(t, "Fixed on Frontier.", out)
+		assert.NotContains(t, out, "Frontier Review", "verify_diff must be skipped after promotion to Frontier")
+		assert.Equal(t, 2, frontier.calls, "only Stage 1 Advisor + Stage 2 promoted completion; no verify_diff call")
+		assert.Equal(t, 1, diffCalls, "gitDiffFn called only for Stage 1 Failure Dossier, not verify_diff")
+	})
+
+	t.Run("scopes verify_diff to touchedFiles", func(t *testing.T) {
+		savedDiff := gitDiffFn
+		t.Cleanup(func() { gitDiffFn = savedDiff })
+		var gotPaths []string
+		gitDiffFn = func(_ context.Context, _ string, _ int, paths []string) string {
+			gotPaths = append([]string(nil), paths...)
+			return "diff --git a/touched.go b/touched.go\n+func Touched() {}\n"
+		}
+
+		cfg := config.DefaultConfig()
+		cfg.Tools.WorkspaceDir = t.TempDir()
+		cfg.LLM.Provider = "openai"
+		cfg.Tiers.Enabled = true
+		cfg.Tiers.VerifyDiff = true
+
+		midLLM := NewMockLLM("gpt-5",
+			&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+				ID: "w-1", Name: "create_file", Args: map[string]any{"path": "touched.go", "content": "package p\n"},
+			}}}},
+			genai.NewContentFromText("Created touched.go.", genai.RoleModel),
+		)
+		frontier := &spyTierLLM{name: "gpt-5.4-pro", reply: "No critical issues found."}
+		eng := newEscalationTestEngine(t, cfg, midLLM,
+			WithTierBuilder(func(_ context.Context, ref string) (model.LLM, error) {
+				if ref == "gpt-5.4-pro" {
+					return frontier, nil
+				}
+				return midLLM, nil
+			}),
+		)
+
+		out, err := eng.InvokeSubagent(context.Background(), "coder", "Create touched.go")
+		require.NoError(t, err)
+		assert.Contains(t, out, "### Frontier Review\nNo critical issues found.")
+		assert.Equal(t, []string{"touched.go"}, gotPaths, "verify_diff must scope git diff strictly to touched files")
+	})
+}
+
+func TestWrittenPathsFromAndWorkspaceDir(t *testing.T) {
+	t.Run("writtenPathsFrom", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			toolName string
+			args     map[string]any
+			result   map[string]any
+			want     []string
+		}{
+			{
+				name:     "create_file uses result path",
+				toolName: "create_file",
+				args:     map[string]any{"path": "from_args.go"},
+				result:   map[string]any{"path": "./pkg/from_res.go"},
+				want:     []string{"pkg/from_res.go"},
+			},
+			{
+				name:     "edit falls back to args path",
+				toolName: "edit",
+				args:     map[string]any{"path": "./pkg/edited.go"},
+				result:   map[string]any{"success": true},
+				want:     []string{"pkg/edited.go"},
+			},
+			{
+				name:     "replace_in_file without path returns nil",
+				toolName: "replace_in_file",
+				args:     map[string]any{},
+				result:   map[string]any{},
+				want:     nil,
+			},
+			{
+				name:     "apply_patch extracts path and moved_to",
+				toolName: "apply_patch",
+				result: map[string]any{
+					"files": []any{
+						map[string]any{"path": "./a.go", "moved_to": "./b.go"},
+						map[string]any{"path": "c.go"},
+						"ignored-non-map",
+					},
+				},
+				want: []string{"a.go", "b.go", "c.go"},
+			},
+			{
+				name:     "apply_patch without files returns nil",
+				toolName: "apply_patch",
+				result:   map[string]any{},
+				want:     nil,
+			},
+			{
+				name:     "non-write tool returns nil",
+				toolName: "read_file",
+				args:     map[string]any{"path": "a.go"},
+				result:   map[string]any{"path": "a.go"},
+				want:     nil,
+			},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				assert.Equal(t, tc.want, writtenPathsFrom(tc.toolName, tc.args, tc.result))
+			})
+		}
+	})
+
+	t.Run("workspaceDir fallbacks", func(t *testing.T) {
+		dir := t.TempDir()
+		realDir, err := filepath.EvalSymlinks(dir)
+		require.NoError(t, err)
+		cfg := config.DefaultConfig()
+		cfg.Tools.WorkspaceDir = dir
+		eng := newEscalationTestEngine(t, cfg, NewMockLLM("gpt-5"))
+		assert.Equal(t, realDir, eng.workspaceDir())
+
+		cfgOnly := &Engine{cfg: &config.Config{Tools: config.ToolsConfig{WorkspaceDir: "/fallback/dir"}}}
+		assert.Equal(t, "/fallback/dir", cfgOnly.workspaceDir())
+
+		empty := &Engine{}
+		assert.Equal(t, "", empty.workspaceDir())
+	})
+}
+
+func TestBuildFailureDossierEdgeCases(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Tools.WorkspaceDir = t.TempDir()
+	eng := newEscalationTestEngine(t, cfg, NewMockLLM("gpt-5"))
+
+	tests := []struct {
+		name  string
+		st    *runState
+		wants []string
+	}{
+		{
+			name:  "nil runState reports no failure detail",
+			st:    nil,
+			wants: []string{"Escalation reason: failures (from mid tier)", "Latest failure: (no failure detail recorded)"},
+		},
+		{
+			name:  "empty failure history reports no failure detail",
+			st:    &runState{goal: "fix bug"},
+			wants: []string{"Goal:\nfix bug", "Latest failure: (no failure detail recorded)"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := eng.buildFailureDossier(context.Background(), tc.st, tiers.Mid, "failures")
+			for _, w := range tc.wants {
+				assert.Contains(t, got, w)
+			}
+		})
+	}
+}
+
+func TestEscalationStateMachineEdgeCases(t *testing.T) {
+	t.Run("maybeEscalateFailures edge cases", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.Tools.WorkspaceDir = t.TempDir()
+		cfg.LLM.Provider = "openai"
+		cfg.Tiers.Enabled = true
+		cfg.Tiers.EscalateAfterFailures = 2
+
+		frontier := &spyTierLLM{name: "gpt-5.4-pro", reply: "try X"}
+		eng := newEscalationTestEngine(t, cfg, NewMockLLM("gpt-5"),
+			WithTierBuilder(func(_ context.Context, _ string) (model.LLM, error) { return frontier, nil }),
+		)
+		midCtx := withActiveTier(context.Background(), tiers.Mid)
+
+		// nil runState -> ""
+		assert.Empty(t, eng.maybeEscalateFailures(midCtx, nil, 3))
+
+		// escalationAdvised with nil promoteModel -> ""
+		stNoPromote := &runState{}
+		stNoPromote.escalationStage.Store(escalationAdvised)
+		assert.Empty(t, eng.maybeEscalateFailures(midCtx, stNoPromote, 3))
+
+		// escalationAdvised with postAdvisorFailures below threshold -> ""
+		stBelow := &runState{promoteModel: func(model.LLM) {}}
+		stBelow.escalationStage.Store(escalationAdvised)
+		stBelow.postAdvisorFailures.Store(-1)
+		assert.Empty(t, eng.maybeEscalateFailures(midCtx, stBelow, 3))
+		assert.Equal(t, escalationAdvised, stBelow.escalationStage.Load())
+
+		// escalationPromoted -> default branch returns ""
+		stPromoted := &runState{promoteModel: func(model.LLM) {}}
+		stPromoted.escalationStage.Store(escalationPromoted)
+		assert.Empty(t, eng.maybeEscalateFailures(midCtx, stPromoted, 3))
+	})
+
+	t.Run("maybeEscalateBudget edge cases", func(t *testing.T) {
+		contents := []*genai.Content{genai.NewContentFromText("hello", genai.RoleUser)}
+
+		cfgDisabled := config.DefaultConfig()
+		cfgDisabled.Tools.WorkspaceDir = t.TempDir()
+		cfgDisabled.LLM.Provider = "openai"
+		cfgDisabled.Tiers.Enabled = false
+		engDisabled := newEscalationTestEngine(t, cfgDisabled, NewMockLLM("gpt-5"))
+
+		// nil state in ctx -> returns contents unchanged
+		assert.Equal(t, contents, engDisabled.maybeEscalateBudget(context.Background(), contents))
+
+		// tiers disabled -> returns contents unchanged
+		stDis := &runState{maxTurns: 10}
+		stDis.turns.Store(9)
+		stDis.tierFailures.Store(1)
+		ctxDis := withActiveTier(context.WithValue(context.Background(), runStateKey{}, stDis), tiers.Mid)
+		assert.Equal(t, contents, engDisabled.maybeEscalateBudget(ctxDis, contents))
+
+		// tiers enabled, turns below threshold -> returns contents unchanged
+		cfgEnabled := config.DefaultConfig()
+		cfgEnabled.Tools.WorkspaceDir = t.TempDir()
+		cfgEnabled.LLM.Provider = "openai"
+		cfgEnabled.Tiers.Enabled = true
+		cfgEnabled.Tiers.EscalateBudgetPct = 70
+		engFail := newEscalationTestEngine(t, cfgEnabled, NewMockLLM("gpt-5"),
+			WithTierBuilder(func(_ context.Context, _ string) (model.LLM, error) {
+				return nil, errors.New("frontier offline")
+			}),
+		)
+
+		stLowTurns := &runState{maxTurns: 10}
+		stLowTurns.turns.Store(2)
+		stLowTurns.tierFailures.Store(1)
+		ctxLow := withActiveTier(context.WithValue(context.Background(), runStateKey{}, stLowTurns), tiers.Mid)
+		assert.Equal(t, contents, engFail.maybeEscalateBudget(ctxLow, contents))
+
+		// threshold reached, but adviseFailure fails open (frontier offline) -> returns contents unchanged
+		stAdvFail := &runState{maxTurns: 10}
+		stAdvFail.turns.Store(8)
+		stAdvFail.tierFailures.Store(1)
+		ctxAdvFail := withActiveTier(context.WithValue(context.Background(), runStateKey{}, stAdvFail), tiers.Mid)
+		assert.Equal(t, contents, engFail.maybeEscalateBudget(ctxAdvFail, contents))
+		assert.Equal(t, escalationAdvised, stAdvFail.escalationStage.Load())
+	})
+
+	t.Run("promoteToFrontier edge cases and notice", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.Tools.WorkspaceDir = t.TempDir()
+		cfg.LLM.Provider = "openai"
+		cfg.Tiers.Enabled = true
+
+		// Frontier unavailable -> false
+		engErr := newEscalationTestEngine(t, cfg, NewMockLLM("gpt-5"),
+			WithTierBuilder(func(_ context.Context, _ string) (model.LLM, error) {
+				return nil, errors.New("unavailable")
+			}),
+		)
+		resolved := engErr.resolvedTiers(nil)
+		assert.False(t, engErr.promoteToFrontier(context.Background(), nil, resolved, tiers.Mid, "test"))
+		assert.False(t, engErr.promoteToFrontier(context.Background(), &runState{}, resolved, tiers.Mid, "test"))
+		assert.False(t, engErr.promoteToFrontier(context.Background(), &runState{promoteModel: func(model.LLM) {}}, resolved, tiers.Mid, "test"))
+
+		// Frontier available + notice callback fires
+		var notices []string
+		var promotedTo model.LLM
+		frontier := &spyTierLLM{name: "gpt-5.4-pro", reply: "ok"}
+		engOK := newEscalationTestEngine(t, cfg, NewMockLLM("gpt-5"),
+			WithNotice(func(msg string) { notices = append(notices, msg) }),
+			WithTierBuilder(func(_ context.Context, _ string) (model.LLM, error) { return frontier, nil }),
+		)
+		ok := engOK.promoteToFrontier(
+			context.Background(),
+			&runState{promoteModel: func(m model.LLM) { promotedTo = m }},
+			engOK.resolvedTiers(nil),
+			tiers.Mid,
+			"post_advisor_failure",
+		)
+		assert.True(t, ok)
+		require.NotNil(t, promotedTo)
+		assert.Equal(t, "gpt-5.4-pro", promotedTo.Name())
+		require.Len(t, notices, 1)
+		assert.Contains(t, notices[0], "Promoted mid → frontier")
+	})
+
+	t.Run("verifyDiff frontier unavailable and empty reply fail open", func(t *testing.T) {
+		savedDiff := gitDiffFn
+		t.Cleanup(func() { gitDiffFn = savedDiff })
+		gitDiffFn = func(_ context.Context, _ string, _ int, _ []string) string {
+			return "diff --git a/x.go b/x.go\n+var x = 1\n"
+		}
+
+		cfg := config.DefaultConfig()
+		cfg.Tools.WorkspaceDir = t.TempDir()
+		cfg.LLM.Provider = "openai"
+		cfg.Tiers.Enabled = true
+
+		engUnavail := newEscalationTestEngine(t, cfg, NewMockLLM("gpt-5"),
+			WithTierBuilder(func(_ context.Context, _ string) (model.LLM, error) {
+				return nil, errors.New("no frontier")
+			}),
+		)
+		assert.Empty(t, engUnavail.verifyDiff(context.Background(), engUnavail.resolvedTiers(nil), "coder", "p", "r", []string{"x.go"}))
+
+		engEmpty := newEscalationTestEngine(t, cfg, NewMockLLM("gpt-5"),
+			WithTierBuilder(func(_ context.Context, _ string) (model.LLM, error) {
+				return &spyTierLLM{name: "gpt-5.4-pro", reply: "   \n\t  "}, nil
+			}),
+		)
+		assert.Empty(t, engEmpty.verifyDiff(context.Background(), engEmpty.resolvedTiers(nil), "coder", "p", "r", []string{"x.go"}))
+	})
+
+	t.Run("escalatingModel promote nil and delegation", func(t *testing.T) {
+		primary := NewMockLLM("gpt-5")
+		frontier := NewMockLLM("gpt-5.4-pro")
+		em := &escalatingModel{primary: primary}
+		em.promote(nil)
+		assert.Equal(t, "gpt-5", em.Name())
+		assert.Equal(t, primary.Capabilities(), em.Capabilities())
+
+		em.promote(frontier)
+		assert.Equal(t, "gpt-5.4-pro", em.Name())
+		assert.Equal(t, frontier.Capabilities(), em.Capabilities())
+	})
+}
+
+func TestRunGitDiffScopedPaths(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v failed: %s", args, string(out))
+	}
+
+	runGit("init")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("line 1\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.txt"), []byte("line 1\n"), 0o644))
+	runGit("add", "a.txt", "b.txt")
+	runGit("commit", "-m", "init")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("line 1\nchanged a\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.txt"), []byte("line 1\nchanged b\n"), 0o644))
+
+	assert.Empty(t, runGitDiff(context.Background(), "", 1024, nil))
+
+	// Blank path is skipped; absolute path inside dir is relativized; b.txt is excluded.
+	scoped := runGitDiff(context.Background(), dir, 4096, []string{"  ", filepath.Join(dir, "a.txt")})
+	assert.Contains(t, scoped, "changed a")
+	assert.NotContains(t, scoped, "changed b")
+
+	// maxBytes truncates long diff output.
+	truncated := runGitDiff(context.Background(), dir, 30, []string{"a.txt"})
+	assert.LessOrEqual(t, len(truncated), 30)
+	assert.Contains(t, truncated, "...")
+}
+
+func TestAfterToolCallbackEdgeCases(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Tools.WorkspaceDir = t.TempDir()
+	cfg.LLM.Provider = "openai"
+	cfg.Tiers.Enabled = true
+	cfg.Tiers.EscalateAfterFailures = 1
+
+	frontier := &spyTierLLM{name: "gpt-5.4-pro", reply: "Check file permissions."}
+	eng := newEscalationTestEngine(t, cfg, NewMockLLM("gpt-5"),
+		WithTierBuilder(func(_ context.Context, _ string) (model.LLM, error) { return frontier, nil }),
+	)
+
+	// Nil result + toolErr triggers repeated_failure, frontier_escalation, hook_context, and error preservation.
+	st := &runState{sessionID: "s-cb"}
+	baseCtx := withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tiers.Mid)
+	actx := fakeAgentCtx{ctx: baseCtx, agentName: "coder", sessionID: "s-cb"}
+	tl := stubTool{name: "read_file"}
+	args := map[string]any{"path": "secret.txt"}
+	toolErr := errors.New("permission denied")
+
+	// Seed prior failures so next call reaches repeatWarnAt.
+	for range repeatWarnAt - 1 {
+		_ = repeatedFailure(actx, tl.Name(), args, toolErr.Error())
+	}
+	eng.hookContext.Store("call-1", "extra hook guidance")
+
+	out, err := eng.afterTool(actx, tl, args, nil, toolErr)
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	assert.Contains(t, out["repeated_failure"], "failed")
+	assert.Equal(t, "Check file permissions.", out["frontier_escalation"])
+	assert.Equal(t, "extra hook guidance", out["hook_context"])
+	assert.Equal(t, "permission denied", out["error"])
 }

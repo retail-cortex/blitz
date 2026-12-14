@@ -59,7 +59,7 @@ func dynamicEffortFor(ctx context.Context, info ModelInfo, req *model.LLMRequest
 	estTokens := estimateRequestTokens(req)
 	fails := st.tierFailures.Load()
 	turns := st.turns.Load()
-	escalated := st.tierEscalated.Load()
+	escalated := st.escalated()
 
 	switch tier {
 	case tiers.Lightweight:

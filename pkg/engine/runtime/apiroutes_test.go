@@ -290,7 +290,7 @@ func TestAPIModelListSharesToken(t *testing.T) {
 		_, err := listAPIModels(context.Background(), cfg, pol)
 		require.NoError(t, err)
 	}
-	m, err := newAPIModel(context.Background(), c, "gpt-5", pol)
+	m, err := newAPIModel(context.Background(), c, "gpt-5", pol, "")
 	require.NoError(t, err)
 	_, _, err = callAPI(context.Background(), m, helloRequest())
 	require.NoError(t, err)

@@ -108,7 +108,7 @@ func TestAzureModels(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := base
 			c.Auth = tt.auth
-			m, err := newAzureModel(context.Background(), c, tt.model, pol)
+			m, err := newAzureModel(context.Background(), c, tt.model, pol, "")
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, reply(t, m))
 			got := seen()
@@ -131,7 +131,7 @@ func TestAzureModels(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("AZURE_OPENAI_API_KEY", "")
 			azureCredential = func() (azcore.TokenCredential, error) { return fakeCredential{err: tt.cred}, nil }
-			_, err := newAzureModel(context.Background(), tt.cfg, "", pol)
+			_, err := newAzureModel(context.Background(), tt.cfg, "", pol, "")
 			assert.ErrorContains(t, err, tt.err)
 		})
 	}
@@ -149,15 +149,15 @@ func TestBedrockModel(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	ctx := context.Background()
-	_, err := newBedrockModel(ctx, config.BedrockConfig{}, "")
+	_, err := newBedrockModel(ctx, config.BedrockConfig{}, "", "")
 	assert.ErrorContains(t, err, "[llm.bedrock] model")
-	_, err = newBedrockModel(ctx, config.BedrockConfig{Model: "us.anthropic.claude-x"}, "")
+	_, err = newBedrockModel(ctx, config.BedrockConfig{Model: "us.anthropic.claude-x"}, "", "")
 	assert.ErrorContains(t, err, "no AWS region")
-	_, err = newBedrockModel(ctx, config.BedrockConfig{Model: "us.anthropic.claude-x", Region: "us-east-1"}, "")
+	_, err = newBedrockModel(ctx, config.BedrockConfig{Model: "us.anthropic.claude-x", Region: "us-east-1"}, "", "")
 	assert.ErrorContains(t, err, "no AWS credentials")
 
 	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "bedrock-key")
-	m, err := newBedrockModel(ctx, config.BedrockConfig{Model: "us.anthropic.claude-x", Region: "us-east-1"}, "")
+	m, err := newBedrockModel(ctx, config.BedrockConfig{Model: "us.anthropic.claude-x", Region: "us-east-1"}, "", "")
 	require.NoError(t, err)
 	assert.Equal(t, "us.anthropic.claude-x", m.Name())
 
@@ -182,12 +182,82 @@ func TestCloudCredentialFailures(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
-	_, err := newBedrockModel(context.Background(), config.BedrockConfig{Model: "us.anthropic.claude-x", Region: "us-east-1", Profile: "nobody"}, "")
+	_, err := newBedrockModel(context.Background(), config.BedrockConfig{Model: "us.anthropic.claude-x", Region: "us-east-1", Profile: "nobody"}, "", "")
 	assert.ErrorContains(t, err, "AWS configuration")
 
 	old := azureCredential
 	t.Cleanup(func() { azureCredential = old })
 	azureCredential = func() (azcore.TokenCredential, error) { return nil, errors.New("no chain") }
-	_, err = newAzureModel(context.Background(), config.AzureConfig{Model: "claude-x", Resource: "r", Auth: "entra"}, "", policyFrom(config.LLMConfig{}))
+	_, err = newAzureModel(context.Background(), config.AzureConfig{Model: "claude-x", Resource: "r", Auth: "entra"}, "", policyFrom(config.LLMConfig{}), "")
 	assert.ErrorContains(t, err, "finding Entra ID credentials")
+}
+
+// TestCacheTTLPropagation verifies [llm.anthropic] cache_ttl propagates
+// consistently across API Messages gateway, Bedrock, and Azure Claude models
+// and rejects invalid values (Implements: TIER-09).
+func TestCacheTTLPropagation(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("api gateway messages format", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.LLM.Anthropic.CacheTTL = "1h"
+		cfg.LLM.API = config.APIConfig{
+			BaseURL: "https://gw.example.com/v1",
+			Model:   "claude-sonnet-5",
+			Headers: map[string]string{"X-Api-Key": "static"},
+			APIs:    map[string]string{"*": config.GatewayMessages},
+		}
+		built, err := buildProviderModel(ctx, cfg, "api", "claude-sonnet-5")
+		require.NoError(t, err)
+		am, ok := built.(*apiModel)
+		require.True(t, ok)
+		inner, ok := am.inner.(*anthropicModel)
+		require.True(t, ok)
+		assert.Equal(t, "1h", inner.cacheTTL)
+
+		cfg.LLM.Anthropic.CacheTTL = "off"
+		builtOff, err := buildProviderModel(ctx, cfg, "api", "claude-sonnet-5")
+		require.NoError(t, err)
+		assert.Equal(t, "off", builtOff.(*apiModel).inner.(*anthropicModel).cacheTTL)
+
+		cfg.LLM.Anthropic.CacheTTL = "2h"
+		_, err = buildProviderModel(ctx, cfg, "api", "claude-sonnet-5")
+		assert.ErrorContains(t, err, "unknown [llm.anthropic] cache_ttl")
+	})
+
+	t.Run("bedrock", func(t *testing.T) {
+		t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "bedrock-key")
+		cfg := config.DefaultConfig()
+		cfg.LLM.Anthropic.CacheTTL = "1h"
+		cfg.LLM.Bedrock = config.BedrockConfig{Model: "us.anthropic.claude-x", Region: "us-east-1"}
+		built, err := buildProviderModel(ctx, cfg, "bedrock", "")
+		require.NoError(t, err)
+		am, ok := built.(*anthropicModel)
+		require.True(t, ok)
+		assert.Equal(t, "1h", am.cacheTTL)
+
+		cfg.LLM.Anthropic.CacheTTL = "2h"
+		_, err = buildProviderModel(ctx, cfg, "bedrock", "")
+		assert.ErrorContains(t, err, "unknown [llm.anthropic] cache_ttl")
+	})
+
+	t.Run("azure claude", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.LLM.Anthropic.CacheTTL = "1h"
+		cfg.LLM.Azure = config.AzureConfig{Model: "claude-sonnet-5", AnthropicBaseURL: "https://foundry.example.com/anthropic/", APIKey: "k1"}
+		built, err := buildProviderModel(ctx, cfg, "azure", "claude-sonnet-5")
+		require.NoError(t, err)
+		am, ok := built.(*anthropicModel)
+		require.True(t, ok)
+		assert.Equal(t, "1h", am.cacheTTL)
+
+		cfg.LLM.Anthropic.CacheTTL = "off"
+		builtOff, err := buildProviderModel(ctx, cfg, "azure", "claude-sonnet-5")
+		require.NoError(t, err)
+		assert.Equal(t, "off", builtOff.(*anthropicModel).cacheTTL)
+
+		cfg.LLM.Anthropic.CacheTTL = "2h"
+		_, err = buildProviderModel(ctx, cfg, "azure", "claude-sonnet-5")
+		assert.ErrorContains(t, err, "unknown [llm.anthropic] cache_ttl")
+	})
 }

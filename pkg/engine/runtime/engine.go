@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -75,17 +77,40 @@ type (
 	turnStatusKey    struct{}
 )
 
+const (
+	// Escalation stages for the two-stage Advisor -> Pruned Promote state
+	// machine (.agents/specs/009 TIER-05, TIER-06).
+	escalationNone     int32 = 0 // not yet escalated
+	escalationAdvised  int32 = 1 // Stage 1: Frontier Advisor consulted (lower-tier cache stays hot)
+	escalationPromoted int32 = 2 // Stage 2: promoted directly to Frontier with pruned history
+
+	// maxFailureHistory bounds the ring of recent failure summaries kept on
+	// runState for building compact Failure Dossiers.
+	maxFailureHistory = 5
+)
+
 // runState is carried in the context of one Execute call.
 type runState struct {
 	// conversationModel is the conversation's own model, if it has one
 	// (WithConversationModel).
 	conversationModel model.LLM
 	sessionID         string
-	maxTurns          int
-	turns             atomic.Int64
-	attachments       []*genai.Part
-	planOnly          bool   // refuse tools that could change anything (see WithPlanOnly)
-	mode              string // names a read-only mode other than plan in refusals (see WithReadOnly)
+	// adkSessionID is the ADK runner session ID for this run when it differs
+	// from sessionID (e.g. "subagent-<agent>-<seq>" or an isolated workflow
+	// step session), used for isolated model history and parent-chain
+	// observation recall fallback.
+	adkSessionID string
+	// ownerSession is an explicit parent session ID passed via
+	// WithOwnerSession so recall_observation can read parent archives.
+	ownerSession string
+	// goal is the initial prompt for this Execute or InvokeSubagent run,
+	// used to build compact Failure Dossiers during Stage 1 escalation.
+	goal        string
+	maxTurns    int
+	turns       atomic.Int64
+	attachments []*genai.Part
+	planOnly    bool   // refuse tools that could change anything (see WithPlanOnly)
+	mode        string // names a read-only mode other than plan in refusals (see WithReadOnly)
 	// allowed limits the run to these tools (see WithAllowedTools); nil
 	// means no limit.
 	allowed map[string]bool
@@ -96,6 +121,12 @@ type runState struct {
 	// models names the model each agent of an overridden tree runs on, for
 	// pricing; nil when the run uses the engine's own tree.
 	models map[string]string
+	// modelKeys holds the normalized provider/model cache key per agent for
+	// an overridden tree (used by beforeModel to detect cross-model switches).
+	modelKeys map[string]string
+	// activeModel dynamically resolves the active provider/model key for
+	// sub-agents whose endpoint may live-swap via escalatingModel.
+	activeModel func() string
 	// taskID is the background task this run is ("" for a turn): its
 	// usage is counted for the task too.
 	taskID string
@@ -118,16 +149,19 @@ type runState struct {
 	// /plan -> frontier, CarryOutPrompt -> mid; Implements: TIER-11).
 	tierOverride string
 	// promoteModel swaps a lower-tier sub-agent's active endpoint to Frontier
-	// after escalation succeeds (Implements: TIER-05, TIER-11).
+	// after Stage 2 escalation triggers (Implements: TIER-05, TIER-11).
 	promoteModel func(model.LLM)
 	// promotedToFrontier records that promoteModel swapped this run to Frontier.
 	promotedToFrontier atomic.Bool
 	// tierFailures counts consecutive deterministic tool/command failures in
 	// this run for waterfall and budget-cap escalation (Implements: TIER-05, TIER-06).
 	tierFailures atomic.Int64
-	// tierEscalated ensures Frontier escalation runs at most once per run
-	// (Implements: TIER-05, TIER-06).
-	tierEscalated atomic.Bool
+	// escalationStage tracks the two-stage Advisor -> Pruned Promote state
+	// machine: 0 = none, 1 = advised, 2 = promoted (Implements: TIER-05, TIER-06).
+	escalationStage atomic.Int32
+	// postAdvisorFailures counts deterministic failures occurring after
+	// Stage 1 Advisor guidance has been delivered.
+	postAdvisorFailures atomic.Int64
 	// wroteFiles records whether a file-writing tool succeeded in this run
 	// so verify_diff knows when to critique changes (Implements: TIER-08).
 	wroteFiles atomic.Bool
@@ -138,10 +172,22 @@ type runState struct {
 	inputTokens      atomic.Int64
 	outputTokens     atomic.Int64
 	taskToolFailures atomic.Int64
-	// lastFailure holds a concise summary of the latest failure for escalation
-	// diagnosis (guarded by lastFailureMu).
-	lastFailureMu sync.Mutex
-	lastFailure   string
+	// failureHistory holds a bounded ring of recent concise failure summaries
+	// for Stage 1 Failure Dossiers (guarded by failureMu).
+	failureMu      sync.Mutex
+	failureHistory []string
+	// touchedFiles records unique workspace file paths modified by
+	// fileWriteTools during this run (guarded by touchedMu) so Failure
+	// Dossiers and verify_diff scope git diff strictly to touched files.
+	touchedMu    sync.Mutex
+	touchedFiles []string
+	touchedSet   map[string]bool
+	// budgetAdvice stores durable Stage 1 budget-cap Advisor guidance and the
+	// content index where it was first injected so subsequent warm turns
+	// splice it identically without busting prompt caches.
+	budgetAdviceMu sync.Mutex
+	budgetAdvice   string
+	budgetAdviceAt int
 	// parent is the run a sub-agent with its own budget was called from,
 	// or a budget several runs share (see Budget): its model calls count
 	// toward each run up the chain too.
@@ -152,16 +198,105 @@ type runState struct {
 	pruned atomic.Bool
 }
 
+func (st *runState) escalated() bool {
+	return st != nil && st.escalationStage.Load() > escalationNone
+}
+
 func (st *runState) recordFailure(summary string) {
-	st.lastFailureMu.Lock()
-	st.lastFailure = summary
-	st.lastFailureMu.Unlock()
+	if summary == "" {
+		return
+	}
+	st.failureMu.Lock()
+	st.failureHistory = append(st.failureHistory, summary)
+	if len(st.failureHistory) > maxFailureHistory {
+		st.failureHistory = append([]string(nil), st.failureHistory[len(st.failureHistory)-maxFailureHistory:]...)
+	}
+	st.failureMu.Unlock()
 }
 
 func (st *runState) lastFailureSummary() string {
-	st.lastFailureMu.Lock()
-	defer st.lastFailureMu.Unlock()
-	return st.lastFailure
+	st.failureMu.Lock()
+	defer st.failureMu.Unlock()
+	if len(st.failureHistory) == 0 {
+		return ""
+	}
+	return st.failureHistory[len(st.failureHistory)-1]
+}
+
+func (st *runState) recentFailures() []string {
+	st.failureMu.Lock()
+	defer st.failureMu.Unlock()
+	if len(st.failureHistory) == 0 {
+		return nil
+	}
+	return slices.Clone(st.failureHistory)
+}
+
+func (st *runState) recordTouchedFiles(paths ...string) {
+	if len(paths) == 0 {
+		return
+	}
+	st.touchedMu.Lock()
+	defer st.touchedMu.Unlock()
+	if st.touchedSet == nil {
+		st.touchedSet = map[string]bool{}
+	}
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		clean := filepath.Clean(p)
+		if clean == "." || st.touchedSet[clean] {
+			continue
+		}
+		st.touchedSet[clean] = true
+		st.touchedFiles = append(st.touchedFiles, clean)
+	}
+}
+
+func (st *runState) touchedFileList() []string {
+	st.touchedMu.Lock()
+	defer st.touchedMu.Unlock()
+	if len(st.touchedFiles) == 0 {
+		return nil
+	}
+	return slices.Clone(st.touchedFiles)
+}
+
+func (st *runState) setBudgetAdvice(text string, at int) {
+	st.budgetAdviceMu.Lock()
+	st.budgetAdvice = text
+	st.budgetAdviceAt = at
+	st.budgetAdviceMu.Unlock()
+}
+
+func (st *runState) getBudgetAdvice() (string, int, bool) {
+	st.budgetAdviceMu.Lock()
+	defer st.budgetAdviceMu.Unlock()
+	if st.budgetAdvice == "" {
+		return "", 0, false
+	}
+	return st.budgetAdvice, st.budgetAdviceAt, true
+}
+
+// addCallUsage accumulates a priced model call's tokens, call count, and USD
+// cost onto st and every enclosing parent runState without double-counting
+// session billing (Implements: TIER-13).
+func (st *runState) addCallUsage(call api.Call) {
+	microUSD := int64(math.Round(call.Usage.CostUSD * 1e6))
+	for cur := st; cur != nil; cur = cur.parent {
+		cur.modelCalls.Add(1)
+		if call.Usage.Input > 0 {
+			cur.inputTokens.Add(call.Usage.Input)
+		}
+		if call.Usage.Output > 0 {
+			cur.outputTokens.Add(call.Usage.Output)
+		}
+		if microUSD > 0 {
+			cur.costMicroUSD.Add(microUSD)
+		}
+	}
 }
 
 // effectiveTiers returns st's resolved tier settings, falling back to
@@ -308,8 +443,10 @@ type Engine struct {
 const warmCacheWindow = 5 * time.Minute
 
 type sessionCacheState struct {
-	lastCall time.Time
-	pruneCut int
+	lastCall  time.Time
+	pruneCut  int
+	switchCut int
+	lastModel string
 }
 
 func (e *Engine) nowTime() time.Time {
@@ -319,13 +456,18 @@ func (e *Engine) nowTime() time.Time {
 	return time.Now()
 }
 
-// pruneCutFor returns the cache-safe pruning horizon for sessionID on a
-// request of length n. On warm turns (lastCall within warmCacheWindow), the
-// horizon stays frozen so contents[:cut] stays byte-for-byte stable and
-// contents[cut:] stays strictly append-only. Once idle for at least
-// warmCacheWindow, the horizon advances to n once while the cache is already
-// cold, then freezes there on subsequent warm turns.
-func (e *Engine) pruneCutFor(sessionID string, n int) int {
+// pruneHorizonFor returns the cache-safe pruning horizon (cut), the prefix
+// boundary that crossed a cross-model switch (switchCut), and whether this
+// call itself crossed a model switch.
+//
+// On warm turns with the same modelKey (lastCall within warmCacheWindow), both
+// cut and switchCut stay frozen so contents[:cut] stays byte-for-byte stable
+// and contents[cut:] stays strictly append-only. On a cross-model switch
+// (lastModel != "" && lastModel != modelKey), the destination model's prefix
+// cache is guaranteed cold so both cut and switchCut advance immediately to n.
+// Once idle for at least warmCacheWindow on the same model, cut advances to n
+// while preserving switchCut.
+func (e *Engine) pruneHorizonFor(sessionID, modelKey string, n int) (cut, switchCut int, modelSwitch bool) {
 	now := e.nowTime()
 	e.cacheStateMu.Lock()
 	defer e.cacheStateMu.Unlock()
@@ -339,12 +481,27 @@ func (e *Engine) pruneCutFor(sessionID string, n int) int {
 	switch {
 	case st.lastCall.IsZero():
 		st.pruneCut = 0
+		st.switchCut = 0
+	case modelKey != "" && st.lastModel != "" && st.lastModel != modelKey:
+		st.pruneCut = n
+		st.switchCut = n
+		modelSwitch = true
 	case now.Sub(st.lastCall) >= warmCacheWindow:
 		st.pruneCut = n
 	}
 	st.lastCall = now
+	if modelKey != "" {
+		st.lastModel = modelKey
+	}
 	e.cacheState[sessionID] = st
-	return st.pruneCut
+	return st.pruneCut, st.switchCut, modelSwitch
+}
+
+// pruneCutFor returns the cache-safe pruning horizon for sessionID and whether
+// modelKey crossed a cross-model switch boundary.
+func (e *Engine) pruneCutFor(sessionID, modelKey string, n int) (cut int, modelSwitch bool) {
+	cut, _, modelSwitch = e.pruneHorizonFor(sessionID, modelKey, n)
+	return cut, modelSwitch
 }
 
 func (e *Engine) forgetCacheState(sessionID string) {
@@ -437,12 +594,41 @@ const (
 )
 
 // RecallObservation returns a paged Unicode slice of an archived tool
-// observation belonging to sessionID.
-func (e *Engine) RecallObservation(_ context.Context, sessionID, observationID string, offset, limit int) (tools.RecallObservationOutput, error) {
+// observation belonging to sessionID, falling back read-only to the owning
+// parent session chain (tools.OwnerSession / runState parents) for sub-agents.
+func (e *Engine) RecallObservation(ctx context.Context, sessionID, observationID string, offset, limit int) (tools.RecallObservationOutput, error) {
 	if e.obs == nil {
 		return tools.RecallObservationOutput{}, errors.New("observation archive is not initialized")
 	}
-	return e.obs.Recall(sessionID, observationID, offset, limit)
+	out, err := e.obs.Recall(sessionID, observationID, offset, limit)
+	if err == nil {
+		return out, nil
+	}
+	seen := map[string]bool{sessionID: true}
+	tryFallback := func(candidate string) (tools.RecallObservationOutput, bool) {
+		if candidate == "" || seen[candidate] {
+			return tools.RecallObservationOutput{}, false
+		}
+		seen[candidate] = true
+		if res, rerr := e.obs.Recall(candidate, observationID, offset, limit); rerr == nil {
+			return res, true
+		}
+		return tools.RecallObservationOutput{}, false
+	}
+	if owner := tools.OwnerSession(ctx); owner != "" {
+		if res, ok := tryFallback(owner); ok {
+			return res, nil
+		}
+	}
+	for st := stateFrom(ctx); st != nil; st = st.parent {
+		if res, ok := tryFallback(st.adkSessionID); ok {
+			return res, nil
+		}
+		if res, ok := tryFallback(st.sessionID); ok {
+			return res, nil
+		}
+	}
+	return tools.RecallObservationOutput{}, err
 }
 
 // Execute runs a prompt within a session and streams ADK events to the handler.
@@ -450,7 +636,7 @@ func (e *Engine) Execute(ctx context.Context, sessionID, prompt string, handler 
 	if sessionID == "" {
 		sessionID = "default"
 	}
-	st := &runState{sessionID: sessionID}
+	st := &runState{sessionID: sessionID, goal: prompt}
 	for _, o := range opts {
 		o(st)
 	}
@@ -492,8 +678,17 @@ func (e *Engine) Execute(ctx context.Context, sessionID, prompt string, handler 
 	}
 	ctx, span, index := e.startTurn(ctx, sessionID, turnAttrs...)
 	defer e.recordTurn(ctx, sessionID, span, index)
+	adkID := cmp.Or(st.adkSessionID, sessionID)
+	if owner := cmp.Or(st.ownerSession, func() string {
+		if st.adkSessionID != "" {
+			return sessionID
+		}
+		return ""
+	}()); owner != "" && tools.OwnerSession(ctx) == "" {
+		ctx = tools.WithOwnerSession(ctx, owner)
+	}
 	if p, ok := e.sessions.(pinner); ok {
-		defer p.Pin(sessionID)() // its events go to the session the runner loaded
+		defer p.Pin(adkID)() // its events go to the session the runner loaded
 	}
 	before := e.Usage(sessionID)
 	answered := false
@@ -526,22 +721,22 @@ func (e *Engine) Execute(ctx context.Context, sessionID, prompt string, handler 
 		}
 		return handler(ev)
 	}
-	err = drain(r.Run(ctx, "user", sessionID, userContent(prompt, st.attachments), rc), seen)
+	err = drain(r.Run(ctx, "user", adkID, userContent(prompt, st.attachments), rc), seen)
 	if errors.Is(err, api.ErrContextLength) && !answered && ctx.Err() == nil {
 		// Longer than the model reads: summarised to fit, without asking
 		// (the owner's decision), and the same model tried once more
 		// (spec_056 CA-111). The turn's prompt is in the session already.
-		if _, cerr := e.Compact(ctx, sessionID, "", 1); cerr == nil {
+		if _, cerr := e.Compact(ctx, adkID, "", 1); cerr == nil {
 			if notice := e.noticeTo(ctx); notice != nil {
 				notice(i18n.T("model.context_summarised", "model", modelName))
 			}
 			hasThought, hasVisible = false, false
-			err = drain(r.Run(withCompactedRetry(ctx), "user", sessionID, nil, rc), seen)
+			err = drain(r.Run(withCompactedRetry(ctx), "user", adkID, nil, rc), seen)
 		}
 	}
 	for recoveries := 0; err == nil && ctx.Err() == nil && hasThought && !hasVisible && recoveries < maxReasoningRecoveries; recoveries++ {
 		hasThought, hasVisible = false, false
-		err = drain(r.Run(ctx, "user", sessionID, userContent(reasoningRecoveryPrompt, nil), rc), seen)
+		err = drain(r.Run(ctx, "user", adkID, userContent(reasoningRecoveryPrompt, nil), rc), seen)
 	}
 	after := e.usage.Session(sessionID)
 	span.SetAttributes(
@@ -619,8 +814,10 @@ func (e *Engine) runnerFor(ctx context.Context, st *runState, attended bool) (*r
 		return nil, "", "", "", err
 	}
 	st.models = make(map[string]string, len(t.models))
+	st.modelKeys = make(map[string]string, len(t.models))
 	for name, m := range t.models {
 		st.models[name] = m.Name()
+		st.modelKeys[name] = modelKeyOf(m, e.cfg)
 	}
 	return t.runner, active, t.models[active].Name(), activeTier, nil
 }
@@ -749,9 +946,15 @@ func (e *Engine) InvokeSubagent(ctx context.Context, agentName, prompt string) (
 
 	subCtx := WithProviderToolPolicy(withSettingsLookup(context.WithValue(ctx, subagentDepthKey{}, depth+1), e.lookupSettings), e.providerToolPolicy())
 	subCtx = e.agentRun(subCtx, spec)
+	sessionID := fmt.Sprintf("subagent-%s-%d", agentName, e.subagentSeq.Add(1))
 	subState := stateFrom(subCtx)
 	if subState != nil {
+		subState.goal = prompt
+		subState.adkSessionID = sessionID
 		subState.resolvedTiers = e.resolvedTiers(subState)
+		if llm != nil {
+			subState.activeModel = func() string { return modelKeyOf(llm, e.cfg) }
+		}
 		if esc != nil {
 			subState.promoteModel = func(promoted model.LLM) {
 				esc.promote(promoted)
@@ -762,10 +965,14 @@ func (e *Engine) InvokeSubagent(ctx context.Context, agentName, prompt string) (
 	subCtx = withActiveTier(subCtx, activeTier)
 	// A sub-agent is never the primary one: only servers naming it are its.
 	subCtx = tools.WithPrimaryAgent(subCtx, "")
-	// Its shells and tasks count for the session that started it.
+	// Its shells and tasks count for the session that started it; derive a
+	// stable prompt_cache_key from <parentSessionID>:<agentName>:<modelID> so
+	// repeated invocations reuse cached system instructions and tool schemas
+	// (Implements: TIER-09).
+	parentSession := cmp.Or(e.sessionOf(ctx), tools.OwnerSession(ctx))
 	subCtx = tools.WithOwnerSession(subCtx, e.sessionOf(ctx))
+	subCtx = withSubagentCacheIdentity(subCtx, parentSession, agentName)
 	observe, _ := ctx.Value(subagentEventKey{}).(func(*session.Event))
-	sessionID := fmt.Sprintf("subagent-%s-%d", agentName, e.subagentSeq.Add(1))
 	hooks := e.toolReg.ScriptHooks()
 	hooks.Async(ctx, "subagent_start", agentName, tools.HookEvent{SessionID: e.sessionOf(ctx), Subagent: agentName, Prompt: prompt})
 	var lastReply string
@@ -773,6 +980,7 @@ func (e *Engine) InvokeSubagent(ctx context.Context, agentName, prompt string) (
 		e.recordTaskOutcome(subCtx, subState, agentName, activeTier, err)
 		e.scoped.forget(sessionID) // its session ends here: what it was handed goes with it
 		e.forgetCacheState(sessionID)
+		e.usage.Forget(sessionID)
 		if e.obs != nil {
 			e.obs.Forget(sessionID)
 		}
@@ -804,8 +1012,8 @@ func (e *Engine) InvokeSubagent(ctx context.Context, agentName, prompt string) (
 	if err == nil {
 		subState := stateFrom(subCtx)
 		resolved := e.resolvedTiers(subState)
-		if resolved.IsEnabled() && resolved.VerifyDiffEnabled() && activeTier == tiers.Mid && subState != nil && subState.wroteFiles.Load() {
-			if review := e.verifyDiff(subCtx, resolved, agentName, prompt, lastReply); review != "" {
+		if resolved.IsEnabled() && resolved.VerifyDiffEnabled() && activeTier == tiers.Mid && subState != nil && subState.wroteFiles.Load() && !subState.promotedToFrontier.Load() {
+			if review := e.verifyDiff(subCtx, resolved, agentName, prompt, lastReply, subState.touchedFileList()); review != "" {
 				lastReply = strings.TrimRight(lastReply, "\n") + "\n\n### Frontier Review\n" + review
 			}
 		}
@@ -863,7 +1071,7 @@ func (e *Engine) recordTaskOutcome(ctx context.Context, st *runState, agentName,
 	outcome := taskOutcomeLabel(err)
 	costUSD := float64(st.costMicroUSD.Load()) / 1e6
 	failures := st.taskToolFailures.Load()
-	escalated := st.tierEscalated.Load()
+	escalated := st.escalated()
 	tierLabel := cmp.Or(tier, "default")
 	observability.RecordTaskOutcome(ctx, agentName, tierLabel, escalated, outcome, costUSD, calls)
 	if e.toolReg != nil {

@@ -83,29 +83,7 @@ signing in is another way, chosen with blitz config set-auth.`,
 		Short: "Sign in to a provider: its tool opens the sign-in page",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, dir, err := settings(cmd)
-			if err != nil {
-				return err
-			}
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt) // Ctrl+C stops the sign-in
-			defer stop()
-			out := cmd.OutOrStdout()
-			fmt.Fprintln(out, i18n.T("signin.cli_start", "provider", args[0]))
-			st, err := s.SignIn(ctx, dir, args[0], profile, func(e client.SignInEvent) {
-				switch {
-				case e.Code != "":
-					fmt.Fprintf(out, "  %s\n  %s\n", e.Line, i18n.T("signin.cli_code", "code", e.Code))
-				case e.URL != "":
-					fmt.Fprintln(out, "  "+i18n.T("signin.cli_no_browser", "url", e.URL))
-				default:
-					fmt.Fprintf(out, "  %s\n", e.Line)
-				}
-			})
-			if err != nil {
-				return withCode(signInExit(err), err)
-			}
-			fmt.Fprintf(out, "✓ %s: %s\n", st.Provider, describeSignIn(st))
-			return nil
+			return runAuthSignIn(cmd, g, args[0], profile)
 		},
 	}
 	logout := &cobra.Command{
@@ -130,6 +108,43 @@ signing in is another way, chosen with blitz config set-auth.`,
 	}
 	cmd.AddCommand(status, login, logout)
 	return cmd
+}
+
+// runAuthSignIn runs a vendor CLI sign-in through blitzd and prints its
+// progress and outcome to cmd's stdout (shared by `blitz auth login` and
+// `blitz login`).
+func runAuthSignIn(cmd *cobra.Command, g *globalFlags, provider, profile string) error {
+	cfg, err := loadConfig(g)
+	if err != nil {
+		return err
+	}
+	dir, err := filepath.Abs(config.ExpandHome(cfg.Tools.WorkspaceDir))
+	if err != nil {
+		return err
+	}
+	sock, err := ensureService(cmd.Context())
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt) // Ctrl+C stops the sign-in
+	defer stop()
+	out := cmd.OutOrStdout()
+	fmt.Fprintln(out, i18n.T("signin.cli_start", "provider", provider))
+	st, err := client.AttachSettings(sock).SignIn(ctx, dir, provider, profile, func(e client.SignInEvent) {
+		switch {
+		case e.Code != "":
+			fmt.Fprintf(out, "  %s\n  %s\n", e.Line, i18n.T("signin.cli_code", "code", e.Code))
+		case e.URL != "":
+			fmt.Fprintln(out, "  "+i18n.T("signin.cli_no_browser", "url", e.URL))
+		default:
+			fmt.Fprintf(out, "  %s\n", e.Line)
+		}
+	})
+	if err != nil {
+		return withCode(signInExit(err), err)
+	}
+	fmt.Fprintf(out, "✓ %s: %s\n", st.Provider, describeSignIn(st))
+	return nil
 }
 
 // describeSignIn says how a provider's sign-in stands.

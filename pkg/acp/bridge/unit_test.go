@@ -17,9 +17,12 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -375,6 +378,7 @@ func TestElicitationPermissionAndErrorMapping(t *testing.T) {
 		err  error
 		code int
 	}{
+		{ErrAuthRequired, -32000},
 		{ErrInvalidParams, -32602},
 		{ErrSessionNotFound, -32002},
 		{context.Canceled, -32800},
@@ -446,6 +450,198 @@ func TestListModelOptionsAndEventSink(t *testing.T) {
 	assert.Equal(t, -32602, re.Code)
 }
 
+// TestAuthCapabilityAndReadiness covers supportsTerminalAuth, AuthMethod JSON
+// serialization, and describeHasReadyProvider variants (Implements: ACP-02).
+func TestAuthCapabilityAndReadiness(t *testing.T) {
+	capCases := []struct {
+		name string
+		caps acp.ClientCapabilities
+		want bool
+	}{
+		{name: "empty caps", caps: acp.ClientCapabilities{}, want: false},
+		{name: "terminal tool cap alone", caps: acp.ClientCapabilities{Terminal: true}, want: false},
+		{name: "auth.terminal true", caps: acp.ClientCapabilities{Auth: acp.AuthCapabilities{Terminal: true}}, want: true},
+		{name: "meta terminal-auth true", caps: acp.ClientCapabilities{Meta: acp.Meta{"terminal-auth": json.RawMessage("true")}}, want: true},
+		{name: "meta terminal-auth false", caps: acp.ClientCapabilities{Meta: acp.Meta{"terminal-auth": json.RawMessage("false")}}, want: false},
+		{name: "meta terminal-auth string", caps: acp.ClientCapabilities{Meta: acp.Meta{"terminal-auth": json.RawMessage(`"yes"`)}}, want: false},
+	}
+	for _, tc := range capCases {
+		t.Run("cap/"+tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, supportsTerminalAuth(tc.caps))
+		})
+	}
+
+	termMethods := authMethodsForCaps(acp.ClientCapabilities{Meta: acp.Meta{"terminal-auth": json.RawMessage("true")}})
+	raw, err := json.Marshal(termMethods)
+	require.NoError(t, err)
+	var decoded []map[string]any
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	require.Len(t, decoded, 1)
+	assert.Equal(t, "blitz-login", decoded[0]["id"])
+	assert.Equal(t, "terminal", decoded[0]["type"])
+	assert.Equal(t, []any{"login"}, decoded[0]["args"])
+
+	readyCases := []struct {
+		name string
+		resp *pb.DescribeConfigResponse
+		want bool
+	}{
+		{name: "nil response", resp: nil, want: false},
+		{name: "empty config", resp: &pb.DescribeConfigResponse{}, want: false},
+		{
+			name: "default template gemini without key",
+			resp: &pb.DescribeConfigResponse{
+				Provider: "gemini",
+				Providers: []*pb.ProviderConfig{
+					nil,
+					{Name: "gemini", KeySource: pb.KeySource_KEY_SOURCE_NONE},
+					{Name: "anthropic", KeySource: pb.KeySource_KEY_SOURCE_KEYCHAIN, KeyMissing: true},
+				},
+			},
+			want: false,
+		},
+		{name: "keychain api key ready", resp: &pb.DescribeConfigResponse{Providers: []*pb.ProviderConfig{{Name: "gemini", KeySource: pb.KeySource_KEY_SOURCE_KEYCHAIN}}}, want: true},
+		{name: "env api key ready", resp: &pb.DescribeConfigResponse{Providers: []*pb.ProviderConfig{{Name: "openai", KeySource: pb.KeySource_KEY_SOURCE_ENVIRONMENT}}}, want: true},
+		{name: "adc auth ready", resp: &pb.DescribeConfigResponse{Providers: []*pb.ProviderConfig{{Name: "gemini", Auth: "adc"}}}, want: true},
+		{name: "oauth auth ready", resp: &pb.DescribeConfigResponse{Providers: []*pb.ProviderConfig{{Name: "anthropic", Auth: "oauth"}}}, want: true},
+		{name: "ollama provider selected", resp: &pb.DescribeConfigResponse{Provider: "ollama"}, want: true},
+		{name: "ollama model configured", resp: &pb.DescribeConfigResponse{Models: map[string]string{"ollama": "llama3.2"}}, want: true},
+		{name: "bedrock in active providers", resp: &pb.DescribeConfigResponse{ActiveProviders: []string{"bedrock"}}, want: true},
+		{name: "custom api gateway configured", resp: &pb.DescribeConfigResponse{Api: &pb.ApiProviderSettings{BaseUrl: "https://gateway.example.com"}}, want: true},
+	}
+	for _, tc := range readyCases {
+		t.Run("ready/"+tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, describeHasReadyProvider(tc.resp))
+		})
+	}
+}
+
+// TestCheckAuthAndEnterpriseSignIn covers CheckAuth fail-open, workspace scope,
+// and EnterpriseSignIn streaming paths (Implements: ACP-02).
+func TestCheckAuthAndEnterpriseSignIn(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	var nilCore *Core
+	require.NoError(t, nilCore.CheckAuth(ctx, dir))
+	require.NoError(t, nilCore.AuthenticateEnterprise(ctx))
+
+	noCfgCore, err := NewCore(DaemonClients{Sessions: &fakeSessionsClient{}, Workspaces: &fakeWorkspacesClient{}}, Options{DefaultCwd: dir})
+	require.NoError(t, err)
+	defer noCfgCore.Close()
+	require.NoError(t, noCfgCore.CheckAuth(ctx, dir))
+
+	errCfg := &fakeConfigClient{describeErr: errors.New("rpc unavailable")}
+	errCore, err := NewCore(DaemonClients{Sessions: &fakeSessionsClient{}, Workspaces: &fakeWorkspacesClient{}, Config: errCfg}, Options{DefaultCwd: dir})
+	require.NoError(t, err)
+	defer errCore.Close()
+	require.NoError(t, errCore.CheckAuth(ctx, dir))
+
+	wsCfg := &fakeConfigClient{
+		describeFn: func(_ context.Context, req *connect.Request[pb.DescribeConfigRequest]) (*connect.Response[pb.DescribeConfigResponse], error) {
+			if req.Msg.GetWorkspace() != "" {
+				return connect.NewResponse(&pb.DescribeConfigResponse{Provider: "ollama"}), nil
+			}
+			return connect.NewResponse(&pb.DescribeConfigResponse{}), nil
+		},
+	}
+	wsCore, err := NewCore(DaemonClients{Sessions: &fakeSessionsClient{}, Workspaces: &fakeWorkspacesClient{}, Config: wsCfg}, Options{DefaultCwd: dir})
+	require.NoError(t, err)
+	defer wsCore.Close()
+	require.NoError(t, wsCore.CheckAuth(ctx, dir))
+
+	entCfg := &fakeConfigClient{
+		describeResp:   &pb.DescribeConfigResponse{},
+		enterpriseResp: &pb.GetEnterpriseResponse{State: &pb.EnterpriseState{Url: "https://blitz.acme.com", SignedIn: true}},
+	}
+	entCore, err := NewCore(DaemonClients{Sessions: &fakeSessionsClient{}, Workspaces: &fakeWorkspacesClient{}, Config: entCfg}, Options{DefaultCwd: dir})
+	require.NoError(t, err)
+	defer entCore.Close()
+	require.NoError(t, entCore.CheckAuth(ctx, dir))
+	require.NoError(t, entCore.AuthenticateEnterprise(ctx))
+
+	entCfg.enterpriseResp = &pb.GetEnterpriseResponse{State: &pb.EnterpriseState{}}
+	assert.ErrorIs(t, entCore.CheckAuth(ctx, dir), ErrAuthRequired)
+	assert.ErrorIs(t, entCore.AuthenticateEnterprise(ctx), ErrAuthRequired)
+
+	entCfg.enterpriseErr = errors.New("enterprise rpc fail")
+	assert.Error(t, entCore.AuthenticateEnterprise(ctx))
+
+	// Exercise AuthenticateEnterprise over a real Connect streaming handler.
+	streamCases := []struct {
+		name      string
+		signInFn  func(context.Context, *connect.Request[pb.EnterpriseSignInRequest], *connect.ServerStream[pb.EnterpriseSignInResponse]) error
+		wantErr   bool
+		wantAuthE bool
+	}{
+		{
+			name: "enterprise sign-in stream completes signed in",
+			signInFn: func(_ context.Context, _ *connect.Request[pb.EnterpriseSignInRequest], s *connect.ServerStream[pb.EnterpriseSignInResponse]) error {
+				if err := s.Send(&pb.EnterpriseSignInResponse{Url: "https://blitz.acme.com/login"}); err != nil {
+					return err
+				}
+				return s.Send(&pb.EnterpriseSignInResponse{Done: true, State: &pb.EnterpriseState{Url: "https://blitz.acme.com", SignedIn: true}})
+			},
+		},
+		{
+			name: "enterprise sign-in stream ends without sign-in",
+			signInFn: func(_ context.Context, _ *connect.Request[pb.EnterpriseSignInRequest], s *connect.ServerStream[pb.EnterpriseSignInResponse]) error {
+				return s.Send(&pb.EnterpriseSignInResponse{Done: true, State: &pb.EnterpriseState{Url: "https://blitz.acme.com", SignedIn: false}})
+			},
+			wantErr:   true,
+			wantAuthE: true,
+		},
+		{
+			name: "enterprise sign-in stream error propagates",
+			signInFn: func(context.Context, *connect.Request[pb.EnterpriseSignInRequest], *connect.ServerStream[pb.EnterpriseSignInResponse]) error {
+				return connect.NewError(connect.CodeInternal, errors.New("idp error"))
+			},
+			wantErr: true,
+		},
+	}
+	for _, tc := range streamCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			path, handler := pb.NewConfigServiceHandler(&stubEnterpriseHandler{signInFn: tc.signInFn})
+			mux.Handle(path, handler)
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			c, err := NewCore(DaemonClients{
+				Sessions:   &fakeSessionsClient{},
+				Workspaces: &fakeWorkspacesClient{},
+				Config:     pb.NewConfigServiceClient(srv.Client(), srv.URL),
+			}, Options{DefaultCwd: dir})
+			require.NoError(t, err)
+			defer c.Close()
+
+			err = c.AuthenticateEnterprise(ctx)
+			if !tc.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			if tc.wantAuthE {
+				assert.ErrorIs(t, err, ErrAuthRequired)
+			}
+		})
+	}
+}
+
+type stubEnterpriseHandler struct {
+	pb.UnimplementedConfigServiceHandler
+	signInFn func(context.Context, *connect.Request[pb.EnterpriseSignInRequest], *connect.ServerStream[pb.EnterpriseSignInResponse]) error
+}
+
+func (s *stubEnterpriseHandler) GetEnterprise(context.Context, *connect.Request[pb.GetEnterpriseRequest]) (*connect.Response[pb.GetEnterpriseResponse], error) {
+	return connect.NewResponse(&pb.GetEnterpriseResponse{
+		State: &pb.EnterpriseState{Url: "https://blitz.acme.com", SignedIn: false},
+	}), nil
+}
+
+func (s *stubEnterpriseHandler) EnterpriseSignIn(ctx context.Context, req *connect.Request[pb.EnterpriseSignInRequest], stream *connect.ServerStream[pb.EnterpriseSignInResponse]) error {
+	return s.signInFn(ctx, req, stream)
+}
+
 type fakeSessionsClient struct{ pb.SessionServiceClient }
 
 type fakeWorkspacesClient struct{ pb.WorkspaceServiceClient }
@@ -456,7 +652,12 @@ func (f *fakeWorkspacesClient) GetServiceInfo(context.Context, *connect.Request[
 
 type fakeConfigClient struct {
 	pb.ConfigServiceClient
-	resp *pb.ListModelsResponse
+	resp           *pb.ListModelsResponse
+	describeFn     func(context.Context, *connect.Request[pb.DescribeConfigRequest]) (*connect.Response[pb.DescribeConfigResponse], error)
+	describeResp   *pb.DescribeConfigResponse
+	describeErr    error
+	enterpriseResp *pb.GetEnterpriseResponse
+	enterpriseErr  error
 }
 
 func (f *fakeConfigClient) ListModels(context.Context, *connect.Request[pb.ListModelsRequest]) (*connect.Response[pb.ListModelsResponse], error) {
@@ -464,6 +665,29 @@ func (f *fakeConfigClient) ListModels(context.Context, *connect.Request[pb.ListM
 		return connect.NewResponse(&pb.ListModelsResponse{}), nil
 	}
 	return connect.NewResponse(f.resp), nil
+}
+
+func (f *fakeConfigClient) DescribeConfig(ctx context.Context, req *connect.Request[pb.DescribeConfigRequest]) (*connect.Response[pb.DescribeConfigResponse], error) {
+	if f.describeFn != nil {
+		return f.describeFn(ctx, req)
+	}
+	if f.describeErr != nil {
+		return nil, f.describeErr
+	}
+	if f.describeResp != nil {
+		return connect.NewResponse(f.describeResp), nil
+	}
+	return connect.NewResponse(&pb.DescribeConfigResponse{Provider: "ollama"}), nil
+}
+
+func (f *fakeConfigClient) GetEnterprise(context.Context, *connect.Request[pb.GetEnterpriseRequest]) (*connect.Response[pb.GetEnterpriseResponse], error) {
+	if f.enterpriseErr != nil {
+		return nil, f.enterpriseErr
+	}
+	if f.enterpriseResp != nil {
+		return connect.NewResponse(f.enterpriseResp), nil
+	}
+	return connect.NewResponse(&pb.GetEnterpriseResponse{State: &pb.EnterpriseState{}}), nil
 }
 
 type fakeSink struct{}

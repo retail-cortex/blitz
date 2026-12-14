@@ -8,8 +8,8 @@ weight: 69
 | | |
 |---|---|
 | Status | **Implemented** (v1.5.0): thin `blitz acp` stdio subcommand (`apps/cli/acp.go`), `coder/acp-go-sdk` v1 wire adapter and forward-compatible version negotiation (`pkg/acp/bridge/v1.go`), protocol-agnostic bridge core ready for ACP v2 (`pkg/acp/bridge/core.go`), fail-closed permissions (`Approve`), question elicitation (`Answer`), and process table turn tracking (`PR-02`). |
-| Source | `apps/cli/acp.go`, `apps/cli/main.go`, `apps/cli/helpgroups.go`, `pkg/acp/bridge/core.go`, `pkg/acp/bridge/v1.go`, `pkg/acp/bridge/turn.go`, `pkg/acp/bridge/sessions.go`, `pkg/acp/bridge/serve.go`, `pkg/acp/bridge/workgroup.go`, `proto/blitz/v1/session.proto`, `proto/blitz/v1/workspace.proto`, `proto/blitz/v1/config.proto` |
-| Tests | `pkg/acp/bridge/bridge_test.go`, `apps/cli/acp_test.go` |
+| Source | `apps/cli/acp.go`, `apps/cli/login.go`, `apps/cli/main.go`, `apps/cli/helpgroups.go`, `pkg/acp/bridge/auth.go`, `pkg/acp/bridge/core.go`, `pkg/acp/bridge/v1.go`, `pkg/acp/bridge/turn.go`, `pkg/acp/bridge/sessions.go`, `pkg/acp/bridge/serve.go`, `pkg/acp/bridge/workgroup.go`, `proto/blitz/v1/session.proto`, `proto/blitz/v1/workspace.proto`, `proto/blitz/v1/config.proto` |
+| Tests | `pkg/acp/bridge/bridge_test.go`, `pkg/acp/bridge/bridge_auth_test.go`, `pkg/acp/bridge/unit_test.go`, `apps/cli/acp_test.go`, `apps/cli/login_test.go` |
 | Depends on | [spec_020_cli](spec_020_cli.md) (`blitz` CLI command tree and conventions), [spec_021_service](spec_021_service.md) (`blitzd` socket Connect API), [spec_005_approvals](spec_005_approvals.md) (fail-closed approval gate), [spec_006_filetools](spec_006_filetools.md) (file sandbox, blocked paths, checkpoints and `/undo`), [spec_007_shell](spec_007_shell.md) (OS sandbox, process guard), [spec_052_processes](spec_052_processes.md) (`PR-02` process table tracking) |
 
 ## 1. Purpose
@@ -44,6 +44,7 @@ flowchart LR
   - Implements ACP v1 (`protocolVersion: 1`, Schema `1.34.1`) backed by `coder/acp-go-sdk` (`pkg/acp/bridge/v1.go`).
   - **Forward-Compatible Version Negotiation**: When a client sends `initialize` requesting `protocolVersion >= 2`, Blitz responds with `protocolVersion: 1` per ACP negotiation rules, enabling seamless connection for v2 clients supporting v1 fallback.
   - Advertises `AgentInfo{Name: "blitz", Version: ...}` and `AgentCapabilities` (`LoadSession: true`, `Image: true`, `EmbeddedContext: true`, session list/title/delete capabilities).
+  - **Authentication & Registry Terminal Auth**: Detects client terminal authentication support via either `clientCapabilities.auth.terminal == true` or `clientCapabilities._meta["terminal-auth"] == true` (as sent by `agentclientprotocol/registry`) and advertises `AuthMethodTerminalInline{id: "blitz-login", type: "terminal", args: ["login"]}` (backing interactive `blitz login`), falling back to an agent auth method (`id: "local"`) otherwise. Gates `session/new` and `session/prompt` with JSON-RPC `AUTH_REQUIRED` (`-32000`, carrying `authMethods`) when `ConfigService.DescribeConfig` and `GetEnterprise` show no usable provider or Enterprise sign-in configured; `authenticate` verifies readiness via `ConfigService` (or triggers Enterprise sign-in for `"enterprise"`).
   - All core session routing, stream event conversion, cancellation, permission handling, and configuration bridging reside in a protocol-agnostic core (`pkg/acp/bridge/core.go`), isolating the v1 SDK wire adapter and ensuring trivial drop-in replacement when an ACP v2 SDK becomes available.
 
 - **ACP-03** **Session lifecycle.**

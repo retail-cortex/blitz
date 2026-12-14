@@ -146,6 +146,27 @@ func inWorkspace(req api.ApprovalRequest) bool {
 	return true
 }
 
+// oneShotKey tags ephemeral one-shot auxiliary model calls (Stage 1 Frontier
+// Advisor, verify_diff, edge_compress, auto-reviewer, prompt hooks, and goal
+// judging). google.golang.org/genai v1.77.0's GenerateContentConfig does not
+// yet expose cache_control (and Gemini's GenerateContent REST endpoint rejects
+// unknown fields); tagging ctx explicitly identifies one-shot calls for
+// adapters/telemetry and pairs with keeping Tools nil and prompts compact so
+// normal Failure Dossiers and diffs stay under Gemini 4's 4,096-token
+// implicit-cache write surcharge floor.
+type oneShotKey struct{}
+
+// withOneShot marks ctx as a single-turn, non-conversational one-shot call.
+func withOneShot(ctx context.Context) context.Context {
+	return context.WithValue(ctx, oneShotKey{}, true)
+}
+
+// isOneShot reports whether ctx is marked as a one-shot auxiliary model call.
+func isOneShot(ctx context.Context) bool {
+	v, _ := ctx.Value(oneShotKey{}).(bool)
+	return v
+}
+
 // askModel has llm answer prompt under instruction, and counts its tokens
 // for the session.
 func (e *Engine) askModel(ctx context.Context, llm model.LLM, instruction, prompt string) (string, error) {
@@ -153,8 +174,12 @@ func (e *Engine) askModel(ctx context.Context, llm model.LLM, instruction, promp
 }
 
 // askModelCapped has llm answer prompt under instruction with an optional
-// MaxOutputTokens cap (0: uncapped), and counts its tokens for the session.
+// MaxOutputTokens cap (0: uncapped) as an explicit one-shot call (Tools: nil
+// and compact prompts so normal Failure Dossiers / diffs stay under Gemini 4's
+// 4,096-token implicit-cache write surcharge floor), and counts its tokens for
+// the session.
 func (e *Engine) askModelCapped(ctx context.Context, llm model.LLM, instruction, prompt string, maxOutputTokens int32) (string, error) {
+	ctx = withOneShot(ctx)
 	text, served, usage, err := askWithLimit(ctx, llm, instruction, prompt, maxOutputTokens)
 	if err != nil {
 		return "", err
@@ -171,7 +196,10 @@ func (e *Engine) askModelCapped(ctx context.Context, llm model.LLM, instruction,
 	if st != nil {
 		c.Task = st.taskID
 	}
-	e.charge(ctx, c)
+	call := e.charge(ctx, c)
+	if st != nil {
+		st.addCallUsage(call)
+	}
 	return text, nil
 }
 
@@ -183,13 +211,18 @@ func Ask(ctx context.Context, llm model.LLM, instruction, prompt string) (text, 
 }
 
 func askWithLimit(ctx context.Context, llm model.LLM, instruction, prompt string, maxOutputTokens int32) (text, served string, usage *genai.GenerateContentResponseUsageMetadata, err error) {
-	cfg := &genai.GenerateContentConfig{SystemInstruction: genai.NewContentFromText(instruction, genai.RoleUser)}
+	ctx = withOneShot(ctx)
+	cfg := &genai.GenerateContentConfig{
+		SystemInstruction: genai.NewContentFromText(instruction, genai.RoleUser),
+		Tools:             nil, // one-shot: omit tool schemas to keep prompts below Gemini 4's 4,096-token cache floor
+	}
 	if maxOutputTokens > 0 {
 		cfg.MaxOutputTokens = maxOutputTokens
 	}
 	llmReq := &model.LLMRequest{
 		Contents: []*genai.Content{genai.NewContentFromText(prompt, genai.RoleUser)},
 		Config:   cfg,
+		Tools:    nil,
 	}
 	var b strings.Builder
 	served = llm.Name()

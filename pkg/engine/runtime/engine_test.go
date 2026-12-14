@@ -251,3 +251,136 @@ func TestReasoningOnlyFinishRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestRunStateFailuresAndTouchedFiles(t *testing.T) {
+	t.Run("failure history bounding and accessors", func(t *testing.T) {
+		st := &runState{}
+		assert.Empty(t, st.lastFailureSummary())
+		assert.Nil(t, st.recentFailures())
+
+		// Empty summary is ignored.
+		st.recordFailure("")
+		assert.Empty(t, st.lastFailureSummary())
+		assert.Nil(t, st.recentFailures())
+
+		// Exceeding maxFailureHistory retains only the most recent entries.
+		for i := range maxFailureHistory + 3 {
+			st.recordFailure("fail-" + string(rune('a'+i)))
+		}
+		got := st.recentFailures()
+		require.Len(t, got, maxFailureHistory)
+		assert.Equal(t, "fail-d", got[0])
+		assert.Equal(t, got[len(got)-1], st.lastFailureSummary())
+	})
+
+	t.Run("touched files deduplication and filtering", func(t *testing.T) {
+		st := &runState{}
+		assert.Nil(t, st.touchedFileList())
+
+		// Empty call is a no-op.
+		st.recordTouchedFiles()
+		assert.Nil(t, st.touchedFileList())
+
+		st.recordTouchedFiles("", "   ", ".", "./a.go", "a.go", "dir/../b.go", "c.go")
+		assert.Equal(t, []string{"a.go", "b.go", "c.go"}, st.touchedFileList())
+	})
+}
+
+func TestEngineRecallObservationFallbacks(t *testing.T) {
+	f := newEngineWith(t, fixtureOpts{opts: []Option{WithObservationDir(t.TempDir())}}, textContent("ok"))
+	obsOwner := f.eng.obs.Archive("owner-sess", "from owner")
+	obsADK := f.eng.obs.Archive("adk-sess", "from adk")
+	obsParent := f.eng.obs.Archive("parent-sess", "from parent")
+
+	tests := []struct {
+		name      string
+		nilObs    bool
+		ctx       context.Context
+		sessionID string
+		obsID     string
+		wantText  string
+		wantErr   string
+	}{
+		{
+			name:      "nil observation archive returns error",
+			nilObs:    true,
+			ctx:       context.Background(),
+			sessionID: "s1",
+			obsID:     obsOwner,
+			wantErr:   "observation archive is not initialized",
+		},
+		{
+			name:      "falls back to OwnerSession from context",
+			ctx:       tools.WithOwnerSession(context.Background(), "owner-sess"),
+			sessionID: "sub-sess",
+			obsID:     obsOwner,
+			wantText:  "from owner",
+		},
+		{
+			name: "falls back to runState adkSessionID",
+			ctx: context.WithValue(context.Background(), runStateKey{}, &runState{
+				sessionID:    "sub-sess",
+				adkSessionID: "adk-sess",
+			}),
+			sessionID: "sub-sess",
+			obsID:     obsADK,
+			wantText:  "from adk",
+		},
+		{
+			name: "falls back through parent runState chain to sessionID",
+			ctx: context.WithValue(
+				tools.WithOwnerSession(context.Background(), "sub-sess"),
+				runStateKey{},
+				&runState{
+					sessionID: "sub-sess",
+					parent:    &runState{sessionID: "parent-sess"},
+				},
+			),
+			sessionID: "sub-sess",
+			obsID:     obsParent,
+			wantText:  "from parent",
+		},
+		{
+			name: "miss across all candidates returns original error",
+			ctx: context.WithValue(
+				tools.WithOwnerSession(context.Background(), "owner-sess"),
+				runStateKey{},
+				&runState{sessionID: "sub-sess", adkSessionID: "adk-sess", parent: &runState{sessionID: "parent-sess"}},
+			),
+			sessionID: "sub-sess",
+			obsID:     "obs_" + strings.Repeat("0", 64),
+			wantErr:   "unknown observation in this session",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := f.eng
+			if tc.nilObs {
+				eng = &Engine{}
+			}
+			got, err := eng.RecallObservation(tc.ctx, tc.sessionID, tc.obsID, 0, 100)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantText, got.Text)
+		})
+	}
+}
+
+func TestExecuteEmptySessionIDDefaultsToDefault(t *testing.T) {
+	var notices []string
+	f := newEngineWith(t, fixtureOpts{
+		opts: []Option{WithNotice(func(msg string) { notices = append(notices, msg) })},
+	}, textContent("hello default"))
+
+	require.NoError(t, f.eng.Execute(context.Background(), "", "hi", nil))
+	assert.Equal(t, 1, f.eng.Usage("default").Calls)
+
+	if s := f.eng.toolReg.ScriptHooks(); s != nil && s.Notify != nil {
+		s.Notify(context.Background(), "hook ping")
+		assert.Equal(t, []string{"hook ping"}, notices)
+	}
+}

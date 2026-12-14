@@ -666,6 +666,13 @@ func (w *Workspace) flowMode(ctx context.Context, f flows.Flow) (context.Context
 
 func (w *Workspace) driveFlow(ctx context.Context, sessionID string, f flows.Flow, input string, on func(api.Event), runID string, resume *genai.FunctionResponse, replay map[string]Replayed) (res api.TurnResult, err error) {
 	run := &flowRun{f: f, input: input, session: sessionID, on: on, runID: runID, replay: replay, agent: w.engine.ActiveAgent()}
+	tracker := &flowStepTracker{runID: runID}
+	ctx = withFlowTracker(ctx, tracker)
+	defer func() {
+		for _, id := range tracker.ephemeralIDs() {
+			w.engine.ForgetSession(context.WithoutCancel(ctx), id)
+		}
+	}()
 	var held api.PermissionMode
 	ctx, run.mode, held = w.flowMode(ctx, f)
 	// Its receipt (WF-19): stopping the run through it cancels ctx.

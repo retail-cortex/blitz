@@ -170,7 +170,8 @@ func (e *Engine) compressToolField(ctx context.Context, toolName, key, raw strin
 	if llm == nil {
 		return "", false
 	}
-	cctx, cancel := context.WithTimeout(withActiveTier(ctx, tiers.Lightweight), edgeCompressTimeout)
+	// Explicit one-shot Lightweight extraction call (Tools: nil via askModelCapped).
+	cctx, cancel := context.WithTimeout(withOneShot(withActiveTier(ctx, tiers.Lightweight)), edgeCompressTimeout)
 	defer cancel()
 	prompt := fmt.Sprintf("Tool: %s\nField: %s\n\n%s", toolName, key, raw)
 	text, err := e.askModelCapped(cctx, llm, edgeCompressInstruction, prompt, 0)

@@ -67,7 +67,7 @@ func newEnterpriseModel(ctx context.Context, cfg *config.Config, name string, po
 	if err != nil {
 		return nil, err
 	}
-	return buildAPIModel(ctx, p, m.ID, pol)
+	return buildAPIModel(ctx, p, m.ID, pol, cfg.LLM.Anthropic.CacheTTL)
 }
 
 // enterpriseProvider signs requests for one of the organization's models

@@ -21,11 +21,11 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"math"
 	"strings"
 	"sync/atomic"
 
 	"github.com/retail-cortex/blitz/pkg/api"
+	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/audit"
 	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
@@ -114,14 +114,15 @@ func (e *Engine) beforeModel(ctx agent.Context, req *model.LLMRequest) (*model.L
 	}
 	if req != nil {
 		sessionID := cmp.Or(ctx.SessionID(), e.sessionOf(ctx))
-		cut := e.pruneCutFor(sessionID, len(req.Contents))
+		modelKey := e.activeModelKey(ctx, req)
+		cut, switchCut, _ := e.pruneHorizonFor(sessionID, modelKey, len(req.Contents))
 		var archive observationArchiver
 		if e.obs != nil && sessionID != "" {
 			archive = func(_, _, raw string) string {
 				return e.obs.Archive(sessionID, raw)
 			}
 		}
-		req.Contents = pruneRequestContentsWithArchive(req.Contents, cut, archive)
+		req.Contents = pruneRequestContentsWithSwitch(req.Contents, cut, switchCut, archive)
 		if st := stateFrom(ctx); st != nil {
 			st.pruned.Store(true)
 		}
@@ -134,6 +135,64 @@ func (e *Engine) beforeModel(ctx agent.Context, req *model.LLMRequest) (*model.L
 		req.Contents = e.expandContents(req.Contents)
 	}
 	return nil, nil
+}
+
+// modelKeyOf returns a normalized "provider/model" key for llm (or llm.Name()
+// when provider cannot be determined), used to detect cross-model switches.
+func modelKeyOf(llm model.LLM, cfg *config.Config) string {
+	if llm == nil {
+		return ""
+	}
+	name := strings.TrimSpace(llm.Name())
+	if name == "" {
+		return ""
+	}
+	if prov := providerForModel(llm, cfg); prov != "" {
+		if p, m := ParseModelRef(name, prov); p != "" {
+			return p + "/" + m
+		}
+		return prov + "/" + name
+	}
+	return name
+}
+
+// activeModelKey resolves the normalized provider/model key for the model
+// about to serve req in beforeModel.
+func (e *Engine) activeModelKey(ctx agent.Context, req *model.LLMRequest) string {
+	if st := stateFrom(ctx); st != nil {
+		if st.activeModel != nil {
+			if k := st.activeModel(); k != "" {
+				return k
+			}
+		}
+		if ctx != nil && st.modelKeys[ctx.AgentName()] != "" {
+			return st.modelKeys[ctx.AgentName()]
+		}
+	}
+	var agentLLM model.LLM
+	if ctx != nil {
+		e.mu.RLock()
+		agentLLM = e.modelForLocked(ctx.AgentName())
+		e.mu.RUnlock()
+	}
+	if req != nil && req.Model != "" {
+		if agentLLM != nil && req.Model == agentLLM.Name() {
+			return modelKeyOf(agentLLM, e.cfg)
+		}
+		p, m := ParseModelRef(req.Model, DefaultProvider(e.cfg))
+		if p != "" {
+			return p + "/" + m
+		}
+		return m
+	}
+	if st := stateFrom(ctx); st != nil && ctx != nil && st.models[ctx.AgentName()] != "" {
+		p, m := ParseModelRef(st.models[ctx.AgentName()], DefaultProvider(e.cfg))
+		if p != "" {
+			return p + "/" + m
+		}
+		return m
+	}
+	return modelKeyOf(agentLLM, e.cfg)
 }
 
 // expandSecrets is text with {secrets:key} values put in, and those used
@@ -241,7 +300,11 @@ func (e *Engine) afterModel(ctx agent.Context, resp *model.LLMResponse, respErr 
 		writes = int64(v)
 	}
 	o, _ := originOf(resp)
-	c := Charge{Session: id, Purpose: api.PurposeTurn, Model: served, Origin: o, Usage: resp.UsageMetadata, CacheWrites: writes}
+	scope := id
+	if ctx != nil && ctx.SessionID() != "" {
+		scope = ctx.SessionID()
+	}
+	c := Charge{Session: id, Scope: scope, Purpose: api.PurposeTurn, Model: served, Origin: o, Usage: resp.UsageMetadata, CacheWrites: writes}
 	st := stateFrom(ctx)
 	tier := activeTierFrom(ctx)
 	if st != nil && st.promotedToFrontier.Load() {
@@ -259,21 +322,7 @@ func (e *Engine) afterModel(ctx agent.Context, resp *model.LLMResponse, respErr 
 		return nil, nil
 	}
 	call := e.charge(ctx, c)
-	// Accumulate task-level model calls and USD cost up the parent chain
-	// without double-counting session billing (Implements: TIER-13).
-	microUSD := int64(math.Round(call.Usage.CostUSD * 1e6))
-	for cur := st; cur != nil; cur = cur.parent {
-		cur.modelCalls.Add(1)
-		if call.Usage.Input > 0 {
-			cur.inputTokens.Add(call.Usage.Input)
-		}
-		if call.Usage.Output > 0 {
-			cur.outputTokens.Add(call.Usage.Output)
-		}
-		if microUSD > 0 {
-			cur.costMicroUSD.Add(microUSD)
-		}
-	}
+	st.addCallUsage(call)
 	return nil, nil
 }
 
@@ -451,6 +500,7 @@ func (e *Engine) afterTool(ctx agent.Context, t tool.Tool, args, result map[stri
 	} else {
 		if st := stateFrom(ctx); st != nil && isFileWriteTool(t.Name()) {
 			st.wroteFiles.Store(true)
+			st.recordTouchedFiles(writtenPathsFrom(t.Name(), args, result)...)
 		}
 		if !PlanAllows(t.Name()) {
 			clearFailures(ctx) // a successful state-changing call resets the churn breaker (HE-07a)
