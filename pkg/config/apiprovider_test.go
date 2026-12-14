@@ -200,17 +200,20 @@ func TestAPIConfigModelsList(t *testing.T) {
 	assert.True(t, APIConfig{ModelsHeaders: own}.UsesToken(), "the list's headers")
 }
 
-// SetProvider writes the api provider's settings; Describe shows them with
-// header values withheld; a header saved without a value keeps its own.
-func TestSetProviderAPI(t *testing.T) {
+const testMultiLineTokenScript = "curl -s https://auth.example.com/token\n| jq -r .token"
+
+func saveAPIProvider(t *testing.T, s APIProviderSettings) error {
+	t.Helper()
+	_, err := SetProvider("", "", ProviderChoice{Provider: "api", Model: "gpt-5", API: &s})
+	return err
+}
+
+func seedAPIProvider(t *testing.T) {
+	t.Helper()
 	keysEnv(t)
-	save := func(s APIProviderSettings) error {
-		_, err := SetProvider("", "", ProviderChoice{Provider: "api", Model: "gpt-5", API: &s})
-		return err
-	}
-	require.NoError(t, save(APIProviderSettings{
+	require.NoError(t, saveAPIProvider(t, APIProviderSettings{
 		BaseURL:             " https://gateway.example.com ",
-		TokenScript:         "curl -s https://auth.example.com/token\n| jq -r .token",
+		TokenScript:         testMultiLineTokenScript,
 		TokenScriptLanguage: ScriptShell,
 		Headers: []APIHeader{
 			{Name: "Authorization", Value: "Bearer " + TokenPlaceholder},
@@ -219,13 +222,25 @@ func TestSetProviderAPI(t *testing.T) {
 			{Name: "X.Odd", Value: "quoted key"},
 		},
 	}))
+}
+
+// SetProvider writes the api provider's settings and Describe shows them with
+// header values withheld except for token placeholders.
+func TestSetProviderAPIRoundTrip(t *testing.T) {
+	seedAPIProvider(t)
+
 	cfg, err := Load("")
 	require.NoError(t, err)
 	assert.Equal(t, "api", cfg.LLM.Provider)
 	assert.Equal(t, "gpt-5", cfg.ModelName())
 	assert.Equal(t, "https://gateway.example.com", cfg.LLM.API.BaseURL, "trimmed")
-	assert.Equal(t, "curl -s https://auth.example.com/token\n| jq -r .token", cfg.LLM.API.TokenScript, "a multi-line script round-trips")
-	assert.Equal(t, map[string]string{"Authorization": "Bearer " + TokenPlaceholder, "X-Api-Key": TokenPlaceholder, "X-Tenant": "secret-tenant", "X.Odd": "quoted key"}, cfg.LLM.API.Headers)
+	assert.Equal(t, testMultiLineTokenScript, cfg.LLM.API.TokenScript, "a multi-line script round-trips")
+	assert.Equal(t, map[string]string{
+		"Authorization": "Bearer " + TokenPlaceholder,
+		"X-Api-Key":     TokenPlaceholder,
+		"X-Tenant":      "secret-tenant",
+		"X.Odd":         "quoted key",
+	}, cfg.LLM.API.Headers)
 
 	info, err := Describe("", "")
 	require.NoError(t, err)
@@ -237,106 +252,125 @@ func TestSetProviderAPI(t *testing.T) {
 		{Name: "X-Tenant", HasValue: true},
 		{Name: "X.Odd", HasValue: true},
 	}, info.API.Headers, "only values using the token are shown, with the text around it")
+}
 
-	t.Run("each model's API, the paths and the list", func(t *testing.T) {
-		require.NoError(t, save(APIProviderSettings{
-			BaseURL: "https://gateway.example.com", TokenScript: "echo t",
-			Headers:    []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
-			ModelsPath: " /v1/models ",
-			APIs:       map[string]string{"claude-sonnet-4.5": GatewayMessages, "*": GatewayChatCompletions, " ": GatewayGemini},
-			Paths:      map[string]string{GatewayMessages: "/v1/messages", GatewayGemini: ""},
-		}))
-		cfg, err := Load("")
-		require.NoError(t, err)
-		assert.Equal(t, "/v1/models", cfg.LLM.API.ModelsPath)
-		assert.Equal(t, map[string]string{"claude-sonnet-4.5": GatewayMessages, "*": GatewayChatCompletions}, cfg.LLM.API.APIs, "a model name with a dot, and *, are quoted keys; empty ones dropped")
-		assert.Equal(t, map[string]string{GatewayMessages: "/v1/messages"}, cfg.LLM.API.Paths)
-		info, err := Describe("", "")
-		require.NoError(t, err)
-		assert.Equal(t, "/v1/models", info.API.ModelsPath)
-		assert.Equal(t, cfg.LLM.API.APIs, info.API.APIs)
-		assert.Equal(t, cfg.LLM.API.Paths, info.API.Paths)
+// Each model's API, endpoint paths, and external model list headers round-trip (MDL-114, MDL-115).
+func TestSetProviderAPIModelsAndRoutes(t *testing.T) {
+	seedAPIProvider(t)
 
-		// Another server's list, with headers of its own (MDL-115): saved,
-		// described as the gateway's are, values withheld but the token's.
-		require.NoError(t, save(APIProviderSettings{
-			BaseURL: "https://gateway.example.com", TokenScript: "echo t",
-			Headers:       []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
-			ModelsPath:    "https://catalog.example.com/v1/models",
-			ModelsHeaders: []APIHeader{{Name: "Authorization", Value: "Bearer " + TokenPlaceholder}, {Name: "X-Catalog", Value: "secret-catalog"}},
-		}))
-		cfg, err = Load("")
-		require.NoError(t, err)
-		assert.Equal(t, "https://catalog.example.com/v1/models", cfg.LLM.API.ModelsPath)
-		assert.Equal(t, map[string]string{"Authorization": "Bearer " + TokenPlaceholder, "X-Catalog": "secret-catalog"}, cfg.LLM.API.ModelsHeaders)
-		info, err = Describe("", "")
-		require.NoError(t, err)
-		assert.Equal(t, []APIHeaderInfo{{Name: "Authorization", Value: "Bearer " + TokenPlaceholder, HasValue: true}, {Name: "X-Catalog", HasValue: true}}, info.API.ModelsHeaders)
-		// One left without a value keeps its own; one left out is removed.
-		require.NoError(t, save(APIProviderSettings{
-			BaseURL: "https://gateway.example.com", TokenScript: "echo t",
-			Headers:       []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
-			ModelsPath:    "https://catalog.example.com/v1/models",
-			ModelsHeaders: []APIHeader{{Name: "X-Catalog"}},
-		}))
-		cfg, err = Load("")
-		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"X-Catalog": "secret-catalog"}, cfg.LLM.API.ModelsHeaders)
-		assert.ErrorContains(t, save(APIProviderSettings{
-			BaseURL: "https://gateway.example.com", TokenScript: "echo t",
-			Headers:       []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}},
-			ModelsHeaders: []APIHeader{{Name: "X-New"}},
-		}), `models_headers "X-New" needs a value`)
+	require.NoError(t, saveAPIProvider(t, APIProviderSettings{
+		BaseURL: "https://gateway.example.com", TokenScript: "echo t",
+		Headers:    []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
+		ModelsPath: " /v1/models ",
+		APIs:       map[string]string{"claude-sonnet-4.5": GatewayMessages, "*": GatewayChatCompletions, " ": GatewayGemini},
+		Paths:      map[string]string{GatewayMessages: "/v1/messages", GatewayGemini: ""},
+	}))
+	cfg, err := Load("")
+	require.NoError(t, err)
+	assert.Equal(t, "/v1/models", cfg.LLM.API.ModelsPath)
+	assert.Equal(t, map[string]string{"claude-sonnet-4.5": GatewayMessages, "*": GatewayChatCompletions}, cfg.LLM.API.APIs, "a model name with a dot, and *, are quoted keys; empty ones dropped")
+	assert.Equal(t, map[string]string{GatewayMessages: "/v1/messages"}, cfg.LLM.API.Paths)
+	info, err := Describe("", "")
+	require.NoError(t, err)
+	assert.Equal(t, "/v1/models", info.API.ModelsPath)
+	assert.Equal(t, cfg.LLM.API.APIs, info.API.APIs)
+	assert.Equal(t, cfg.LLM.API.Paths, info.API.Paths)
 
-		// Saving again replaces them: what's left out is removed.
-		require.NoError(t, save(APIProviderSettings{
-			BaseURL: "https://gateway.example.com", TokenScript: "echo t",
-			Headers:               []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
-			ModelsValuesPath:      " result.items ",
-			ModelsIDPath:          " code ",
-			ModelsDisplayNamePath: " meta.label ",
-			APIs:                  map[string]string{"*": GatewayResponses},
-		}))
-		cfg, err = Load("")
-		require.NoError(t, err)
-		assert.Empty(t, cfg.LLM.API.ModelsPath)
-		assert.Equal(t, "result.items", cfg.LLM.API.ModelsValuesPath)
-		assert.Equal(t, "code", cfg.LLM.API.ModelsIDPath)
-		assert.Equal(t, "meta.label", cfg.LLM.API.ModelsDisplayNamePath)
-		assert.True(t, cfg.LLM.API.HasModelsMapping())
-		assert.Equal(t, map[string]string{"*": GatewayResponses}, cfg.LLM.API.APIs)
-		assert.Empty(t, cfg.LLM.API.Paths)
-		info, err = Describe("", "")
-		require.NoError(t, err)
-		assert.Equal(t, "result.items", info.API.ModelsValuesPath)
-		assert.Equal(t, "code", info.API.ModelsIDPath)
-		assert.Equal(t, "meta.label", info.API.ModelsDisplayNamePath)
+	// Another server's list, with headers of its own (MDL-115): saved,
+	// described as the gateway's are, values withheld but the token's.
+	require.NoError(t, saveAPIProvider(t, APIProviderSettings{
+		BaseURL: "https://gateway.example.com", TokenScript: "echo t",
+		Headers:       []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
+		ModelsPath:    "https://catalog.example.com/v1/models",
+		ModelsHeaders: []APIHeader{{Name: "Authorization", Value: "Bearer " + TokenPlaceholder}, {Name: "X-Catalog", Value: "secret-catalog"}},
+	}))
+	cfg, err = Load("")
+	require.NoError(t, err)
+	assert.Equal(t, "https://catalog.example.com/v1/models", cfg.LLM.API.ModelsPath)
+	assert.Equal(t, map[string]string{"Authorization": "Bearer " + TokenPlaceholder, "X-Catalog": "secret-catalog"}, cfg.LLM.API.ModelsHeaders)
+	info, err = Describe("", "")
+	require.NoError(t, err)
+	assert.Equal(t, []APIHeaderInfo{{Name: "Authorization", Value: "Bearer " + TokenPlaceholder, HasValue: true}, {Name: "X-Catalog", HasValue: true}}, info.API.ModelsHeaders)
 
-		// Clearing the JSON paths removes them from the file.
-		require.NoError(t, save(APIProviderSettings{
-			BaseURL: "https://gateway.example.com", TokenScript: "echo t",
-			Headers: []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
-			APIs:    map[string]string{"*": GatewayResponses},
-		}))
-		cfg, err = Load("")
-		require.NoError(t, err)
-		assert.False(t, cfg.LLM.API.HasModelsMapping())
-		assert.Empty(t, cfg.LLM.API.ModelsValuesPath)
-		assert.Empty(t, cfg.LLM.API.ModelsIDPath)
-		assert.Empty(t, cfg.LLM.API.ModelsDisplayNamePath)
-	})
+	// One left without a value keeps its own; one left out is removed.
+	require.NoError(t, saveAPIProvider(t, APIProviderSettings{
+		BaseURL: "https://gateway.example.com", TokenScript: "echo t",
+		Headers:       []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
+		ModelsPath:    "https://catalog.example.com/v1/models",
+		ModelsHeaders: []APIHeader{{Name: "X-Catalog"}},
+	}))
+	cfg, err = Load("")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"X-Catalog": "secret-catalog"}, cfg.LLM.API.ModelsHeaders)
+	assert.ErrorContains(t, saveAPIProvider(t, APIProviderSettings{
+		BaseURL: "https://gateway.example.com", TokenScript: "echo t",
+		Headers:       []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}},
+		ModelsHeaders: []APIHeader{{Name: "X-New"}},
+	}), `models_headers "X-New" needs a value`)
+}
 
-	t.Run("empty value keeps it, missing header is removed", func(t *testing.T) {
-		require.NoError(t, save(APIProviderSettings{
-			BaseURL:     "https://gateway.example.com",
-			TokenScript: "echo t",
-			Headers:     []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
-		}))
-		cfg, err := Load("")
-		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"X-Api-Key": TokenPlaceholder, "X-Tenant": "secret-tenant"}, cfg.LLM.API.Headers)
-		assert.Empty(t, cfg.LLM.API.TokenScriptLanguage, "\"\" removes the language: shell")
-	})
+// Saving model discovery JSON paths replaces prior settings and clearing them removes them (MDL-116).
+func TestSetProviderAPIModelsMapping(t *testing.T) {
+	seedAPIProvider(t)
+
+	require.NoError(t, saveAPIProvider(t, APIProviderSettings{
+		BaseURL: "https://gateway.example.com", TokenScript: "echo t",
+		Headers:               []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
+		ModelsValuesPath:      " result.items ",
+		ModelsIDPath:          " code ",
+		ModelsDisplayNamePath: " meta.label ",
+		APIs:                  map[string]string{"*": GatewayResponses},
+	}))
+	cfg, err := Load("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.LLM.API.ModelsPath)
+	assert.Equal(t, "result.items", cfg.LLM.API.ModelsValuesPath)
+	assert.Equal(t, "code", cfg.LLM.API.ModelsIDPath)
+	assert.Equal(t, "meta.label", cfg.LLM.API.ModelsDisplayNamePath)
+	assert.True(t, cfg.LLM.API.HasModelsMapping())
+	assert.Equal(t, map[string]string{"*": GatewayResponses}, cfg.LLM.API.APIs)
+	assert.Empty(t, cfg.LLM.API.Paths)
+
+	info, err := Describe("", "")
+	require.NoError(t, err)
+	assert.Equal(t, "result.items", info.API.ModelsValuesPath)
+	assert.Equal(t, "code", info.API.ModelsIDPath)
+	assert.Equal(t, "meta.label", info.API.ModelsDisplayNamePath)
+
+	// Clearing the JSON paths removes them from the file.
+	require.NoError(t, saveAPIProvider(t, APIProviderSettings{
+		BaseURL: "https://gateway.example.com", TokenScript: "echo t",
+		Headers: []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
+		APIs:    map[string]string{"*": GatewayResponses},
+	}))
+	cfg, err = Load("")
+	require.NoError(t, err)
+	assert.False(t, cfg.LLM.API.HasModelsMapping())
+	assert.Empty(t, cfg.LLM.API.ModelsValuesPath)
+	assert.Empty(t, cfg.LLM.API.ModelsIDPath)
+	assert.Empty(t, cfg.LLM.API.ModelsDisplayNamePath)
+}
+
+// A header saved without a value keeps its own; an omitted header is removed.
+func TestSetProviderAPIHeaderUpdates(t *testing.T) {
+	seedAPIProvider(t)
+
+	require.NoError(t, saveAPIProvider(t, APIProviderSettings{
+		BaseURL:     "https://gateway.example.com",
+		TokenScript: "echo t",
+		Headers:     []APIHeader{{Name: "X-Api-Key", Value: TokenPlaceholder}, {Name: "X-Tenant"}},
+	}))
+	cfg, err := Load("")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"X-Api-Key": TokenPlaceholder, "X-Tenant": "secret-tenant"}, cfg.LLM.API.Headers)
+	assert.Empty(t, cfg.LLM.API.TokenScriptLanguage, "\"\" removes the language: shell")
+}
+
+// Invalid SetProvider API choices are refused without modifying the settings file.
+func TestSetProviderAPIRefused(t *testing.T) {
+	seedAPIProvider(t)
+	info, err := Describe("", "")
+	require.NoError(t, err)
 
 	refused := map[string]struct {
 		choice ProviderChoice

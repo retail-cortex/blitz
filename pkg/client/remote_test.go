@@ -120,11 +120,8 @@ func TestRemoteRunGitHook(t *testing.T) {
 	assert.ErrorIs(t, err, api.ErrUnknownHook)
 }
 
-// With the service gone, the calls that return an error return one.
-func TestRemoteCallsFailWithoutTheService(t *testing.T) {
-	r, _ := gone(t)
-	ctx := context.Background()
-	for name, call := range map[string]func() error{
+func remoteErrorCalls(ctx context.Context, r *Remote) map[string]func() error {
+	return map[string]func() error{
 		"Run": func() error {
 			_, err := r.Run(ctx, "s", api.Turn{Text: "hi", Timeout: time.Minute}, func(api.Event) {})
 			return err
@@ -196,7 +193,14 @@ func TestRemoteCallsFailWithoutTheService(t *testing.T) {
 		"QueryGraph":           func() error { _, err := r.QueryGraph(ctx, api.GraphQuery{Operation: "overview"}); return err },
 		"Reindex":              r.Reindex,
 		"ClearApprovals":       func() error { _, err := r.ClearApprovals(); return err },
-	} {
+	}
+}
+
+// With the service gone, the calls that return an error return one.
+func TestRemoteCallsFailWithoutTheService(t *testing.T) {
+	r, _ := gone(t)
+	ctx := context.Background()
+	for name, call := range remoteErrorCalls(ctx, r) {
 		t.Run(name, func(t *testing.T) {
 			assert.Error(t, call())
 		})
@@ -266,23 +270,23 @@ func TestRemoteCallsWarnWithoutTheService(t *testing.T) {
 	assert.Equal(t, api.TrustUnknown, r.ProjectSettings().State, "not \"nothing to trust\" (N26 api-client-config#29)")
 }
 
-// The rest of Backend over a live service: sessions, models, skills,
-// memory, languages, changes, images, notes and the like come back as
-// the local workspace would return them.
-func TestRemoteBackendCalls(t *testing.T) {
+func newTestRemoteBackend(t *testing.T) *Remote {
+	t.Helper()
 	create := call("create_file", map[string]any{"path": "made.txt", "content": "hi\n"})
 	r := attach(t, func(c *config.Config) {
 		c.Blitz.AutoApprove, c.Blitz.PermissionMode = false, "default"
 		c.Hooks.PromptSubmit = []config.HookConfig{{Command: "true"}}
 		c.Web.Enabled = false
 	}, create, text("made"), text("second"))
+	t.Cleanup(func() { assert.NoError(t, r.Close()) })
+	return r
+}
+
+// runSeededRemoteSession opens a session and runs two turns (one approved file write
+// and a follow-up turn) for tests that exercise session history, checkpoints, or undo.
+func runSeededRemoteSession(t *testing.T, r *Remote) api.SessionInfo {
+	t.Helper()
 	ctx := context.Background()
-
-	_, found := r.ActiveSession()
-	assert.False(t, found, "a session before any was opened")
-	assert.ErrorIs(t, r.ClearGoal(), api.ErrNoActiveSession)
-
-	// A turn whose write is approved for good, through the UI.
 	r.SetUI(func(context.Context, api.ApprovalRequest) (api.Decision, error) { return api.DecisionAlways, nil }, nil)
 	s, err := r.NewSession()
 	require.NoError(t, err)
@@ -290,185 +294,215 @@ func TestRemoteBackendCalls(t *testing.T) {
 	require.NoError(t, err)
 	_, err = r.Run(ctx, s.ID, api.Turn{Text: "again"}, func(api.Event) {})
 	require.NoError(t, err)
+	return s
+}
 
-	t.Run("sessions", func(t *testing.T) {
-		list, err := r.ListSessions(true)
-		require.NoError(t, err)
-		assert.Len(t, list, 1)
-		loaded, branched, err := r.LoadSession(s.ID)
-		require.NoError(t, err)
-		assert.False(t, branched)
-		assert.Equal(t, s.ID, loaded.ID)
-		snap, err := r.SaveSnapshot("snap", false)
-		require.NoError(t, err)
-		assert.Equal(t, "snap", snap.Snapshot)
-		renamed, err := r.RenameSession("Renamed")
-		require.NoError(t, err)
-		assert.Equal(t, "Renamed", renamed.Title)
-		md, err := r.ExportSession(s.ID)
-		require.NoError(t, err)
-		assert.Contains(t, md, "make a file")
-		_, err = r.SessionUsage()
-		require.NoError(t, err)
-		info, err := r.Context(true)
-		require.NoError(t, err)
-		assert.NotEmpty(t, info.Parts)
-		n, prompt := r.SearchSession("again")
-		assert.Positive(t, n)
-		assert.NotEmpty(t, prompt)
-		g, err := r.SetGoal("tests pass")
-		require.NoError(t, err)
-		assert.Equal(t, "tests pass", g.Condition)
-		g, err = r.Goal()
-		require.NoError(t, err)
-		assert.Equal(t, "tests pass", g.Condition)
-		require.NoError(t, r.ClearGoal())
-		_, err = r.Goal()
-		assert.ErrorIs(t, err, api.ErrNoGoal)
-		compacted, err := r.Compact(ctx, "keep the file names")
-		require.NoError(t, err)
-		assert.Positive(t, compacted.EventsCompacted)
-		forked, err := r.ForkSession(ctx, 0)
-		require.NoError(t, err)
-		assert.NotEqual(t, s.ID, forked.ID)
-		assert.Empty(t, r.TakeProcessNotices(s.ID))
-	})
+// Session operations over a live service come back as the local workspace returns them.
+func TestRemoteBackendSessions(t *testing.T) {
+	r := newTestRemoteBackend(t)
+	ctx := context.Background()
 
-	t.Run("agents and models", func(t *testing.T) {
-		a, err := r.SetAgent(ctx, "qa")
-		require.NoError(t, err)
-		assert.Equal(t, "qa", a.Name)
-		assert.Equal(t, "qa", r.ActiveAgent().Name)
-		pin, err := r.SetModel(ctx, "gemini/gemini-2.5-pro")
-		require.NoError(t, err)
-		assert.Empty(t, pin)
-		assert.Equal(t, "gemini-2.5-pro", r.Model().Name)
-		_, err = r.PinModel(ctx, "qa", "anthropic/claude-haiku-4-5")
-		require.NoError(t, err)
-		un, err := r.Unpin(ctx, "qa")
-		require.NoError(t, err)
-		assert.Equal(t, "qa", un.Agent)
-		_, err = r.UpdateModelSettings("gpt-5", false, []api.Setting{{Key: "max_tokens", Value: "100"}, {Key: "seed", Value: "7"}})
-		require.NoError(t, err)
-		ms, err := r.ModelSettings("openai/gpt-5")
-		require.NoError(t, err)
-		require.NotNil(t, ms.Settings.MaxTokens)
-		assert.Equal(t, 100, *ms.Settings.MaxTokens)
-		require.NotNil(t, ms.Settings.Seed)
-		assert.Equal(t, 7, *ms.Settings.Seed)
-		_, err = r.ModelSettings("a=b")
-		assert.ErrorIs(t, err, api.ErrBadModelRef)
-		assert.Equal(t, "qa", r.Settings().Agent)
-	})
+	_, found := r.ActiveSession()
+	assert.False(t, found, "a session before any was opened")
+	assert.ErrorIs(t, r.ClearGoal(), api.ErrNoActiveSession)
 
-	t.Run("skills and tools", func(t *testing.T) {
-		skills := r.ListSkills()
-		require.NotEmpty(t, skills)
-		assert.NotEmpty(t, r.SearchSkills(skills[0].Name))
-		sk, ok := r.Skill(skills[0].Name)
-		assert.True(t, ok)
-		assert.Equal(t, skills[0].Name, sk.Name)
-		_, ok = r.Skill("nope")
-		assert.False(t, ok, "an unknown skill")
-		envs, err := r.ListEnvs()
-		require.NoError(t, err)
-		assert.Empty(t, envs)
-		assert.NoError(t, r.RemoveEnv("nope"))
-		pruned, err := r.PruneEnvs()
-		require.NoError(t, err)
-		assert.Zero(t, pruned.Removed)
-		assert.Empty(t, r.ListMCPServers())
-		assert.NotEmpty(t, r.ActiveAgentTools().Tools)
-		assert.NotEmpty(t, r.ListStyles())
-		var active []string
-		for _, p := range r.ListPersonalities() {
-			if p.Active {
-				active = append(active, p.Name)
-			}
+	s := runSeededRemoteSession(t, r)
+
+	list, err := r.ListSessions(true)
+	require.NoError(t, err)
+	assert.Len(t, list, 1)
+	loaded, branched, err := r.LoadSession(s.ID)
+	require.NoError(t, err)
+	assert.False(t, branched)
+	assert.Equal(t, s.ID, loaded.ID)
+	snap, err := r.SaveSnapshot("snap", false)
+	require.NoError(t, err)
+	assert.Equal(t, "snap", snap.Snapshot)
+	renamed, err := r.RenameSession("Renamed")
+	require.NoError(t, err)
+	assert.Equal(t, "Renamed", renamed.Title)
+	md, err := r.ExportSession(s.ID)
+	require.NoError(t, err)
+	assert.Contains(t, md, "make a file")
+	_, err = r.SessionUsage()
+	require.NoError(t, err)
+	info, err := r.Context(true)
+	require.NoError(t, err)
+	assert.NotEmpty(t, info.Parts)
+	n, prompt := r.SearchSession("again")
+	assert.Positive(t, n)
+	assert.NotEmpty(t, prompt)
+	g, err := r.SetGoal("tests pass")
+	require.NoError(t, err)
+	assert.Equal(t, "tests pass", g.Condition)
+	g, err = r.Goal()
+	require.NoError(t, err)
+	assert.Equal(t, "tests pass", g.Condition)
+	require.NoError(t, r.ClearGoal())
+	_, err = r.Goal()
+	assert.ErrorIs(t, err, api.ErrNoGoal)
+	compacted, err := r.Compact(ctx, "keep the file names")
+	require.NoError(t, err)
+	assert.Positive(t, compacted.EventsCompacted)
+	forked, err := r.ForkSession(ctx, 0)
+	require.NoError(t, err)
+	assert.NotEqual(t, s.ID, forked.ID)
+	assert.Empty(t, r.TakeProcessNotices(s.ID))
+}
+
+// Agent, model, pin, and model-setting calls over a live service.
+func TestRemoteBackendAgentsAndModels(t *testing.T) {
+	r := newTestRemoteBackend(t)
+	ctx := context.Background()
+
+	a, err := r.SetAgent(ctx, "qa")
+	require.NoError(t, err)
+	assert.Equal(t, "qa", a.Name)
+	assert.Equal(t, "qa", r.ActiveAgent().Name)
+	pin, err := r.SetModel(ctx, "gemini/gemini-2.5-pro")
+	require.NoError(t, err)
+	assert.Empty(t, pin)
+	assert.Equal(t, "gemini-2.5-pro", r.Model().Name)
+	_, err = r.PinModel(ctx, "qa", "anthropic/claude-haiku-4-5")
+	require.NoError(t, err)
+	un, err := r.Unpin(ctx, "qa")
+	require.NoError(t, err)
+	assert.Equal(t, "qa", un.Agent)
+	_, err = r.UpdateModelSettings("gpt-5", false, []api.Setting{{Key: "max_tokens", Value: "100"}, {Key: "seed", Value: "7"}})
+	require.NoError(t, err)
+	ms, err := r.ModelSettings("openai/gpt-5")
+	require.NoError(t, err)
+	require.NotNil(t, ms.Settings.MaxTokens)
+	assert.Equal(t, 100, *ms.Settings.MaxTokens)
+	require.NotNil(t, ms.Settings.Seed)
+	assert.Equal(t, 7, *ms.Settings.Seed)
+	_, err = r.ModelSettings("a=b")
+	assert.ErrorIs(t, err, api.ErrBadModelRef)
+	assert.Equal(t, "qa", r.Settings().Agent)
+}
+
+// Skills, envs, MCP servers, tools, styles, personalities, and hooks over a live service.
+func TestRemoteBackendSkillsAndTools(t *testing.T) {
+	r := newTestRemoteBackend(t)
+
+	skills := r.ListSkills()
+	require.NotEmpty(t, skills)
+	assert.NotEmpty(t, r.SearchSkills(skills[0].Name))
+	sk, ok := r.Skill(skills[0].Name)
+	assert.True(t, ok)
+	assert.Equal(t, skills[0].Name, sk.Name)
+	_, ok = r.Skill("nope")
+	assert.False(t, ok, "an unknown skill")
+	envs, err := r.ListEnvs()
+	require.NoError(t, err)
+	assert.Empty(t, envs)
+	assert.NoError(t, r.RemoveEnv("nope"))
+	pruned, err := r.PruneEnvs()
+	require.NoError(t, err)
+	assert.Zero(t, pruned.Removed)
+	assert.Empty(t, r.ListMCPServers())
+	assert.NotEmpty(t, r.ActiveAgentTools().Tools)
+	assert.NotEmpty(t, r.ListStyles())
+	var active []string
+	for _, p := range r.ListPersonalities() {
+		if p.Active {
+			active = append(active, p.Name)
 		}
-		assert.Equal(t, []string{"default"}, active, "the workspace's personality")
-		assert.NotEmpty(t, r.ListHooks(), "the configured hook")
-	})
+	}
+	assert.Equal(t, []string{"default"}, active, "the workspace's personality")
+	assert.NotEmpty(t, r.ListHooks(), "the configured hook")
+}
 
-	t.Run("memory, notes and languages", func(t *testing.T) {
-		p, err := r.AddMemory(ctx, "Run make test.")
-		require.NoError(t, err)
-		paths, err := r.ReloadMemory(ctx)
-		require.NoError(t, err)
-		assert.Contains(t, paths, p)
-		reloaded, err := r.Reload(ctx)
-		require.NoError(t, err)
-		assert.Contains(t, reloaded.Files, p)
-		assert.Empty(t, reloaded.Problems)
-		assert.NotEmpty(t, r.MemoryFiles())
-		notes, err := r.ListNotes()
-		require.NoError(t, err)
-		assert.Empty(t, notes)
-		assert.ErrorIs(t, r.ForgetNote("nope"), api.ErrNoNote)
-		locales, _ := r.AvailableLocales()
-		assert.NotEmpty(t, locales)
-		ch, err := r.SetLocale(ctx, "fr-CA")
-		require.NoError(t, err)
-		assert.Equal(t, "fr-CA", ch.Tag)
-		_, err = r.SetLocale(ctx, "not a language at all")
-		assert.ErrorIs(t, err, api.ErrUnknownLocale)
-	})
+// Memory, notes, and locale calls over a live service.
+func TestRemoteBackendMemoryNotesAndLanguages(t *testing.T) {
+	r := newTestRemoteBackend(t)
+	ctx := context.Background()
 
-	t.Run("changes", func(t *testing.T) {
-		_, _, err := r.LoadSession(s.ID) // not the fork
-		require.NoError(t, err)
-		require.NotEmpty(t, r.ListCheckpoints())
-		assert.Contains(t, r.SessionDiff(), "made.txt")
-		approvals := r.ListApprovals()
-		require.NotEmpty(t, approvals, "approved for good")
-		require.Eventually(t, func() bool { s := r.SearchStatus(); return !s.LastScan.IsZero() && !s.Scanning }, 20*time.Second, 20*time.Millisecond)
-		found, err := r.Search(ctx, api.SearchQuery{Text: "hi", Sources: []string{api.SearchFiles}})
-		require.NoError(t, err)
-		require.NotEmpty(t, found.Hits, "made.txt, which the turn wrote")
-		assert.Equal(t, "made.txt", found.Hits[0].Ref)
-		gRes, err := r.QueryGraph(ctx, api.GraphQuery{Operation: "overview"})
-		require.NoError(t, err)
-		assert.Equal(t, "overview", gRes.Operation)
-		assert.NotNil(t, gRes.Stats)
-		require.NoError(t, r.Reindex())
-		_, err = r.Search(ctx, api.SearchQuery{Text: "x", Sources: []string{"email"}})
-		assert.ErrorIs(t, err, api.ErrUnknownSearchSource)
-		n, err := r.RevokeApprovals(approvals[0].Key)
-		require.NoError(t, err)
-		assert.Equal(t, 1, n)
-		n, err = r.ClearApprovals()
-		require.NoError(t, err)
-		assert.Zero(t, n, "none left")
-		// Another chat's /undo leaves this one's turn alone.
-		_, err = r.Undo("another-chat", false)
-		assert.ErrorContains(t, err, "nothing to undo in this chat")
-		undone, err := r.Undo("", false)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"made.txt"}, undone.Restored)
-		_, err = r.Undo("", false)
-		assert.ErrorIs(t, err, api.ErrNothingToUndo)
-		_, err = r.GitDiff(ctx, true)
-		assert.Error(t, err, "not a repository")
-		p := r.ProjectSettings()
-		assert.Equal(t, api.TrustNone, p.State)
-	})
+	p, err := r.AddMemory(ctx, "Run make test.")
+	require.NoError(t, err)
+	paths, err := r.ReloadMemory(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, paths, p)
+	reloaded, err := r.Reload(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, reloaded.Files, p)
+	assert.Empty(t, reloaded.Problems)
+	assert.NotEmpty(t, r.MemoryFiles())
+	notes, err := r.ListNotes()
+	require.NoError(t, err)
+	assert.Empty(t, notes)
+	assert.ErrorIs(t, r.ForgetNote("nope"), api.ErrNoNote)
+	locales, _ := r.AvailableLocales()
+	assert.NotEmpty(t, locales)
+	ch, err := r.SetLocale(ctx, "fr-CA")
+	require.NoError(t, err)
+	assert.Equal(t, "fr-CA", ch.Tag)
+	_, err = r.SetLocale(ctx, "not a language at all")
+	assert.ErrorIs(t, err, api.ErrUnknownLocale)
+}
 
-	t.Run("images and search", func(t *testing.T) {
-		var buf bytes.Buffer
-		require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 3))))
-		img, err := r.AddImage("paste.png", buf.Bytes())
-		require.NoError(t, err)
-		assert.Equal(t, 4, img.Width)
-		require.NoError(t, os.WriteFile(filepath.Join(r.Dir(), "b.png"), buf.Bytes(), 0o644))
-		var warned []string
-		imgs, err := r.LoadAttachments(nil, "see @b.png and @missing.png", func(w string) { warned = append(warned, w) })
-		require.NoError(t, err)
-		assert.Len(t, imgs, 1)
-		assert.Len(t, warned, 1, "the missing mention")
-		_, err = r.SearchProvider()
-		assert.ErrorIs(t, err, api.ErrNoFetch, "web access is off")
-		_, err = r.SearchWeb(ctx, "x")
-		assert.ErrorIs(t, err, api.ErrNoFetch)
-	})
-	assert.NoError(t, r.Close())
+// Checkpoints, diffs, approvals, search, graph, undo, and trust state over a live service.
+func TestRemoteBackendChanges(t *testing.T) {
+	r := newTestRemoteBackend(t)
+	ctx := context.Background()
+	s := runSeededRemoteSession(t, r)
+
+	_, _, err := r.LoadSession(s.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, r.ListCheckpoints())
+	assert.Contains(t, r.SessionDiff(), "made.txt")
+	approvals := r.ListApprovals()
+	require.NotEmpty(t, approvals, "approved for good")
+	require.Eventually(t, func() bool { st := r.SearchStatus(); return !st.LastScan.IsZero() && !st.Scanning }, 20*time.Second, 20*time.Millisecond)
+	found, err := r.Search(ctx, api.SearchQuery{Text: "hi", Sources: []string{api.SearchFiles}})
+	require.NoError(t, err)
+	require.NotEmpty(t, found.Hits, "made.txt, which the turn wrote")
+	assert.Equal(t, "made.txt", found.Hits[0].Ref)
+	gRes, err := r.QueryGraph(ctx, api.GraphQuery{Operation: "overview"})
+	require.NoError(t, err)
+	assert.Equal(t, "overview", gRes.Operation)
+	assert.NotNil(t, gRes.Stats)
+	require.NoError(t, r.Reindex())
+	_, err = r.Search(ctx, api.SearchQuery{Text: "x", Sources: []string{"email"}})
+	assert.ErrorIs(t, err, api.ErrUnknownSearchSource)
+	n, err := r.RevokeApprovals(approvals[0].Key)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	n, err = r.ClearApprovals()
+	require.NoError(t, err)
+	assert.Zero(t, n, "none left")
+	// Another chat's /undo leaves this one's turn alone.
+	_, err = r.Undo("another-chat", false)
+	assert.ErrorContains(t, err, "nothing to undo in this chat")
+	undone, err := r.Undo("", false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"made.txt"}, undone.Restored)
+	_, err = r.Undo("", false)
+	assert.ErrorIs(t, err, api.ErrNothingToUndo)
+	_, err = r.GitDiff(ctx, true)
+	assert.Error(t, err, "not a repository")
+	p := r.ProjectSettings()
+	assert.Equal(t, api.TrustNone, p.State)
+}
+
+// Image attachments and disabled web-search errors over a live service.
+func TestRemoteBackendImagesAndSearch(t *testing.T) {
+	r := newTestRemoteBackend(t)
+	ctx := context.Background()
+
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 3))))
+	img, err := r.AddImage("paste.png", buf.Bytes())
+	require.NoError(t, err)
+	assert.Equal(t, 4, img.Width)
+	require.NoError(t, os.WriteFile(filepath.Join(r.Dir(), "b.png"), buf.Bytes(), 0o644))
+	var warned []string
+	imgs, err := r.LoadAttachments(nil, "see @b.png and @missing.png", func(w string) { warned = append(warned, w) })
+	require.NoError(t, err)
+	assert.Len(t, imgs, 1)
+	assert.Len(t, warned, 1, "the missing mention")
+	_, err = r.SearchProvider()
+	assert.ErrorIs(t, err, api.ErrNoFetch, "web access is off")
+	_, err = r.SearchWeb(ctx, "x")
+	assert.ErrorIs(t, err, api.ErrNoFetch)
 }

@@ -107,6 +107,15 @@ func (it Item) For(groups []string) bool {
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
+var flatCatalogKinds = map[string]struct{ kind, ext string }{
+	"agents":     {Agent, ".md"},
+	"rules":      {Rule, ".md"},
+	"guardrails": {Guardrail, ".md"},
+	"commands":   {Command, ".md"},
+	"evals":      {Eval, ".md"},
+	"mcp":        {MCP, ".toml"},
+}
+
 // Of is what kind of item a path in the repository is, and its name; ok
 // is false for a path that isn't an item (a README, policy.toml).
 func Of(p string) (kind, name string, ok bool) {
@@ -115,30 +124,41 @@ func Of(p string) (kind, name string, ok bool) {
 		return "", "", false
 	}
 	base := parts[len(parts)-1]
-	stem := strings.TrimSuffix(base, path.Ext(base))
-	switch {
-	case parts[0] == "skills" && len(parts) >= 3:
-		if len(parts) == 3 && base == "SKILL.md" {
-			return Skill, parts[1], true
-		}
-		return SkillFile, parts[1], true
-	case len(parts) != 2 && parts[0] != "connectors":
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	switch parts[0] {
+	case "skills":
+		return skillKindOf(parts, base)
+	case "connectors":
+		return connectorKindOf(ext, stem)
+	}
+	if len(parts) != 2 {
 		return "", "", false
-	case parts[0] == "agents" && path.Ext(base) == ".md":
-		return Agent, stem, true
-	case parts[0] == "rules" && path.Ext(base) == ".md":
-		return Rule, stem, true
-	case parts[0] == "guardrails" && path.Ext(base) == ".md":
-		return Guardrail, stem, true
-	case parts[0] == "commands" && path.Ext(base) == ".md":
-		return Command, stem, true
-	case parts[0] == "workflows" && strings.HasSuffix(base, flows.Suffix):
-		return Workflow, strings.TrimSuffix(base, flows.Suffix), true
-	case parts[0] == "evals" && path.Ext(base) == ".md":
-		return Eval, stem, true
-	case parts[0] == "mcp" && path.Ext(base) == ".toml":
-		return MCP, stem, true
-	case parts[0] == "connectors" && (path.Ext(base) == ".yaml" || path.Ext(base) == ".yml"):
+	}
+	if parts[0] == "workflows" {
+		if wfName, matched := strings.CutSuffix(base, flows.Suffix); matched {
+			return Workflow, wfName, true
+		}
+		return "", "", false
+	}
+	if spec, found := flatCatalogKinds[parts[0]]; found && ext == spec.ext {
+		return spec.kind, stem, true
+	}
+	return "", "", false
+}
+
+func skillKindOf(parts []string, base string) (string, string, bool) {
+	if len(parts) < 3 {
+		return "", "", false
+	}
+	if len(parts) == 3 && base == "SKILL.md" {
+		return Skill, parts[1], true
+	}
+	return SkillFile, parts[1], true
+}
+
+func connectorKindOf(ext, stem string) (string, string, bool) {
+	if ext == ".yaml" || ext == ".yml" {
 		return Connector, stem, true
 	}
 	return "", "", false
@@ -172,33 +192,35 @@ func Check(p string, data []byte) (Item, []string) {
 	}
 	it := Item{Kind: kind, Name: name, Path: p, Lock: Default}
 	var problems []string
-	bad := func(format string, args ...any) { problems = append(problems, p+": "+fmt.Sprintf(format, args...)) }
 	if !nameRE.MatchString(name) {
-		bad("the name %q: letters, digits, '.', '_' and '-', at most 64", name)
+		problems = append(problems, fmt.Sprintf("%s: the name %q: letters, digits, '.', '_' and '-', at most 64", p, name))
 	}
+	problems = append(problems, checkItemMeta(kind, p, data, &it)...)
+	problems = append(problems, checkItemContent(kind, name, p, data)...)
+	if kind != MCP {
+		// What every person gets holds no secret (an MCP server's fields
+		// are checked one by one, above).
+		problems = append(problems, scanItemSecrets(p, data)...)
+	}
+	return it, problems
+}
 
-	var m meta
-	// YAML read whole first: into a struct, keys it doesn't have are
-	// skipped, mistakes in them too.
-	readYAML := func(b []byte) {
-		var v any
-		if err := yaml.Unmarshal(b, &v); err != nil {
-			bad("%v", err)
-		} else if err := yaml.Unmarshal(b, &m); err != nil {
-			bad("%v", err)
-		}
-	}
+func checkItemMeta(kind, p string, data []byte, it *Item) []string {
+	var (
+		m        meta
+		problems []string
+	)
 	switch kind {
 	case Agent, Rule, Guardrail, Command, Skill:
 		if fm := frontMatter(data); fm != nil {
-			readYAML(fm)
+			problems = append(problems, decodeMetaYAML(p, fm, &m)...)
 		}
 	case MCP:
 		if _, err := toml.Decode(string(data), &m); err != nil {
-			bad("%v", err)
+			problems = append(problems, p+": "+err.Error())
 		}
 	case Connector:
-		readYAML(data)
+		problems = append(problems, decodeMetaYAML(p, data, &m)...)
 		// A connector says it in comments (Place): its YAML is read
 		// strictly, or by Toolbox, where a lock: key isn't allowed.
 		if lock, groups, ok := connectorMeta(data); ok {
@@ -206,67 +228,122 @@ func Check(p string, data []byte) (Item, []string) {
 		}
 	}
 	if kind != SkillFile {
-		switch m.Lock {
-		case "", Default:
-		case Locked:
-			it.Lock = Locked
-		default:
-			bad("lock %q: locked or default", m.Lock)
-		}
-		it.Groups = m.Groups
+		problems = append(problems, applyItemMeta(p, m, it)...)
 	}
+	return problems
+}
 
-	switch kind {
-	case Agent:
-		if _, err := agents.ParseMarkdownSpec(data); err != nil {
-			bad("%v", err)
-		}
-	case Rule:
-		if r := gates.Parse(name, p, data); r.Problem != "" {
-			bad("%s", r.Problem)
-		}
-	case Guardrail:
-		if g := gates.ParseGuardrail(name, p, data); g.Problem != "" {
-			bad("%s", g.Problem)
-		}
-	case Command:
-		if _, err := commands.Parse(name, "organization", p, data); err != nil {
-			bad("%v", err)
-		}
-	case Workflow:
-		if f := flows.Parse(name, p, data); f.Problem != "" {
-			bad("%s", f.Problem)
-		}
-	case Eval:
-		if e := evals.Parse(name, p, data); e.Problem != "" {
-			bad("%s", e.Problem)
-		}
-	case Skill:
-		s, err := skills.ParseSkillMD(data, p)
-		switch {
-		case err != nil:
-			bad("%v", err)
-		case s.Name != name:
-			bad("the skill's name %q isn't its folder's, %q", s.Name, name)
-		default:
-			for _, pr := range s.Problems {
-				bad("%s", pr)
-			}
-		}
-	case MCP:
-		problems = append(problems, checkMCP(p, data)...)
+// decodeMetaYAML reads YAML whole first: into a struct, keys it doesn't have
+// are skipped, mistakes in them too.
+func decodeMetaYAML(p string, b []byte, m *meta) []string {
+	var v any
+	if err := yaml.Unmarshal(b, &v); err != nil {
+		return []string{p + ": " + err.Error()}
 	}
-	if kind != MCP {
-		// What every person gets holds no secret (an MCP server's fields
-		// are checked one by one, above).
-		lines := strings.Split(string(data), "\n")
-		for _, f := range secretscan.Scan(p, data) {
-			if !strings.Contains(lines[f.Line-1], "{secrets:") {
-				bad("line %d holds what looks like a secret (%s %s): keep it in Secret Manager and name it, as {secrets:name}", f.Line, f.Kind, f.Masked)
-			}
+	if err := yaml.Unmarshal(b, m); err != nil {
+		return []string{p + ": " + err.Error()}
+	}
+	return nil
+}
+
+func applyItemMeta(p string, m meta, it *Item) []string {
+	it.Groups = m.Groups
+	switch m.Lock {
+	case "", Default:
+		return nil
+	case Locked:
+		it.Lock = Locked
+		return nil
+	default:
+		return []string{fmt.Sprintf("%s: lock %q: locked or default", p, m.Lock)}
+	}
+}
+
+var itemContentCheckers = map[string]func(name, p string, data []byte) []string{
+	Agent:     checkAgentItem,
+	Rule:      checkRuleItem,
+	Guardrail: checkGuardrailItem,
+	Command:   checkCommandItem,
+	Workflow:  checkWorkflowItem,
+	Eval:      checkEvalItem,
+	Skill:     checkSkillItem,
+	MCP:       func(_, p string, data []byte) []string { return checkMCP(p, data) },
+}
+
+func checkItemContent(kind, name, p string, data []byte) []string {
+	fn, ok := itemContentCheckers[kind]
+	if !ok {
+		return nil
+	}
+	return fn(name, p, data)
+}
+
+func checkAgentItem(_, p string, data []byte) []string {
+	if _, err := agents.ParseMarkdownSpec(data); err != nil {
+		return []string{p + ": " + err.Error()}
+	}
+	return nil
+}
+
+func checkRuleItem(name, p string, data []byte) []string {
+	if r := gates.Parse(name, p, data); r.Problem != "" {
+		return []string{p + ": " + r.Problem}
+	}
+	return nil
+}
+
+func checkGuardrailItem(name, p string, data []byte) []string {
+	if g := gates.ParseGuardrail(name, p, data); g.Problem != "" {
+		return []string{p + ": " + g.Problem}
+	}
+	return nil
+}
+
+func checkCommandItem(name, p string, data []byte) []string {
+	if _, err := commands.Parse(name, "organization", p, data); err != nil {
+		return []string{p + ": " + err.Error()}
+	}
+	return nil
+}
+
+func checkWorkflowItem(name, p string, data []byte) []string {
+	if f := flows.Parse(name, p, data); f.Problem != "" {
+		return []string{p + ": " + f.Problem}
+	}
+	return nil
+}
+
+func checkEvalItem(name, p string, data []byte) []string {
+	if e := evals.Parse(name, p, data); e.Problem != "" {
+		return []string{p + ": " + e.Problem}
+	}
+	return nil
+}
+
+func checkSkillItem(name, p string, data []byte) []string {
+	s, err := skills.ParseSkillMD(data, p)
+	if err != nil {
+		return []string{p + ": " + err.Error()}
+	}
+	if s.Name != name {
+		return []string{fmt.Sprintf("%s: the skill's name %q isn't its folder's, %q", p, s.Name, name)}
+	}
+	var problems []string
+	for _, pr := range s.Problems {
+		problems = append(problems, p+": "+pr)
+	}
+	return problems
+}
+
+func scanItemSecrets(p string, data []byte) []string {
+	var problems []string
+	lines := strings.Split(string(data), "\n")
+	for _, f := range secretscan.Scan(p, data) {
+		if !strings.Contains(lines[f.Line-1], "{secrets:") {
+			problems = append(problems, fmt.Sprintf("%s: line %d holds what looks like a secret (%s %s): keep it in Secret Manager and name it, as {secrets:name}", p, f.Line, f.Kind, f.Masked))
 		}
 	}
-	return it, problems
+	return problems
 }
 
 // keyFlag is a command-line option that takes a secret (--api-key,
@@ -287,7 +364,6 @@ var credentialName = regexp.MustCompile(`(?i)(^|[_-])(api[_-]?key|key|token|secr
 // checkMCP checks an MCP server's file: [mcp.servers]'s fields, and no
 // secret written in it.
 func checkMCP(p string, data []byte) []string {
-	var problems []string
 	var s struct {
 		config.MCPServerConfig
 		meta
@@ -296,55 +372,88 @@ func checkMCP(p string, data []byte) []string {
 	if err != nil {
 		return nil // reported with its meta
 	}
+	var problems []string
 	for _, k := range md.Undecoded() {
 		problems = append(problems, fmt.Sprintf("%s: unknown setting %q", p, k.String()))
 	}
-	switch {
-	case s.Command == "" && s.URL == "":
-		problems = append(problems, p+": a command (a stdio server) or a url (an HTTP one)")
-	case s.Command != "" && s.URL != "":
-		problems = append(problems, p+": a command or a url, not both")
-	}
+	problems = append(problems, checkMCPTransport(p, s.Command, s.URL)...)
+
 	values := map[string]string{}
-	// A value under a credential's name is a secret whatever it looks like
-	// (an opaque bearer token matches no key format): it's named in Secret
-	// Manager (N26 safety-enterprise#15).
-	named := func(where, name, v string) {
-		if credentialName.MatchString(name) && strings.TrimSpace(v) != "" && !strings.Contains(v, "{secrets:") {
+	problems = append(problems, checkMCPNamedValues(p, "env", s.Env, values)...)
+	problems = append(problems, checkMCPNamedValues(p, "header", s.Headers, values)...)
+	problems = append(problems, checkMCPArgs(p, s.Args, values)...)
+	problems = append(problems, checkMCPURL(p, s.URL)...)
+	problems = append(problems, checkMCPSecretValues(p, values)...)
+	return problems
+}
+
+func checkMCPTransport(p, command, rawURL string) []string {
+	switch {
+	case command == "" && rawURL == "":
+		return []string{p + ": a command (a stdio server) or a url (an HTTP one)"}
+	case command != "" && rawURL != "":
+		return []string{p + ": a command or a url, not both"}
+	default:
+		return nil
+	}
+}
+
+// checkMCPNamedValues flags any value under a credential's name as a secret
+// whatever it looks like (an opaque bearer token matches no key format): it's
+// named in Secret Manager (N26 safety-enterprise#15).
+func checkMCPNamedValues(p, kind string, entries, values map[string]string) []string {
+	var problems []string
+	for k, v := range entries {
+		where := kind + " " + k
+		if credentialName.MatchString(k) && strings.TrimSpace(v) != "" && !strings.Contains(v, "{secrets:") {
 			problems = append(problems, fmt.Sprintf("%s: %s holds a secret (its name says it's a credential): name one in Secret Manager instead, as {secrets:name}", p, where))
-			return
+			continue
 		}
 		values[where] = v
 	}
-	for k, v := range s.Env {
-		named("env "+k, k, v)
-	}
-	for k, v := range s.Headers {
-		named("header "+k, k, v)
-	}
-	for i, a := range s.Args {
+	return problems
+}
+
+func checkMCPArgs(p string, args []string, values map[string]string) []string {
+	var problems []string
+	for i, a := range args {
 		if name, v, ok := strings.Cut(a, "="); ok && keyFlag.MatchString(name) {
 			values[fmt.Sprintf("args[%d] %s", i, name)] = v
 			continue
 		}
-		if i > 0 && keyFlag.MatchString(s.Args[i-1]) && !secretRef.MatchString(a) {
-			problems = append(problems, fmt.Sprintf("%s: args[%d], after %s, holds a secret: name one in Secret Manager instead, as {secrets:name}", p, i, s.Args[i-1]))
+		if i > 0 && keyFlag.MatchString(args[i-1]) && !secretRef.MatchString(a) {
+			problems = append(problems, fmt.Sprintf("%s: args[%d], after %s, holds a secret: name one in Secret Manager instead, as {secrets:name}", p, i, args[i-1]))
 			continue
 		}
 		values[fmt.Sprintf("args[%d]", i)] = a
 	}
-	if u, err := url.Parse(s.URL); err == nil && s.URL != "" {
-		if _, ok := u.User.Password(); ok {
-			problems = append(problems, fmt.Sprintf("%s: url holds a password: name one in Secret Manager instead, in a header, as {secrets:name}", p))
-		}
-		for k, vs := range u.Query() {
-			for _, v := range vs {
-				if keyParam.MatchString(k) && v != "" && !secretRef.MatchString(v) {
-					problems = append(problems, fmt.Sprintf("%s: url's %s holds a secret: name one in Secret Manager instead, as {secrets:name}", p, k))
-				}
+	return problems
+}
+
+func checkMCPURL(p, rawURL string) []string {
+	if rawURL == "" {
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil
+	}
+	var problems []string
+	if _, ok := u.User.Password(); ok {
+		problems = append(problems, fmt.Sprintf("%s: url holds a password: name one in Secret Manager instead, in a header, as {secrets:name}", p))
+	}
+	for k, vs := range u.Query() {
+		for _, v := range vs {
+			if keyParam.MatchString(k) && v != "" && !secretRef.MatchString(v) {
+				problems = append(problems, fmt.Sprintf("%s: url's %s holds a secret: name one in Secret Manager instead, as {secrets:name}", p, k))
 			}
 		}
 	}
+	return problems
+}
+
+func checkMCPSecretValues(p string, values map[string]string) []string {
+	var problems []string
 	for where, v := range values {
 		if strings.Contains(v, "{secrets:") && !secretRef.MatchString(v) {
 			problems = append(problems, fmt.Sprintf("%s: %s: a secret is its whole value, as {secrets:name}", p, where))

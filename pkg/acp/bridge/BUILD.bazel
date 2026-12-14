@@ -27,6 +27,7 @@ go_library(
         "turn.go",
         "v1.go",
         "v1_map.go",
+        "v1_sink.go",
         "v1_tools.go",
         "workgroup.go",
     ],

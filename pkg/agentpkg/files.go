@@ -115,70 +115,86 @@ func assetName(kind string, e fs.DirEntry) (string, bool) {
 }
 
 func readAsset(root, kind, name string) (map[string]string, string) {
+	if kind == "skill" {
+		return readSkillAsset(root, name)
+	}
 	files := map[string]string{}
-	add := func(rel string) string {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		// A link (a cloned repository's agent file pointing at
-		// ~/.aws/credentials) isn't read: what it leads to would be
-		// published or compiled in (security review packages#3).
-		if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-			return rel + " is a link, not a file of its own"
-		}
-		b, err := os.ReadFile(path)
-		switch {
-		case err != nil:
-			return err.Error()
-		case len(b) > MaxFile:
-			return rel + " is over 1 MB"
-		case !utf8.Valid(b):
-			return rel + " isn't text"
-		}
-		files[rel] = string(b)
-		return ""
+	if why := readAssetFile(root, MainFile(kind, name), files); why != "" {
+		return nil, why
 	}
-	if kind != "skill" {
-		if why := add(MainFile(kind, name)); why != "" {
-			return nil, why
-		}
-		return files, ""
+	return files, ""
+}
+
+func readAssetFile(root, rel string, files map[string]string) string {
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	// A link (a cloned repository's agent file pointing at
+	// ~/.aws/credentials) isn't read: what it leads to would be
+	// published or compiled in (security review packages#3).
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return rel + " is a link, not a file of its own"
 	}
+	b, err := os.ReadFile(path)
+	switch {
+	case err != nil:
+		return err.Error()
+	case len(b) > MaxFile:
+		return rel + " is over 1 MB"
+	case !utf8.Valid(b):
+		return rel + " isn't text"
+	}
+	files[rel] = string(b)
+	return ""
+}
+
+func readSkillAsset(root, name string) (map[string]string, string) {
+	files := map[string]string{}
 	base := filepath.Join(root, "skills", name)
 	var why string
 	err := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if strings.HasPrefix(d.Name(), ".") && p != base {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() || !d.Type().IsRegular() {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, p)
-		if why = add(filepath.ToSlash(rel)); why != "" {
-			return fs.SkipAll
-		}
-		return nil
+		return visitSkillEntry(root, base, p, d, err, files, &why)
 	})
 	switch {
 	case err != nil:
 		return nil, err.Error()
 	case why != "":
 		return nil, why
-	case files[MainFile(kind, name)] == "":
+	case files[MainFile("skill", name)] == "":
 		return nil, "it has no SKILL.md"
+	case !skillWithinLimits(files):
+		return nil, "it's over 5 MB or 200 files"
+	}
+	return files, ""
+}
+
+func visitSkillEntry(root, base, p string, d fs.DirEntry, err error, files map[string]string, why *string) error {
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(d.Name(), ".") && p != base {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if d.IsDir() || !d.Type().IsRegular() {
+		return nil
+	}
+	rel, _ := filepath.Rel(root, p)
+	if *why = readAssetFile(root, filepath.ToSlash(rel), files); *why != "" {
+		return fs.SkipAll
+	}
+	return nil
+}
+
+func skillWithinLimits(files map[string]string) bool {
+	if len(files) > MaxFiles {
+		return false
 	}
 	total := 0
 	for _, t := range files {
 		total += len(t)
 	}
-	if total > MaxTotal || len(files) > MaxFiles {
-		return nil, "it's over 5 MB or 200 files"
-	}
-	return files, ""
+	return total <= MaxTotal
 }
 
 // WriteAsset writes an asset's files under root, replacing what it had;

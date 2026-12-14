@@ -162,13 +162,17 @@ func matchEvalPairs(baseline, candidate []EvalResult) []evalPair {
 	return matched
 }
 
+func evalRunIncomplete(r EvalRun) bool {
+	return r.Status == EvalRunning || r.Status == EvalStopped || r.Error != ""
+}
+
 func evalIncompleteReason(baseline, candidate EvalRun, hasError bool, baseTokens, candTokens int64) string {
 	switch {
 	case len(baseline.Results) == 0 || len(candidate.Results) == 0:
 		return "incomplete: eval run has no results"
-	case baseline.Status == EvalRunning || baseline.Status == EvalStopped || baseline.Error != "":
+	case evalRunIncomplete(baseline):
 		return "incomplete: baseline run did not complete"
-	case candidate.Status == EvalRunning || candidate.Status == EvalStopped || candidate.Error != "":
+	case evalRunIncomplete(candidate):
 		return "incomplete: candidate run did not complete"
 	case hasError:
 		return "incomplete: matched case ended in error"
@@ -193,6 +197,42 @@ func evalAcceptanceReason(c EvalComparison) (accepted bool, reason string) {
 	}
 }
 
+type evalPairTotals struct {
+	basePasses, candPasses     int
+	baseScoreSum, candScoreSum float64
+	baseTokens, candTokens     int64
+	hasError                   bool
+}
+
+func summarizeEvalPairs(matched []evalPair, baseline, candidate EvalRun) evalPairTotals {
+	var t evalPairTotals
+	for _, p := range matched {
+		if p.base.Status == EvalPass {
+			t.basePasses++
+		}
+		if p.cand.Status == EvalPass {
+			t.candPasses++
+		}
+		if p.base.Status == EvalError || p.cand.Status == EvalError {
+			t.hasError = true
+		}
+		t.baseScoreSum += p.base.Score
+		t.candScoreSum += p.cand.Score
+		t.baseTokens += p.base.TotalTokens()
+		t.candTokens += p.cand.TotalTokens()
+	}
+	t.baseTokens = resolveRunTokens(len(matched), t.baseTokens, baseline)
+	t.candTokens = resolveRunTokens(len(matched), t.candTokens, candidate)
+	return t
+}
+
+func resolveRunTokens(matchedCount int, summed int64, run EvalRun) int64 {
+	if matchedCount == len(run.Results) && summed == 0 && run.TotalTokens() > 0 {
+		return run.TotalTokens()
+	}
+	return summed
+}
+
 // CompareEvalRuns compares candidate against baseline across shared (Case, Agent)
 // pairs and gates acceptance on completeness, non-regressing pass rate and mean
 // score, and strictly lower measured total tokens.
@@ -205,50 +245,23 @@ func CompareEvalRuns(baseline, candidate EvalRun) EvalComparison {
 		}
 	}
 
-	var (
-		basePasses, candPasses     int
-		baseScoreSum, candScoreSum float64
-		baseTokens, candTokens     int64
-		hasError                   bool
-	)
-	for _, p := range matched {
-		if p.base.Status == EvalPass {
-			basePasses++
-		}
-		if p.cand.Status == EvalPass {
-			candPasses++
-		}
-		if p.base.Status == EvalError || p.cand.Status == EvalError {
-			hasError = true
-		}
-		baseScoreSum += p.base.Score
-		candScoreSum += p.cand.Score
-		baseTokens += p.base.TotalTokens()
-		candTokens += p.cand.TotalTokens()
-	}
-	if len(matched) == len(baseline.Results) && baseTokens == 0 && baseline.TotalTokens() > 0 {
-		baseTokens = baseline.TotalTokens()
-	}
-	if len(matched) == len(candidate.Results) && candTokens == 0 && candidate.TotalTokens() > 0 {
-		candTokens = candidate.TotalTokens()
-	}
-
+	t := summarizeEvalPairs(matched, baseline, candidate)
 	n := float64(len(matched))
 	out := EvalComparison{
-		BaselinePassRate:     float64(basePasses) / n,
-		CandidatePassRate:    float64(candPasses) / n,
-		BaselineMeanScore:    baseScoreSum / n,
-		CandidateMeanScore:   candScoreSum / n,
-		BaselineTotalTokens:  baseTokens,
-		CandidateTotalTokens: candTokens,
-		TokenDelta:           candTokens - baseTokens,
+		BaselinePassRate:     float64(t.basePasses) / n,
+		CandidatePassRate:    float64(t.candPasses) / n,
+		BaselineMeanScore:    t.baseScoreSum / n,
+		CandidateMeanScore:   t.candScoreSum / n,
+		BaselineTotalTokens:  t.baseTokens,
+		CandidateTotalTokens: t.candTokens,
+		TokenDelta:           t.candTokens - t.baseTokens,
 	}
 	out.PassRateDelta = out.CandidatePassRate - out.BaselinePassRate
 	out.MeanScoreDelta = out.CandidateMeanScore - out.BaselineMeanScore
-	if baseTokens > 0 {
-		out.TokenSavingFraction = float64(baseTokens-candTokens) / float64(baseTokens)
+	if t.baseTokens > 0 {
+		out.TokenSavingFraction = float64(t.baseTokens-t.candTokens) / float64(t.baseTokens)
 	}
-	if reason := evalIncompleteReason(baseline, candidate, hasError, baseTokens, candTokens); reason != "" {
+	if reason := evalIncompleteReason(baseline, candidate, t.hasError, t.baseTokens, t.candTokens); reason != "" {
 		out.Reason = reason
 		return out
 	}
