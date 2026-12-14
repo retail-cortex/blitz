@@ -16,10 +16,16 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -221,10 +227,23 @@ func TestVoiceDescribeAndReasons(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "normal", d.Msg.Noise, "the defaults (VOX-08)")
 	assert.EqualValues(t, 20, d.Msg.BufferMs)
+	// Config change forgets the live model cache so a subsequent DescribeVoice
+	// probes again.
+	probed := 0
+	t.Cleanup(runtime.UseLiveProbe(func(string) error { probed++; return nil }))
+	_, err = voice.DescribeVoice(ctx, connect.NewRequest(&pb.DescribeVoiceRequest{ListModels: true}))
+	require.NoError(t, err)
+	assert.Equal(t, 1, probed)
+	_, err = voice.DescribeVoice(ctx, connect.NewRequest(&pb.DescribeVoiceRequest{ListModels: true}))
+	require.NoError(t, err)
+	assert.Equal(t, 1, probed, "cached before config change")
 	for key, value := range map[string]string{"voice.noise": "noisy", "voice.pause_ms": "1500", "voice.buffer_ms": "250"} {
 		_, err := cfg.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: key, Value: value}))
 		require.NoError(t, err, key)
 	}
+	_, err = voice.DescribeVoice(ctx, connect.NewRequest(&pb.DescribeVoiceRequest{ListModels: true}))
+	require.NoError(t, err)
+	assert.Equal(t, 2, probed, "config change invalidated live cache")
 	tuned, err := voice.DescribeVoice(ctx, connect.NewRequest(&pb.DescribeVoiceRequest{}))
 	require.NoError(t, err)
 	assert.Equal(t, "noisy", tuned.Msg.Noise)
@@ -304,6 +323,7 @@ func TestVoiceCloudEngine(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "auto", d.Msg.Engine, "unless set")
 	assert.Equal(t, "live", d.Msg.EngineInUse, "nothing tuned, and no Google Cloud")
+	assert.NotEmpty(t, d.Msg.TextModelInUse, "falls back to cfg.ModelName() when text/suggestions/auto models are unset")
 	assert.Contains(t, d.Msg.Locales, "en-GB")
 	assert.Contains(t, d.Msg.CloudNotSetUp, "Google Cloud credentials", "said even on the live engine, for Settings")
 
@@ -358,6 +378,77 @@ func TestVoiceCloudEngine(t *testing.T) {
 			assert.Equal(t, tc.want, spoke[0])
 		})
 	}
+}
+
+// In auto mode with Cloud Voice ready and Gemini Live unavailable,
+// DescribeVoice reports EngineInUse == "cloud" and clears NotSetUp for
+// readiness checks (ListModels == false), while preserving the live failure
+// reason in NotSetUp when listing models for Settings (ListModels == true).
+func TestVoiceDescribeAutoCloudPreservesLiveStatus(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODENV_PREFIX", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GOOGLE_API_KEY", "")
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "proj-auto")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	t.Chdir(t.TempDir())
+
+	// Supply a service-account ADC file pointing at a local token endpoint so
+	// both ListModels == false (no token request) and ListModels == true (token
+	// request) succeed offline without hitting Google.
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"access_token":"tok","token_type":"Bearer","expires_in":3600}`)
+	}))
+	t.Cleanup(tokenSrv.Close)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	adcPath := t.TempDir() + "/adc.json"
+	adcBytes, err := json.Marshal(map[string]string{
+		"type":         "service_account",
+		"project_id":   "proj-auto",
+		"client_email": "test@proj-auto.iam.gserviceaccount.com",
+		"private_key":  string(keyPEM),
+		"token_uri":    tokenSrv.URL,
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(adcPath, adcBytes, 0o600))
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", adcPath)
+
+	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
+		cfg := config.DefaultConfig()
+		cfg.Tools.WorkspaceDir = dir
+		cfg.Session.StorageDir = t.TempDir()
+		return engine.Open(ctx, cfg, engine.Options{Model: runtime.NewMockLLM("gemini-3.8-flash")})
+	})
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(func() { srv.Close(); s.Close() })
+	voice, cfgClient := pb.NewVoiceServiceClient(http.DefaultClient, srv.URL), pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+	ctx := context.Background()
+
+	// Connect enterprise URL in settings so Gemini Live is off while Cloud Voice
+	// (Google Cloud STT/TTS) stays ready.
+	_, err = cfgClient.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: "voice.enabled", Value: "true"}))
+	require.NoError(t, err)
+	_, err = cfgClient.SaveConfigFile(ctx, connect.NewRequest(&pb.SaveConfigFileRequest{
+		Text: "[voice]\nenabled = true\n[enterprise]\nurl = \"https://blitz.example.com\"\n",
+	}))
+	require.NoError(t, err)
+
+	ready, err := voice.DescribeVoice(ctx, connect.NewRequest(&pb.DescribeVoiceRequest{ListModels: false}))
+	require.NoError(t, err)
+	assert.Equal(t, "auto", ready.Msg.Engine)
+	assert.Equal(t, "cloud", ready.Msg.EngineInUse)
+	assert.Empty(t, ready.Msg.CloudNotSetUp)
+	assert.Equal(t, "proj-auto", ready.Msg.CloudProject)
+	assert.Empty(t, ready.Msg.NotSetUp, "readiness check clears NotSetUp when Cloud Voice is ready")
+
+	listed, err := voice.DescribeVoice(ctx, connect.NewRequest(&pb.DescribeVoiceRequest{ListModels: true}))
+	require.NoError(t, err)
+	assert.Equal(t, "cloud", listed.Msg.EngineInUse)
+	assert.Empty(t, listed.Msg.CloudNotSetUp)
+	assert.Contains(t, listed.Msg.NotSetUp, "your organization is your provider", "Settings preserves why live models aren't available")
 }
 
 // oneSpeech is a stream of speech that says each thing as two bytes.

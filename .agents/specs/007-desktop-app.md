@@ -28,6 +28,7 @@ The Blitz desktop application provides a graphical IDE-like experience built wit
 - `DESK-10`: **Thread Lifecycle & Sidebar Grouping**: Grouping threads into `Pinned`, `Working`, `Active`, `Snoozed`, and `Settled`, plus project-less scratch threads promotable to a workspace.
 - `DESK-11`: **Built-In Browser Element Picker, Annotations & Cookie Import**: Click-to-pick DOM element selector/HTML capture, screenshot region annotation, and local browser cookie import into preview profiles.
 - `DESK-12`: **Plugin Management Settings & `/plugin` Execution UX**: Provide **Settings › Resources › Plugins** for installing, updating, removing, enabling/disabling, managing marketplaces, trusting/revoking plugins globally, and toggling `review_writes` (default ON) and `allow_agent_tools` (default OFF), plus `/plugin <name> [subcmd] [args...]` autocomplete, manual trust modal, and staged diff review modal in the conversation view.
+- `DESK-13`: **Custom API Tab & Model Discovery JSON Path Mapping**: On the Providers settings page (`ProviderSettings.tsx`), label the custom gateway / organization provider tab `"Custom API"` (`desktop.keys.tabs.api`), and provide optional JSON path mapping fields (`models_values_path`, `models_id_path`, `models_display_name_path`) in `ApiProviderForm.tsx` when model listing is enabled so users can map non-standard discovery responses directly.
 
 ## Done when
 The Electron desktop application launches on supported platforms, connects to `blitzd`, loads workspace files, renders diffs, and conducts full agent turns with visual approvals.

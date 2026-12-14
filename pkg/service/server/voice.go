@@ -108,36 +108,48 @@ func (h voiceService) DescribeVoice(ctx context.Context, r req[pb.DescribeVoiceR
 	}
 	tuning := config.VoiceTuning{Locale: out.PersonalityLocale, Speed: out.PersonalitySpeed, Pitch: out.PersonalityPitch}
 	out.EngineInUse = v.EngineFor(tuning, out.CloudNotSetUp == "")
-	out.TextModelInUse = cmp.Or(v.TextModel, cfg.Suggestions.Model, cfg.Permissions.Auto.Model)
+	out.TextModelInUse = cmp.Or(v.TextModel, cfg.Suggestions.Model, cfg.Permissions.Auto.Model, cfg.ModelName())
 	if v.EngineMode() == config.VoiceEngineCloud {
 		// It needs no live model: what's missing is the cloud's.
 		out.NotSetUp = out.CloudNotSetUp
 		out.ModelInUse = out.TextModelInUse
 		return ok(out)
 	}
-	// Left to auto with the cloud speaking, voice works whatever the live
-	// model's state, which Settings still shows (its models, or none).
-	if out.EngineInUse == config.VoiceEngineCloud {
-		defer func() { out.NotSetUp = "" }()
-	}
+	var liveNotSetUp string
 	backend, err := runtime.VoiceBackend(ctx, cfg)
 	if err != nil {
-		out.NotSetUp = err.Error()
-		return ok(out)
-	}
-	out.Backend = backend
-	out.ModelInUse = v.Model
-	if r.Msg.ListModels {
-		models, def, err := runtime.VoiceModels(ctx, cfg)
-		switch {
-		case err != nil: // none answers: why, in Settings › Voice (VOX-06a)
-			out.NotSetUp = err.Error()
-		default:
-			out.Models = models
-			if out.ModelInUse == "" {
-				out.ModelInUse = "gemini/" + def
+		liveNotSetUp = err.Error()
+	} else {
+		out.Backend = backend
+		out.ModelInUse = v.Model
+		if r.Msg.ListModels {
+			models, def, err := runtime.VoiceModels(ctx, cfg)
+			if err != nil { // none answers: why, in Settings › Voice (VOX-06a)
+				liveNotSetUp = err.Error()
+			} else {
+				out.Models = models
+				if out.ModelInUse == "" {
+					out.ModelInUse = "gemini/" + def
+				}
 			}
 		}
+	}
+	// In auto mode, fall back to Cloud Voice when live isn't available
+	// (e.g. under enterprise) and Google Cloud STT/TTS is set up.
+	if v.EngineMode() == config.VoiceEngineAuto && liveNotSetUp != "" && out.CloudNotSetUp == "" {
+		out.EngineInUse = config.VoiceEngineCloud
+		if out.ModelInUse == "" {
+			out.ModelInUse = out.TextModelInUse
+		}
+	}
+	// Keep liveNotSetUp when listing models for Settings › Voice so it can
+	// explain why live models are unavailable instead of showing an empty menu;
+	// for readiness checks (ListModels == false), clear NotSetUp when Cloud
+	// Voice is ready and selected.
+	if out.EngineInUse == config.VoiceEngineCloud && !r.Msg.ListModels {
+		out.NotSetUp = ""
+	} else {
+		out.NotSetUp = liveNotSetUp
 	}
 	return ok(out)
 }

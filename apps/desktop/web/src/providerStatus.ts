@@ -19,11 +19,11 @@
 // gcloud or ant sign-in, Ollama running), or neither. Worked out from
 // DescribeConfig, GetSignIn and an Ollama listing, so the list shows
 // every provider's state at once instead of one at a time.
-import { KeySource, type DescribeConfigResponse, type SignInStatus } from "./gen/blitz/v1/config_pb";
+import { KeySource, type DescribeConfigResponse, type EnterpriseState, type SignInStatus } from "./gen/blitz/v1/config_pb";
 import { signInProvider } from "./signin";
 
 /** The providers the list offers, in its order. */
-export const listedProviders = ["gemini", "anthropic", "openai", "ollama", "antigravity", "claude-acp", "api"] as const;
+export const listedProviders = ["enterprise", "gemini", "anthropic", "openai", "ollama", "antigravity", "claude-acp", "api"] as const;
 
 /** Ollama on this machine: unknown until asked, then running (with its models) or not. */
 export type OllamaProbe = { running: boolean; models: number } | undefined;
@@ -34,6 +34,8 @@ export interface ProviderFacts {
   /** GetSignIn's statuses by their provider (google, anthropic); missing while asked. */
   signIns: Record<string, SignInStatus | undefined>;
   ollama: OllamaProbe;
+  /** Enterprise organization state, when connected. */
+  org?: EnterpriseState | null;
 }
 
 /**
@@ -54,6 +56,12 @@ const signInOf = (f: ProviderFacts, provider: string) => f.signIns[provider];
 
 /** Where the provider stands in the scope f describes. */
 export function providerState(provider: string, f: ProviderFacts): ProviderState {
+  if (provider === "enterprise") {
+    if (!f.org?.url) return { key: "not_set", tone: "none", ready: false };
+    return f.org.signedIn
+      ? { key: "org_signed_in", params: { email: f.org.email }, tone: "ok", ready: true }
+      : { key: "org_signed_out", tone: "warn", ready: false };
+  }
   if (provider === "api") return f.desc.api?.baseUrl ? { key: "gateway", params: { url: f.desc.api.baseUrl }, tone: "ok", ready: true } : { key: "not_set", tone: "none", ready: false };
   if (provider === "antigravity") {
     const isSet = f.desc.provider === "antigravity" || !!f.desc.models?.antigravity;

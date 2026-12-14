@@ -264,6 +264,17 @@ func TestEnterpriseListModels(t *testing.T) {
 	cfg := signedIn(t, s)
 	cfg.LLM.Gemini.APIKey = "a key of my own"
 	assert.Equal(t, []string{"enterprise"}, ConfiguredProviders(cfg))
+
+	// Active providers list (llm.providers) can activate/deactivate enterprise
+	// alongside policy-allowed providers like ollama.
+	cfg.LLM.Ollama.BaseURL = "http://127.0.0.1:11434/v1"
+	assert.Equal(t, []string{"enterprise", "ollama"}, ConfiguredProviders(cfg))
+	cfg.LLM.Providers = []string{"ollama"}
+	assert.Equal(t, []string{"ollama"}, ConfiguredProviders(cfg), "enterprise can be deactivated")
+	cfg.LLM.Providers = []string{"enterprise", "ollama"}
+	assert.Equal(t, []string{"enterprise", "ollama"}, ConfiguredProviders(cfg))
+	cfg.LLM.Providers = nil
+	cfg.LLM.Ollama.BaseURL = ""
 	got := ListModels(context.Background(), cfg)
 	require.Len(t, got, 1)
 	require.NoError(t, got[0].Err)

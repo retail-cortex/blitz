@@ -61,13 +61,17 @@ type VoiceModel struct {
 }
 
 // liveClientConfig is cc ready for the Live API, which needs its API
-// version named.
+// version named and, on Vertex AI, a regional endpoint (the global
+// endpoint doesn't serve BidiGenerateContent).
 func liveClientConfig(cc *genai.ClientConfig) *genai.ClientConfig {
 	if cc.HTTPOptions.APIVersion == "" {
 		cc.HTTPOptions.APIVersion = "v1beta"
 		if cc.Backend == genai.BackendVertexAI {
 			cc.HTTPOptions.APIVersion = "v1beta1"
 		}
+	}
+	if cc.Backend == genai.BackendVertexAI && (cc.Location == "" || cc.Location == "global") {
+		cc.Location = "us-central1"
 	}
 	return cc
 }
@@ -184,7 +188,7 @@ func liveKey(cc *genai.ClientConfig, setup *genai.LiveConnectConfig) string {
 // answeringLive is the provider's live models that answer, best first
 // (liveBetter): listed, then each one checked (probeLive), as a listing
 // names models a key can't use (allowlisted previews, a region's absent
-// ones). Kept for liveKeep.
+// ones). Successful results are kept for liveKeep; errors are never cached.
 func answeringLive(ctx context.Context, cc *genai.ClientConfig, voice string, vc config.VoiceConfig) ([]string, error) {
 	setup := liveSetup(voice, vc)
 	key := liveKey(cc, setup)
@@ -202,10 +206,20 @@ func answeringLive(ctx context.Context, cc *genai.ClientConfig, voice string, vc
 	if err == nil {
 		models, err = probeAll(ctx, cc, listed, setup)
 	}
-	liveMu.Lock()
-	liveCache[key] = liveFound{models: models, err: err, at: time.Now()}
-	liveMu.Unlock()
+	if err == nil {
+		liveMu.Lock()
+		liveCache[key] = liveFound{models: models, at: time.Now()}
+		liveMu.Unlock()
+	}
 	return models, err
+}
+
+// ForgetLiveCache clears cached live model probe results so the next lookup
+// checks the provider again (e.g. after provider or auth settings change).
+func ForgetLiveCache() {
+	liveMu.Lock()
+	liveCache = map[string]liveFound{}
+	liveMu.Unlock()
 }
 
 // probeAll checks each listed model, liveProbeAtOnce at a time: those that
@@ -246,9 +260,27 @@ func probeAll(ctx context.Context, cc *genai.ClientConfig, listed []string, setu
 	return ok, nil
 }
 
+// vertexFallbackLiveModels are known Vertex AI Multimodal Live model IDs
+// probed when publishers/google/models omits live models or cannot be listed.
+var vertexFallbackLiveModels = []string{
+	"gemini-2.0-flash-live-preview-04-09",
+	"gemini-live-2.5-flash",
+	"gemini-live-2.5-flash-native-audio",
+	"gemini-live-2.5-flash-preview",
+	"gemini-live-2.5-flash-preview-native-audio",
+	"gemini-live-2.5-flash-preview-native-audio-09-2025",
+}
+
+func isLiveModelID(id string) bool {
+	low := strings.ToLower(id)
+	return strings.Contains(low, "live") || strings.Contains(low, "native-audio")
+}
+
 // liveCandidates are the live models the provider lists: on the Gemini
-// API, those it says take bidiGenerateContent; on Vertex AI, which lists
-// no actions, Google's models whose name says live or native audio.
+// API, those it says take bidiGenerateContent (or whose name says live or
+// native audio); on Vertex AI, which lists no actions, Google's base
+// models whose name says live or native audio, falling back to known
+// Vertex live IDs when the publisher listing omits them.
 func liveCandidates(ctx context.Context, cc *genai.ClientConfig) ([]string, error) {
 	client, err := genai.NewClient(ctx, cc)
 	if err != nil {
@@ -262,14 +294,14 @@ func liveCandidates(ctx context.Context, cc *genai.ClientConfig) ([]string, erro
 			if errors.Is(err, genai.ErrPageDone) {
 				break
 			}
+			if cc.Backend == genai.BackendVertexAI && ctx.Err() == nil {
+				return slices.Clone(vertexFallbackLiveModels), nil
+			}
 			return nil, fmt.Errorf("listing the models: %w", err)
 		}
 		for _, m := range page.Items {
 			id := m.Name[strings.LastIndex(m.Name, "/")+1:]
-			switch {
-			case cc.Backend == genai.BackendVertexAI && (strings.Contains(id, "live") || strings.Contains(id, "native-audio")):
-				out = append(out, id)
-			case slices.Contains(m.SupportedActions, "bidiGenerateContent"):
+			if slices.Contains(m.SupportedActions, "bidiGenerateContent") || isLiveModelID(id) {
 				out = append(out, id)
 			}
 		}
@@ -277,6 +309,9 @@ func liveCandidates(ctx context.Context, cc *genai.ClientConfig) ([]string, erro
 			break
 		}
 		page, err = page.Next(ctx)
+	}
+	if len(out) == 0 && cc.Backend == genai.BackendVertexAI {
+		return slices.Clone(vertexFallbackLiveModels), nil
 	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
@@ -423,13 +458,9 @@ func UseLiveProbe(answers func(model string) error) (restore func()) {
 	probeLive = func(_ context.Context, _ *genai.ClientConfig, model string, _ *genai.LiveConnectConfig) error {
 		return answers(model)
 	}
-	liveMu.Lock()
-	liveCache = map[string]liveFound{}
-	liveMu.Unlock()
+	ForgetLiveCache()
 	return func() {
 		probeLive = old
-		liveMu.Lock()
-		liveCache = map[string]liveFound{}
-		liveMu.Unlock()
+		ForgetLiveCache()
 	}
 }

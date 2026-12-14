@@ -30,6 +30,7 @@ go_library(
         "filelock_windows.go",
         "hashtrust.go",
         "home.go",
+        "jsonpath.go",
         "locale.go",
         "managed.go",
         "mcpedit.go",

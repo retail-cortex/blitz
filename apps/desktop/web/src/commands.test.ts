@@ -16,7 +16,24 @@
 
 import { describe, expect, it } from "vitest";
 import { t } from "./i18n";
-import { allCommands, builtins, filterPalette, helpText, knownCommand, listedCommands, matchCommands, shortcutLabel, terminalShortcut, paletteResults, parseCommand, searchesFiles, type CommandSpec } from "./commands";
+import {
+  allCommands,
+  builtins,
+  commandArgHint,
+  defaultCommandPick,
+  filterPalette,
+  groupCommands,
+  helpText,
+  knownCommand,
+  listedCommands,
+  matchCommands,
+  paletteResults,
+  parseCommand,
+  searchesFiles,
+  shortcutLabel,
+  terminalShortcut,
+  type CommandSpec,
+} from "./commands";
 
 const custom: CommandSpec[] = [
   { name: "review", description: "Review changes", source: "bundled" },
@@ -66,10 +83,90 @@ describe("commands", () => {
     expect(matchCommands("/migr", all).map((c) => c.name)).toEqual(["db:migrate"]);
     expect(matchCommands("/cost now", all)).toEqual([]); // past the name
     expect(matchCommands("hello", all)).toEqual([]);
-    expect(matchCommands("/", all)).toHaveLength(12);
+    expect(matchCommands("/", all)).toHaveLength(all.length);
     expect(matchCommands("  /co", all).map((c) => c.name)).toEqual(["compact", "context", "copy", "cost", "connect", "config"]); // a stray space
-    expect(matchCommands("\n/", all)).toHaveLength(12); // a stray new line
+    expect(matchCommands("\n/", all)).toHaveLength(all.length); // a stray new line
     expect(matchCommands("text\n/", all)).toEqual([]); // not the whole message
+  });
+
+  it("groups matched commands into /help's categories without truncating", () => {
+    const all = allCommands([
+      ...custom,
+      { name: "deploy", description: "Deploy app", source: "user" },
+      { name: "ext", description: "Custom source", source: "custom-src" as CommandSpec["source"] },
+    ]);
+    const sections = groupCommands(matchCommands("/", all));
+    const titles = sections.map((s) => s.title);
+    expect(titles.indexOf(t("help.group.session"))).toBe(0);
+    expect(titles.indexOf(t("help.group.agents"))).toBeGreaterThan(titles.indexOf(t("help.group.session")));
+    expect(titles.indexOf(t("help.group.settings"))).toBeGreaterThan(titles.indexOf(t("help.group.safety")));
+    expect(titles.indexOf(t("help.source.bundled"))).toBeGreaterThan(titles.indexOf(t("help.group.settings")));
+    expect(titles.indexOf(t("help.source.project"))).toBeGreaterThan(titles.indexOf(t("help.source.bundled")));
+    expect(titles.indexOf(t("help.source.user"))).toBeGreaterThan(titles.indexOf(t("help.source.project")));
+    expect(titles.some((title) => title.includes(t("desktop.help.custom")))).toBe(true);
+    expect(sections.flatMap((s) => s.commands)).toHaveLength(all.length);
+
+    // Filtered queries omit empty groups.
+    const coSections = groupCommands(matchCommands("/co", all));
+    expect(coSections.map((s) => s.id)).toEqual(["group:session", "group:extensions", "group:settings"]);
+    expect(coSections[0].commands.map((c) => c.name)).toEqual(["compact", "context", "copy", "cost"]);
+  });
+
+  it("selects the exact or prefix command in grouped visual order", () => {
+    const all = allCommands(custom);
+    const modeFlat = groupCommands(matchCommands("/mode", all)).flatMap((s) => s.commands);
+    const modePick = defaultCommandPick("/mode", modeFlat);
+    expect(modeFlat[modePick].name).toBe("mode");
+
+    const allFlat = groupCommands(matchCommands("/", all)).flatMap((s) => s.commands);
+    expect(defaultCommandPick("/", allFlat)).toBe(0);
+
+    const modFlat = groupCommands(matchCommands("/mod", all)).flatMap((s) => s.commands);
+    expect(modFlat[defaultCommandPick("/mod", modFlat)].name).toBe("model");
+
+    const snapFlat = groupCommands(matchCommands("/snap", all)).flatMap((s) => s.commands);
+    expect(defaultCommandPick("/snap", snapFlat)).toBe(0);
+  });
+
+  it("provides usage hints and completable options for /cmd arguments", () => {
+    const all = allCommands(custom);
+    expect(commandArgHint("/mode", all)).toBeNull();
+    expect(commandArgHint("/unknown ", all)).toBeNull();
+    expect(commandArgHint("hello world", all)).toBeNull();
+    expect(commandArgHint("/plan line1\nline2", all)).toBeNull();
+
+    const modeHint = commandArgHint("/mode ", all)!;
+    expect(modeHint.usage).toBe("/mode [auto|default|accept-edits|plan|dont-ask|bypass]");
+    expect(modeHint.options.map((o) => o.value)).toEqual(["auto", "default", "accept-edits", "plan", "dont-ask", "bypass"]);
+    expect(modeHint.options[0]).toMatchObject({ value: "auto", insert: "/mode auto", exact: false });
+
+    const modeExact = commandArgHint("/mode plan", all)!;
+    expect(modeExact.options).toHaveLength(1);
+    expect(modeExact.options[0]).toMatchObject({ value: "plan", insert: "/mode plan", exact: true });
+
+    const effortHint = commandArgHint("/effort h", all)!;
+    expect(effortHint.options.map((o) => o.value)).toEqual(["high"]);
+    expect(effortHint.options[0].insert).toBe("/effort high");
+
+    const themeHint = commandArgHint("/theme ", all)!;
+    expect(themeHint.options.map((o) => o.value)).toEqual(["system", "light", "dark"]);
+
+    const skillsHint = commandArgHint("/skills ", all)!;
+    expect(skillsHint.options.map((o) => o.value)).toEqual(["list", "show", "search", "install", "registry", "update"]);
+    expect(skillsHint.options.find((o) => o.value === "show")?.insert).toBe("/skills show ");
+    expect(skillsHint.options.find((o) => o.value === "update")?.insert).toBe("/skills update");
+
+    expect(commandArgHint("/agents ", all)?.options.map((o) => o.value)).toEqual(["update"]);
+    expect(commandArgHint("/rules ", all)?.options.map((o) => o.value)).toEqual(["update"]);
+
+    // Free-text commands and multi-word args still show usage + description with no options.
+    const planHint = commandArgHint("/plan ", all)!;
+    expect(planHint.usage).toBe("/plan <goal>");
+    expect(planHint.options).toEqual([]);
+    expect(commandArgHint("/skills show pdf", all)?.options).toEqual([]);
+
+    // /set alias resolves to /config usage.
+    expect(commandArgHint("/set ", all)?.command.name).toBe("config");
   });
 
   it("lets built-ins win and lists everything in /help", () => {

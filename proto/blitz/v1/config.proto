@@ -480,6 +480,15 @@ message ApiProviderSettings {
   // Sign the model list's request in place of headers, values as theirs
   // are given; a list on another server than base_url's gets these alone.
   repeated ApiHeader models_headers = 8;
+  // Optional JSON path to the array of model entries in the model discovery
+  // response (e.g. "data", "result.models", or "$" for a root array).
+  string models_values_path = 9;
+  // Optional JSON path within each model entry to the model's ID / actual name
+  // (e.g. "id", "name", or "model.id").
+  string models_id_path = 10;
+  // Optional JSON path within each model entry to the model's display name
+  // (e.g. "display_name" or "label").
+  string models_display_name_path = 11;
 }
 
 // Request message for ConfigService.DescribeConfig.

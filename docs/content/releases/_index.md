@@ -5,6 +5,7 @@ weight: 55
 
 What each release of Blitz brings, beyond the change list on [GitHub's releases page](https://github.com/retail-cortex/blitz/releases).
 
+- [Blitz 1.5.2](blitz-1.5.2.md): categorized `/` command menu with `Tab` completion and argument hints, Gemini/Vertex voice model dropdown fixes, Enterprise provider activation and Cloud Voice support, and Custom API model discovery JSON-path/LLM fallback.
 - [Blitz 1.5.1](blitz-1.5.1.md): Desktop Worktrees management drawer and advanced-mode gating, live external directory hot-reloading, default-collapsed running tool groups (`Expand running tools`), interrupted tool-loop recovery, and daemon RPC/health panic hardening.
 - [Blitz 1.5.0](blitz-1.5.0.md): parallel git worktree threads and `blitz thread` CLI, mid-turn prompt queueing/steering, diff search and GitHub PR workflow, executable Python/Go plugin micro-CLIs (`blitz plugin run`, `/plugin`, Settings → Resources → Plugins), `blitz acp` Agent Client Protocol server, browser DOM annotations and cookie import, `/mcp` daemon endpoint, and historical usage view.
 - [Blitz 1.4.3](blitz-1.4.3.md): multi-root external workspace directories (`blitz config external-dirs`, Desktop Settings, Files shelf, search, and GraphRAG), lossless `recall_observation` archiving, silent-reasoning recovery, token-gated eval comparisons, `enterprise` provider enum, ADK v2.9.1, and CVE fixes.

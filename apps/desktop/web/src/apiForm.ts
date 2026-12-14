@@ -75,6 +75,12 @@ export interface ApiForm {
   modelsPath: string;
   /** The list's own headers, in place of headers (none: the gateway's, on its server). */
   modelsHeaders: ApiHeaderRow[];
+  /** Optional JSON path to the array of model entries in the model list response (MDL-116, DESK-13). */
+  modelsValuesPath: string;
+  /** Optional JSON path within each entry to the model's ID / actual name (MDL-116, DESK-13). */
+  modelsIdPath: string;
+  /** Optional JSON path within each entry to the model's display name (MDL-116, DESK-13). */
+  modelsDisplayNamePath: string;
   /** Each model's API (MDL-112), and every other model's ("" goes by its name). */
   models: ApiModelRow[];
   otherApi: string;
@@ -105,6 +111,9 @@ export function toApiForm(s?: ApiProviderSettings): ApiForm {
     listsModels: s?.modelsPath !== "none",
     modelsPath: s?.modelsPath === "none" ? "" : (s?.modelsPath ?? ""),
     modelsHeaders: headerRows(s?.modelsHeaders ?? []),
+    modelsValuesPath: s?.modelsValuesPath ?? "",
+    modelsIdPath: s?.modelsIdPath ?? "",
+    modelsDisplayNamePath: s?.modelsDisplayNamePath ?? "",
     models: Object.keys(apis)
       .filter((m) => m !== "*")
       .sort()
@@ -144,6 +153,84 @@ const named = (rows: ApiHeaderRow[]) => rows.filter((h) => h.name.trim());
 /** An HTTP header name: a token (RFC 9110 §5.6.2), as the service checks. */
 const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
+/**
+ * Whether raw is a valid lightweight JSON path expression (empty is valid),
+ * matching config.CheckJSONPath (MDL-116, DESK-13).
+ */
+export function isValidJsonPath(raw: string): boolean {
+  let s = raw.trim();
+  if (!s || s === "$" || s === ".") return true;
+  if (/[\r\n\0]/.test(s)) return false;
+  if (s.startsWith("$")) {
+    s = s.slice(1);
+    if (!s) return true;
+    if (s[0] !== "." && s[0] !== "[") return false;
+  }
+  if (s.startsWith(".")) {
+    s = s.slice(1);
+    if (!s) return false;
+  }
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === ".") return false;
+    if (s[i] === "[") {
+      i++;
+      if (i >= s.length) return false;
+      if (s[i] === "]") {
+        i++;
+      } else if (s[i] === "*" && s[i + 1] === "]") {
+        i += 2;
+      } else if (s[i] === "'" || s[i] === '"') {
+        const quote = s[i++];
+        let len = 0;
+        let closed = false;
+        while (i < s.length) {
+          if (s[i] === "\\" && i + 1 < s.length) {
+            i += 2;
+            len++;
+            continue;
+          }
+          if (s[i] === quote) {
+            i++;
+            closed = true;
+            break;
+          }
+          i++;
+          len++;
+        }
+        if (!closed || len === 0 || s[i] !== "]") return false;
+        i++;
+      } else {
+        const close = s.indexOf("]", i);
+        if (close < 0) return false;
+        const idx = s.slice(i, close);
+        if (!/^\d+$/.test(idx)) return false;
+        i = close + 1;
+      }
+      if (i < s.length) {
+        if (s[i] === ".") {
+          i++;
+          if (i >= s.length) return false;
+        } else if (s[i] !== "[") {
+          return false;
+        }
+      }
+    } else {
+      const start = i;
+      while (i < s.length && s[i] !== "." && s[i] !== "[") {
+        if (s[i] === "]") return false;
+        i++;
+      }
+      if (!s.slice(start, i).trim()) return false;
+      if (i < s.length && s[i] === ".") {
+        i++;
+        if (i >= s.length) return false;
+      }
+    }
+  }
+  return true;
+}
+
 /** What stops the form being saved, as message keys (none: it can be). */
 export function apiFormProblems(f: ApiForm): string[] {
   const out = new Set<string>();
@@ -179,6 +266,11 @@ export function apiFormProblems(f: ApiForm): string[] {
     // {model} and {method} may be used, never must (MDL-113).
     if (!p.startsWith("/") || /[?#\s]/.test(p) || p.includes(tokenPlaceholder) || !fills) out.add("desktop.keys.api.problem.path");
   }
+  if (f.listsModels) {
+    for (const jp of [f.modelsValuesPath, f.modelsIdPath, f.modelsDisplayNamePath]) {
+      if (!isValidJsonPath(jp)) out.add("desktop.keys.api.problem.json_path");
+    }
+  }
   return [...out];
 }
 
@@ -194,6 +286,9 @@ function settingsInit(f: ApiForm) {
     modelsPath: f.listsModels ? f.modelsPath.trim() : "none",
     // Only while something lists the models: a header nothing sends isn't kept.
     modelsHeaders: f.listsModels ? named(f.modelsHeaders).map((h) => ({ name: h.name.trim(), value: h.useToken ? tokenValue(h) : h.value })) : [],
+    modelsValuesPath: f.listsModels ? f.modelsValuesPath.trim() : "",
+    modelsIdPath: f.listsModels ? f.modelsIdPath.trim() : "",
+    modelsDisplayNamePath: f.listsModels ? f.modelsDisplayNamePath.trim() : "",
     // A row without a model isn't saved; sorted, so the order rows were
     // added in isn't a change.
     apis: Object.fromEntries(

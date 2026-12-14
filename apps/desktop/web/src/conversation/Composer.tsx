@@ -38,7 +38,7 @@ import {
 import { Icon, IconButton, Menu, type MenuEntry } from "@blitz/webui";
 import { files, workspaces } from "../api";
 import { failedUpload, pullRequestBlock, uploading, type Attachment, type WebBlock } from "../attachments";
-import { matchCommands, type CommandSpec } from "../commands";
+import { commandArgHint, defaultCommandPick, groupCommands, matchCommands, type CommandArgOption, type CommandSpec } from "../commands";
 import { chatConnections, DataMenu, DataResultDialog } from "../DataContext";
 import { shouldFocusComposerTarget } from "../composerDock";
 import { dbOptions, wantsDb, type DbConnection } from "../dbMentions";
@@ -54,6 +54,7 @@ import { shellLine } from "../shellRun";
 import { insertSkill, skillAt, skillOptions, skillsFor } from "../skillMention";
 import { kindIcon, webIcon } from "./icons";
 import { QueuedPromptsBar } from "./QueuedPromptsBar";
+import { CommandArgMenu, SlashCommandMenu } from "./SlashCommandMenu";
 import type { QueuedPrompt } from "./usePromptQueue";
 import type { StashedPrompt } from "./usePromptStash";
 
@@ -200,19 +201,27 @@ export function Composer({
   const busy = uploading(attachments);
   // An attachment that didn't upload is removed before sending, not left out.
   const failed = failedUpload(attachments);
-  // Completing a command's name as it's typed.
+  // Completing a command's name as it's typed, grouped as in /help.
   const matches = matchCommands(draft, commands);
-  const [pick, setPick] = useState(0);
+  const commandSections = groupCommands(matches);
+  const flatMatches = commandSections.flatMap((s) => s.commands);
+  const defaultPick = flatMatches.length > 0 ? defaultCommandPick(draft, flatMatches) : 0;
+  const [pick, setPick] = useState(defaultPick);
   // The draft Escape closed the menus on: forgotten once the draft
   // changes, so the same text typed again (a "/" in an emptied box) opens
   // them again.
   const [dismissed, setDismissed] = useState("");
-  const menuOpen = matches.length > 0 && dismissed !== draft;
+  const menuOpen = flatMatches.length > 0 && dismissed !== draft;
   useEffect(() => {
-    setPick(0);
+    setPick(defaultPick);
     setDismissed((d) => (d === draft ? d : ""));
-  }, [draft]);
-  const complete = (c: CommandSpec) => setDraft(`/${c.name}${c.args ? " " : ""}`);
+  }, [draft, defaultPick]);
+  const complete = (c: CommandSpec) => {
+    const next = `/${c.name}${c.args ? " " : ""}`;
+    setDraft(next);
+    setCaret(next.length);
+    requestAnimationFrame(() => ref.current?.setSelectionRange(next.length, next.length));
+  };
   // Completing `/plugin <name> <subcmd>` dynamically from WorkspaceService.ListWorkspacePlugins (Implements: DESK-12, DSK-127).
   const pluginTarget = menuOpen ? null : pluginCompletionAt(draft);
   const [pluginState, setPluginState] = useState<{ dir: string; plugins: WorkspacePlugin[]; ver: number }>({ dir: "", plugins: [], ver: 0 });
@@ -354,6 +363,22 @@ export function Composer({
   };
   // Completing {secrets:…}: the workspace's and the global names.
   const secretSuggest = useSecretSuggest(draft, setDraft, ref, dir);
+  // Command usage hint and argument completion for `/cmd …` (when not handled by /plugin or other mentions).
+  const argHint = menuOpen || pluginTarget ? null : commandArgHint(draft, commands);
+  const argOptions = argHint?.options ?? [];
+  const argHintOpen = !!argHint && !pluginOpen && !mentionOpen && !skillOpen && !prOpen && !secretSuggest.open && dismissed !== draft;
+  const chooseArg = (opt: CommandArgOption) => {
+    setDraft(opt.insert);
+    setCaret(opt.insert.length);
+    requestAnimationFrame(() => ref.current?.setSelectionRange(opt.insert.length, opt.insert.length));
+  };
+  // Keep the keyboard-selected completion option scrolled into view.
+  const activeMenuRef = useRef<HTMLDivElement>(null);
+  const activeMenuKind = menuOpen ? "cmd" : argHintOpen && argOptions.length > 0 ? "arg" : pluginOpen ? "plugin" : prOpen ? "pr" : skillOpen ? "skill" : mentionOpen ? "mention" : "";
+  useEffect(() => {
+    if (!activeMenuKind) return;
+    activeMenuRef.current?.querySelector<HTMLElement>(".command-option.on")?.scrollIntoView?.({ block: "nearest" });
+  }, [pick, draft, activeMenuKind]);
   const trackCaret = (e: { currentTarget: HTMLTextAreaElement }) => {
     setCaret(e.currentTarget.selectionStart ?? 0);
     secretSuggest.trackCaret(e);
@@ -391,33 +416,10 @@ export function Composer({
         }
       }}
     >
-      {menuOpen && (
-        <div className="command-menu" role="listbox" aria-label={t("desktop.commands")}>
-          {matches.map((c, i) => (
-            <button
-              key={c.name}
-              role="option"
-              aria-selected={i === pick}
-              className={`command-option ${i === pick ? "on" : ""}`}
-              onMouseDown={(e) => {
-                e.preventDefault(); // keep the focus in the field
-                complete(c);
-              }}
-            >
-              <code>/{c.name}</code>
-              {c.args && <span className="muted mono t-body-sm">{c.args}</span>}
-              <span className="spacer ellipsis muted t-body-sm">{c.description}</span>
-              {c.source !== "builtin" && <span className="chip static command-source">{c.source}</span>}
-            </button>
-          ))}
-          <div className="command-hint t-body-sm muted">
-            <kbd>↑</kbd>
-            <kbd>↓</kbd> {t("desktop.keys.choose")} · <kbd>{t("desktop.keys.tab")}</kbd> {t("desktop.keys.complete")} · <kbd>{t("desktop.keys.esc")}</kbd> {t("desktop.keys.close")}
-          </div>
-        </div>
-      )}
+      {menuOpen && <SlashCommandMenu menuRef={activeMenuRef} sections={commandSections} pick={pick} onSelect={complete} />}
+      {argHintOpen && argHint && <CommandArgMenu menuRef={activeMenuRef} hint={argHint} pick={pick} onSelect={chooseArg} />}
       {pluginOpen && (
-        <div className="command-menu" role="listbox" aria-label={t("desktop.plugin.autocomplete_label")}>
+        <div ref={activeMenuRef} className="command-menu" role="listbox" aria-label={t("desktop.plugin.autocomplete_label")}>
           {pluginFound.map((opt, i) => (
             <button
               key={opt.key}
@@ -442,7 +444,7 @@ export function Composer({
       )}
       {!menuOpen && !pluginOpen && !mentionOpen && !skillOpen && !prOpen && secretSuggest.menu}
       {prOpen && (
-        <div className="command-menu" role="listbox" aria-label={t("desktop.pr.mention")}>
+        <div ref={activeMenuRef} className="command-menu" role="listbox" aria-label={t("desktop.pr.mention")}>
           {prFound.map((it, i) => (
             <button
               key={`${it.kind}-${it.number}`}
@@ -467,7 +469,7 @@ export function Composer({
         </div>
       )}
       {skillOpen && (
-        <div className="command-menu" role="listbox" aria-label={t("desktop.skills.mention")}>
+        <div ref={activeMenuRef} className="command-menu" role="listbox" aria-label={t("desktop.skills.mention")}>
           {skillFound.map((s, i) => (
             <button
               key={s.name}
@@ -491,7 +493,7 @@ export function Composer({
         </div>
       )}
       {mentionOpen && (
-        <div className="command-menu" role="listbox" aria-label={t("desktop.mention.files")}>
+        <div ref={activeMenuRef} className="command-menu" role="listbox" aria-label={t("desktop.mention.files")}>
           {dbFound.map((o, i) => (
             <button
               key={o.mention}
@@ -665,11 +667,35 @@ export function Composer({
               return;
             }
           }
+          if (argHintOpen && !e.nativeEvent.isComposing) {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setDismissed(draft);
+              return;
+            }
+            if (argOptions.length > 0) {
+              const n = argOptions.length;
+              const chosen = argOptions[Math.min(pick, n - 1)];
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                setPick((p) => (p + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+                return;
+              }
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !chosen.exact)) {
+                e.preventDefault();
+                chooseArg(chosen);
+                return;
+              }
+            } else if (e.key === "Tab") {
+              e.preventDefault();
+              return;
+            }
+          }
           if (menuOpen && !e.nativeEvent.isComposing) {
-            const chosen = matches[Math.min(pick, matches.length - 1)];
+            const chosen = flatMatches[Math.min(pick, flatMatches.length - 1)];
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
-              setPick((p) => (p + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+              setPick((p) => (p + (e.key === "ArrowDown" ? 1 : flatMatches.length - 1)) % flatMatches.length);
               return;
             }
             if (e.key === "Escape") {
@@ -678,7 +704,7 @@ export function Composer({
               return;
             }
             // Tab completes; Enter completes too, unless the name is already whole.
-            if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && draft.trim() !== `/${chosen.name}`)) {
+            if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && draft.trim().toLowerCase() !== `/${chosen.name}`)) {
               e.preventDefault();
               complete(chosen);
               return;

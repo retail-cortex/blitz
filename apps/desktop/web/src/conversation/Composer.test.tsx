@@ -32,6 +32,7 @@ win.document.write("<!doctype html><html><head></head><body></body></html>");
 let Composer: typeof import("./Composer").Composer;
 let SnackbarProvider: typeof import("@blitz/webui").SnackbarProvider;
 let createRoot: typeof import("react-dom/client").createRoot;
+let allCommands: typeof import("../commands").allCommands;
 let t: typeof import("../i18n").t;
 let tn: typeof import("../i18n").tn;
 
@@ -95,6 +96,7 @@ beforeAll(async () => {
   );
   ({ Composer } = await import("./Composer"));
   ({ SnackbarProvider } = await import("@blitz/webui"));
+  ({ allCommands } = await import("../commands"));
   ({ t, tn } = await import("../i18n"));
   ({ createRoot } = await import("react-dom/client"));
 }, 60_000);
@@ -381,5 +383,181 @@ describe("Composer mid-turn queue, immediate steer, attachments, and stash (DESK
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
     });
     expect(textarea.value).toBe("/plugin harness-kit init ");
+  });
+
+  it("renders all matching slash commands categorized like /help and navigates smoothly across groups", () => {
+    const deployDesc = "Deploy to an environment";
+    const reviewDesc = "Review changes";
+    const cmds = allCommands([
+      { name: "deploy", args: "<env>", description: deployDesc, source: "project" },
+      { name: "review", description: reviewDesc, source: "bundled" },
+    ]);
+    const onSubmit = vi.fn();
+
+    function Harness({ initial }: { initial: string }) {
+      const [draft, setDraft] = useState(initial);
+      return (
+        <SnackbarProvider>
+          <Composer
+            commands={cmds}
+            attachments={[]}
+            onAddFiles={() => {}}
+            onAddImagePath={() => {}}
+            onRemoveAttachment={() => {}}
+            onAddData={() => {}}
+            imagesOn={true}
+            accept=".png"
+            draft={draft}
+            setDraft={setDraft}
+            running={false}
+            dir="/repo"
+            onSubmit={onSubmit}
+            onStop={() => {}}
+          />
+        </SnackbarProvider>
+      );
+    }
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => root!.render(<Harness initial="/" />));
+
+    const listbox = host.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(listbox).not.toBeNull();
+    const groups = [...listbox.querySelectorAll<HTMLElement>('[role="group"]')].map((g) => g.getAttribute("aria-label"));
+    expect(groups).toContain(t("help.group.session"));
+    expect(groups).toContain(t("help.group.agents"));
+    expect(groups).toContain(t("help.group.settings"));
+    expect(groups).toContain(t("help.source.bundled"));
+    expect(groups).toContain(t("help.source.project"));
+
+    // All commands are rendered (not truncated to 12).
+    const options = [...listbox.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(options).toHaveLength(cmds.length);
+    expect(options.length).toBeGreaterThan(12);
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+
+    // ArrowUp wraps to the last command in the last group; ArrowDown moves smoothly.
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    const scrollSpy = vi.fn();
+    options[options.length - 1].scrollIntoView = scrollSpy;
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    expect(options[options.length - 1].getAttribute("aria-selected")).toBe("true");
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+
+    // Typing /mode highlights /mode (exact match) rather than /model in an earlier group, so Enter submits /mode.
+    act(() => setInputValue(textarea, "/mode"));
+    const modeSelected = host.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')!;
+    expect(modeSelected.querySelector("code")?.textContent).toBe("/mode");
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(onSubmit).toHaveBeenCalledWith("/mode");
+  });
+
+  it("completes slash commands and arguments with Tab/Enter and keeps focus in composer when hints are active", () => {
+    const cmds = allCommands([]);
+    const onSubmit = vi.fn();
+
+    function Harness({ initial }: { initial: string }) {
+      const [draft, setDraft] = useState(initial);
+      return (
+        <SnackbarProvider>
+          <Composer
+            commands={cmds}
+            attachments={[]}
+            onAddFiles={() => {}}
+            onAddImagePath={() => {}}
+            onRemoveAttachment={() => {}}
+            onAddData={() => {}}
+            imagesOn={true}
+            accept=".png"
+            draft={draft}
+            setDraft={setDraft}
+            running={false}
+            dir="/repo"
+            onSubmit={onSubmit}
+            onStop={() => {}}
+          />
+        </SnackbarProvider>
+      );
+    }
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => root!.render(<Harness initial="/mode" />));
+
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    // Tab completes `/mode` -> `/mode ` and opens argument hint + options.
+    const tabCmd = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => {
+      textarea.dispatchEvent(tabCmd);
+    });
+    expect(tabCmd.defaultPrevented).toBe(true);
+    expect(textarea.value).toBe("/mode ");
+
+    const argMenu = host.querySelector<HTMLElement>(".command-arg-menu")!;
+    expect(argMenu).not.toBeNull();
+    expect(argMenu.getAttribute("role")).toBe("listbox");
+    expect(argMenu.querySelector(".command-usage")?.textContent).toContain("/mode [auto|default|accept-edits|plan|dont-ask|bypass]");
+    const modeOptions = [...argMenu.querySelectorAll<HTMLButtonElement>('[role="option"]')].map((b) => b.querySelector("code")?.textContent);
+    expect(modeOptions).toEqual(["auto", "default", "accept-edits", "plan", "dont-ask", "bypass"]);
+
+    // Navigate to "plan" (index 3) and complete with Tab, then submit with Enter.
+    for (let i = 0; i < 3; i++) {
+      act(() => {
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      });
+    }
+    const tabArg = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => {
+      textarea.dispatchEvent(tabArg);
+    });
+    expect(tabArg.defaultPrevented).toBe(true);
+    expect(textarea.value).toBe("/mode plan");
+
+    // Pressing Tab again when exact still prevents focus from leaving the composer.
+    const tabExact = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => {
+      textarea.dispatchEvent(tabExact);
+    });
+    expect(tabExact.defaultPrevented).toBe(true);
+
+    // Enter submits once exact.
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(onSubmit).toHaveBeenCalledWith("/mode plan");
+
+    // Enter completes non-exact subcommand (`/skills u` -> `/skills update`).
+    act(() => setInputValue(textarea, "/skills u"));
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(textarea.value).toBe("/skills update");
+
+    // Free-text command (`/plan `) shows usage hint bar (role="note") and Tab does not move focus away.
+    act(() => setInputValue(textarea, "/plan "));
+    const hintBar = host.querySelector<HTMLElement>('.command-arg-menu[role="note"]')!;
+    expect(hintBar).not.toBeNull();
+    expect(hintBar.textContent).toContain("/plan <goal>");
+    const tabHint = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => {
+      textarea.dispatchEvent(tabHint);
+    });
+    expect(tabHint.defaultPrevented).toBe(true);
+
+    // Escape dismisses the hint bar.
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector(".command-arg-menu")).toBeNull();
   });
 });

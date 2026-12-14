@@ -184,10 +184,15 @@ func (w *Workspace) StartVoice(ctx context.Context, opts VoiceOptions) (*Voice, 
 	var cloud *runtime.CloudVoice
 	var m *runtime.VoiceModel
 	var err error
+	triedCloud := false
 	// The engine (VOX-70a): the one set; left to auto, the cloud's when
 	// the voice is tuned and Google Cloud is set up, which is found by
-	// trying it, and a live model otherwise.
-	if mode := cfg.Voice.EngineMode(); mode == config.VoiceEngineCloud || (mode == config.VoiceEngineAuto && !v.tuning().Plain()) {
+	// trying it, and a live model otherwise (falling back to the cloud
+	// engine with the configured/enterprise text model when no live model
+	// is available).
+	mode := cfg.Voice.EngineMode()
+	if mode == config.VoiceEngineCloud || (mode == config.VoiceEngineAuto && !v.tuning().Plain()) {
+		triedCloud = true
 		m, cloud, err = w.cloudVoice(ctx, cfg)
 		switch {
 		case err == nil:
@@ -204,7 +209,18 @@ func (w *Workspace) StartVoice(ctx context.Context, opts VoiceOptions) (*Voice, 
 			newModel = runtime.NewVoiceModel
 		}
 		if m, err = newModel(ctx, cfg); err != nil {
-			return nil, err
+			if mode == config.VoiceEngineAuto && !triedCloud && (errors.Is(err, runtime.ErrVoiceNotSetUp) || errors.Is(err, runtime.ErrNoLiveModel)) {
+				if cm, cc, cerr := w.cloudVoice(ctx, cfg); cerr == nil {
+					m, cloud = cm, cc
+					v.engine = config.VoiceEngineCloud
+					err = nil
+				} else {
+					slog.InfoContext(ctx, "voice: live model unavailable and Google Cloud engine isn't set up", "logger", "voice", "live_err", err, "cloud_err", cerr)
+				}
+			}
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	v.model = m

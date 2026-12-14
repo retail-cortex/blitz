@@ -23,7 +23,7 @@ import { language, t } from "../i18n";
 import { useModelCatalog } from "../ModelInput";
 import { modelOptions } from "../models";
 import { localeName } from "../personality/tuning";
-import { configChanged, openSettings } from "../events";
+import { configChanged, configChangedEvent, openSettings } from "../events";
 import { useApp } from "../state";
 import { Button, Icon, Segmented, Switch, useSnackbar } from "@blitz/webui";
 import { micPermission, microphones, openMic, Player, type Mic } from "./audio";
@@ -52,7 +52,12 @@ export function VoiceSettings() {
       setError(message(e));
     }
   }, [workspace]);
-  useEffect(() => void load(), [load]);
+  useEffect(() => {
+    void load();
+    const on = () => void load();
+    window.addEventListener(configChangedEvent, on);
+    return () => window.removeEventListener(configChangedEvent, on);
+  }, [load]);
   const set = async (key: string, value: string, done?: string) => {
     setBusy(true);
     try {
@@ -102,7 +107,10 @@ export function VoiceSettings() {
           {engine !== "cloud" &&
             (d.notSetUp ? (
             <div className="card warn row" style={{ gap: 8 }}>
-              <span className="spacer t-body-sm">{t("desktop.voice.settings.not_set_up")}</span>
+              <span className="spacer stack" style={{ gap: 4 }}>
+                <span className="t-title-sm">{t("desktop.voice.settings.not_set_up")}</span>
+                <span className="t-body-sm">{d.notSetUp}</span>
+              </span>
               <Button small variant="tonal" onClick={() => openSettings({ section: "providers" })}>
                 {t("desktop.voice.settings.set_up")}
               </Button>
@@ -340,7 +348,7 @@ function VoicePicker({ d, workspace, busy, onSet }: { d: DescribeVoiceResponse; 
             </option>
           ))}
         </select>
-        <Button small icon={mdiPlayOutline} disabled={playing || !workspace || !!d.notSetUp} onClick={() => void play()}>
+        <Button small icon={mdiPlayOutline} disabled={playing || !workspace || (d.engineInUse === "cloud" ? !!d.cloudNotSetUp : !!d.notSetUp)} onClick={() => void play()}>
           {t(playing ? "desktop.voice.settings.playing" : "desktop.voice.settings.play")}
         </Button>
       </span>

@@ -152,15 +152,59 @@ export function ApiProviderForm({
         </small>
       </div>
       {form.listsModels && (
-        <HeaderRows
-          legend={t("desktop.keys.api.models_headers")}
-          hint={t(isModelsURL(form.modelsPath) ? "desktop.keys.api.models_headers_hint_url" : "desktop.keys.api.models_headers_hint")}
-          rows={form.modelsHeaders}
-          onRows={(modelsHeaders) => onChange({ ...form, modelsHeaders })}
-          busy={busy}
-          onEnter={onEnter}
-          described={described}
-        />
+        <>
+          <HeaderRows
+            legend={t("desktop.keys.api.models_headers")}
+            hint={t(isModelsURL(form.modelsPath) ? "desktop.keys.api.models_headers_hint_url" : "desktop.keys.api.models_headers_hint")}
+            rows={form.modelsHeaders}
+            onRows={(modelsHeaders) => onChange({ ...form, modelsHeaders })}
+            busy={busy}
+            onEnter={onEnter}
+            described={described}
+          />
+          <fieldset className="field single api-models-mapping" aria-describedby={`${id}-mapping-hint ${described ?? ""}`.trim()}>
+            <legend className="t-label">{t("desktop.keys.api.models_mapping")}</legend>
+            <small id={`${id}-mapping-hint`} className="muted">
+              {t("desktop.keys.api.models_mapping_hint")}
+            </small>
+            <label className="field single">
+              <span className="t-body-sm">{t("desktop.keys.api.models_values_path")}</span>
+              <input
+                className="input mono"
+                value={form.modelsValuesPath}
+                placeholder={t("desktop.keys.api.models_values_path_placeholder")}
+                spellCheck={false}
+                disabled={busy}
+                onChange={(e) => onChange({ ...form, modelsValuesPath: e.target.value })}
+                onKeyDown={onEnter}
+              />
+            </label>
+            <label className="field single">
+              <span className="t-body-sm">{t("desktop.keys.api.models_id_path")}</span>
+              <input
+                className="input mono"
+                value={form.modelsIdPath}
+                placeholder={t("desktop.keys.api.models_id_path_placeholder")}
+                spellCheck={false}
+                disabled={busy}
+                onChange={(e) => onChange({ ...form, modelsIdPath: e.target.value })}
+                onKeyDown={onEnter}
+              />
+            </label>
+            <label className="field single">
+              <span className="t-body-sm">{t("desktop.keys.api.models_display_name_path")}</span>
+              <input
+                className="input mono"
+                value={form.modelsDisplayNamePath}
+                placeholder={t("desktop.keys.api.models_display_name_path_placeholder")}
+                spellCheck={false}
+                disabled={busy}
+                onChange={(e) => onChange({ ...form, modelsDisplayNamePath: e.target.value })}
+                onKeyDown={onEnter}
+              />
+            </label>
+          </fieldset>
+        </>
       )}
       <fieldset className="field single api-models" aria-describedby={`${id}-models-hint ${described ?? ""}`.trim()}>
         <legend className="t-label">{t("desktop.keys.api.models")}</legend>

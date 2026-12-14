@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/auth"
 	"github.com/gorilla/websocket"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/stretchr/testify/assert"
@@ -213,26 +214,106 @@ func TestLiveBetter(t *testing.T) {
 }
 
 // On Vertex AI, which lists no actions, a model whose name says live or
-// native audio is a candidate.
+// native audio is a candidate; when publishers/google/models omits live
+// models or errors, known Vertex live candidates are returned to probe.
+// On the Gemini API, live/native-audio names also match when SupportedActions
+// is absent.
 func TestVertexLiveCandidates(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"models":[{"name":"publishers/google/models/gemini-2.5-pro"},{"name":"publishers/google/models/gemini-live-2.5-flash"},{"name":"publishers/google/models/gemini-2.5-flash-native-audio"}]}`)
-	}))
-	t.Cleanup(srv.Close)
-	cc := &genai.ClientConfig{Backend: genai.BackendVertexAI, Project: "p", Location: "us-central1", HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL}, Credentials: nil}
-	cc.HTTPClient = srv.Client()
-	got, err := liveCandidates(context.Background(), cc)
-	if err != nil {
-		t.Skipf("the SDK wants credentials for Vertex AI here: %v", err)
-	}
-	assert.Equal(t, []string{"gemini-2.5-flash-native-audio", "gemini-live-2.5-flash"}, got)
+	dummyCreds := auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: tokens{}})
+	t.Run("vertex lists live models from publishers/google/models", func(t *testing.T) {
+		var gotPath string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"publisherModels":[{"name":"publishers/google/models/gemini-2.5-pro"},{"name":"publishers/google/models/gemini-live-2.5-flash"},{"name":"publishers/google/models/gemini-2.5-flash-native-audio"}]}`)
+		}))
+		t.Cleanup(srv.Close)
+		cc := &genai.ClientConfig{Backend: genai.BackendVertexAI, Project: "p", Location: "us-central1", HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL, APIVersion: "v1beta1"}, Credentials: dummyCreds, HTTPClient: srv.Client()}
+		got, err := liveCandidates(context.Background(), cc)
+		require.NoError(t, err)
+		assert.Contains(t, gotPath, "publishers/google/models")
+		assert.Equal(t, []string{"gemini-2.5-flash-native-audio", "gemini-live-2.5-flash"}, got)
+	})
+	t.Run("vertex falls back when listing has no live models", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"publisherModels":[{"name":"publishers/google/models/gemini-2.5-pro"}]}`)
+		}))
+		t.Cleanup(srv.Close)
+		cc := &genai.ClientConfig{Backend: genai.BackendVertexAI, Project: "p", Location: "us-central1", HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL, APIVersion: "v1beta1"}, Credentials: dummyCreds, HTTPClient: srv.Client()}
+		got, err := liveCandidates(context.Background(), cc)
+		require.NoError(t, err)
+		assert.Equal(t, vertexFallbackLiveModels, got)
+	})
+	t.Run("vertex falls back when listing fails", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		cc := &genai.ClientConfig{Backend: genai.BackendVertexAI, Project: "p", Location: "us-central1", HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL, APIVersion: "v1beta1"}, Credentials: dummyCreds, HTTPClient: srv.Client()}
+		got, err := liveCandidates(context.Background(), cc)
+		require.NoError(t, err)
+		assert.Equal(t, vertexFallbackLiveModels, got)
+	})
+	t.Run("gemini API matches live/native-audio without supportedGenerationMethods", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"models":[{"name":"models/gemini-2.5-flash"},{"name":"models/gemini-2.5-flash-native-audio-preview"}]}`)
+		}))
+		t.Cleanup(srv.Close)
+		cc := &genai.ClientConfig{Backend: genai.BackendGeminiAPI, APIKey: "k", HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL, APIVersion: "v1beta"}, HTTPClient: srv.Client()}
+		got, err := liveCandidates(context.Background(), cc)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"gemini-2.5-flash-native-audio-preview"}, got)
+	})
 }
 
-// The Live API wants its version named, per backend; one named stays.
+// Errors are never cached in liveCache, and ForgetLiveCache clears cached
+// successes so the next lookup checks the provider again.
+func TestLiveCacheErrorsAndForget(t *testing.T) {
+	ctx := context.Background()
+	noGoogle(t)
+	t.Setenv("GEMINI_API_KEY", "a-key")
+	listing(t, liveModels)
+
+	// First call fails: error must not be cached.
+	answering(t)
+	_, _, err := VoiceModels(ctx, config.DefaultConfig())
+	require.ErrorIs(t, err, ErrNoLiveModel)
+
+	// Next call succeeds immediately without waiting for liveKeep.
+	asked := answering(t, "gemini-3.8-live")
+	models, def, err := VoiceModels(ctx, config.DefaultConfig())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gemini-3.8-live"}, models)
+	assert.Equal(t, "gemini-3.8-live", def)
+	n := len(*asked)
+	assert.Greater(t, n, 0)
+
+	// Cached on repeat call.
+	_, _, err = VoiceModels(ctx, config.DefaultConfig())
+	require.NoError(t, err)
+	assert.Len(t, *asked, n)
+
+	// ForgetLiveCache forces a fresh probe.
+	ForgetLiveCache()
+	_, _, err = VoiceModels(ctx, config.DefaultConfig())
+	require.NoError(t, err)
+	assert.Greater(t, len(*asked), n)
+}
+
+// The Live API wants its version named, per backend, and a regional endpoint
+// on Vertex AI (global does not serve BidiGenerateContent).
 func TestLiveClientConfig(t *testing.T) {
 	assert.Equal(t, "v1beta", liveClientConfig(&genai.ClientConfig{Backend: genai.BackendGeminiAPI}).HTTPOptions.APIVersion)
-	assert.Equal(t, "v1beta1", liveClientConfig(&genai.ClientConfig{Backend: genai.BackendVertexAI}).HTTPOptions.APIVersion)
+	assert.Empty(t, liveClientConfig(&genai.ClientConfig{Backend: genai.BackendGeminiAPI}).Location)
+	vEmpty := liveClientConfig(&genai.ClientConfig{Backend: genai.BackendVertexAI})
+	assert.Equal(t, "v1beta1", vEmpty.HTTPOptions.APIVersion)
+	assert.Equal(t, "us-central1", vEmpty.Location)
+	vGlobal := liveClientConfig(&genai.ClientConfig{Backend: genai.BackendVertexAI, Location: "global"})
+	assert.Equal(t, "us-central1", vGlobal.Location)
+	vRegion := liveClientConfig(&genai.ClientConfig{Backend: genai.BackendVertexAI, Location: "europe-west4"})
+	assert.Equal(t, "europe-west4", vRegion.Location)
 	assert.Equal(t, "v1alpha", liveClientConfig(&genai.ClientConfig{HTTPOptions: genai.HTTPOptions{APIVersion: "v1alpha"}}).HTTPOptions.APIVersion)
 }
 

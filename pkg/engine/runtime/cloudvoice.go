@@ -163,9 +163,12 @@ func CloudNotSetUp(why string) error { return cloudNotSetUp{why} }
 // cloudAccess is the Google Cloud credentials and project the cloud
 // engine works with, or ErrVoiceNotSetUp saying what's missing; with
 // signIn, the credentials are tried too (a token asked for).
+// Google Cloud Speech-to-Text and Text-to-Speech are speech transport,
+// not an LLM provider, so they remain available when connected to an
+// organization (whose gateway provides the text model).
 func cloudAccess(ctx context.Context, cfg *config.Config, signIn bool) (*auth.Credentials, string, error) {
-	if err := ownProviderOff(cfg, "gemini"); err != nil {
-		return nil, "", CloudNotSetUp(err.Error())
+	if !cfg.LLM.Gemini.UsesADC() && config.ADCFile() == "" {
+		return nil, "", CloudNotSetUp("The Google Cloud voice engine needs Google Cloud credentials: sign in with `gcloud auth application-default login` on the machine running Blitz")
 	}
 	creds, err := googleCredentials()
 	if err != nil {

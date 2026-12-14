@@ -17,7 +17,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { ApiHeaderSchema, ApiProviderSettingsSchema } from "./gen/blitz/v1/config_pb";
-import { apiFormProblems, fromApiForm, guessedAPI, listedRows, newHeader, sameApiForm, toApiForm, tokenPlaceholder, usesToken, type ApiForm } from "./apiForm";
+import { apiFormProblems, fromApiForm, guessedAPI, isValidJsonPath, listedRows, newHeader, sameApiForm, toApiForm, tokenPlaceholder, usesToken, type ApiForm } from "./apiForm";
 
 const saved = create(ApiProviderSettingsSchema, {
   baseUrl: "https://gw.example/v1",
@@ -30,7 +30,7 @@ const saved = create(ApiProviderSettingsSchema, {
   tokenScriptLanguage: "",
 });
 
-const routes = { listsModels: true, modelsPath: "", modelsHeaders: [], models: [], otherApi: "", paths: {} };
+const routes = { listsModels: true, modelsPath: "", modelsHeaders: [], modelsValuesPath: "", modelsIdPath: "", modelsDisplayNamePath: "", models: [], otherApi: "", paths: {} };
 const fine: ApiForm = { baseUrl: "https://gw.example/v1", headers: [{ name: "Authorization", value: "", hasValue: false, useToken: true }], tokenScript: "print-token", language: "shell", ...routes };
 
 describe("the api form", () => {
@@ -143,6 +143,64 @@ describe("the api form", () => {
     expect(usesToken(noToken)).toBe(false);
     expect(usesToken({ ...noToken, modelsHeaders: [{ ...header("Authorization", ""), useToken: true }] })).toBe(true);
     expect(apiFormProblems({ ...noToken, modelsPath: `https://c.example/m?k=${tokenPlaceholder}` })).toEqual(["desktop.keys.api.problem.script"]);
+  });
+
+  // Model discovery JSON path mapping (spec_015_models MDL-116, .agents/specs/007 DESK-13).
+  it("shows, validates, and saves model list JSON paths", () => {
+    const f = toApiForm(
+      create(ApiProviderSettingsSchema, {
+        ...saved,
+        modelsValuesPath: "result.models[*]",
+        modelsIdPath: "model.id",
+        modelsDisplayNamePath: "meta['display.name']",
+      }),
+    );
+    expect(f).toMatchObject({
+      modelsValuesPath: "result.models[*]",
+      modelsIdPath: "model.id",
+      modelsDisplayNamePath: "meta['display.name']",
+    });
+    expect(apiFormProblems(f)).toEqual([]);
+    expect(fromApiForm({ ...f, modelsValuesPath: " result.models[*] ", modelsIdPath: " model.id ", modelsDisplayNamePath: " meta['display.name'] " })).toMatchObject({
+      modelsValuesPath: "result.models[*]",
+      modelsIdPath: "model.id",
+      modelsDisplayNamePath: "meta['display.name']",
+    });
+    expect(fromApiForm({ ...f, listsModels: false })).toMatchObject({
+      modelsValuesPath: "",
+      modelsIdPath: "",
+      modelsDisplayNamePath: "",
+    });
+    expect(sameApiForm(f, { ...f, modelsIdPath: "code" })).toBe(false);
+    expect(apiFormProblems({ ...fine, modelsValuesPath: "result..models" })).toEqual(["desktop.keys.api.problem.json_path"]);
+    expect(apiFormProblems({ ...fine, modelsIdPath: "id[abc]" })).toEqual(["desktop.keys.api.problem.json_path"]);
+    expect(apiFormProblems({ ...fine, modelsDisplayNamePath: "label\nbad" })).toEqual(["desktop.keys.api.problem.json_path"]);
+    expect(apiFormProblems({ ...fine, listsModels: false, modelsValuesPath: "result..models" }), "not used, not checked").toEqual([]);
+  });
+
+  it.each([
+    ["", true],
+    ["$", true],
+    [".", true],
+    ["data", true],
+    ["$.result.models[0].id", true],
+    ["catalog[*].models", true],
+    ["catalog[].models", true],
+    ["meta['display.name']", true],
+    ['meta["display.name"]', true],
+    ["a..b", false],
+    ["a.", false],
+    ["$foo", false],
+    ["a[", false],
+    ["a[-1]", false],
+    ["a[foo]", false],
+    ["a['unterminated]", false],
+    ['a[""]', false],
+    ["a[0]bar", false],
+    ["a]b", false],
+    ["a\nb", false],
+  ])("isValidJsonPath(%j) === %s", (path, want) => {
+    expect(isValidJsonPath(path)).toBe(want);
   });
 
   it("saves the token's placeholder, keeps a withheld value and leaves out empty rows", () => {
