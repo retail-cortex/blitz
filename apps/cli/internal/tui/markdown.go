@@ -72,16 +72,18 @@ func (m *markdownStream) Write(text string) {
 		m.render(buf[:cut])
 		m.pending.Reset()
 		m.pending.WriteString(buf[cut:])
-		m.scan.pos -= cut
+		m.scan.pos = max(0, m.scan.pos-cut)
 	}
 }
 
-// Flush renders whatever remains.
+// Flush renders whatever remains and resets the block scanner state so
+// subsequent writes start cleanly from offset 0.
 func (m *markdownStream) Flush() {
 	if m.pending.Len() > 0 {
 		m.render(m.pending.String())
 		m.pending.Reset()
 	}
+	m.scan = blockScan{}
 }
 
 func (m *markdownStream) render(block string) {
@@ -116,6 +118,11 @@ type blockScan struct {
 // prefix made of whole blocks, or 0 if no new block is complete. A caller
 // that drops that prefix from its buffer takes it off pos too.
 func (b *blockScan) next(s string) int {
+	if b.pos < 0 || b.pos > len(s) {
+		b.pos = 0
+		b.inFence = false
+		b.prevBlank = false
+	}
 	cut := 0
 	for {
 		nl := strings.IndexByte(s[b.pos:], '\n')
