@@ -22,142 +22,30 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"slices"
 	"strings"
-	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
-	"github.com/ergochat/readline"
 	"github.com/retail-cortex/blitz/pkg/i18n"
-	"golang.org/x/term"
 )
 
-// keyEsc stands for a lone Esc keypress. The line editor reads Esc as the
-// start of an escape sequence and waits for the rest, so escReader turns an
-// Esc that arrives on its own into this private-use rune first.
-const keyEsc = ''
-
-// Line-editor keys the REPL gives meaning to.
+// Composer key constants used by KeyBindings and keyDecoder.
 const (
-	keyCtrlG    = readline.CharBell // Ctrl+G: edit the input in $EDITOR
-	keyShiftTab = readline.MetaShiftTab
-)
-
-// Bytes injected to steer the line editor from a key handler, which can't
-// change the line or end the read itself.
-const (
-	injectClear     = "\x05\x15" // Ctrl+E, Ctrl+U: to the end, then delete to the start
-	injectSubmit    = injectClear + "\r"
-	injectInterrupt = "\x03"
+	// rlKeyEsc is the private-use sentinel rune accepted by keyDecoder for a
+	// lone Esc keypress.
+	rlKeyEsc rune = '\uE000'
+	// keyCtrlG is Ctrl+G (0x07): edit the input in $EDITOR.
+	keyCtrlG rune = 0x07
+	// keyBindShiftTab is the keybinding rune for Shift+Tab.
+	keyBindShiftTab rune = '\uE001'
 )
 
 // doubleEscWindow is how soon a second Esc must follow the first.
 const doubleEscWindow = 600 * time.Millisecond
 
 // pollInterval is how often a read waiting for the terminal checks whether
-// it was cancelled.
+// it was cancelled or resized.
 const pollInterval = 50 * time.Millisecond
-
-// escReader is the line editor's stdin. A read that returns just an Esc
-// byte is a keypress (a terminal sends escape sequences in one write), so it
-// becomes keyEsc. Handlers can also inject bytes, which are read before
-// the terminal's; the editor reads only when it wants a key, so injected
-// bytes are the next input.
-type escReader struct {
-	in io.Reader
-	// ready waits up to a timeout for input, so a read can be cancelled
-	// without closing the editor; nil: reads block.
-	ready func(timeout time.Duration) (bool, error)
-
-	mu     sync.Mutex
-	inject []byte
-	// injected counts the bytes of inject handed to the editor that
-	// filterKey hasn't seen yet. They steer the editor (Ctrl+E, Ctrl+U,
-	// Enter, a bound command's text), so they pass through untouched even
-	// when the person bound one of those keys.
-	injected int
-	// While cancelling, the editor gets one Ctrl+C at a time (armed) until
-	// the read ends: one more each time the last reached filterKey, so none
-	// is left over for the next read.
-	cancelling, armed bool
-}
-
-func (r *escReader) Read(p []byte) (int, error) {
-	for {
-		r.mu.Lock()
-		if r.armed {
-			r.armed = false
-			r.mu.Unlock()
-			return copy(p, injectInterrupt), nil
-		}
-		if len(r.inject) > 0 {
-			n := copy(p, r.inject)
-			r.inject = r.inject[n:]
-			r.injected += n
-			r.mu.Unlock()
-			return n, nil
-		}
-		r.mu.Unlock()
-		if r.ready == nil {
-			break
-		}
-		ok, err := r.ready(pollInterval)
-		if err != nil {
-			return 0, err
-		}
-		if ok {
-			break
-		}
-	}
-	n, err := r.in.Read(p)
-	if n == 1 && p[0] == 0x1b && len(p) >= 3 {
-		n = copy(p, string(keyEsc))
-	}
-	return n, err
-}
-
-func (r *escReader) push(s string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.inject = append(r.inject, s...)
-}
-
-// fromInject reports whether r is one of the bytes injected by push,
-// rather than a key the person pressed. The editor reads its runes in
-// order, so the next injected bytes it filters are push's.
-func (r *escReader) fromInject(k rune) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.injected <= 0 {
-		return false
-	}
-	r.injected -= max(1, utf8.RuneLen(k))
-	return true
-}
-
-// cancel makes the read in progress end with Ctrl+C.
-func (r *escReader) cancel() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.cancelling, r.armed = true, true
-}
-
-// interrupted notes that the editor got a Ctrl+C: while cancelling, the
-// next read gets another, in case that one only left search or completion.
-func (r *escReader) interrupted() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.armed = r.cancelling
-}
-
-// endCancel stops cancelling once the read has ended.
-func (r *escReader) endCancel() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.cancelling, r.armed = false, false
-}
 
 // PromptKeys are what REPL-only keys do at the main prompt.
 type PromptKeys struct {
@@ -189,164 +77,7 @@ const (
 // empty prompt: the REPL opens /rewind.
 var ErrRewindKey = errors.New("rewind requested")
 
-// keyState is one read's view of the keys.
-type keyState struct {
-	kind    readKind
-	line    string // the line as last seen by the listener
-	lastEsc time.Time
-	action  action
-	saved   string // the line when the action was chosen
-}
-
-// filterKey handles the REPL's keys before the line editor sees them. It
-// runs on the reading goroutine; false drops the key.
-func (t *TerminalInput) filterKey(r rune) (rune, bool) {
-	if r == readline.CharInterrupt {
-		t.stdin.interrupted()
-	}
-	if t.stdin.fromInject(r) {
-		return r, true
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	ks := t.ks
-	if ks == nil {
-		if r == keyEsc {
-			return r, false
-		}
-		return r, true
-	}
-	switch r {
-	case keyEsc:
-		switch ks.kind {
-		case readAsk:
-			t.stdin.push(injectInterrupt)
-		case readSteer:
-			t.stdin.push(injectSubmit)
-			ks.line = ""
-		case readEntry, readContinue:
-			if t.vim { // Esc is vim's: normal mode, not ours
-				return readline.CharEsc, true
-			}
-			now := time.Now()
-			if now.Sub(ks.lastEsc) < doubleEscWindow {
-				ks.lastEsc = time.Time{}
-				switch {
-				case ks.line != "": // Esc Esc clears the line
-					t.stdin.push(injectClear)
-				case ks.kind == readEntry: // or, when empty, opens /rewind
-					ks.action = actionRewind
-					t.stdin.push(injectSubmit)
-				}
-				return r, false
-			}
-			ks.lastEsc = now
-		}
-		return r, false
-	case 0:
-		return r, true
-	case t.bindings.Editor:
-		if ks.kind == readAsk || ks.kind == readContinue {
-			return r, true
-		}
-		ks.action, ks.saved = actionEditor, ks.line
-		t.stdin.push(injectSubmit)
-		return r, false
-	case t.bindings.CycleMode:
-		if ks.kind == readEntry && t.promptKeys.CycleMode != nil {
-			if p := t.promptKeys.CycleMode(); p != "" {
-				t.rl.SetPrompt(p)
-			}
-		}
-		return r, false
-	}
-	if cmd, ok := t.bindings.Commands[r]; ok {
-		if ks.kind == readEntry && ks.line == "" {
-			t.stdin.push(cmd + "\r")
-		}
-		return r, false
-	}
-	if r == keyShiftTab { // unbound: not a character to insert
-		return r, false
-	}
-	return r, true
-}
-
-// listen keeps the line the user has typed so far.
-func (t *TerminalInput) listen(line []rune, pos int, key rune) ([]rune, int, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.ks != nil && key != 0 { // 0: the read is starting, before any prefill
-		t.ks.line = string(line)
-	}
-	t.line = string(line)
-	switch {
-	case key == 0:
-		t.searching = false
-	case key == readline.CharBckSearch || key == readline.CharFwdSearch:
-		t.searching = true
-	case t.searching && !unicode.IsPrint(key) && key != readline.CharBackspace && key != readline.CharCtrlH:
-		t.searching = false // a key that isn't the search's ends it
-	}
-	if t.suggest == nil || t.searching || key == 0 || pos != len(line) || !strings.HasPrefix(t.line, "/") && !strings.Contains(t.line, "@") {
-		return nil, 0, false
-	}
-	switch key {
-	case readline.CharTab: // nothing starts with it: a fuzzy match (CLP-13)
-		if fixed, ok := t.suggest.Fuzzy(t.line); ok {
-			t.line = fixed
-			return []rune(fixed), len([]rune(fixed)), true
-		}
-	case readline.CharForward: // → at the end takes the ghost text (CLP-12)
-		if ghost, _ := t.suggest.Suggest(t.line); ghost != "" {
-			t.line += ghost
-			return []rune(t.line), len([]rune(t.line)), true
-		}
-	}
-	if !strings.HasPrefix(t.line, "/") {
-		return nil, 0, false
-	}
-	// Typing at the end only appends to the screen; draw the whole line
-	// again so the painter can show the hint.
-	return line, pos, true
-}
-
-// paint draws the line with the hint after the cursor, dimmed, and puts
-// the cursor back before it; only for the whole line, with the cursor at
-// its end, in colour, and when it fits on the terminal's line.
-func (t *TerminalInput) paint(line []rune, pos int) []rune {
-	t.mu.Lock()
-	sg, whole := t.suggest, string(line) == t.line && !t.searching
-	t.mu.Unlock()
-	if sg == nil || !whole || pos != len(line) || !ColorOn() {
-		return line
-	}
-	ghost, hint := sg.Suggest(string(line))
-	text := ghost + hint
-	if text == "" {
-		return line
-	}
-	n := utf8.RuneCountInString(text)
-	if w := t.lineWidth(); w > 0 && visibleWidth(t.rl.GetConfig().Prompt)+len(line)+n >= w {
-		return line
-	}
-	out := append(slices.Clone(line), []rune(Dim+text+Reset)...)
-	return append(out, []rune(fmt.Sprintf("\x1b[%dD", n))...)
-}
-
-// lineWidth is the line editor's terminal width (0 when unknown).
-func (t *TerminalInput) lineWidth() int {
-	if f := t.rl.GetConfig().FuncGetSize; f != nil {
-		w, _ := f()
-		return w
-	}
-	if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
-		return w
-	}
-	return 0
-}
-
-// ansiRE matches a colour code, for the width a prompt takes on screen.
+// ansiRE matches an ANSI CSI code, for the width a prompt takes on screen.
 var ansiRE = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
 // visibleWidth is how many columns s takes, without its colour codes.
@@ -415,7 +146,7 @@ func editText(text string, stdin io.Reader, stdout, stderr io.Writer) (string, e
 // The text is echoed after the prompt, so the transcript shows it. On
 // failure (or an empty file) it says so and returns ok false.
 func (t *TerminalInput) runEditor(prompt, line string) (string, bool) {
-	out := t.rl.Stdout()
+	out := t.io.stdout
 	text, err := t.edit(line)
 	switch {
 	case errors.Is(err, errNoEditor):

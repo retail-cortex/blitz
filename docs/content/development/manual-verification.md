@@ -54,8 +54,8 @@ Set `[llm] provider = "anthropic"` (key via `api_key`, `ANTHROPIC_API_KEY`, or `
 - [ ] Up/Down recall history; history survives restart (`~/.blitz/history`, mode 600).
 - [ ] Ctrl+R searches history.
 - [ ] Tab completes `/com` → `/compact`, `/agent he` → `helios`, `/resume ` → this directory's session IDs, `look at @src/` → file names.
-- [ ] Multi-line: end a line with `\` and continue; also a block between two `"""` lines.
-  **Expected:** sent as one prompt with the line breaks kept.
+- [ ] Multi-line & paste: insert newlines with `Shift+Enter` / `Ctrl+J` / trailing `\`, navigate rows with `Up`/`Down`, and paste a 10+ line code snippet directly at the prompt (`[Pasted text #1 +N lines]` chip).
+  **Expected:** sent as one prompt with all line breaks and pasted content intact.
 - [ ] Resize the terminal mid-answer. **Expected:** no garbled output afterwards.
 - [ ] Light terminal theme: `COLORFGBG="0;15" blitz`. **Expected:** Markdown readable on a light background.
 - [ ] Spinner shows while waiting and disappears before output and approval prompts.

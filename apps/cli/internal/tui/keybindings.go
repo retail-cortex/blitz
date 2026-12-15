@@ -22,7 +22,6 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/ergochat/readline"
 )
 
 // KeyBindings are the REPL's keys (spec_027_parity PAR-UI-09), from
@@ -45,7 +44,7 @@ type KeyBindings struct {
 
 // DefaultKeyBindings are the keys without a keybindings file.
 func DefaultKeyBindings() KeyBindings {
-	return KeyBindings{Editor: keyCtrlG, CycleMode: keyShiftTab}
+	return KeyBindings{Editor: keyCtrlG, CycleMode: keyBindShiftTab}
 }
 
 // keyFile is the keybindings file's format.
@@ -122,7 +121,7 @@ func parseKey(s string) (rune, error) {
 	case "none", "":
 		return 0, nil
 	case "shift+tab":
-		return readline.MetaShiftTab, nil
+		return keyBindShiftTab, nil
 	}
 	if l, ok := strings.CutPrefix(s, "ctrl+"); ok && len(l) == 1 && l[0] >= 'a' && l[0] <= 'z' {
 		switch l[0] {

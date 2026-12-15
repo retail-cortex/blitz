@@ -68,13 +68,11 @@ func TestEditTextFailures(t *testing.T) {
 	assert.Error(t, err, "no temporary directory")
 }
 
-// A key typed while no read is in progress passes through, except Esc.
-func TestFilterKeyBetweenReads(t *testing.T) {
-	f := newFakeTerminal(t)
-	_, ok := f.in.filterKey('a')
-	assert.True(t, ok)
-	_, ok = f.in.filterKey(keyEsc)
-	assert.False(t, ok)
+// Key events map cleanly to KeyBindings runes.
+func TestEventBindingRune(t *testing.T) {
+	assert.Equal(t, keyBindShiftTab, eventBindingRune(keyEvent{kind: keyShiftTab}))
+	assert.Equal(t, keyCtrlG, eventBindingRune(keyEvent{kind: keyCtrl, r: 'g'}))
+	assert.Equal(t, rune(0), eventBindingRune(keyEvent{kind: keyRune, r: 'a'}))
 }
 
 // A multiple-choice question on a line reader takes several answers.
@@ -110,8 +108,8 @@ func TestInjectedKeysPassBindings(t *testing.T) {
 		name string
 		keys KeyBindings
 	}{
-		{"editor on ctrl+e", KeyBindings{Editor: 0x05, CycleMode: keyShiftTab}},
-		{"commands on ctrl+e and ctrl+u", KeyBindings{Editor: keyCtrlG, CycleMode: keyShiftTab, Commands: map[rune]string{0x05: "/status", 0x15: "/tasks"}}},
+		{"editor on ctrl+e", KeyBindings{Editor: 0x05, CycleMode: keyBindShiftTab}},
+		{"commands on ctrl+e and ctrl+u", KeyBindings{Editor: keyCtrlG, CycleMode: keyBindShiftTab, Commands: map[rune]string{0x05: "/status", 0x15: "/tasks"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFakeTerminalWith(t, TerminalOptions{Keys: &tt.keys})

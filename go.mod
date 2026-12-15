@@ -28,7 +28,6 @@ require (
 	github.com/charmbracelet/glamour v1.0.0
 	github.com/coder/acp-go-sdk v0.20.0
 	github.com/creack/pty v1.1.24
-	github.com/ergochat/readline v0.1.3
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/go-chi/chi/v5 v5.3.0
 	github.com/go-chi/cors v1.2.2

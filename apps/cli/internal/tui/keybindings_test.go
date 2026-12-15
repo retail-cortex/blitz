@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ergochat/readline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +32,7 @@ func TestParseKey(t *testing.T) {
 	}{
 		{"ctrl+g", 7, false},
 		{"Ctrl+T", 20, false},
-		{"shift+tab", readline.MetaShiftTab, false},
+		{"shift+tab", keyBindShiftTab, false},
 		{"none", 0, false},
 		{"ctrl+c", 0, true},
 		{"ctrl+m", 0, true},
