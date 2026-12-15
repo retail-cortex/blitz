@@ -5,6 +5,7 @@ weight: 55
 
 What each release of Blitz brings, beyond the change list on [GitHub's releases page](https://github.com/retail-cortex/blitz/releases).
 
+- [Blitz 1.5.4](blitz-1.5.4.md): public read-only GCS Bazel remote cache, `pkg/` modularity splits, and coverage gap fixes.
 - [Blitz 1.5.3](blitz-1.5.3.md): two-stage Advisor escalation, model-switch context pruning with `recall_observation`, workflow step deduplication and session reuse, and ACP authentication with `blitz login`.
 - [Blitz 1.5.2](blitz-1.5.2.md): categorized `/` command menu with `Tab` completion and argument hints, Gemini/Vertex voice model dropdown fixes, Enterprise provider activation and Cloud Voice support, and Custom API model discovery JSON-path/LLM fallback.
 - [Blitz 1.5.1](blitz-1.5.1.md): Desktop Worktrees management drawer and advanced-mode gating, live external directory hot-reloading, default-collapsed running tool groups (`Expand running tools`), interrupted tool-loop recovery, and daemon RPC/health panic hardening.
