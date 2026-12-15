@@ -24,6 +24,11 @@ The specifications in `.agents/specs/` (indexed in `.agents/specs/README.md`) de
 - Verify license headers: `bazel run //tools:license_headers`
 - Check coverage: `tools/coverage.sh --keep_going`
 - Update third-party notices: `tools/third_party_notices.sh`
+- `Before creating Pull Requests (PRs) ensure:`
+  - Test coverage meets or exceeds floor.
+  - Colima runs the linux build and passes
+  - All other checks and scripts pass
+  - Then check in and create a PR with useful notes
 
 ## Workspace Layout
 - `apps/`: User-facing applications (`cli/`, `service/`, `desktop/`, `electron/`, `tray/`, `vscode/`).
