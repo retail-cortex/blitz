@@ -302,6 +302,7 @@ export function shouldRefreshUsage(ev: TurnEvent): boolean {
     case "toolResult":
     case "approvalRequest":
     case "question":
+    case "flowStep":
       return true;
     default:
       return false;

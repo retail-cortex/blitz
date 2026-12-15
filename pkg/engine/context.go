@@ -46,6 +46,13 @@ func (w *Workspace) activeID() (string, error) {
 	return r.ID, nil
 }
 
+func (w *Workspace) requireSession(id string) error {
+	if !w.storage.Has(id) {
+		return fmt.Errorf("%w: %s", api.ErrSessionNotFound, id)
+	}
+	return nil
+}
+
 // SessionUsage returns the active session's usage.
 func (w *Workspace) SessionUsage() (api.Usage, error) {
 	id, err := w.activeID()
@@ -66,11 +73,11 @@ func (w *Workspace) SessionLedger() ([]api.Call, api.Totals, error) {
 	return w.engine.Ledger(id)
 }
 
-// SessionLedgerOf is SessionLedger for saved session id, active or not;
-// api.ErrSessionNotFound for an ID with no saved session.
+// SessionLedgerOf is SessionLedger for session id, active or not, without
+// changing the active session; api.ErrSessionNotFound for an unknown ID.
 func (w *Workspace) SessionLedgerOf(id string) ([]api.Call, api.Totals, error) {
-	if _, err := w.storage.Load(id); err != nil {
-		return nil, api.Totals{}, fmt.Errorf("%w: %s", api.ErrSessionNotFound, id)
+	if err := w.requireSession(id); err != nil {
+		return nil, api.Totals{}, err
 	}
 	return w.engine.Ledger(id)
 }
@@ -79,19 +86,31 @@ func (w *Workspace) SessionLedgerOf(id string) ([]api.Call, api.Totals, error) {
 // setting, with its breakdown by category when parts is set (it reads the
 // session's events).
 func (w *Workspace) Context(parts bool) (api.ContextInfo, error) {
-	u, err := w.SessionUsage()
+	id, err := w.activeID()
 	if err != nil {
 		return api.ContextInfo{}, err
 	}
+	return w.contextInfo(id, w.engine.Usage(id), parts), nil
+}
+
+// ContextOf is Context for session id, active or not, without changing the
+// active session; api.ErrSessionNotFound for an unknown ID.
+func (w *Workspace) ContextOf(id string, parts bool) (api.ContextInfo, error) {
+	if err := w.requireSession(id); err != nil {
+		return api.ContextInfo{}, err
+	}
+	return w.contextInfo(id, w.engine.Usage(id), parts), nil
+}
+
+func (w *Workspace) contextInfo(id string, u api.Usage, parts bool) api.ContextInfo {
 	c := w.cfg.Context
 	// The active model's compaction point (spec_056 CA-110), else the setting.
 	threshold := cmp.Or(w.engine.CompactionThreshold(), c.TokenThreshold)
 	info := api.ContextInfo{Tokens: u.LastPrompt, AutoCompact: c.Compaction && c.TokenThreshold > 0, Threshold: threshold, Keep: c.RetainEvents}
 	if parts {
-		id, _ := w.activeID()
 		info.Parts = w.engine.ContextParts(context.Background(), id, u.LastPrompt)
 	}
-	return info, nil
+	return info
 }
 
 // Compact summarises the active session's older turns, keeping the latest,

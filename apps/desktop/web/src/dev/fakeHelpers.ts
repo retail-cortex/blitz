@@ -86,6 +86,7 @@ export interface State {
   settings: { agent: string; model: string; provider: string; effort: string; mode: string; agency: string; locale: string; style: string; speechModel?: string; imageModel?: string };
   pending: Map<string, (answer: string) => void>;
   usage: Usage;
+  sessionUsage?: Map<string, Usage>;
   // The project settings' trust state: the "shop" workspace has some.
   projectTrust?: string;
   // Background tasks, by ID: they finish a few seconds after they start.

@@ -1377,3 +1377,63 @@ func TestReasonsRecoversPanics(t *testing.T) {
 	assert.Equal(t, "INTERNAL", info.Reason)
 	assert.Contains(t, err.Error(), "boom stream")
 }
+
+func TestGetUsageBySessionID(t *testing.T) {
+	c, _ := serve(t, func(cfg *config.Config) {
+		cfg.Context.Compaction = true
+		cfg.Context.TokenThreshold = 50_000
+		cfg.Context.RetainEvents = 8
+	}, text("saved reply"))
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := c.sessions
+
+	// 1. Create a session and run a turn so it has persisted usage + ledger + events.
+	first, err := s.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
+	require.NoError(t, err)
+	savedID := first.Msg.Session.Id
+	require.NoError(t, streamErr(s.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
+		Workspace: dir,
+		SessionId: savedID,
+		Turn:      &pb.Turn{Text: "hello", Timeout: durationpb.New(time.Minute)},
+	}))))
+
+	// 2. Create a brand-new unsaved session (becomes Active).
+	second, err := s.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
+	require.NoError(t, err)
+	unsavedID := second.Msg.Session.Id
+	require.NotEqual(t, savedID, unsavedID)
+
+	// 3. GetUsage with SessionId on the brand-new unsaved active session succeeds and includes context settings.
+	unsavedUsage, err := s.GetUsage(ctx, connect.NewRequest(&pb.GetUsageRequest{Workspace: dir, SessionId: unsavedID}))
+	require.NoError(t, err)
+	assert.Equal(t, int32(0), unsavedUsage.Msg.Usage.Calls)
+	assert.Positive(t, unsavedUsage.Msg.Threshold)
+	assert.True(t, unsavedUsage.Msg.AutoCompact)
+	assert.Equal(t, int32(8), unsavedUsage.Msg.Keep)
+
+	// 4. GetUsage with SessionId on the non-active saved session returns live usage, Threshold/AutoCompact/Keep/Parts,
+	// and ByModel/ByPurpose/Calls WITHOUT mutating the active session!
+	savedUsage, err := s.GetUsage(ctx, connect.NewRequest(&pb.GetUsageRequest{
+		Workspace: dir,
+		SessionId: savedID,
+		Parts:     true,
+		Calls:     true,
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), savedUsage.Msg.Usage.Calls)
+	assert.Equal(t, unsavedUsage.Msg.Threshold, savedUsage.Msg.Threshold)
+	assert.True(t, savedUsage.Msg.AutoCompact)
+	assert.Equal(t, int32(8), savedUsage.Msg.Keep)
+	assert.NotEmpty(t, savedUsage.Msg.Parts)
+	assert.NotEmpty(t, savedUsage.Msg.ByModel)
+	assert.NotEmpty(t, savedUsage.Msg.ByPurpose)
+	assert.Len(t, savedUsage.Msg.Calls, 1)
+
+	active, err := s.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
+	require.NoError(t, err)
+	assert.Equal(t, unsavedID, active.Msg.Session.Id, "GetUsage(SessionId) must not mutate Active()")
+
+	// 5. Missing session ID still returns SESSION_NOT_FOUND.
+	assert.Equal(t, "SESSION_NOT_FOUND", reason(t, unary(s.GetUsage, &pb.GetUsageRequest{Workspace: dir, SessionId: "no-such-session"})))
+}

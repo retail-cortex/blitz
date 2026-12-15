@@ -16,3 +16,10 @@ Blitz 1.5.4 brings a **Claude-style interactive multi-line CLI composer with bra
 - **Package modularity & coverage hardening.**
   - Split monolithic files across `pkg/client/`, `pkg/config/`, `pkg/a2ui/`, `pkg/acp/bridge/`, `pkg/catalog/`, `pkg/agentpkg/`, and `pkg/api/` into smaller, focused modules.
   - Closed coverage gaps across `pkg/engine/search/`, `pkg/skillreg/`, `pkg/atomicfile/`, `pkg/fileview/`, `pkg/pdftext/`, `pkg/sandboxsetup/`, `pkg/secretscan/`, `pkg/shellpath/`, `pkg/socket/`, and `pkg/engine/jsonl/`.
+
+### Fixes & hardening
+
+- **Dynamic Desktop cost & usage updates (`DSK-39a`, `DSK-78`, `SRV-08`).**
+  - Fixed `Conversation` / `useTurnStream` to pass `sessionId` to `SessionService.GetUsage`, guard against stale responses from prior threads, persist live `st.total` across parallel/worktree thread switches, and refresh on `flowStep` events.
+  - Updated `SessionService.GetUsage(SessionId)` and `Workspace.ContextOf` to use read-only session existence checks (`Storage.Has`) and return full compaction/context metadata alongside live usage.
+  - Added debounced, flicker-free live refreshes in `UsageDrawer` via `usageUpdated` events when turns progress or complete.

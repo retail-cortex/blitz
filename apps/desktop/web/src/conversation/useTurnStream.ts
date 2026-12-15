@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import { sessions } from "../api";
 import { refreshRuns } from "../backgroundRuns";
 import { message } from "../errors";
-import { filesTouched } from "../events";
+import { filesTouched, usageUpdated } from "../events";
 import type { RunTurnResponse, SessionInfo, WatchBackgroundResponse } from "../gen/blitz/v1/session_pb";
 import type { TurnEvent } from "../gen/blitz/v1/turn_pb";
 import { t } from "../i18n";
@@ -130,8 +130,11 @@ function handleFinishedEvent(
   if (ctx.isShown(st.sessionId)) {
     ctx.setTurnUsage(st.turnUsage);
     ctx.setTotal(st.total);
-    void ctx.refreshTotal(st.workspace);
+    void ctx.refreshTotal(st.workspace, st.sessionId).then((u) => {
+      if (u) st.total = u;
+    });
   }
+  usageUpdated({ dir: st.workspace });
   ctx.tell(
     "finished",
     finished.error ? t("desktop.notify.failed", { name: ctx.name }) : t("desktop.notify.done", { name: ctx.name }),
@@ -247,7 +250,10 @@ export async function consumeTurnStream(
 
   const usage = createUsageRefresher(
     () => !ctl.signal.aborted && st.running && ctx.isShown(st.sessionId),
-    () => ctx.refreshTotal(st.workspace),
+    async () => {
+      const u = await ctx.refreshTotal(st.workspace, st.sessionId);
+      if (u) st.total = u;
+    },
   );
 
   let detached = false;
@@ -299,7 +305,7 @@ function buildStreamContext(
     },
     publishSummary,
     refreshList: () => optsRef.current.refreshList(),
-    refreshTotal: (ws) => optsRef.current.refreshTotal(ws),
+    refreshTotal: (ws, sid) => optsRef.current.refreshTotal(ws, sid),
     fail: (e) => optsRef.current.fail(e),
     onSettingsChanged: () => optsRef.current.onSettingsChanged(),
     tell: (kind, title, body) => optsRef.current.tell(kind, title, body),

@@ -285,6 +285,7 @@ describe("shouldRefreshUsage (DSK-39a, DSK-78)", () => {
     ["question", create(TurnEventSchema, { kind: { case: "question", value: { requestId: "q1", question: "Which?" } } }), true],
     ["non-partial text", text("Done.", { partial: false }), true],
     ["partial text", text("Do", { partial: true }), false],
+    ["flow step", create(TurnEventSchema, { kind: { case: "flowStep", value: { workflow: "deploy", id: "s1", status: "running" } } }), true],
     ["tasks", create(TurnEventSchema, { kind: { case: "tasks", value: { items: [] } } }), false],
     ["finished", finished(), false],
   ] as const)("%s -> %s", (_, ev, want) => {
