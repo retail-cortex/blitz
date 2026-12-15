@@ -290,3 +290,51 @@ func TestMaskShort(t *testing.T) {
 	assert.Equal(t, "•••", mask("abc"))
 	assert.Equal(t, "abcd••", mask("abcdef"))
 }
+
+func TestInstallConfigLockError(t *testing.T) {
+	needGit(t)
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "config.lock"), []byte("locked"), 0o600))
+
+	_, err := Install(context.Background(), dir)
+	require.ErrorContains(t, err, "git config")
+}
+
+func TestStagedGitErrors(t *testing.T) {
+	needGit(t)
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, dir string)
+		wantErr string
+	}{
+		{
+			name: "corrupt index breaks git diff",
+			setup: func(t *testing.T, dir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "index"), []byte("corrupt"), 0o600))
+			},
+			wantErr: "git diff",
+		},
+		{
+			name: "missing staged blob breaks git show",
+			setup: func(t *testing.T, dir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o644))
+				git(t, dir, "add", "a.txt")
+				sha := git(t, dir, "rev-parse", ":a.txt")
+				require.NoError(t, os.Remove(filepath.Join(dir, ".git", "objects", sha[:2], sha[2:])))
+			},
+			wantErr: "git show :a.txt",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			git(t, dir, "init", "-q")
+			tc.setup(t, dir)
+
+			_, err := Staged(context.Background(), dir)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}

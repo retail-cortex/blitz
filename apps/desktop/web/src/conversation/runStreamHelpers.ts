@@ -77,7 +77,7 @@ export interface UseConversationRunOptions {
   setTotal: (u: Usage | undefined) => void;
   setError: (e: string) => void;
   refreshList: () => Promise<void>;
-  refreshTotal: (workspace?: string) => Promise<void>;
+  refreshTotal: (workspace?: string, sessionId?: string) => Promise<Usage | undefined | void>;
   fail: (e: unknown) => void;
   onSettingsChanged: () => void;
   tell: (kind: NotifyKind, title: string, body: string) => void;
@@ -104,7 +104,7 @@ export interface RunStreamContext {
   setStarted: (started: number) => void;
   publishSummary: () => void;
   refreshList: () => Promise<void>;
-  refreshTotal: (workspace?: string) => Promise<void>;
+  refreshTotal: (workspace?: string, sessionId?: string) => Promise<Usage | undefined | void>;
   fail: (e: unknown) => void;
   onSettingsChanged: () => void;
   tell: (kind: NotifyKind, title: string, body: string) => void;

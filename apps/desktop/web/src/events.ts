@@ -342,6 +342,17 @@ export function showUsage(detail: { dir?: string } = {}) {
   window.dispatchEvent(new CustomEvent(showUsageEvent, { detail }));
 }
 
+/** The event that says a workspace's usage/cost may have changed (a model step or turn finished). */
+export const usageUpdatedEvent = "blitz:usage-updated";
+/** Which workspace (or worktree) recorded updated usage. */
+export interface UsageUpdatedDetail {
+  dir: string;
+}
+/** Tells listeners (such as UsageDrawer) that a workspace's usage may have changed. */
+export function usageUpdated(detail: UsageUpdatedDetail) {
+  window.dispatchEvent(new CustomEvent(usageUpdatedEvent, { detail }));
+}
+
 /** The event that opens the user docs on a page (docs/DocsDrawer.tsx). */
 export const openDocsEvent = "blitz:open-docs";
 

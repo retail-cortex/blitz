@@ -55,5 +55,11 @@ common --workspace_status_command=build/workspace_status.sh
 common:windows --workspace_status_command=
 common:release --stamp
 
+# Public read-only GCS remote cache (populated by main CI).
+# Contributors get cache hits without credentials; main CI enables uploads
+# via user.bazelrc.
+build --remote_cache=https://storage.googleapis.com/blitz-bazel-cache
+build --remote_upload_local_results=false
+
 # Personal settings (a disk cache, say) go in user.bazelrc, not committed.
 try-import %workspace%/user.bazelrc

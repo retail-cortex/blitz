@@ -50,7 +50,7 @@ export function useSessionOps({
   show: (s: SessionInfo) => void;
   reload: () => Promise<void>;
   refreshList: () => Promise<void>;
-  refreshTotal: () => Promise<void>;
+  refreshTotal: () => Promise<unknown>;
   fail: (e: unknown) => void;
   snack: (msg: string, opts?: { error?: boolean }) => void;
   setDeleting: (l: SessionInfo[] | null) => void;

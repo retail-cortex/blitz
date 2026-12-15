@@ -74,6 +74,11 @@ jobs:
   # (formatting, notices, specs, code owners, dependency rules, protos,
   # govulncheck) run once, on Linux, since they come out the same on both.
   build:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -111,6 +116,19 @@ jobs:
           disk-cache: ${{ github.workflow }}-${{ matrix.os }}
           repository-cache: true
           cache-save: ${{ github.ref == 'refs/heads/main' }}
+      - name: Authenticate to GCS remote cache
+        if: github.ref == 'refs/heads/main' && vars.BAZEL_CACHE_SERVICE_ACCOUNT != '' && vars.APT_WIF_PROVIDER != ''
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.APT_WIF_PROVIDER }}
+          service_account: ${{ vars.BAZEL_CACHE_SERVICE_ACCOUNT }}
+      - name: Enable GCS remote cache uploads
+        if: github.ref == 'refs/heads/main' && vars.BAZEL_CACHE_SERVICE_ACCOUNT != '' && vars.APT_WIF_PROVIDER != ''
+        run: |
+          {
+            echo "build --google_default_credentials"
+            echo "build --remote_upload_local_results=true"
+          } >> user.bazelrc
       # On main: when the pull request's last passing run tested these same
       # files (main hadn't moved while it was open), the tests aren't run
       # again; the packages still build, keeping the caches release.yml

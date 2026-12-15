@@ -29,6 +29,7 @@ go_test(
     deps = [
         "//pkg/engine/mdpdf",
         "@com_github_go_pdf_fpdf//:fpdf",
+        "@com_github_ledongthuc_pdf//:pdf",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

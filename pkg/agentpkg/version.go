@@ -89,39 +89,39 @@ func ParseRange(s string) (Range, error) {
 	t := strings.TrimSpace(s)
 	r := Range{text: t}
 	bad := fmt.Errorf("version range %q: 1.4.2, 1.x, 1.4.x, ^1.4.2, ~1.4.2 or * (any)", s)
-	switch {
-	case t == "" || t == "*" || t == "latest" || t == "x":
+	if t == "" || t == "*" || t == "latest" || t == "x" {
 		r.any = true
 		return r, nil
-	case strings.HasPrefix(t, "^"), strings.HasPrefix(t, "~"):
+	}
+	if strings.HasPrefix(t, "^") || strings.HasPrefix(t, "~") {
 		v, err := ParseVersion(t[1:])
 		if err != nil {
 			return r, bad
 		}
 		r.lo = v
-		switch {
-		case t[0] == '~':
-			r.hi = Version{v.Major, v.Minor + 1, 0}
-		case v.Major > 0:
-			r.hi = Version{v.Major + 1, 0, 0}
-		case v.Minor > 0:
-			r.hi = Version{0, v.Minor + 1, 0}
-		default:
-			r.hi = Version{0, 0, v.Patch + 1}
-		}
+		r.hi = comparatorUpperBound(t[0], v)
 		return r, nil
 	}
-	parts := strings.Split(strings.TrimPrefix(t, "v"), ".")
-	if n := len(parts); n > 0 && (parts[n-1] == "x" || parts[n-1] == "*") {
-		parts = parts[:n-1]
+	return parseDottedRange(t, r, bad)
+}
+
+func comparatorUpperBound(op byte, v Version) Version {
+	switch {
+	case op == '~':
+		return Version{v.Major, v.Minor + 1, 0}
+	case v.Major > 0:
+		return Version{v.Major + 1, 0, 0}
+	case v.Minor > 0:
+		return Version{0, v.Minor + 1, 0}
+	default:
+		return Version{0, 0, v.Patch + 1}
 	}
-	nums := make([]int, len(parts))
-	for i, p := range parts {
-		v, err := strconv.Atoi(p)
-		if err != nil || v < 0 || p != strconv.Itoa(v) {
-			return r, bad
-		}
-		nums[i] = v
+}
+
+func parseDottedRange(t string, r Range, bad error) (Range, error) {
+	nums, ok := parseVersionNums(t)
+	if !ok {
+		return r, bad
 	}
 	switch len(nums) {
 	case 3:
@@ -134,6 +134,22 @@ func ParseRange(s string) (Range, error) {
 		return r, bad
 	}
 	return r, nil
+}
+
+func parseVersionNums(t string) ([]int, bool) {
+	parts := strings.Split(strings.TrimPrefix(t, "v"), ".")
+	if n := len(parts); n > 0 && (parts[n-1] == "x" || parts[n-1] == "*") {
+		parts = parts[:n-1]
+	}
+	nums := make([]int, len(parts))
+	for i, p := range parts {
+		v, err := strconv.Atoi(p)
+		if err != nil || v < 0 || p != strconv.Itoa(v) {
+			return nil, false
+		}
+		nums[i] = v
+	}
+	return nums, true
 }
 
 // String is the range as written ("*" for any).

@@ -109,8 +109,8 @@ func (c *Completer) PluginCommands(f func() map[string][]string) {
 	c.pluginCache = cachedPluginCmds{}
 }
 
-// Do implements readline.AutoCompleter: the candidates' suffixes for the
-// word before the cursor, and that word's length.
+// Do implements AutoCompleter: the candidates' suffixes for the word before
+// the cursor, and that word's length.
 func (c *Completer) Do(line []rune, pos int) ([][]rune, int) {
 	cands, current := c.complete(string(line[:pos]), true)
 	return suffixes(cands, current), len([]rune(current))

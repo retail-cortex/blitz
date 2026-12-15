@@ -173,7 +173,16 @@ export function fakeSessionService(): ServiceImpl<typeof SessionService> {
       state(workspace).pending.get(requestId)?.(answer);
       return {};
     },
-    getUsage: ({ workspace }) => ({ usage: state(workspace).usage, byModel: [create(UsageGroupSchema, { name: "gemini-4-argon", usage: state(workspace).usage })] }),
+    getUsage: ({ workspace, sessionId }) => {
+      const s = state(workspace);
+      const usage = (sessionId && s.sessionUsage?.get(sessionId)) || s.usage;
+      return {
+        usage,
+        threshold: 200_000,
+        autoCompact: true,
+        byModel: [create(UsageGroupSchema, { name: s.settings.model || "gemini-4-argon", usage })],
+      };
+    },
     compact: () => ({ eventsCompacted: 12, summaryChars: 1840 }),
     rewind: ({ workspace, index, mode }) => {
       const sess = active(state(workspace));

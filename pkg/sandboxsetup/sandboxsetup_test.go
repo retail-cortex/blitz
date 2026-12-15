@@ -15,12 +15,15 @@
 package sandboxsetup
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -254,4 +257,132 @@ func TestCommands(t *testing.T) {
 	assert.Contains(t, cmds, "sudo tee "+filepath.Join(f.dir, "apparmor.d", ProfileName))
 	assert.Contains(t, cmds, Profile(st.Bwrap))
 	assert.Contains(t, cmds, "sudo "+filepath.Join(f.dir, "apparmor_parser")+" -r ")
+}
+
+type nonUnixFileInfo struct{}
+
+func (nonUnixFileInfo) Name() string       { return "bwrap" }
+func (nonUnixFileInfo) Size() int64        { return 0 }
+func (nonUnixFileInfo) Mode() fs.FileMode  { return 0o755 }
+func (nonUnixFileInfo) ModTime() time.Time { return time.Time{} }
+func (nonUnixFileInfo) IsDir() bool        { return false }
+func (nonUnixFileInfo) Sys() any           { return nil }
+
+type fakeProfileTemp struct {
+	name     string
+	writeErr error
+	closeErr error
+	closed   bool
+}
+
+func (f *fakeProfileTemp) Name() string                      { return f.name }
+func (f *fakeProfileTemp) WriteString(s string) (int, error) { return len(s), f.writeErr }
+func (f *fakeProfileTemp) Close() error {
+	f.closed = true
+	return f.closeErr
+}
+
+func TestDefaultHelpers(t *testing.T) {
+	t.Run("default trustedOwner", func(t *testing.T) {
+		assert.True(t, trustedOwner(0))
+		assert.False(t, trustedOwner(1000))
+	})
+
+	t.Run("default run", func(t *testing.T) {
+		require.NoError(t, run(exec.Command("true")))
+	})
+
+	t.Run("default probe", func(t *testing.T) {
+		script := filepath.Join(t.TempDir(), "bwrap")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\necho ok\n"), 0o755))
+		out, err := probe(context.Background(), script)
+		require.NoError(t, err)
+		assert.Equal(t, "ok\n", string(out))
+	})
+
+	t.Run("owner with non-unix FileInfo", func(t *testing.T) {
+		uid, ok := owner(nonUnixFileInfo{})
+		assert.Zero(t, uid)
+		assert.False(t, ok)
+	})
+
+	t.Run("systemProgram missing path", func(t *testing.T) {
+		err := systemProgram(filepath.Join(t.TempDir(), "missing"))
+		require.ErrorContains(t, err, "bwrap at")
+	})
+
+	t.Run("parserOr falls back to default", func(t *testing.T) {
+		newFakeSystem(t, "1", false, true)
+		assert.Equal(t, "apparmor_parser", parserOr("apparmor_parser"))
+	})
+}
+
+func TestCheckEmptyProbeOutputUsesError(t *testing.T) {
+	newFakeSystem(t, "0", false, true)
+	probe = func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("probe boom")
+	}
+
+	st := Check(context.Background())
+	assert.Equal(t, Broken, st.State)
+	assert.Equal(t, "probe boom", st.Detail)
+}
+
+func TestFixStderrForwarding(t *testing.T) {
+	f := newFakeSystem(t, "1", true, true, "sudo")
+	run = func(cmd *exec.Cmd) error {
+		_, _ = cmd.Stderr.Write([]byte("prompt stderr\n"))
+		f.works = true
+		return nil
+	}
+
+	var stderr bytes.Buffer
+	st, err := Fix(context.Background(), Elevation{Stderr: &stderr})
+	require.NoError(t, err)
+	assert.Equal(t, Ready, st.State)
+	assert.Equal(t, "prompt stderr\n", stderr.String())
+}
+
+func TestFixTempFileErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		create  func(dir string) (profileTempFile, error)
+		wantErr string
+	}{
+		{
+			name: "create temp fails",
+			create: func(string) (profileTempFile, error) {
+				return nil, errors.New("temp create failed")
+			},
+			wantErr: "temp create failed",
+		},
+		{
+			name: "write temp fails",
+			create: func(dir string) (profileTempFile, error) {
+				return &fakeProfileTemp{name: filepath.Join(dir, "p"), writeErr: errors.New("write failed")}, nil
+			},
+			wantErr: "write failed",
+		},
+		{
+			name: "close temp fails",
+			create: func(dir string) (profileTempFile, error) {
+				return &fakeProfileTemp{name: filepath.Join(dir, "p"), closeErr: errors.New("close failed")}, nil
+			},
+			wantErr: "close failed",
+		},
+	}
+
+	origCreate := createProfileTemp
+	t.Cleanup(func() { createProfileTemp = origCreate })
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeSystem(t, "1", true, true, "sudo")
+			createProfileTemp = func() (profileTempFile, error) { return tc.create(f.dir) }
+
+			st, err := Fix(context.Background(), Elevation{})
+			assert.Equal(t, Restricted, st.State)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }

@@ -74,7 +74,7 @@ export interface SlashCommandEnv {
   onPluginStagedDiff?: (res: RunPluginCommandResponse) => void;
   setDraft?: (text: string) => void;
   reload: () => Promise<void>;
-  refreshTotal: () => Promise<void>;
+  refreshTotal: () => Promise<unknown>;
   refreshList: () => Promise<void>;
   newSession: () => Promise<void>;
   rename: (title: string) => Promise<void>;

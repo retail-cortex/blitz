@@ -56,64 +56,79 @@ func ParseURI(s string) (URI, error) {
 		return URI{}, fmt.Errorf("an empty package address")
 	}
 	if rest, ok := strings.CutPrefix(clean, "blitz://"); ok {
-		host, path, _ := strings.Cut(rest, "/")
-		kind, nameRef, _ := strings.Cut(path, "/")
-		name, ref, _ := strings.Cut(nameRef, "@")
-		u := URI{Scheme: SchemeBlitz, Host: host, Kind: kind, Name: name, Target: kind + "/" + name, Ref: ref}
-		switch {
-		case host == "":
-			return URI{}, fmt.Errorf("%s: name the organization's service (blitz://<host>/<kind>/<name>)", s)
-		case !validKind(kind):
-			return URI{}, fmt.Errorf("%s: the kind is one of %s", s, strings.Join(Kinds, ", "))
-		case !ValidName(name):
-			return URI{}, fmt.Errorf("%s: %q isn't a name Blitz takes", s, name)
-		}
-		if ref != "" {
-			if _, err := ParseRange(ref); err != nil {
-				return URI{}, fmt.Errorf("%s: %w", s, err)
-			}
-		}
-		return u, nil
+		return parseBlitzURI(s, rest)
 	}
-	for _, p := range []string{"castors://", "castor://", "cstrs://", "cstr://", "skms://", "skm://"} {
-		if rest, ok := strings.CutPrefix(clean, p); ok {
-			name := strings.TrimPrefix(rest, "skills/")
-			return URI{Scheme: SchemeCastor, Target: name, Kind: "skill", Name: name}, nil
-		}
+	if rest, ok := cutAnyPrefix(clean, "castors://", "castor://", "cstrs://", "cstr://", "skms://", "skm://"); ok {
+		name := strings.TrimPrefix(rest, "skills/")
+		return URI{Scheme: SchemeCastor, Target: name, Kind: "skill", Name: name}, nil
 	}
 	if rest, ok := strings.CutPrefix(clean, "file://"); ok {
 		return URI{Scheme: SchemeFile, Target: rest}, nil
 	}
-	for _, p := range []string{"mod://", "go://"} {
-		if rest, ok := strings.CutPrefix(clean, p); ok {
-			u := URI{Scheme: SchemeGo}
-			if at := strings.Index(rest, "@"); at >= 0 {
-				u.Target = rest[:at]
-				u.Ref, u.Subpath, _ = strings.Cut(rest[at+1:], "/")
-			} else if parts := strings.Split(rest, "/"); len(parts) > 3 {
-				u.Target, u.Subpath = strings.Join(parts[:3], "/"), strings.Join(parts[3:], "/")
-			} else {
-				u.Target = rest
-			}
-			return u, nil
-		}
+	if rest, ok := cutAnyPrefix(clean, "mod://", "go://"); ok {
+		return parseGoModURI(rest), nil
 	}
-	for _, p := range []string{"maven://", "mvn://"} {
-		if rest, ok := strings.CutPrefix(clean, p); ok {
-			u := URI{Scheme: SchemeMaven}
-			u.Target, u.Subpath, _ = strings.Cut(rest, "/")
-			if parts := strings.Split(u.Target, ":"); len(parts) >= 3 {
-				u.Ref = parts[2]
-			}
-			return u, nil
-		}
+	if rest, ok := cutAnyPrefix(clean, "maven://", "mvn://"); ok {
+		return parseMavenURI(rest), nil
 	}
-	for _, p := range []string{"github://", "https://github.com/"} {
-		if rest, ok := strings.CutPrefix(clean, p); ok {
-			return parseGitHub(strings.TrimSuffix(rest, "/")), nil
-		}
+	if rest, ok := cutAnyPrefix(clean, "github://", "https://github.com/"); ok {
+		return parseGitHub(strings.TrimSuffix(rest, "/")), nil
 	}
 	return URI{Scheme: SchemeFile, Target: clean}, nil
+}
+
+func cutAnyPrefix(s string, prefixes ...string) (string, bool) {
+	for _, p := range prefixes {
+		if rest, ok := strings.CutPrefix(s, p); ok {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
+func parseBlitzURI(raw, rest string) (URI, error) {
+	host, path, _ := strings.Cut(rest, "/")
+	kind, nameRef, _ := strings.Cut(path, "/")
+	name, ref, _ := strings.Cut(nameRef, "@")
+	u := URI{Scheme: SchemeBlitz, Host: host, Kind: kind, Name: name, Target: kind + "/" + name, Ref: ref}
+	switch {
+	case host == "":
+		return URI{}, fmt.Errorf("%s: name the organization's service (blitz://<host>/<kind>/<name>)", raw)
+	case !validKind(kind):
+		return URI{}, fmt.Errorf("%s: the kind is one of %s", raw, strings.Join(Kinds, ", "))
+	case !ValidName(name):
+		return URI{}, fmt.Errorf("%s: %q isn't a name Blitz takes", raw, name)
+	}
+	if ref != "" {
+		if _, err := ParseRange(ref); err != nil {
+			return URI{}, fmt.Errorf("%s: %w", raw, err)
+		}
+	}
+	return u, nil
+}
+
+func parseGoModURI(rest string) URI {
+	u := URI{Scheme: SchemeGo}
+	if at := strings.Index(rest, "@"); at >= 0 {
+		u.Target = rest[:at]
+		u.Ref, u.Subpath, _ = strings.Cut(rest[at+1:], "/")
+		return u
+	}
+	if parts := strings.Split(rest, "/"); len(parts) > 3 {
+		u.Target, u.Subpath = strings.Join(parts[:3], "/"), strings.Join(parts[3:], "/")
+		return u
+	}
+	u.Target = rest
+	return u
+}
+
+func parseMavenURI(rest string) URI {
+	u := URI{Scheme: SchemeMaven}
+	u.Target, u.Subpath, _ = strings.Cut(rest, "/")
+	if parts := strings.Split(u.Target, ":"); len(parts) >= 3 {
+		u.Ref = parts[2]
+	}
+	return u
 }
 
 // parseGitHub reads owner/repo with its ref and folder in each of the

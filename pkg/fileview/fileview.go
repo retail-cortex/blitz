@@ -35,10 +35,10 @@ import (
 	"github.com/retail-cortex/blitz/pkg/i18n"
 )
 
-// openCommand opens a folder in the file manager, or a document in its
-// viewer.
-var openCommand = func(dir string) *exec.Cmd {
-	switch goruntime.GOOS {
+// openCommandFor returns the command that opens dir in the system's file
+// manager or viewer for goos.
+func openCommandFor(goos, dir string) *exec.Cmd {
+	switch goos {
 	case "darwin":
 		return exec.Command("open", dir)
 	case "windows":
@@ -46,6 +46,16 @@ var openCommand = func(dir string) *exec.Cmd {
 	}
 	return exec.Command("xdg-open", dir)
 }
+
+// openCommand opens a folder in the file manager, or a document in its
+// viewer.
+var openCommand = func(dir string) *exec.Cmd {
+	return openCommandFor(goruntime.GOOS, dir)
+}
+
+// lstat wraps os.Lstat so tests can inject stat failures after symlink
+// resolution.
+var lstat = os.Lstat
 
 // OpenFolder shows a folder (the logs', for one) in the file manager. Only
 // an existing directory opens: the page can't make it run a file.
@@ -90,7 +100,7 @@ func OpenDocument(path string) error {
 	if !viewable[strings.ToLower(filepath.Ext(real))] {
 		return errors.New(i18n.T("fileview.link_not_viewable", "path", path, "target", real))
 	}
-	fi, err := os.Lstat(real)
+	fi, err := lstat(real)
 	if err != nil {
 		return err
 	}
@@ -122,11 +132,14 @@ func revealCommand(ctx context.Context, goos, path string) *exec.Cmd {
 		"/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", "array:string:"+uri, "string:")
 }
 
-// reveal runs a reveal command: macOS's and Windows's in the background,
-// Linux's to its answer (it fails without a file manager on the bus).
-var reveal = func(path string) error {
-	if goruntime.GOOS != "linux" {
-		cmd := revealCommand(context.Background(), goruntime.GOOS, path)
+var revealCmd = revealCommand
+
+// revealFor runs a reveal command for goos: macOS's and Windows's in the
+// background, Linux's to its answer (it fails without a file manager on
+// the bus).
+func revealFor(goos, path string) error {
+	if goos != "linux" {
+		cmd := revealCmd(context.Background(), goos, path)
 		if err := cmd.Start(); err != nil {
 			return err
 		}
@@ -135,7 +148,13 @@ var reveal = func(path string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return revealCommand(ctx, "linux", path).Run()
+	return revealCmd(ctx, "linux", path).Run()
+}
+
+// reveal runs a reveal command: macOS's and Windows's in the background,
+// Linux's to its answer (it fails without a file manager on the bus).
+var reveal = func(path string) error {
+	return revealFor(goruntime.GOOS, path)
 }
 
 // RevealPath shows a file or folder selected in the system's file manager
@@ -196,11 +215,15 @@ var folderHandler = func() string {
 	return string(out)
 }
 
-var fileManager = sync.OnceValue(func() string {
-	if goruntime.GOOS != "linux" {
-		return fileManagerName(goruntime.GOOS, "")
+func detectFileManager(goos string) string {
+	if goos != "linux" {
+		return fileManagerName(goos, "")
 	}
 	return fileManagerName("linux", folderHandler())
+}
+
+var fileManager = sync.OnceValue(func() string {
+	return detectFileManager(goruntime.GOOS)
 })
 
 // FileManager is the name of the system's file manager, for "Show in …"

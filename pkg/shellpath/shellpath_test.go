@@ -105,3 +105,54 @@ func TestAdoptUserPath(t *testing.T) {
 	assert.Equal(t, "/nvm/bin:/usr/bin:/bin", os.Getenv("PATH"))
 	assert.Equal(t, 0, AdoptUserPath(), "already there")
 }
+
+func TestLoginShellFallback(t *testing.T) {
+	origGOOS := goos
+	t.Cleanup(func() { goos = origGOOS })
+
+	tests := []struct {
+		name  string
+		os    string
+		shell string
+		want  string
+	}{
+		{name: "explicit SHELL", os: "linux", shell: "/opt/bin/fish", want: "/opt/bin/fish"},
+		{name: "darwin default", os: "darwin", shell: "", want: "/bin/zsh"},
+		{name: "linux default", os: "linux", shell: "", want: "/bin/sh"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			goos = tc.os
+			t.Setenv("SHELL", tc.shell)
+			assert.Equal(t, tc.want, LoginShell())
+		})
+	}
+}
+
+func TestAdoptUserPathEdgeCases(t *testing.T) {
+	origGOOS := goos
+	t.Cleanup(func() { goos = origGOOS })
+
+	nulShell := filepath.Join(t.TempDir(), "sh-nul")
+	require.NoError(t, os.WriteFile(nulShell, []byte("#!/bin/sh\nprintf 'BLITZ_PATH=/bad\\000path\\n'\n"), 0o755))
+
+	tests := []struct {
+		name  string
+		os    string
+		shell string
+	}{
+		{name: "windows is a no-op", os: "windows", shell: nulShell},
+		{name: "setenv failure with NUL byte", os: "linux", shell: nulShell},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			goos = tc.os
+			t.Setenv("SHELL", tc.shell)
+			t.Setenv("PATH", "/usr/bin")
+			assert.Equal(t, 0, AdoptUserPath())
+			assert.Equal(t, "/usr/bin", os.Getenv("PATH"))
+		})
+	}
+}

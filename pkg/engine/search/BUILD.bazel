@@ -38,6 +38,7 @@ go_library(
 go_test(
     name = "search_test",
     srcs = [
+        "edge_test.go",
         "enrich_test.go",
         "external_roots_test.go",
         "faults_test.go",

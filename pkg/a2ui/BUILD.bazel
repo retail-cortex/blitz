@@ -17,7 +17,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "a2ui",
-    srcs = ["a2ui.go"],
+    srcs = [
+        "a2ui.go",
+        "eval.go",
+    ],
     importpath = "github.com/retail-cortex/blitz/pkg/a2ui",
     visibility = ["//visibility:public"],
 )

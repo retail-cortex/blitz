@@ -23,8 +23,9 @@ import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setTransport } from "../api";
 import { RunTurnResponseSchema, SessionInfoSchema, SessionService, type RunTurnResponse, type SessionInfo } from "../gen/blitz/v1/session_pb";
-import { ApprovalRequestSchema, TextSchema, TurnEventSchema, TurnFinishedSchema, type Task, type Usage } from "../gen/blitz/v1/turn_pb";
+import { ApprovalRequestSchema, TextSchema, ToolCallSchema, TurnEventSchema, TurnFinishedSchema, UsageSchema, type Task, type Usage } from "../gen/blitz/v1/turn_pb";
 import { PullOutcome, WorkspaceService } from "../gen/blitz/v1/workspace_pb";
+import { usageUpdatedEvent, type UsageUpdatedDetail } from "../events";
 import type { Entry } from "../turns";
 import type { Pending } from "../waits";
 import { summarizeRuns, type SessionRunState } from "./useConversationRun";
@@ -436,6 +437,137 @@ describe("useConversationRun per-session streaming & liveTurn resumption (DESK-0
     await new Promise<void>((r) => setTimeout(r, 30));
     expect(sentTexts).toEqual(["step 1", "queued step 2"]);
     expect(queued).toEqual(["queued step 3"]);
+  });
+
+  it("passes sessionId on live usage refresh, persists st.total across thread switches, and emits usageUpdated on finish", async () => {
+    const channels = new Map<string, LiveTurnChannel>();
+    const refreshCalls: { workspace?: string; sessionId?: string }[] = [];
+    const usageEvents: UsageUpdatedDetail[] = [];
+    const onUsageEvent = (e: Event) => usageEvents.push((e as CustomEvent<UsageUpdatedDetail>).detail);
+    window.addEventListener(usageUpdatedEvent, onUsageEvent);
+
+    try {
+      setTransport(
+        createRouterTransport(({ service }) => {
+          service(SessionService, {
+            runTurn: (req, ctx) => {
+              let ch = channels.get(req.turnId);
+              if (!ch) {
+                ch = new LiveTurnChannel();
+                channels.set(req.turnId, ch);
+              }
+              return ch.watch(req.afterSeq, ctx.signal);
+            },
+            getActiveSession: () => ({ session: makeSession("s-live") }),
+          });
+        }),
+      );
+
+      const liveSess = makeSession("s-live");
+      const otherSess = makeSession("s-other");
+      const stepUsage = create(UsageSchema, { calls: 2, input: 4200n, output: 500n, lastPrompt: 3100n, costUsd: 0.042, priced: true });
+      const finalUsage = create(UsageSchema, { calls: 3, input: 6500n, output: 800n, lastPrompt: 4500n, costUsd: 0.075, priced: true });
+
+      type HarnessApi = {
+        total?: Usage;
+        hook: ReturnType<typeof useConversationRun>;
+        switchTo: (next: SessionInfo) => void;
+      };
+      const api: { cur?: HarnessApi } = {};
+
+      function Harness() {
+        const [session, setSession] = useState<SessionInfo>(liveSess);
+        const [entries, setEntries] = useState<Entry[]>([]);
+        const entriesRef = useRef(entries);
+        entriesRef.current = entries;
+        const [, setTasks] = useState<Task[]>([]);
+        const [running, setRunning] = useState(false);
+        const [, setWaits] = useState<Pending[]>([]);
+        const [, setTurnUsage] = useState("");
+        const [total, setTotal] = useState<Usage | undefined>();
+        const [, setError] = useState("");
+        const stick = useRef(true);
+
+        const hook = useConversationRun({
+          dir: "/repo",
+          name: "repo",
+          session,
+          entriesRef,
+          running,
+          setRunning,
+          setEntries,
+          setTasks,
+          setWaits,
+          setTurnUsage,
+          setTotal,
+          setError,
+          refreshList: async () => {},
+          refreshTotal: async (ws, sid) => {
+            refreshCalls.push({ workspace: ws, sessionId: sid });
+            setTotal(stepUsage);
+            return stepUsage;
+          },
+          fail: () => {},
+          onSettingsChanged: () => {},
+          tell: () => {},
+          snack: () => {},
+          stick,
+          registerStop: () => {},
+        });
+
+        api.cur = {
+          total,
+          hook,
+          switchTo: (next: SessionInfo) => {
+            setSession(next);
+            const live = hook.syncSession(next.id);
+            if (!live) {
+              setEntries([]);
+              setTotal(undefined);
+            }
+          },
+        };
+        return null;
+      }
+
+      host = document.body.appendChild(document.createElement("div"));
+      root = createRoot(host);
+      act(() => root!.render(<Harness />));
+
+      let runPromise!: Promise<void>;
+      act(() => {
+        runPromise = api.cur!.hook.run("step with tool");
+      });
+      await vi.waitFor(() => expect(channels.size).toBe(1));
+      const [turnId, ch] = [...channels.entries()][0];
+      expect(turnId).not.toBe("");
+
+      // Non-partial toolCall triggers live refreshTotal with workspace + sessionId.
+      await act(async () => {
+        ch.push(create(TurnEventSchema, { kind: { case: "toolCall", value: create(ToolCallSchema, { id: "c1", name: "read_file", partial: false }) } }));
+      });
+      await vi.waitFor(() => expect(refreshCalls).toEqual([{ workspace: "/repo", sessionId: "s-live" }]));
+      expect(api.cur!.hook.runsRef.current.get("s-live")?.total?.costUsd).toBe(0.042);
+
+      // Switch to an idle session (clears visible total), then switch back to the running session.
+      // mirrorStateToView must immediately restore st.total without wiping live cost!
+      act(() => api.cur!.switchTo(otherSess));
+      expect(api.cur!.total).toBeUndefined();
+
+      act(() => api.cur!.switchTo(liveSess));
+      expect(api.cur!.total?.costUsd).toBe(0.042);
+      expect(api.cur!.total?.lastPrompt).toBe(3100n);
+
+      // Finish the turn while viewing another session -> still emits usageUpdated({ dir: "/repo" }).
+      act(() => api.cur!.switchTo(otherSess));
+      await act(async () => {
+        ch.push(create(TurnEventSchema, { kind: { case: "finished", value: create(TurnFinishedSchema, { output: "done", before: stepUsage, after: finalUsage }) } }));
+      });
+      await runPromise;
+      expect(usageEvents).toContainEqual({ dir: "/repo" });
+    } finally {
+      window.removeEventListener(usageUpdatedEvent, onUsageEvent);
+    }
   });
 });
 

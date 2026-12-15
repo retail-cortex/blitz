@@ -369,15 +369,10 @@ func TestTerminalHistoryFile(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// A line ending in a backslash goes on with a continuation line.
+// A line ending in a backslash continues onto a new line inside the composer.
 func TestTerminalContinuationLine(t *testing.T) {
 	f := newFakeTerminal(t)
-	go func() { // each line is typed once the editor has asked where the cursor is
-		<-f.out.answered
-		f.w.Write([]byte("first \\\r"))
-		<-f.out.answered
-		f.w.Write([]byte("second\r"))
-	}()
+	f.keys(t, "first \\\r", "second\r")
 	line, err := within(t, func() (string, error) { return f.in.ReadInput(context.Background(), "> ") })
 	require.NoError(t, err)
 	assert.Equal(t, "first \nsecond", line)

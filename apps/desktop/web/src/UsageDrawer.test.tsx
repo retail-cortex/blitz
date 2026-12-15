@@ -23,6 +23,7 @@ import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AggregateUsageResponseSchema, SessionService, UsageBucketSchema, UsageGroupSchema } from "./gen/blitz/v1/session_pb";
 import { UsageSchema } from "./gen/blitz/v1/turn_pb";
+import { usageUpdated } from "./events";
 
 const win = new Window({ url: "http://localhost/" });
 win.document.write("<!doctype html><html><head></head><body></body></html>");
@@ -230,5 +231,85 @@ describe("UsageDrawer historical usage analytics (SRV-08)", () => {
     });
 
     expect(host.textContent).toContain("No recorded usage in the selected window.");
+  });
+
+  it("refreshes dynamically without loading flicker on matching usageUpdated events (including child worktrees and all scope)", async () => {
+    let cost = 3.05;
+    let callCount = 0;
+    let releaseSecond!: () => void;
+    let blockSecond = false;
+
+    setTransport(
+      createRouterTransport(({ service }) => {
+        service(SessionService, {
+          aggregateUsage: async ({ window }) => {
+            callCount++;
+            if (blockSecond && callCount === 2) {
+              await new Promise<void>((r) => (releaseSecond = r));
+            }
+            const res = sampleResponse(window);
+            if (res.total) res.total.costUsd = cost;
+            return res;
+          },
+        });
+      }),
+    );
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <DrawerProvider>
+          <DrawerSlot />
+          <UsageDrawer dir="/projects/app" onClose={vi.fn()} />
+        </DrawerProvider>,
+      );
+      await new Promise<void>((r) => setTimeout(r, 30));
+    });
+
+    expect(callCount).toBe(1);
+    expect(host.textContent).toContain("$3.05");
+
+    // 1. Unrelated workspace event in "workspace" scope is ignored.
+    await act(async () => {
+      usageUpdated({ dir: "/projects/other" });
+      await new Promise<void>((r) => setTimeout(r, 360));
+    });
+    expect(callCount).toBe(1);
+
+    // 2. Child worktree event triggers a debounced refresh while keeping existing data visible (no loading flicker).
+    cost = 4.5;
+    blockSecond = true;
+    await act(async () => {
+      usageUpdated({ dir: "/projects/app/.blitz/worktrees/feat-1" });
+      usageUpdated({ dir: "/projects/app/.blitz/worktrees/feat-1" }); // coalesced by debounce
+      await new Promise<void>((r) => setTimeout(r, 350));
+    });
+    expect(callCount).toBe(2);
+    // While the background refresh is still pending, existing $3.05 data remains visible and "Loading" is NOT shown.
+    expect(host.textContent).toContain("$3.05");
+    expect(host.textContent).not.toContain("Loading usage");
+
+    await act(async () => {
+      releaseSecond();
+      await new Promise<void>((r) => setTimeout(r, 30));
+    });
+    expect(host.textContent).toContain("$4.50");
+
+    // 3. In "all" scope, events from any workspace refresh the drawer.
+    const btnAll = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("All workspaces"))!;
+    await act(async () => {
+      btnAll.click();
+      await new Promise<void>((r) => setTimeout(r, 30));
+    });
+    expect(callCount).toBe(3);
+
+    cost = 5.25;
+    await act(async () => {
+      usageUpdated({ dir: "/projects/other" });
+      await new Promise<void>((r) => setTimeout(r, 350));
+    });
+    expect(callCount).toBe(4);
+    expect(host.textContent).toContain("$5.25");
   });
 });

@@ -509,6 +509,29 @@ func (s *Storage) Active() *SessionRecord {
 	return &cp
 }
 
+// Has reports whether session id exists — either active in memory (even if not
+// yet saved) or persisted on disk — without changing the active session.
+func (s *Storage) Has(id string) bool {
+	if ValidateID(id) != nil {
+		return false
+	}
+	if o := s.ownerOf(id); o != nil {
+		return o.Has(id)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.active != nil && s.active.ID == id {
+		return true
+	}
+	if _, err := s.readMeta(id); err == nil {
+		return true
+	}
+	if _, err := s.readLegacy(id); err == nil {
+		return true
+	}
+	return false
+}
+
 // Load loads a session by ID and makes it active.
 func (s *Storage) Load(id string) (*SessionRecord, error) {
 	if err := ValidateID(id); err != nil {

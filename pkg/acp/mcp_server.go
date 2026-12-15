@@ -127,6 +127,13 @@ func (s *IDEMCPServer) acceptLoop() {
 	}
 }
 
+type mcpRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
 func (s *IDEMCPServer) handleConn(conn net.Conn) {
 	defer func() {
 		_ = conn.Close()
@@ -146,12 +153,7 @@ func (s *IDEMCPServer) handleConn(conn net.Conn) {
 			continue
 		}
 
-		var req struct {
-			JSONRPC string          `json:"jsonrpc"`
-			ID      any             `json:"id"`
-			Method  string          `json:"method"`
-			Params  json.RawMessage `json:"params"`
-		}
+		var req mcpRequest
 		if err := json.Unmarshal(line, &req); err != nil {
 			s.sendRawError(conn, nil, CodeParseError, "parse error")
 			continue
@@ -162,133 +164,117 @@ func (s *IDEMCPServer) handleConn(conn net.Conn) {
 			continue
 		}
 
-		switch req.Method {
-		case "server/discover":
-			// Method not supported; signals the client to fall back to standard initialize
-			s.sendRawError(conn, req.ID, CodeMethodNotFound, "method not found")
-
-		case "initialize":
-			resp := map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req.ID,
-				"result": map[string]any{
-					"protocolVersion": "2024-11-05",
-					"capabilities": map[string]any{
-						"tools": map[string]any{},
-					},
-					"serverInfo": map[string]any{
-						"name":    "blitz",
-						"version": ClientVersion,
-					},
-				},
-			}
-			s.sendRawJSON(conn, resp)
-
-		case "tools/list":
-			s.mu.RLock()
-			toolsList := s.tools
-			if toolsList == nil {
-				toolsList = []ToolDefinition{}
-			}
-			s.mu.RUnlock()
-
-			resp := map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req.ID,
-				"result": map[string]any{
-					"tools": toolsList,
-				},
-			}
-			s.sendRawJSON(conn, resp)
-
-		case "tools/call":
-			var p struct {
-				Name      string          `json:"name"`
-				Arguments json.RawMessage `json:"arguments"`
-			}
-			if err := json.Unmarshal(req.Params, &p); err != nil {
-				s.sendRawError(conn, req.ID, CodeInvalidParams, "invalid tool call params")
-				continue
-			}
-
-			normName, normArgsRaw := NormalizeToolCall(p.Name, p.Arguments)
-
-			s.mu.RLock()
-			handler := s.handler
-			s.mu.RUnlock()
-
-			if handler == nil {
-				resp := map[string]any{
-					"jsonrpc": "2.0",
-					"id":      req.ID,
-					"result": map[string]any{
-						"content": []map[string]any{
-							{
-								"type": "text",
-								"text": fmt.Sprintf("no tool handler configured for '%s'", normName),
-							},
-						},
-						"isError": true,
-					},
-				}
-				s.sendRawJSON(conn, resp)
-				continue
-			}
-
-			callID := ""
-			if req.ID != nil {
-				callID = fmt.Sprintf("%v", req.ID)
-			}
-
-			call := ToolCall{
-				ID:        callID,
-				Name:      normName,
-				Arguments: normArgsRaw,
-			}
-
-			res, err := handler(context.Background(), call)
-			if err != nil {
-				resp := map[string]any{
-					"jsonrpc": "2.0",
-					"id":      req.ID,
-					"result": map[string]any{
-						"content": []map[string]any{
-							{
-								"type": "text",
-								"text": "error: " + err.Error(),
-							},
-						},
-						"isError": true,
-					},
-				}
-				s.sendRawJSON(conn, resp)
-				continue
-			}
-
-			textContent := res.Content
-			if textContent == "" && res.Error != "" {
-				textContent = "error: " + res.Error
-			}
-
-			resp := map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req.ID,
-				"result": map[string]any{
-					"content": []map[string]any{
-						{
-							"type": "text",
-							"text": textContent,
-						},
-					},
-					"isError": res.Error != "",
-				},
-			}
-			s.sendRawJSON(conn, resp)
-
-		default:
-			s.sendRawError(conn, req.ID, CodeMethodNotFound, fmt.Sprintf("method %s not found", req.Method))
-		}
+		s.dispatchMethod(conn, req)
 	}
+}
+
+func (s *IDEMCPServer) dispatchMethod(conn net.Conn, req mcpRequest) {
+	switch req.Method {
+	case "server/discover":
+		// Method not supported; signals the client to fall back to standard initialize
+		s.sendRawError(conn, req.ID, CodeMethodNotFound, "method not found")
+	case "initialize":
+		s.handleInitialize(conn, req.ID)
+	case "tools/list":
+		s.handleToolsList(conn, req.ID)
+	case "tools/call":
+		s.handleToolsCall(conn, req.ID, req.Params)
+	default:
+		s.sendRawError(conn, req.ID, CodeMethodNotFound, fmt.Sprintf("method %s not found", req.Method))
+	}
+}
+
+func (s *IDEMCPServer) handleInitialize(conn net.Conn, id any) {
+	resp := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"result": map[string]any{
+			"protocolVersion": "2024-11-05",
+			"capabilities": map[string]any{
+				"tools": map[string]any{},
+			},
+			"serverInfo": map[string]any{
+				"name":    "blitz",
+				"version": ClientVersion,
+			},
+		},
+	}
+	s.sendRawJSON(conn, resp)
+}
+
+func (s *IDEMCPServer) handleToolsList(conn net.Conn, id any) {
+	s.mu.RLock()
+	toolsList := s.tools
+	if toolsList == nil {
+		toolsList = []ToolDefinition{}
+	}
+	s.mu.RUnlock()
+
+	resp := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"result": map[string]any{
+			"tools": toolsList,
+		},
+	}
+	s.sendRawJSON(conn, resp)
+}
+
+func (s *IDEMCPServer) handleToolsCall(conn net.Conn, id any, params json.RawMessage) {
+	var p struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		s.sendRawError(conn, id, CodeInvalidParams, "invalid tool call params")
+		return
+	}
+
+	normName, normArgsRaw := NormalizeToolCall(p.Name, p.Arguments)
+
+	s.mu.RLock()
+	handler := s.handler
+	s.mu.RUnlock()
+
+	if handler == nil {
+		s.sendToolResult(conn, id, fmt.Sprintf("no tool handler configured for '%s'", normName), true)
+		return
+	}
+
+	call := ToolCall{
+		ID:        fmt.Sprintf("%v", id),
+		Name:      normName,
+		Arguments: normArgsRaw,
+	}
+
+	res, err := handler(context.Background(), call)
+	if err != nil {
+		s.sendToolResult(conn, id, "error: "+err.Error(), true)
+		return
+	}
+
+	textContent := res.Content
+	if textContent == "" && res.Error != "" {
+		textContent = "error: " + res.Error
+	}
+	s.sendToolResult(conn, id, textContent, res.Error != "")
+}
+
+func (s *IDEMCPServer) sendToolResult(conn net.Conn, id any, text string, isError bool) {
+	resp := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"result": map[string]any{
+			"content": []map[string]any{
+				{
+					"type": "text",
+					"text": text,
+				},
+			},
+			"isError": isError,
+		},
+	}
+	s.sendRawJSON(conn, resp)
 }
 
 func (s *IDEMCPServer) sendRawJSON(conn net.Conn, val any) {

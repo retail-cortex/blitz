@@ -15,7 +15,6 @@
 package tui
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"os"
@@ -25,19 +24,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ergochat/readline"
 	"github.com/retail-cortex/blitz/pkg/activity"
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// fakeTerminal runs the real line editor on a pipe. Each write reaches the
-// editor as one read, as a keypress does from a terminal.
+// fakeTerminal runs the real composer on a pipe. Each write reaches the
+// composer as one read, as a keypress does from a terminal.
 type fakeTerminal struct {
-	in  *TerminalInput
-	w   *keyPipe
-	out *cprWriter
+	in      *TerminalInput
+	w       *keyPipe
+	out     *syncBuffer
+	started chan struct{}
+	done    chan struct{}
 }
 
 // keyPipe is the fake terminal's keyboard: each write is one read, and
@@ -103,24 +103,6 @@ func (k *keyPipe) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// cprWriter is the fake terminal's screen. It answers the editor's cursor
-// position queries, as a terminal does.
-type cprWriter struct {
-	syncBuffer
-	w        *keyPipe
-	answered chan struct{} // one per query answered
-}
-
-func (c *cprWriter) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte("\x1b[6n")) {
-		go func() {
-			c.w.Write([]byte("\x1b[1;1R"))
-			c.answered <- struct{}{}
-		}()
-	}
-	return c.syncBuffer.Write(p)
-}
-
 func newFakeTerminal(t *testing.T) *fakeTerminal {
 	t.Helper()
 	return newFakeTerminalWith(t, TerminalOptions{})
@@ -129,20 +111,32 @@ func newFakeTerminal(t *testing.T) *fakeTerminal {
 func newFakeTerminalWith(t *testing.T, o TerminalOptions) *fakeTerminal {
 	t.Helper()
 	w := newKeyPipe()
-	out := &cprWriter{w: w, answered: make(chan struct{}, 16)}
-	in, err := newTerminalInput(o, &readline.Config{
-		Stdin:              w,
-		Stdout:             out,
-		Stderr:             out,
-		FuncIsTerminal:     func() bool { return true },
-		FuncMakeRaw:        func() error { return nil },
-		FuncExitRaw:        func() error { return nil },
-		FuncGetSize:        func() (int, int) { return 80, 24 },
-		FuncOnWidthChanged: func(func()) {},
+	out := &syncBuffer{}
+	started := make(chan struct{}, 16)
+	done := make(chan struct{})
+	in, err := newTerminalInput(o, &terminalIO{
+		stdin:    w,
+		stdout:   out,
+		stderr:   out,
+		isTTY:    func() bool { return true },
+		enterRaw: func() error { return nil },
+		leaveRaw: func() error { return nil },
+		getSize:  func() (int, int) { return 80, 24 },
+		getenv:   func(string) string { return "" },
+		onStart: func() {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+		},
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { w.Close(); in.Close() })
-	return &fakeTerminal{in: in, w: w, out: out}
+	t.Cleanup(func() {
+		close(done)
+		w.Close()
+		in.Close()
+	})
+	return &fakeTerminal{in: in, w: w, out: out, started: started, done: done}
 }
 
 // keys types each string as one keypress (or paste), in order, once the
@@ -150,10 +144,23 @@ func newFakeTerminalWith(t *testing.T, o TerminalOptions) *fakeTerminal {
 func (f *fakeTerminal) keys(t *testing.T, keys ...string) {
 	t.Helper()
 	go func() {
-		<-f.out.answered
-		for _, k := range keys {
+		select {
+		case <-f.started:
+		case <-f.done:
+			return
+		}
+		for i, k := range keys {
 			if _, err := f.w.Write([]byte(k)); err != nil {
 				return
+			}
+			// Give keyDecoder's escTimeout a chance to classify a lone Esc
+			// before the next simulated keypress arrives.
+			if k == "\x1b" && i < len(keys)-1 {
+				select {
+				case <-time.After(defaultEscTimeout + 15*time.Millisecond):
+				case <-f.done:
+					return
+				}
 			}
 		}
 	}()

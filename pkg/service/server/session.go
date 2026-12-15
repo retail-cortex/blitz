@@ -483,39 +483,50 @@ func (h sessionService) GetUsage(ctx context.Context, r req[pb.GetUsageRequest])
 	if err != nil {
 		return nil, err
 	}
+	var (
+		u      api.Usage
+		c      api.ContextInfo
+		calls  []api.Call
+		totals api.Totals
+	)
 	if id := r.Msg.SessionId; id != "" {
-		calls, totals, err := w.SessionLedgerOf(id)
+		c, err = w.ContextOf(id, r.Msg.Parts)
 		if err != nil {
 			return nil, toAPI(err)
 		}
-		res := &pb.GetUsageResponse{Usage: usageMsg(totals.All), ByModel: usageGroupsMsg(totals.ByModel), ByPurpose: usageGroupsMsg(totals.ByPurpose)}
-		if r.Msg.Calls {
-			for _, c := range calls {
-				res.Calls = append(res.Calls, usageCallMsg(c))
-			}
+		calls, totals, err = w.SessionLedgerOf(id)
+		if err != nil {
+			return nil, toAPI(err)
 		}
-		return ok(res)
+		u = w.UsageOf(id)
+	} else {
+		u, err = w.SessionUsage()
+		if err != nil {
+			return nil, toAPI(err)
+		}
+		c, err = w.Context(r.Msg.Parts)
+		if err != nil {
+			return nil, toAPI(err)
+		}
+		calls, totals, err = w.SessionLedger()
+		if err != nil {
+			return nil, toAPI(err)
+		}
 	}
-	u, err := w.SessionUsage()
-	if err != nil {
-		return nil, toAPI(err)
+	res := &pb.GetUsageResponse{
+		Usage:       usageMsg(u),
+		AutoCompact: c.AutoCompact,
+		Threshold:   int32(c.Threshold),
+		Keep:        int32(c.Keep),
+		ByModel:     usageGroupsMsg(totals.ByModel),
+		ByPurpose:   usageGroupsMsg(totals.ByPurpose),
 	}
-	c, err := w.Context(r.Msg.Parts)
-	if err != nil {
-		return nil, toAPI(err)
-	}
-	res := &pb.GetUsageResponse{Usage: usageMsg(u), AutoCompact: c.AutoCompact, Threshold: int32(c.Threshold), Keep: int32(c.Keep)}
 	for _, p := range c.Parts {
 		res.Parts = append(res.Parts, &pb.ContextPart{Name: p.Name, Tokens: p.Tokens})
 	}
-	calls, totals, err := w.SessionLedger()
-	if err != nil {
-		return nil, toAPI(err)
-	}
-	res.ByModel, res.ByPurpose = usageGroupsMsg(totals.ByModel), usageGroupsMsg(totals.ByPurpose)
 	if r.Msg.Calls {
-		for _, c := range calls {
-			res.Calls = append(res.Calls, usageCallMsg(c))
+		for _, call := range calls {
+			res.Calls = append(res.Calls, usageCallMsg(call))
 		}
 	}
 	return ok(res)

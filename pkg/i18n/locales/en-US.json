@@ -6159,6 +6159,12 @@
     "login.prompt_enterprise_url": "Enterprise server URL (e.g. https://blitz.acme.com): ",
     "login.prompt_ollama_model": "Ollama model (Enter for default): ",
     "login.configured": "Configured {provider} ({path}).",
-    "login.configured_oauth": "Configured {provider} with OAuth ({path})."
+    "login.configured_oauth": "Configured {provider} with OAuth ({path}).",
+    "composer.pasted_chip.one": "[Pasted text #{id} +{count} line]",
+    "composer.pasted_chip.other": "[Pasted text #{id} +{count} lines]",
+    "composer.reverse_search": "(reverse-i-search) '{query}': {match}",
+    "composer.search_not_found": "(failed reverse-i-search) '{query}'",
+    "composer.vim_normal": "NORMAL",
+    "composer.menu_hint": "Tab/↑↓ choose · Enter accept · Esc close"
   }
 }

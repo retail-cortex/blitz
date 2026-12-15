@@ -342,7 +342,7 @@ func (t *TerminalInput) Pick(ctx context.Context, title string, items []PickItem
 	}
 	defer func() { <-t.turn }()
 	defer kt.leave()
-	out := t.rl.Stdout()
+	out := t.io.stdout
 	// Only the title's last line is redrawn with the list.
 	if i := strings.LastIndexByte(title, '\n'); i >= 0 {
 		io.WriteString(out, title[:i+1])
@@ -402,6 +402,11 @@ func (t *TerminalInput) readAsk(ctx context.Context, text string) (string, error
 
 // width is the terminal's width in columns (80 if unknown).
 func (t *TerminalInput) width() int {
+	if t.io.getSize != nil {
+		if w, _ := t.io.getSize(); w > 0 {
+			return w
+		}
+	}
 	if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil && w > 0 {
 		return w
 	}

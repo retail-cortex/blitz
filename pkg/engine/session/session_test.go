@@ -1118,3 +1118,51 @@ func TestUnsavedWorktreeSessionPersistedAndListed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, listedSettled)
 }
+
+func TestStorageHasReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewStorage(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Release() })
+
+	// 1. Saved session on disk.
+	saved, err := s.CreateSession("session-saved", "", "blitz")
+	require.NoError(t, err)
+	require.NoError(t, s.AddMessage("user", "hello"))
+
+	// 2. Legacy single-file session on disk.
+	legacyID := "session-legacy-has"
+	require.NoError(t, os.WriteFile(s.path(legacyID, legacySuffix), []byte(`{"id":"session-legacy-has","messages":[]}`), filePerm))
+
+	// 3. Brand-new unsaved active session.
+	unsaved, err := s.CreateSession("session-unsaved", "", "blitz")
+	require.NoError(t, err)
+
+	// 4. Session active in another storage instance sharing the same directory.
+	other, err := NewStorage(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { other.Release() })
+	otherUnsaved, err := other.CreateSession("session-other-unsaved", "", "blitz")
+	require.NoError(t, err)
+
+	tests := []struct {
+		name string
+		id   string
+		want bool
+	}{
+		{name: "active unsaved session", id: unsaved.ID, want: true},
+		{name: "saved non-active session", id: saved.ID, want: true},
+		{name: "legacy saved session", id: legacyID, want: true},
+		{name: "active in sibling storage", id: otherUnsaved.ID, want: true},
+		{name: "nonexistent session", id: "no-such-session", want: false},
+		{name: "invalid id", id: "../escape", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, s.Has(tt.id))
+			// Has must never mutate the active session.
+			require.NotNil(t, s.Active())
+			assert.Equal(t, unsaved.ID, s.Active().ID)
+		})
+	}
+}

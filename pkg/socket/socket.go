@@ -101,15 +101,20 @@ func Listen(path string) (net.Listener, error) {
 	return l, nil
 }
 
+var (
+	goos     = goruntime.GOOS
+	restrict = defaultRestrict
+)
+
 // isSocket says whether a file is a socket (on Windows, Go may report an
 // AF_UNIX socket's reparse point as irregular).
 func isSocket(m fs.FileMode) bool {
-	return m&fs.ModeSocket != 0 || (goruntime.GOOS == "windows" && m&fs.ModeIrregular != 0)
+	return m&fs.ModeSocket != 0 || (goos == "windows" && m&fs.ModeIrregular != 0)
 }
 
-// restrict sets path's permissions (not on Windows, which has none).
-func restrict(path string, mode os.FileMode) error {
-	if goruntime.GOOS == "windows" {
+// defaultRestrict sets path's permissions (not on Windows, which has none).
+func defaultRestrict(path string, mode os.FileMode) error {
+	if goos == "windows" {
 		return nil
 	}
 	return os.Chmod(path, mode)

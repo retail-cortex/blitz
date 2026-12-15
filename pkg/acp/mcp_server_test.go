@@ -88,10 +88,17 @@ func TestNormalizeToolCall(t *testing.T) {
 	}
 }
 
-func TestIDEMCPServer(t *testing.T) {
+type testIDEMCPClient struct {
+	srv    *IDEMCPServer
+	conn   net.Conn
+	reader *bufio.Reader
+}
+
+func startTestIDEMCPServer(t *testing.T) *testIDEMCPClient {
+	t.Helper()
 	srv, err := NewIDEMCPServer()
 	require.NoError(t, err)
-	defer srv.Close()
+	t.Cleanup(func() { _ = srv.Close() })
 
 	srv.SetTools([]ToolDefinition{
 		{
@@ -110,25 +117,35 @@ func TestIDEMCPServer(t *testing.T) {
 
 	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", srv.Port()))
 	require.NoError(t, err)
-	defer conn.Close()
+	t.Cleanup(func() { _ = conn.Close() })
 
-	reader := bufio.NewReader(conn)
-	sendRPC := func(req map[string]any) map[string]any {
-		b, err := json.Marshal(req)
-		require.NoError(t, err)
-		_, err = conn.Write(append(b, '\n'))
-		require.NoError(t, err)
-
-		line, err := reader.ReadBytes('\n')
-		require.NoError(t, err)
-
-		var resp map[string]any
-		require.NoError(t, json.Unmarshal(line, &resp))
-		return resp
+	return &testIDEMCPClient{
+		srv:    srv,
+		conn:   conn,
+		reader: bufio.NewReader(conn),
 	}
+}
 
-	// 1. server/discover -> Method not found
-	discResp := sendRPC(map[string]any{
+func (c *testIDEMCPClient) sendRPC(t *testing.T, req map[string]any) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(req)
+	require.NoError(t, err)
+	_, err = c.conn.Write(append(b, '\n'))
+	require.NoError(t, err)
+
+	line, err := c.reader.ReadBytes('\n')
+	require.NoError(t, err)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(line, &resp))
+	return resp
+}
+
+func TestIDEMCPServerLifecycleAndList(t *testing.T) {
+	c := startTestIDEMCPServer(t)
+
+	// server/discover -> Method not found
+	discResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
 		"method":  "server/discover",
@@ -136,8 +153,8 @@ func TestIDEMCPServer(t *testing.T) {
 	assert.Equal(t, float64(1), discResp["id"])
 	assert.NotNil(t, discResp["error"])
 
-	// 2. initialize -> result with capabilities and protocolVersion
-	initResp := sendRPC(map[string]any{
+	// initialize -> result with capabilities and protocolVersion
+	initResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
 		"method":  "initialize",
@@ -148,8 +165,8 @@ func TestIDEMCPServer(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "2024-11-05", resMap["protocolVersion"])
 
-	// 3. tools/list -> lists configured tools
-	listResp := sendRPC(map[string]any{
+	// tools/list -> lists configured tools
+	listResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      3,
 		"method":  "tools/list",
@@ -161,8 +178,22 @@ func TestIDEMCPServer(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, toolsList, 1)
 
-	// 4. tools/call with alias and normalization
-	callResp := sendRPC(map[string]any{
+	// tools/list when tools is nil
+	c.srv.SetTools(nil)
+	nilToolsResp := c.sendRPC(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      12,
+		"method":  "tools/list",
+	})
+	assert.Equal(t, float64(12), nilToolsResp["id"])
+	require.Empty(t, nilToolsResp["result"].(map[string]any)["tools"])
+}
+
+func TestIDEMCPServerToolsCall(t *testing.T) {
+	c := startTestIDEMCPServer(t)
+
+	// tools/call with alias and normalization
+	callResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      4,
 		"method":  "tools/call",
@@ -177,17 +208,14 @@ func TestIDEMCPServer(t *testing.T) {
 	assert.False(t, callRes["isError"].(bool))
 	contentSlice := callRes["content"].([]any)
 	require.Len(t, contentSlice, 1)
-	firstContent := contentSlice[0].(map[string]any)
-	assert.Contains(t, firstContent["text"], "sample.go")
+	assert.Contains(t, contentSlice[0].(map[string]any)["text"], "sample.go")
 
-	// 5. tools/call with error response
-	errCallResp := sendRPC(map[string]any{
+	// tools/call with error response
+	errCallResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      5,
 		"method":  "tools/call",
-		"params": map[string]any{
-			"name": "error_tool",
-		},
+		"params":  map[string]any{"name": "error_tool"},
 	})
 	assert.Equal(t, float64(5), errCallResp["id"])
 	errCallRes, ok := errCallResp["result"].(map[string]any)
@@ -196,34 +224,36 @@ func TestIDEMCPServer(t *testing.T) {
 	errContentSlice := errCallRes["content"].([]any)
 	assert.Contains(t, errContentSlice[0].(map[string]any)["text"], "tool execution failure")
 
-	// 6. tools/call with handler error
-	srv.SetHandler(func(ctx context.Context, call ToolCall) (ToolResult, error) {
+	// tools/call with handler error
+	c.srv.SetHandler(func(ctx context.Context, call ToolCall) (ToolResult, error) {
 		return ToolResult{}, fmt.Errorf("fatal handler crash")
 	})
-	crashResp := sendRPC(map[string]any{
+	crashResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      6,
 		"method":  "tools/call",
 		"params":  map[string]any{"name": "any"},
 	})
 	assert.Equal(t, float64(6), crashResp["id"])
-	crashRes := crashResp["result"].(map[string]any)
-	assert.True(t, crashRes["isError"].(bool))
+	assert.True(t, crashResp["result"].(map[string]any)["isError"].(bool))
 
-	// 7. tools/call without handler
-	srv.SetHandler(nil)
-	noHandlerResp := sendRPC(map[string]any{
+	// tools/call without handler
+	c.srv.SetHandler(nil)
+	noHandlerResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      7,
 		"method":  "tools/call",
 		"params":  map[string]any{"name": "any"},
 	})
 	assert.Equal(t, float64(7), noHandlerResp["id"])
-	noHandlerRes := noHandlerResp["result"].(map[string]any)
-	assert.True(t, noHandlerRes["isError"].(bool))
+	assert.True(t, noHandlerResp["result"].(map[string]any)["isError"].(bool))
+}
 
-	// 8. Unknown method
-	unknownResp := sendRPC(map[string]any{
+func TestIDEMCPServerProtocolErrors(t *testing.T) {
+	c := startTestIDEMCPServer(t)
+
+	// Unknown method
+	unknownResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      8,
 		"method":  "unknown/method",
@@ -231,17 +261,17 @@ func TestIDEMCPServer(t *testing.T) {
 	assert.Equal(t, float64(8), unknownResp["id"])
 	assert.NotNil(t, unknownResp["error"])
 
-	// 9. Parse error on invalid JSON
-	_, err = conn.Write([]byte("not valid json\n"))
+	// Parse error on invalid JSON
+	_, err := c.conn.Write([]byte("not valid json\n"))
 	require.NoError(t, err)
-	errLine, err := reader.ReadBytes('\n')
+	errLine, err := c.reader.ReadBytes('\n')
 	require.NoError(t, err)
 	var parseErrResp map[string]any
 	require.NoError(t, json.Unmarshal(errLine, &parseErrResp))
 	assert.NotNil(t, parseErrResp["error"])
 
-	// 10. Invalid params in tools/call
-	invalidParamsResp := sendRPC(map[string]any{
+	// Invalid params in tools/call
+	invalidParamsResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      10,
 		"method":  "tools/call",
@@ -250,21 +280,17 @@ func TestIDEMCPServer(t *testing.T) {
 	assert.Equal(t, float64(10), invalidParamsResp["id"])
 	assert.NotNil(t, invalidParamsResp["error"])
 
-	// 11. Notification with no ID is ignored and empty line is skipped
-	_, err = conn.Write([]byte("\n"))
+	// Notification with no ID is ignored and empty line is skipped
+	_, err = c.conn.Write([]byte("\n"))
 	require.NoError(t, err)
-	_, err = conn.Write([]byte(`{"jsonrpc":"2.0","method":"some/notification"}` + "\n"))
+	_, err = c.conn.Write([]byte(`{"jsonrpc":"2.0","method":"some/notification"}` + "\n"))
 	require.NoError(t, err)
-
-	// 12. tools/list when tools is nil
-	srv.SetTools(nil)
-	nilToolsResp := sendRPC(map[string]any{
+	pingResp := c.sendRPC(t, map[string]any{
 		"jsonrpc": "2.0",
-		"id":      12,
+		"id":      11,
 		"method":  "tools/list",
 	})
-	assert.Equal(t, float64(12), nilToolsResp["id"])
-	require.Empty(t, nilToolsResp["result"].(map[string]any)["tools"])
+	assert.Equal(t, float64(11), pingResp["id"])
 }
 
 func TestIDEMCPServerClose(t *testing.T) {

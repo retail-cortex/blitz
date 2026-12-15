@@ -77,38 +77,55 @@ func decodeSettings(path string, cfg *Config) (toml.MetaData, error) {
 func decryptAll(v any) error {
 	switch v := v.(type) {
 	case map[string]any:
-		for k, x := range v {
-			if s, ok := x.(string); ok && strings.HasPrefix(s, "xor:") {
-				plain, err := modenv.DecryptSecret(s)
-				if err != nil {
-					return fmt.Errorf("%s: %w", k, err)
-				}
-				v[k] = plain
-				continue
-			}
-			if err := decryptAll(x); err != nil {
-				return err
-			}
-		}
+		return decryptMap(v)
 	case []map[string]any:
 		for _, x := range v {
-			if err := decryptAll(x); err != nil {
+			if err := decryptMap(x); err != nil {
 				return err
 			}
 		}
 	case []any:
-		for i, x := range v {
-			if s, ok := x.(string); ok && strings.HasPrefix(s, "xor:") {
-				plain, err := modenv.DecryptSecret(s)
-				if err != nil {
-					return err
-				}
-				v[i] = plain
-				continue
+		return decryptSlice(v)
+	}
+	return nil
+}
+
+func decryptSecretString(v any) (string, bool, error) {
+	s, ok := v.(string)
+	if !ok || !strings.HasPrefix(s, "xor:") {
+		return "", false, nil
+	}
+	plain, err := modenv.DecryptSecret(s)
+	return plain, true, err
+}
+
+func decryptMap(m map[string]any) error {
+	for k, x := range m {
+		if plain, isSecret, err := decryptSecretString(x); isSecret {
+			if err != nil {
+				return fmt.Errorf("%s: %w", k, err)
 			}
-			if err := decryptAll(x); err != nil {
+			m[k] = plain
+			continue
+		}
+		if err := decryptAll(x); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func decryptSlice(s []any) error {
+	for i, x := range s {
+		if plain, isSecret, err := decryptSecretString(x); isSecret {
+			if err != nil {
 				return err
 			}
+			s[i] = plain
+			continue
+		}
+		if err := decryptAll(x); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -133,68 +150,118 @@ func CheckSettings(text string) []Problem {
 	var cfg Config
 	md, err := toml.Decode(text, &cfg)
 	if err != nil {
-		p := Problem{Error: true, Message: err.Error()}
-		if pe, ok := errors.AsType[toml.ParseError](err); ok {
-			p.Line, p.Col, p.Message = pe.Position.Line, pe.Position.Col, pe.Message
-		} else if m := decodeError.FindStringSubmatch(p.Message); m != nil {
-			// A value of the wrong type.
-			p.Line, _ = strconv.Atoi(m[1])
-			p.Message = m[3]
-			if m[2] != "" {
-				p.Message = m[2] + ": " + m[3]
-			}
-		}
-		// An error at the end of the last line is reported on the next.
-		p.Line = min(p.Line, strings.Count(strings.TrimRight(text, "\n"), "\n")+1)
-		return []Problem{p}
+		return []Problem{decodeProblem(text, err)}
 	}
 	var out []Problem
-	for effect, list := range map[string][]string{"allow": cfg.Permissions.Allow, "ask": cfg.Permissions.Ask, "deny": cfg.Permissions.Deny} {
+	out = append(out, checkPermissionSettings(text, &cfg)...)
+	for _, k := range md.Undecoded() {
+		out = append(out, Problem{Line: keyLine(text, k), Message: fmt.Sprintf("unknown setting %s", k)})
+	}
+	out = append(out, checkLLMSettings(text, md, &cfg)...)
+	out = append(out, checkBackgroundToolLimits(text, md, &cfg)...)
+	out = append(out, checkPolicyAndChoiceSettings(text, &cfg)...)
+	out = append(out, checkTierSettings(text, md, &cfg)...)
+	// By line, errors first on a line.
+	slices.SortStableFunc(out, func(a, b Problem) int {
+		if c := cmp.Compare(a.Line, b.Line); c != 0 {
+			return c
+		}
+		return cmp.Compare(boolRank(a.Error), boolRank(b.Error))
+	})
+	return out
+}
+
+func decodeProblem(text string, err error) Problem {
+	p := Problem{Error: true, Message: err.Error()}
+	if pe, ok := errors.AsType[toml.ParseError](err); ok {
+		p.Line, p.Col, p.Message = pe.Position.Line, pe.Position.Col, pe.Message
+	} else if m := decodeError.FindStringSubmatch(p.Message); m != nil {
+		// A value of the wrong type.
+		p.Line, _ = strconv.Atoi(m[1])
+		p.Message = m[3]
+		if m[2] != "" {
+			p.Message = m[2] + ": " + m[3]
+		}
+	}
+	// An error at the end of the last line is reported on the next.
+	p.Line = min(p.Line, strings.Count(strings.TrimRight(text, "\n"), "\n")+1)
+	return p
+}
+
+func checkPermissionSettings(text string, cfg *Config) []Problem {
+	var out []Problem
+	lists := map[string][]string{
+		"allow": cfg.Permissions.Allow,
+		"ask":   cfg.Permissions.Ask,
+		"deny":  cfg.Permissions.Deny,
+	}
+	for effect, list := range lists {
 		for _, r := range list {
 			if _, err := validRule(effect, r); err != nil {
 				out = append(out, Problem{Line: lineOf(text, strconv.Quote(r)), Error: true, Message: fmt.Sprintf("[permissions] %s: %v", effect, err)})
 			}
 		}
 	}
-	for _, k := range md.Undecoded() {
-		out = append(out, Problem{Line: keyLine(text, k), Message: fmt.Sprintf("unknown setting %s", k)})
-	}
+	return out
+}
+
+func checkLLMSettings(text string, md toml.MetaData, cfg *Config) []Problem {
+	var out []Problem
 	for _, p := range KeyedProviders {
-		if md.IsDefined("llm", p, "api_key") {
-			if src := keySource(str(lookup(mustMap(text), "llm", p, "api_key"))); src == KeyPlain || src == KeyObfuscated {
-				out = append(out, Problem{Line: keyLine(text, toml.Key{"llm", p, "api_key"}), Message: fmt.Sprintf("the %s API key is in the file as %s text: set it in the form to keep it in the keychain", p, src)})
-			}
+		if !md.IsDefined("llm", p, "api_key") {
+			continue
+		}
+		if src := keySource(str(lookup(mustMap(text), "llm", p, "api_key"))); src == KeyPlain || src == KeyObfuscated {
+			out = append(out, Problem{Line: keyLine(text, toml.Key{"llm", p, "api_key"}), Message: fmt.Sprintf("the %s API key is in the file as %s text: set it in the form to keep it in the keychain", p, src)})
 		}
 	}
 	if p := strings.ToLower(cfg.LLM.Provider); md.IsDefined("llm", "provider") && p != "" && !ValidProvider(p) {
 		out = append(out, Problem{Line: keyLine(text, toml.Key{"llm", "provider"}), Error: true, Message: fmt.Sprintf("llm.provider: unknown provider %q (%s)", cfg.LLM.Provider, ProviderList())})
 	}
-	// The background tasks' limits, as far as the file sets them.
+	return out
+}
+
+// checkBackgroundToolLimits validates the background tasks' limits, as far as
+// the file sets them.
+func checkBackgroundToolLimits(text string, md toml.MetaData, cfg *Config) []Problem {
+	var out []Problem
 	bg := DefaultConfig().Tools
-	for key, set := range map[string]func(){
+	checks := map[string]func(){
 		"max_background_agents":      func() { bg.MaxBackgroundAgents = cfg.Tools.MaxBackgroundAgents },
 		"background_agent_timeout":   func() { bg.BackgroundAgentTimeout = cfg.Tools.BackgroundAgentTimeout },
 		"background_agent_max_turns": func() { bg.BackgroundAgentMaxTurns = cfg.Tools.BackgroundAgentMaxTurns },
-	} {
-		if md.IsDefined("tools", key) {
-			set()
-			if _, err := bg.BackgroundLimits(); err != nil {
-				out = append(out, Problem{Line: keyLine(text, toml.Key{"tools", key}), Error: true, Message: err.Error()})
-			}
-			bg = DefaultConfig().Tools
-		}
 	}
+	for key, set := range checks {
+		if !md.IsDefined("tools", key) {
+			continue
+		}
+		set()
+		if _, err := bg.BackgroundLimits(); err != nil {
+			out = append(out, Problem{Line: keyLine(text, toml.Key{"tools", key}), Error: true, Message: err.Error()})
+		}
+		bg = DefaultConfig().Tools
+	}
+	return out
+}
+
+func checkPolicyAndChoiceSettings(text string, cfg *Config) []Problem {
+	var out []Problem
 	for _, msg := range cfg.Skills.Policy.Problems() {
 		out = append(out, Problem{Line: keyLine(text, toml.Key{"skills", "policy"}), Message: msg})
 	}
-	for _, msg := range fixChoices(&cfg, false) {
+	for _, msg := range fixChoices(cfg, false) {
 		key, _, _ := strings.Cut(msg, " ")
 		out = append(out, Problem{Line: keyLine(text, splitKey(key)), Message: msg})
 	}
 	for _, msg := range cfg.Workers.Policy.Problems() {
 		out = append(out, Problem{Line: keyLine(text, toml.Key{"workers", "policy"}), Error: true, Message: msg})
 	}
-	// [tiers] numeric thresholds (Implements: TIER-01).
+	return out
+}
+
+// checkTierSettings validates [tiers] numeric thresholds (Implements: TIER-01).
+func checkTierSettings(text string, md toml.MetaData, cfg *Config) []Problem {
+	var out []Problem
 	if md.IsDefined("tiers", "escalate_after_failures") && cfg.Tiers.EscalateAfterFailures < 0 {
 		out = append(out, Problem{
 			Line:    keyLine(text, toml.Key{"tiers", "escalate_after_failures"}),
@@ -216,13 +283,6 @@ func CheckSettings(text string) []Problem {
 			Message: fmt.Sprintf("tiers.edge_compress_bytes must not be negative (got %d)", cfg.Tiers.EdgeCompressBytes),
 		})
 	}
-	// By line, errors first on a line.
-	slices.SortStableFunc(out, func(a, b Problem) int {
-		if c := cmp.Compare(a.Line, b.Line); c != 0 {
-			return c
-		}
-		return cmp.Compare(boolRank(a.Error), boolRank(b.Error))
-	})
 	return out
 }
 

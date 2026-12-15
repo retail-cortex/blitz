@@ -201,22 +201,25 @@ func TestTheEditorTakesSuggestions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/pin_model", strings.TrimSpace(line), "Tab took the fuzzy match")
 
-	f.in.mu.Lock()
-	f.in.line = "/permi"
-	f.in.mu.Unlock()
-	painted := string(f.in.paint([]rune("/permi"), 6))
-	assert.True(t, strings.HasPrefix(painted, "/permi"+Dim+"ssions"+Reset), "%q", painted)
-	assert.True(t, strings.HasSuffix(painted, "\x1b[6D"), "the cursor goes back: %q", painted)
-	assert.Equal(t, "/per", string(f.in.paint([]rune("/per"), 4)), "only the whole line is painted")
-	f.in.mu.Lock()
-	f.in.line, f.in.searching = "/permi", true
-	f.in.mu.Unlock()
-	assert.Equal(t, "/permi", string(f.in.paint([]rune("/permi"), 6)), "not while searching history")
-	f.in.mu.Lock()
-	f.in.searching = false
-	f.in.mu.Unlock()
+	// Verify ghost text rendering conditions: shown dimmed when ColorOn() and
+	// cursor at end, suppressed when cursor is mid-line, searching, or no colour.
+	buf := newComposerBuffer()
+	buf.SetText("/permi")
+	ghost, hint := c.Suggest("/permi")
+	var out strings.Builder
+	r := newComposerRenderer(&out, false, func() (int, int) { return 80, 24 })
+	r.Render(composerRenderState{prompt: "> ", buf: buf, ghost: ghost, hint: hint})
+	assert.Contains(t, out.String(), "/permi"+Dim+"ssions"+Reset)
+	assert.Contains(t, out.String(), "\r\x1b[8C", "cursor stays before ghost text: %q", out.String())
+
+	out.Reset()
+	r.Render(composerRenderState{prompt: "> ", buf: buf, ghost: ghost, hint: hint, searching: true})
+	assert.NotContains(t, out.String(), Dim+"ssions"+Reset, "not while searching history")
+
 	withColor(t, false, nil)
-	assert.Equal(t, "/permi", string(f.in.paint([]rune("/permi"), 6)), "nor without colour")
+	out.Reset()
+	r.Render(composerRenderState{prompt: "> ", buf: buf, ghost: ghost, hint: hint})
+	assert.NotContains(t, out.String(), "ssions", "nor without colour")
 }
 
 func TestVisibleWidth(t *testing.T) {

@@ -100,10 +100,25 @@ func writeClientPluginDir(t *testing.T, dir string, files map[string]string) str
 	return dir
 }
 
-// TestPluginsClientSettingsAndRemote verifies Settings and Remote plugin
-// client methods end-to-end against server.Server with isolated configDir
-// (Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54, PLG-55).
-func TestPluginsClientSettingsAndRemote(t *testing.T) {
+type clientPluginEnv struct {
+	serverURL string
+	settings  *Settings
+	plugDir   string
+	indexPath string
+}
+
+func writeClientMarketplaceIndex(t *testing.T, plugDir, indexPath, version string) {
+	t.Helper()
+	hash, err := plugins.Hash(plugDir)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(indexPath, []byte(fmt.Sprintf(
+		"name = \"local\"\n\n[[plugins]]\nname = \"starter\"\nversion = %q\ndescription = \"Client starter\"\nsource = \"starter\"\nhash = %q\n",
+		version, hash,
+	)), 0o644))
+}
+
+func setupClientPluginEnv(t *testing.T) *clientPluginEnv {
+	t.Helper()
 	if _, err := tools.SystemPython(); err != nil {
 		t.Skip(err)
 	}
@@ -122,93 +137,107 @@ func TestPluginsClientSettingsAndRemote(t *testing.T) {
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { srv.Close(); s.Close() })
 
-	ctx := context.Background()
-	settings := AttachSettingsHTTP(http.DefaultClient, srv.URL)
-
-	// Marketplace add/list/remove through Settings.
 	mktDir := t.TempDir()
 	plugDir := writeClientPluginDir(t, filepath.Join(mktDir, "starter"), map[string]string{
 		"plugin.toml": "name = \"starter\"\nversion = \"1.0.0\"\ndescription = \"Client starter\"\n",
 		"cli.toml":    clientPluginCLI,
 		"cli/main.py": clientPluginPy,
 	})
-	hash, err := plugins.Hash(plugDir)
-	require.NoError(t, err)
 	indexPath := filepath.Join(mktDir, "marketplace.toml")
-	require.NoError(t, os.WriteFile(indexPath, []byte(fmt.Sprintf(
-		"name = \"local\"\n\n[[plugins]]\nname = \"starter\"\nversion = \"1.0.0\"\ndescription = \"Client starter\"\nsource = \"starter\"\nhash = %q\n",
-		hash,
-	)), 0o644))
+	writeClientMarketplaceIndex(t, plugDir, indexPath, "1.0.0")
 
-	addedMkt, err := settings.AddPluginMarketplace(ctx, indexPath)
+	return &clientPluginEnv{
+		serverURL: srv.URL,
+		settings:  AttachSettingsHTTP(http.DefaultClient, srv.URL),
+		plugDir:   plugDir,
+		indexPath: indexPath,
+	}
+}
+
+func (e *clientPluginEnv) installStarter(t *testing.T, ctx context.Context) {
+	t.Helper()
+	addedMkt, err := e.settings.AddPluginMarketplace(ctx, e.indexPath)
 	require.NoError(t, err)
 	assert.Equal(t, "local", addedMkt.Name)
-	mkts, err := settings.ListPluginMarketplaces(ctx)
-	require.NoError(t, err)
-	require.Len(t, mkts, 1)
 
-	// Preview & install plugin through Settings.
-	preview, err := settings.InstallPlugin(ctx, "starter@local", false, "")
+	preview, err := e.settings.InstallPlugin(ctx, "starter@local", false, "")
 	require.NoError(t, err)
 	assert.True(t, preview.NeedsConfirm)
 	require.NotNil(t, preview.Review)
 
-	inst, err := settings.InstallPlugin(ctx, "starter@local", true, preview.Review.Hash)
+	inst, err := e.settings.InstallPlugin(ctx, "starter@local", true, preview.Review.Hash)
 	require.NoError(t, err)
 	assert.False(t, inst.NeedsConfirm)
 	require.NotNil(t, inst.Plugin)
 	assert.Equal(t, "starter", inst.Plugin.Name)
+}
 
-	listed, err := settings.ListInstalledPlugins(ctx)
+// TestPluginsClientSettingsLifecycle verifies Settings plugin management
+// methods end-to-end against server.Server with isolated configDir
+// (Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54, PLG-55).
+func TestPluginsClientSettingsLifecycle(t *testing.T) {
+	env := setupClientPluginEnv(t)
+	ctx := context.Background()
+
+	env.installStarter(t, ctx)
+
+	mkts, err := env.settings.ListPluginMarketplaces(ctx)
+	require.NoError(t, err)
+	require.Len(t, mkts, 1)
+
+	listed, err := env.settings.ListInstalledPlugins(ctx)
 	require.NoError(t, err)
 	require.Len(t, listed.Plugins, 1)
 	assert.Len(t, listed.Marketplaces, 1)
 
-	// Enable/disable, preferences, update preview, review/trust/revoke via Settings.
-	dis, err := settings.SetPluginEnabled(ctx, "starter", false)
+	dis, err := env.settings.SetPluginEnabled(ctx, "starter", false)
 	require.NoError(t, err)
 	assert.False(t, dis.Enabled)
-	en, err := settings.SetPluginEnabled(ctx, "starter", true)
+	en, err := env.settings.SetPluginEnabled(ctx, "starter", true)
 	require.NoError(t, err)
 	assert.True(t, en.Enabled)
 
 	allowOn := true
-	prefs, err := settings.SetPluginPreferences(ctx, "starter", nil, &allowOn)
+	prefs, err := env.settings.SetPluginPreferences(ctx, "starter", nil, &allowOn)
 	require.NoError(t, err)
 	assert.True(t, prefs.ReviewWrites)
 	assert.True(t, prefs.AllowAgentTools)
 
-	upd, err := settings.UpdatePlugins(ctx, nil, true)
+	upd, err := env.settings.UpdatePlugins(ctx, nil, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"starter"}, upd.UpToDate)
 
 	// Bump marketplace plugin version to test UpdatePlugins preview (Available) and apply (Updated).
-	require.NoError(t, os.WriteFile(filepath.Join(plugDir, "plugin.toml"), []byte("name = \"starter\"\nversion = \"1.0.1\"\ndescription = \"Client starter\"\n"), 0o644))
-	newHash, err := plugins.Hash(plugDir)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(indexPath, []byte(fmt.Sprintf(
-		"name = \"local\"\n\n[[plugins]]\nname = \"starter\"\nversion = \"1.0.1\"\ndescription = \"Client starter\"\nsource = \"starter\"\nhash = %q\n",
-		newHash,
-	)), 0o644))
-	updAvail, err := settings.UpdatePlugins(ctx, []string{"starter"}, true)
+	require.NoError(t, os.WriteFile(filepath.Join(env.plugDir, "plugin.toml"), []byte("name = \"starter\"\nversion = \"1.0.1\"\ndescription = \"Client starter\"\n"), 0o644))
+	writeClientMarketplaceIndex(t, env.plugDir, env.indexPath, "1.0.1")
+	updAvail, err := env.settings.UpdatePlugins(ctx, []string{"starter"}, true)
 	require.NoError(t, err)
 	assert.Len(t, updAvail.Available, 1)
-	updApplied, err := settings.UpdatePlugins(ctx, []string{"starter"}, false)
+	updApplied, err := env.settings.UpdatePlugins(ctx, []string{"starter"}, false)
 	require.NoError(t, err)
 	assert.Len(t, updApplied.Updated, 1)
 
-	rev, err := settings.GetPluginReview(ctx, "starter", "")
+	rev, err := env.settings.GetPluginReview(ctx, "starter", "")
 	require.NoError(t, err)
 	assert.False(t, rev.Trusted)
 
-	trusted, err := settings.TrustPlugin(ctx, "starter", rev.Hash, "")
+	trusted, err := env.settings.TrustPlugin(ctx, "starter", rev.Hash, "")
 	require.NoError(t, err)
 	assert.True(t, trusted.Trusted)
-	require.NoError(t, settings.RevokePluginTrust(ctx, "starter", ""))
+	require.NoError(t, env.settings.RevokePluginTrust(ctx, "starter", ""))
+	require.NoError(t, env.settings.RemovePlugin(ctx, "starter"))
+	require.NoError(t, env.settings.RemovePluginMarketplace(ctx, "local"))
+}
 
-	// Attach Remote workspace (api.ExtensionBackend) and run the full /plugin flow.
-	wsDir := t.TempDir()
-	remote, err := AttachHTTP(ctx, http.DefaultClient, srv.URL, wsDir, nil)
+// TestPluginsClientRemoteWorkspaceFlow verifies Remote workspace plugin
+// trust, command execution, staged writes, apply, and expiry end-to-end
+// (Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54, PLG-55).
+func TestPluginsClientRemoteWorkspaceFlow(t *testing.T) {
+	env := setupClientPluginEnv(t)
+	ctx := context.Background()
+	env.installStarter(t, ctx)
+
+	remote, err := AttachHTTP(ctx, http.DefaultClient, env.serverURL, t.TempDir(), nil)
 	require.NoError(t, err)
 
 	wsPlugins := remote.Plugins()
@@ -248,8 +277,6 @@ func TestPluginsClientSettingsAndRemote(t *testing.T) {
 	assert.ErrorIs(t, err, api.ErrPluginApplyExpired)
 
 	require.NoError(t, remote.RevokePluginTrust("starter"))
-	require.NoError(t, settings.RemovePlugin(ctx, "starter"))
-	require.NoError(t, settings.RemovePluginMarketplace(ctx, "local"))
 }
 
 // TestPluginErrorSentinelsRoundTrip verifies fromAPI maps every plugin ErrorInfo

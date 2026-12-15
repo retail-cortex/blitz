@@ -306,3 +306,65 @@ func TestWorkspaceInstructionsDisclosesExternalDirectories(t *testing.T) {
 	assert.Contains(t, inst, fmt.Sprintf(`<directory path=%q mode="rw" />`, rwDir))
 	assert.Contains(t, inst, fmt.Sprintf(`<directory path=%q mode="ro" />`, roDir))
 }
+
+func TestUsageContextAndLedgerOfReadOnly(t *testing.T) {
+	w, llm := openTestWith(t, func(c *config.Config) {
+		c.Context.Compaction = true
+		c.Context.TokenThreshold = 50_000
+		c.Context.RetainEvents = 8
+	}, text("first reply"))
+	llm.Usage = &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 240, CandidatesTokenCount: 30}
+
+	// 1. Saved session with usage.
+	saved := newSession(t, w)
+	_, err := w.Run(context.Background(), saved.ID, api.Turn{Text: "hello saved"}, ignore)
+	require.NoError(t, err)
+
+	// 2. Brand-new unsaved active session (no messages yet).
+	unsaved := newSession(t, w)
+	active, ok := w.ActiveSession()
+	require.True(t, ok)
+	require.Equal(t, unsaved.ID, active.ID)
+
+	// Querying the unsaved active session succeeds with zero usage and compaction settings.
+	uUnsaved := w.UsageOf(unsaved.ID)
+	assert.Equal(t, 0, uUnsaved.Calls)
+	cUnsaved, err := w.ContextOf(unsaved.ID, false)
+	require.NoError(t, err)
+	assert.True(t, cUnsaved.AutoCompact)
+	assert.Positive(t, cUnsaved.Threshold)
+	assert.Equal(t, 8, cUnsaved.Keep)
+	callsUnsaved, _, err := w.SessionLedgerOf(unsaved.ID)
+	require.NoError(t, err)
+	assert.Empty(t, callsUnsaved)
+
+	// Querying the non-active saved session returns its usage, context parts, and ledger
+	// without mutating Active().
+	uSaved := w.UsageOf(saved.ID)
+	assert.Equal(t, 1, uSaved.Calls)
+	assert.Equal(t, int64(240), uSaved.LastPrompt)
+
+	cSaved, err := w.ContextOf(saved.ID, true)
+	require.NoError(t, err)
+	assert.Equal(t, int64(240), cSaved.Tokens)
+	assert.True(t, cSaved.AutoCompact)
+	assert.Equal(t, cUnsaved.Threshold, cSaved.Threshold)
+	assert.Equal(t, 8, cSaved.Keep)
+	assert.NotEmpty(t, cSaved.Parts)
+
+	callsSaved, totalsSaved, err := w.SessionLedgerOf(saved.ID)
+	require.NoError(t, err)
+	assert.Len(t, callsSaved, 1)
+	assert.NotEmpty(t, totalsSaved.ByModel)
+
+	// Active session must remain unsaved.ID!
+	stillActive, ok := w.ActiveSession()
+	require.True(t, ok)
+	assert.Equal(t, unsaved.ID, stillActive.ID, "querying another session must not mutate Active()")
+
+	// Unknown session returns ErrSessionNotFound.
+	_, err = w.ContextOf("no-such-session", true)
+	assert.ErrorIs(t, err, api.ErrSessionNotFound)
+	_, _, err = w.SessionLedgerOf("no-such-session")
+	assert.ErrorIs(t, err, api.ErrSessionNotFound)
+}

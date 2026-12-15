@@ -22,9 +22,10 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setTransport } from "./api";
-import { RunTurnResponseSchema, SessionInfoSchema, SessionService, type RunTurnResponse, type SessionInfo } from "./gen/blitz/v1/session_pb";
-import { TextSchema, TurnEventSchema, TurnFinishedSchema } from "./gen/blitz/v1/turn_pb";
+import { RunTurnResponseSchema, SessionInfoSchema, SessionService, UsageGroupSchema, type RunTurnResponse, type SessionInfo } from "./gen/blitz/v1/session_pb";
+import { TextSchema, TurnEventSchema, TurnFinishedSchema, UsageSchema } from "./gen/blitz/v1/turn_pb";
 import { PullOutcome, WorkspaceService } from "./gen/blitz/v1/workspace_pb";
+import { statusOf } from "./status";
 
 const win = new Window({ url: "http://localhost/" });
 win.document.write("<!doctype html><html><head></head><body></body></html>");
@@ -411,5 +412,98 @@ describe("Conversation worktree UI sync, parallel turns, and squash merge (DESK-
     act(() => historyBtn.click());
     await vi.waitFor(() => expect(document.body.querySelectorAll(".history-row")).toHaveLength(2));
     expect(document.body.querySelector(".history-worktree-tag")).toBeNull();
+  });
+
+  it("passes sessionId to getUsage and ignores stale responses from a previously viewed session", async () => {
+    await savePrefs({ ...defaultPrefs, advanced: true });
+    const [titleA, titleB] = ["Session A", "Session B"];
+    const sessA = create(SessionInfoSchema, { id: "s-a", title: titleA, workspace: "/repo-usage" });
+    const sessB = create(SessionInfoSchema, { id: "s-b", title: titleB, workspace: "/repo-usage" });
+    const usageA = create(UsageSchema, { calls: 4, input: 10_000n, output: 1_000n, lastPrompt: 8_000n, costUsd: 0.99, priced: true });
+    const usageB = create(UsageSchema, { calls: 1, input: 2_000n, output: 200n, lastPrompt: 1_500n, costUsd: 0.11, priced: true });
+
+    let resolveUsageA!: () => void;
+    const usageAPromise = new Promise<void>((r) => (resolveUsageA = r));
+    const usageRequests: { workspace: string; sessionId: string }[] = [];
+
+    setTransport(
+      createRouterTransport(({ service }) => {
+        service(SessionService, {
+          getActiveSession: () => ({ session: sessA }),
+          listSessions: () => ({ sessions: [sessA, sessB] }),
+          loadSession: ({ ref }) => ({ session: ref === "s-b" ? sessB : sessA }),
+          getSessionTiers: () => ({}),
+          getUsage: async ({ workspace, sessionId }) => {
+            usageRequests.push({ workspace, sessionId });
+            if (sessionId === "s-a") {
+              await usageAPromise;
+              return {
+                usage: usageA,
+                threshold: 100_000,
+                autoCompact: true,
+                byModel: [create(UsageGroupSchema, { name: "model-a", usage: usageA })],
+              };
+            }
+            return {
+              usage: usageB,
+              threshold: 200_000,
+              autoCompact: false,
+              byModel: [create(UsageGroupSchema, { name: "model-b", usage: usageB })],
+            };
+          },
+          listSessionTools: () => ({ tools: [] }),
+          listBackground: () => ({ runs: [] }),
+        });
+        service(WorkspaceService, {
+          listCommands: () => ({ commands: [] }),
+          getSuggestions: () => ({ suggestions: [] }),
+          listTasks: () => ({ tasks: [] }),
+          watchTasks: async function* () {
+            yield { event: { kind: { case: "ready" as const, value: true } } };
+          },
+          getPullRequest: () => ({ available: false }),
+        });
+      }),
+    );
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        <AppStateProvider>
+          <SnackbarProvider>
+            <Conversation dir="/repo-usage" name="repo-usage" visible={true} modelProblem="" onSettingsChanged={() => {}} />
+          </SnackbarProvider>
+        </AppStateProvider>,
+      );
+    });
+
+    // Wait for initial session A getUsage request (still pending!).
+    await vi.waitFor(() => expect(usageRequests).toContainEqual({ workspace: "/repo-usage", sessionId: "s-a" }));
+
+    // Switch to session B while session A's getUsage is still in flight.
+    const historyBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("desktop.chat.history")}"]`)!;
+    act(() => historyBtn.click());
+    const rowB = [...document.body.querySelectorAll<HTMLButtonElement>(".history-row .menu-item")].find((b) => b.textContent?.includes("Session B"))!;
+    expect(rowB).toBeDefined();
+    await act(async () => {
+      rowB.click();
+      await new Promise<void>((r) => setTimeout(r, 30));
+    });
+
+    // Session B's usage is loaded and published.
+    await vi.waitFor(() => expect(statusOf("/repo-usage").total?.costUsd).toBe(0.11));
+    expect(usageRequests).toContainEqual({ workspace: "/repo-usage", sessionId: "s-b" });
+    expect(statusOf("/repo-usage").byModel?.[0]?.name).toBe("model-b");
+    expect(statusOf("/repo-usage").threshold).toBe(200_000);
+
+    // Now resolve the stale in-flight getUsage from session A -> must NOT overwrite session B!
+    await act(async () => {
+      resolveUsageA();
+      await new Promise<void>((r) => setTimeout(r, 30));
+    });
+    expect(statusOf("/repo-usage").total?.costUsd).toBe(0.11);
+    expect(statusOf("/repo-usage").byModel?.[0]?.name).toBe("model-b");
+    expect(statusOf("/repo-usage").threshold).toBe(200_000);
   });
 });

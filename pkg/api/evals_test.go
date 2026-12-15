@@ -28,44 +28,62 @@ func TestEvalTotalTokens(t *testing.T) {
 	assert.Equal(t, int64(1250), run.TotalTokens())
 }
 
-func TestCompareEvalRuns(t *testing.T) {
-	mkRes := func(caseID, agent, status string, score float64, inTok, outTok int64) EvalResult {
-		return EvalResult{
-			Case:         caseID,
-			Agent:        agent,
-			Status:       status,
-			Score:        score,
-			InputTokens:  inTok,
-			OutputTokens: outTok,
-		}
-	}
+type evalComparisonCase struct {
+	name         string
+	baseline     EvalRun
+	candidate    EvalRun
+	wantComplete bool
+	wantAccepted bool
+	wantBaseTok  int64
+	wantCandTok  int64
+	wantDeltaTok int64
+	wantSaving   float64
+	wantReason   string
+}
 
-	tests := []struct {
-		name         string
-		baseline     EvalRun
-		candidate    EvalRun
-		wantComplete bool
-		wantAccepted bool
-		wantBaseTok  int64
-		wantCandTok  int64
-		wantDeltaTok int64
-		wantSaving   float64
-		wantReason   string
-	}{
+func makeTestEvalResult(caseID, agent, status string, score float64, inTok, outTok int64) EvalResult {
+	return EvalResult{
+		Case:         caseID,
+		Agent:        agent,
+		Status:       status,
+		Score:        score,
+		InputTokens:  inTok,
+		OutputTokens: outTok,
+	}
+}
+
+func assertCompareEvalRuns(t *testing.T, tests []evalComparisonCase) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := CompareEvalRuns(tt.baseline, tt.candidate)
+			assert.Equal(t, tt.wantComplete, got.Complete)
+			assert.Equal(t, tt.wantAccepted, got.Accepted)
+			assert.Equal(t, tt.wantBaseTok, got.BaselineTotalTokens)
+			assert.Equal(t, tt.wantCandTok, got.CandidateTotalTokens)
+			assert.Equal(t, tt.wantDeltaTok, got.TokenDelta)
+			assert.InDelta(t, tt.wantSaving, got.TokenSavingFraction, 1e-9)
+			assert.Contains(t, got.Reason, tt.wantReason)
+		})
+	}
+}
+
+func TestCompareEvalRunsAccepted(t *testing.T) {
+	assertCompareEvalRuns(t, []evalComparisonCase{
 		{
 			name: "accepted saving with equal quality",
 			baseline: EvalRun{
 				Status: EvalPassed,
 				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 600, 200),
-					mkRes("c2", "blitz", EvalPass, 0.8, 100, 100),
+					makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 600, 200),
+					makeTestEvalResult("c2", "blitz", EvalPass, 0.8, 100, 100),
 				},
 			},
 			candidate: EvalRun{
 				Status: EvalPassed,
 				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 400, 100),
-					mkRes("c2", "blitz", EvalPass, 0.9, 150, 100),
+					makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 400, 100),
+					makeTestEvalResult("c2", "blitz", EvalPass, 0.9, 150, 100),
 				},
 			},
 			wantComplete: true,
@@ -81,15 +99,13 @@ func TestCompareEvalRuns(t *testing.T) {
 			baseline: EvalRun{
 				Status: EvalPassed,
 				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 800, 200),
-					mkRes("extra", "blitz", EvalPass, 1.0, 5000, 500),
+					makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 800, 200),
+					makeTestEvalResult("extra", "blitz", EvalPass, 1.0, 5000, 500),
 				},
 			},
 			candidate: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 400, 100),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 400, 100)},
 			},
 			wantComplete: true,
 			wantAccepted: true,
@@ -99,19 +115,20 @@ func TestCompareEvalRuns(t *testing.T) {
 			wantSaving:   0.5,
 			wantReason:   "accepted",
 		},
+	})
+}
+
+func TestCompareEvalRunsRejected(t *testing.T) {
+	assertCompareEvalRuns(t, []evalComparisonCase{
 		{
 			name: "quality regression in pass rate rejected",
 			baseline: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 800, 200),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 800, 200)},
 			},
 			candidate: EvalRun{
-				Status: EvalFailed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalFail, 1.0, 400, 100),
-				},
+				Status:  EvalFailed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalFail, 1.0, 400, 100)},
 			},
 			wantComplete: true,
 			wantAccepted: false,
@@ -124,16 +141,12 @@ func TestCompareEvalRuns(t *testing.T) {
 		{
 			name: "quality regression in mean score rejected",
 			baseline: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 0.95, 800, 200),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 0.95, 800, 200)},
 			},
 			candidate: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 0.80, 400, 100),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 0.80, 400, 100)},
 			},
 			wantComplete: true,
 			wantAccepted: false,
@@ -146,16 +159,12 @@ func TestCompareEvalRuns(t *testing.T) {
 		{
 			name: "token increase rejected",
 			baseline: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 400, 100),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 400, 100)},
 			},
 			candidate: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 600, 200),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 600, 200)},
 			},
 			wantComplete: true,
 			wantAccepted: false,
@@ -165,19 +174,20 @@ func TestCompareEvalRuns(t *testing.T) {
 			wantSaving:   -0.6,
 			wantReason:   "did not reduce tokens",
 		},
+	})
+}
+
+func TestCompareEvalRunsIncomplete(t *testing.T) {
+	assertCompareEvalRuns(t, []evalComparisonCase{
 		{
 			name: "zero measured tokens rejected as incomplete",
 			baseline: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 0, 0),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 0, 0)},
 			},
 			candidate: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 200, 50),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 200, 50)},
 			},
 			wantComplete: false,
 			wantAccepted: false,
@@ -189,16 +199,12 @@ func TestCompareEvalRuns(t *testing.T) {
 		{
 			name: "stopped candidate rejected as incomplete",
 			baseline: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 800, 200),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 800, 200)},
 			},
 			candidate: EvalRun{
-				Status: EvalStopped,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 200, 50),
-				},
+				Status:  EvalStopped,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 200, 50)},
 			},
 			wantComplete: false,
 			wantAccepted: false,
@@ -211,33 +217,16 @@ func TestCompareEvalRuns(t *testing.T) {
 		{
 			name: "no matching pairs rejected as incomplete",
 			baseline: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c1", "blitz", EvalPass, 1.0, 800, 200),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 800, 200)},
 			},
 			candidate: EvalRun{
-				Status: EvalPassed,
-				Results: []EvalResult{
-					mkRes("c2", "coder", EvalPass, 1.0, 200, 50),
-				},
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c2", "coder", EvalPass, 1.0, 200, 50)},
 			},
 			wantComplete: false,
 			wantAccepted: false,
 			wantReason:   "no matching",
 		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := CompareEvalRuns(tt.baseline, tt.candidate)
-			assert.Equal(t, tt.wantComplete, got.Complete)
-			assert.Equal(t, tt.wantAccepted, got.Accepted)
-			assert.Equal(t, tt.wantBaseTok, got.BaselineTotalTokens)
-			assert.Equal(t, tt.wantCandTok, got.CandidateTotalTokens)
-			assert.Equal(t, tt.wantDeltaTok, got.TokenDelta)
-			assert.InDelta(t, tt.wantSaving, got.TokenSavingFraction, 1e-9)
-			assert.Contains(t, got.Reason, tt.wantReason)
-		})
-	}
+	})
 }

@@ -141,7 +141,7 @@ Decisions are `once`, `session`, `always` or `deny`; a question is answered with
 - **Removing asks first**: `mcp remove`, `plugin remove`, `skills uninstall`, `memory forget`, `picture delete`, `jobs remove` and `providers remove` ask on a terminal (`-y` doesn't; a script goes ahead as it always has), and each also answers to `remove`, `rm` and `delete`.
 - **Help that answers**: `? how do I add an MCP server that needs a token` asks Blitz. It answers from its own docs, which it carries, with the command to type and a link, as an aside the chat doesn't keep; without a model it shows the docs' sections and the commands that match. `/help` with words does the same, `/help <command>` explains one, `/docs` reads the docs.
 - **Shell completion**: `blitz completion install` sets it up for zsh, bash or fish, so `blitz mcp remove <Tab>` offers your servers and `--permission-mode <Tab>` the modes.
-- **Multi-line input**: end a line with `\`, or put a block between two lines of `"""`.
+- **Multi-line input & paste**: paste multi-line text or source code directly at the prompt (large/multi-line pastes collapse into `[Pasted text #1 +N lines]` chips and expand on submit), or insert newlines with `Shift+Enter`, `Option+Enter`, `Ctrl+J`, or trailing `\`. (`"""` blocks remain supported in piped input.)
 - **Streaming Markdown**, a progress spinner, and a usage line after each turn: `↳ 12.4k in · 1.2k out · context 12.3k · $0.0023`.
 - **Steering**: while the agent works, start typing (or press Ctrl+T) to send it a message. It reaches the agent with the next tool result, so nothing is interrupted. (macOS and Linux.)
 - **Ctrl+C** or **Esc** cancels the running turn; at the prompt, Ctrl+C exits.

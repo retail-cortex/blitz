@@ -174,6 +174,16 @@ const install = `install -m 0644 -o root -g root "$1" "$2" && "$3" -r "$2"`
 // run runs a command, replaced in tests.
 var run = func(cmd *exec.Cmd) error { return cmd.Run() }
 
+type profileTempFile interface {
+	Name() string
+	WriteString(string) (int, error)
+	Close() error
+}
+
+var createProfileTemp = func() (profileTempFile, error) {
+	return os.CreateTemp("", ProfileName+"-*")
+}
+
 // Fix installs and loads the profile with one password prompt (el), then
 // checks again. It does nothing when the sandbox works, and fails with
 // ErrCantFix when its problem isn't AppArmor's restriction.
@@ -195,7 +205,7 @@ func Fix(ctx context.Context, el Elevation) (Status, error) {
 			return st, ErrNoElevation
 		}
 	}
-	tmp, err := os.CreateTemp("", ProfileName+"-*")
+	tmp, err := createProfileTemp()
 	if err != nil {
 		return st, err
 	}

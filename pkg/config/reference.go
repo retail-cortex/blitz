@@ -30,7 +30,7 @@ import (
 // The files that declare the settings: their doc comments are the
 // reference's descriptions, so it can't drift from the code.
 //
-//go:embed config.go features.go modelsettings.go apiprovider.go tiers.go
+//go:embed config.go types.go types_llm.go types_sandbox.go features.go features_media.go features_integrations.go features_pricing.go modelsettings.go apiprovider.go tiers.go
 var settingsSources embed.FS
 
 // Setting is one entry of the settings reference: a table ([llm]) or a

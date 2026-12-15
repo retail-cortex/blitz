@@ -37,14 +37,14 @@ import { useConversationEvents } from "./conversation/useConversationEvents";
 import { liveThought, showPrompt } from "./reasoning/chatLink";
 import { ReasoningDrawer } from "./reasoning/ReasoningDrawer";
 import { ConversationStream } from "./conversation/ConversationStream";
-import { useConversationRun } from "./conversation/useConversationRun";
+import { useConversationRun, type SessionRunState } from "./conversation/useConversationRun";
 import { useConversationShell } from "./conversation/useConversationShell";
 import { useConversationVoice } from "./conversation/useConversationVoice";
 import { usePromptQueue, type QueuedPrompt } from "./conversation/usePromptQueue";
 import { usePromptStash } from "./conversation/usePromptStash";
 import { useSessionOps } from "./conversation/useSessionOps";
 import { isUnavailable, message, reason } from "./errors";
-import { configChangedEvent, filesTouched, openSettings, showView, takePendingLoad, type ConfigChangedDetail } from "./events";
+import { configChangedEvent, filesTouched, openSettings, showView, takePendingLoad, usageUpdated, type ConfigChangedDetail } from "./events";
 import { dragType, treeDrag } from "./files/tree";
 import type { SessionInfo } from "./gen/blitz/v1/session_pb";
 import { Decision, type Task, type Usage } from "./gen/blitz/v1/turn_pb";
@@ -187,23 +187,32 @@ export function Conversation({
   const sessionDirRef = useRef(sessionDir);
   sessionDirRef.current = sessionDir;
 
+  // Sync hook ref so show() can restore an in-flight turn keyed by sessionId (DSK-111).
+  const syncSessionRef = useRef<(sessionId: string) => SessionRunState | undefined>(() => undefined);
+  // The session shown, for answers that arrive after another is shown.
+  const shownId = useRef("");
+
   const refreshTotal = useCallback(
-    async (workspace?: string) => {
+    async (workspace?: string, sessionId?: string): Promise<Usage | undefined> => {
+      const targetDir = workspace || sessionDirRef.current;
+      const targetId = sessionId ?? shownId.current;
       try {
-        const r = await sessions.getUsage({ workspace: workspace || sessionDirRef.current });
+        const r = await sessions.getUsage({ workspace: targetDir, sessionId: targetId });
+        if (r.usage && (r.usage.calls > 0 || r.usage.searchQueries > 0)) {
+          usageUpdated({ dir: targetDir });
+        }
+        if (targetId && shownId.current !== targetId) return r.usage;
         setTotal(r.usage);
         publishStatus(dir, { threshold: r.threshold, autoCompact: r.autoCompact, byModel: r.byModel });
+        return r.usage;
       } catch {
         // the total is a nicety
+        return undefined;
       }
     },
     [dir],
   );
 
-  // Sync hook ref so show() can restore an in-flight turn keyed by sessionId (DSK-111).
-  const syncSessionRef = useRef<(sessionId: string) => unknown>(() => undefined);
-  // The session shown, for answers that arrive after another is shown.
-  const shownId = useRef("");
   const show = useCallback(
     (s: SessionInfo) => {
       setSession(s);
@@ -223,7 +232,9 @@ export function Conversation({
         setError("");
       }
       stick.current = true;
-      void refreshTotal(targetDir);
+      void refreshTotal(targetDir, s.id).then((u) => {
+        if (u && live) live.total = u;
+      });
     },
     [dir, refreshTotal],
   );

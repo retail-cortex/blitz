@@ -15,6 +15,7 @@
 package atomicfile
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -120,23 +121,22 @@ func TestWriteJSON(t *testing.T) {
 	})
 }
 
-func TestReadJSONOrQuarantine(t *testing.T) {
-	type payload struct {
-		A int `json:"a"`
-	}
+type readJSONPayload struct {
+	A int `json:"a"`
+}
+
+func TestReadJSONOrQuarantineSuccess(t *testing.T) {
 	tests := []struct {
-		name      string
-		setup     func(t *testing.T, p string)
-		wantOK    bool
-		wantVal   payload
-		wantErr   string
-		wantAside bool
+		name    string
+		setup   func(t *testing.T, p string)
+		wantOK  bool
+		wantVal readJSONPayload
 	}{
 		{
 			name:    "missing file",
 			setup:   func(*testing.T, string) {},
 			wantOK:  false,
-			wantVal: payload{},
+			wantVal: readJSONPayload{},
 		},
 		{
 			name: "valid JSON",
@@ -144,17 +144,30 @@ func TestReadJSONOrQuarantine(t *testing.T) {
 				require.NoError(t, os.WriteFile(p, []byte(`{"a":42}`), 0o600))
 			},
 			wantOK:  true,
-			wantVal: payload{A: 42},
+			wantVal: readJSONPayload{A: 42},
 		},
-		{
-			name: "corrupt JSON is quarantined",
-			setup: func(t *testing.T, p string) {
-				require.NoError(t, os.WriteFile(p, []byte("{not json"), 0o600))
-			},
-			wantOK:    false,
-			wantErr:   "damaged JSON in state.json (set aside)",
-			wantAside: true,
-		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "state.json")
+			tc.setup(t, p)
+
+			var got readJSONPayload
+			ok, err := ReadJSONOrQuarantine(p, &got)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.wantVal, got)
+		})
+	}
+}
+
+func TestReadJSONOrQuarantineErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, p string)
+		wantErr string
+	}{
 		{
 			name: "corrupt JSON when quarantine rename fails",
 			setup: func(t *testing.T, p string) {
@@ -164,7 +177,6 @@ func TestReadJSONOrQuarantine(t *testing.T) {
 				require.NoError(t, os.Mkdir(damaged, 0o700))
 				require.NoError(t, os.WriteFile(filepath.Join(damaged, "keep"), []byte("x"), 0o600))
 			},
-			wantOK:  false,
 			wantErr: "damaged JSON in state.json (set aside)",
 		},
 		{
@@ -172,7 +184,6 @@ func TestReadJSONOrQuarantine(t *testing.T) {
 			setup: func(t *testing.T, p string) {
 				require.NoError(t, os.Mkdir(p, 0o700))
 			},
-			wantOK:  false,
 			wantErr: "reading state.json",
 		},
 	}
@@ -182,21 +193,93 @@ func TestReadJSONOrQuarantine(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "state.json")
 			tc.setup(t, p)
 
-			var got payload
+			var got readJSONPayload
 			ok, err := ReadJSONOrQuarantine(p, &got)
-			assert.Equal(t, tc.wantOK, ok)
-			assert.Equal(t, tc.wantVal, got)
-			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
-			if tc.wantAside {
-				assert.NoFileExists(t, p)
-				data, rerr := os.ReadFile(p + ".damaged")
-				require.NoError(t, rerr)
-				assert.Equal(t, "{not json", string(data))
-			}
+			assert.False(t, ok)
+			assert.Equal(t, readJSONPayload{}, got)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestReadJSONOrQuarantineSetsAsideCorruptFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "state.json")
+	require.NoError(t, os.WriteFile(p, []byte("{not json"), 0o600))
+
+	var got readJSONPayload
+	ok, err := ReadJSONOrQuarantine(p, &got)
+	assert.False(t, ok)
+	assert.Equal(t, readJSONPayload{}, got)
+	require.ErrorContains(t, err, "damaged JSON in state.json (set aside)")
+	assert.NoFileExists(t, p)
+
+	data, rerr := os.ReadFile(p + ".damaged")
+	require.NoError(t, rerr)
+	assert.Equal(t, "{not json", string(data))
+}
+
+type fakeTempFile struct {
+	name     string
+	writeErr error
+	chmodErr error
+	syncErr  error
+	closeErr error
+	closed   bool
+}
+
+func (f *fakeTempFile) Name() string                { return f.name }
+func (f *fakeTempFile) Write(p []byte) (int, error) { return len(p), f.writeErr }
+func (f *fakeTempFile) Chmod(fs.FileMode) error     { return f.chmodErr }
+func (f *fakeTempFile) Sync() error                 { return f.syncErr }
+func (f *fakeTempFile) Close() error {
+	f.closed = true
+	return f.closeErr
+}
+
+func TestWriteTempFileErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    func(name string) *fakeTempFile
+		wantErr string
+	}{
+		{
+			name:    "write error",
+			file:    func(name string) *fakeTempFile { return &fakeTempFile{name: name, writeErr: errors.New("disk full")} },
+			wantErr: "disk full",
+		},
+		{
+			name: "chmod error",
+			file: func(name string) *fakeTempFile {
+				return &fakeTempFile{name: name, chmodErr: errors.New("chmod denied")}
+			},
+			wantErr: "chmod denied",
+		},
+		{
+			name:    "sync error",
+			file:    func(name string) *fakeTempFile { return &fakeTempFile{name: name, syncErr: errors.New("io error")} },
+			wantErr: "io error",
+		},
+		{
+			name: "close error",
+			file: func(name string) *fakeTempFile {
+				return &fakeTempFile{name: name, closeErr: errors.New("close failed")}
+			},
+			wantErr: "close failed",
+		},
+	}
+
+	orig := createTemp
+	t.Cleanup(func() { createTemp = orig })
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ft := tc.file(filepath.Join(dir, ".tmp"))
+			createTemp = func(string, string) (tempFile, error) { return ft, nil }
+
+			err := Write(filepath.Join(dir, "out.txt"), []byte("hello"), 0o600)
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.True(t, ft.closed)
 		})
 	}
 }

@@ -29,12 +29,19 @@ type ttyKeys struct {
 	saved *unix.Termios
 	// noSignals makes Ctrl+C a key rather than SIGINT (pickers).
 	noSignals bool
+	// composerRaw enters full input raw mode (clearing ICRNL/IXON/ISIG/IEXTEN
+	// so Enter stays '\r', Ctrl+J stays '\n', and Ctrl+S/Q/V/O reach the
+	// composer) while preserving output post-processing (OPOST).
+	composerRaw bool
 }
 
 func newTTYKeys(fd int) keyTerm { return &ttyKeys{fd: fd} }
 
 // newPickerKeys is the keyTerm for a picker, which reads Ctrl+C itself.
 func newPickerKeys(fd int) keyTerm { return &ttyKeys{fd: fd, noSignals: true} }
+
+// newComposerKeys is the keyTerm for the interactive composer prompt.
+func newComposerKeys(fd int) keyTerm { return &ttyKeys{fd: fd, noSignals: true, composerRaw: true} }
 
 // enter turns off line buffering and echo but keeps signal keys, so Ctrl+C
 // still interrupts the turn exactly as before. On macOS Ctrl+T is the
@@ -48,6 +55,10 @@ func (t *ttyKeys) enter() error {
 	cur.Lflag &^= unix.ICANON | unix.ECHO
 	if t.noSignals {
 		cur.Lflag &^= unix.ISIG
+	}
+	if t.composerRaw {
+		cur.Iflag &^= unix.ICRNL | unix.INLCR | unix.IGNCR | unix.IXON | unix.ISTRIP | unix.BRKINT
+		cur.Lflag &^= unix.ECHONL | unix.IEXTEN
 	}
 	cur.Cc[unix.VMIN] = 1
 	cur.Cc[unix.VTIME] = 0

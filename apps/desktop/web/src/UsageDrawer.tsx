@@ -15,11 +15,12 @@
  */
 
 // Implements: SRV-08
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { mdiChartBar } from "@mdi/js";
 import { Button, Drawer, Segmented } from "@blitz/webui";
 import { sessions } from "./api";
 import { message } from "./errors";
+import { usageUpdatedEvent, type UsageUpdatedDetail } from "./events";
 import type { AggregateUsageResponse, UsageBucket, UsageGroup } from "./gen/blitz/v1/session_pb";
 import { t } from "./i18n";
 import { dollars, tokens } from "./status";
@@ -30,6 +31,20 @@ export type UsageWindow = "24h" | "7d" | "30d" | "90d";
 type UsageScope = "workspace" | "all";
 
 const knownPurposes = new Set(["turn", "compaction", "review", "task", "speech", "image", "search", "before"]);
+
+const usageRefreshDebounceMs = 300;
+
+function normalizeDir(p: string): string {
+  return p.replace(/[\\/]+$/, "");
+}
+
+function matchesUsageDir(drawerDir: string, eventDir: string): boolean {
+  const base = normalizeDir(drawerDir);
+  const target = normalizeDir(eventDir);
+  if (!base || !target) return true;
+  if (target === base) return true;
+  return target.startsWith(`${base}/.blitz/worktrees/`) || target.startsWith(`${base}\\.blitz\\worktrees\\`);
+}
 
 function totalSpendOf(u?: { costUsd: number; searchCostUsd: number }): number {
   return (u?.costUsd ?? 0) + (u?.searchCostUsd ?? 0);
@@ -116,14 +131,29 @@ export function UsageDrawer({ dir = "", onClose }: { dir?: string; onClose: () =
   const [windowKey, setWindowKey] = useState<UsageWindow>("7d");
   const [scope, setScope] = useState<UsageScope>(dir ? "workspace" : "all");
   const [reloadTick, setReloadTick] = useState(0);
+  const [liveTick, setLiveTick] = useState(0);
   const [data, setData] = useState<AggregateUsageResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const hasDataRef = useRef(false);
+  hasDataRef.current = data !== null;
+  const prevQueryRef = useRef({ dir, windowKey, scope, reloadTick });
 
   useEffect(() => {
+    const prev = prevQueryRef.current;
+    const silent =
+      prev.dir === dir &&
+      prev.windowKey === windowKey &&
+      prev.scope === scope &&
+      prev.reloadTick === reloadTick &&
+      hasDataRef.current;
+    prevQueryRef.current = { dir, windowKey, scope, reloadTick };
+
     let live = true;
-    setLoading(true);
-    setError("");
+    if (!silent) {
+      setLoading(true);
+      setError("");
+    }
     sessions
       .aggregateUsage({
         workspace: dir,
@@ -134,18 +164,37 @@ export function UsageDrawer({ dir = "", onClose }: { dir?: string; onClose: () =
         (res) => {
           if (!live) return;
           setData(res);
+          setError("");
           setLoading(false);
         },
         (e) => {
           if (!live) return;
-          setError(message(e));
+          if (!silent) setError(message(e));
           setLoading(false);
         },
       );
     return () => {
       live = false;
     };
-  }, [dir, windowKey, scope, reloadTick]);
+  }, [dir, windowKey, scope, reloadTick, liveTick]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onUsageUpdated = (e: Event) => {
+      const eventDir = (e as CustomEvent<UsageUpdatedDetail>).detail?.dir ?? "";
+      if (dir && scope !== "all" && !matchesUsageDir(dir, eventDir)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        setLiveTick((n) => n + 1);
+      }, usageRefreshDebounceMs);
+    };
+    window.addEventListener(usageUpdatedEvent, onUsageUpdated);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(usageUpdatedEvent, onUsageUpdated);
+    };
+  }, [dir, scope]);
 
   const total = data?.total;
   const totalCost = totalSpendOf(total);
