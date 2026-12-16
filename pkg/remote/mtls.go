@@ -127,6 +127,9 @@ func BuildClientTLSConfig(cert tls.Certificate, rootCAs *x509.CertPool, serverNa
 		Certificates: []tls.Certificate{cert},
 		RootCAs:      rootCAs,
 		ServerName:   serverName,
+		// Negotiate http/1.1 for mTLS clients so TLS 1.3 post-handshake client-cert
+		// rejection alerts are never obscured by HTTP/2 preface races (REM-03).
+		NextProtos: []string{"http/1.1"},
 	}
 }
 
@@ -139,7 +142,7 @@ func NewHTTPClient(backoff BackoffConfig, tlsCfg *tls.Config) *http.Client {
 		TLSClientConfig:       tlsCfg,
 		TLSHandshakeTimeout:   b.DialTimeout,
 		ResponseHeaderTimeout: b.ReadTimeout,
-		ForceAttemptHTTP2:     true,
+		ForceAttemptHTTP2:     tlsCfg == nil || len(tlsCfg.Certificates) == 0,
 	}
 	return &http.Client{Transport: tr}
 }
