@@ -169,6 +169,9 @@ export function TerminalView({
       }
       if (shown(el)) {
         fitter.fit();
+        requestAnimationFrame(() => {
+          if (!disposed && x.element && shown(el)) fitter.fit();
+        });
         x.focus(); // a new terminal takes the keys
       }
     });
@@ -340,12 +343,13 @@ export function TerminalView({
       )}
       <div
         className="terminal-host"
-        ref={host}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
-      />
+      >
+        <div className="terminal-canvas" ref={host} />
+      </div>
       {menu && (
         <ContextMenu
           x={menu.x}

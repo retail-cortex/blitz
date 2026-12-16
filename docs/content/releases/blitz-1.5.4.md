@@ -23,3 +23,7 @@ Blitz 1.5.4 brings a **Claude-style interactive multi-line CLI composer with bra
   - Fixed `Conversation` / `useTurnStream` to pass `sessionId` to `SessionService.GetUsage`, guard against stale responses from prior threads, persist live `st.total` across parallel/worktree thread switches, and refresh on `flowStep` events.
   - Updated `SessionService.GetUsage(SessionId)` and `Workspace.ContextOf` to use read-only session existence checks (`Storage.Has`) and return full compaction/context metadata alongside live usage.
   - Added debounced, flicker-free live refreshes in `UsageDrawer` via `usageUpdated` events when turns progress or complete.
+- **CLI Markdown stream flush panic fix.**
+  - Reset `markdownStream.scan` alongside `pending` in `Flush()` (plus bounds guarding in `blockScan.next`) so mid-turn flushes on tool calls or notices cannot panic with an out-of-range slice on the next streamed chunk.
+- **Desktop terminal viewport clipping fix (`TRM-20`).**
+  - Wrapped xterm's mount node in an unpadded `.terminal-canvas` inside `.terminal-host` so `@xterm/addon-fit` measures the inner padded area rather than `.terminal-host`'s border-box height, preventing the bottom prompt row from clipping behind the drawer tab bar.

@@ -87,6 +87,23 @@ func TestMarkdownStreamRendersProgressively(t *testing.T) {
 	assert.NotContains(t, out.String(), "**", "markdown not rendered: %q", out.String())
 }
 
+func TestMarkdownStreamFlushResetsScan(t *testing.T) {
+	var out bytes.Buffer
+	md, err := newMarkdownStream(&out, "dark", 80)
+	require.NoError(t, err)
+	// Leave scanned lines in pending without a terminating blank line/closing fence,
+	// flush mid-turn (as Printer.Handle does on tool/notice events), then write a shorter chunk.
+	md.Write("line one\nline two\n```go\nfmt.Println(1)\n")
+	md.Flush()
+	require.NotPanics(t, func() {
+		md.Write("next **bold** chunk\n\n")
+		md.Flush()
+	})
+	clean := ansiRE.ReplaceAllString(out.String(), "")
+	assert.Contains(t, clean, "fmt.Println(1)")
+	assert.Contains(t, clean, "bold")
+}
+
 func textEvent(text string, partial, repeat bool) api.Event {
 	return api.Event{Text: &api.Text{Text: text, Partial: partial, Repeat: repeat}}
 }
