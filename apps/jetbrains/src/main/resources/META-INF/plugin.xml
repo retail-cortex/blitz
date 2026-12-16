@@ -1,0 +1,78 @@
+<!--
+  Copyright 2026 Retail Cortex
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<!-- Native JetBrains plugin descriptor (.agents/specs/014 JB-02) -->
+<idea-plugin>
+    <id>com.retailcortex.blitz</id>
+    <name>Blitz</name>
+    <vendor url="https://github.com/retail-cortex/blitz">Retail Cortex</vendor>
+    <description><![CDATA[
+        Blitz coding agent inside JetBrains IDEs. Shares live <code>blitzd</code> sessions,
+        native diff previews, and file/selection context with the Blitz CLI and desktop app.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow
+            id="Blitz"
+            anchor="right"
+            icon="/icons/blitz.svg"
+            factoryClass="com.retailcortex.blitz.BlitzToolWindowFactory"
+            canCloseContents="false"/>
+
+        <applicationService
+            serviceImplementation="com.retailcortex.blitz.BlitzSettings"/>
+
+        <projectService
+            serviceImplementation="com.retailcortex.blitz.BlitzProjectService"/>
+
+        <applicationConfigurable
+            parentId="tools"
+            instance="com.retailcortex.blitz.BlitzSettingsConfigurable"
+            id="com.retailcortex.blitz.settings"
+            displayName="Blitz"/>
+
+        <notificationGroup
+            id="Blitz Notifications"
+            displayType="BALLOON"/>
+    </extensions>
+
+    <actions>
+        <group id="com.retailcortex.blitz.Actions" text="Blitz" popup="true">
+            <action
+                id="com.retailcortex.blitz.OpenChat"
+                class="com.retailcortex.blitz.OpenChatAction"
+                text="Open Blitz Chat"
+                description="Focus the Blitz tool window"/>
+            <action
+                id="com.retailcortex.blitz.AddSelection"
+                class="com.retailcortex.blitz.AddSelectionToChatAction"
+                text="Blitz: Add Selection to Chat"
+                description="Send the current editor selection to the Blitz composer">
+                <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt B"/>
+                <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt B"/>
+                <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt B"/>
+            </action>
+            <action
+                id="com.retailcortex.blitz.AddFile"
+                class="com.retailcortex.blitz.AddFileToChatAction"
+                text="Blitz: Add File to Chat"
+                description="Mention the current file in the Blitz composer"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </group>
+    </actions>
+</idea-plugin>

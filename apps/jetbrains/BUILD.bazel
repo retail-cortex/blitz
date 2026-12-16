@@ -1,0 +1,48 @@
+# Copyright 2026 Retail Cortex
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): thin Kotlin/JVM
+# IntelliJ Platform (2024.3+) plugin embedding //apps/desktop/web:page in JCEF.
+# Build the web bundle first, then invoke Gradle:
+#   bazel build //apps/jetbrains:web_bundle
+#   cd apps/jetbrains && ./gradlew check verifyPlugin buildPlugin
+
+load("@bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+
+# The shared apps/desktop/web bundle prepared for Gradle processResources.
+filegroup(
+    name = "web_bundle",
+    srcs = [
+        "//apps/desktop/web:page",
+        "//:LICENSE",
+    ],
+)
+
+filegroup(
+    name = "plugin_sources",
+    srcs = glob([
+        "build.gradle.kts",
+        "gradle.properties",
+        "settings.gradle.kts",
+        "src/**",
+    ]),
+)
+
+# The package's Markdown, for the visual editor's round-trip test
+# (//apps/desktop/web:test, spec_037_visual_editor VE-90).
+copy_to_bin(
+    name = "markdown",
+    srcs = glob(["*.md"]),
+    visibility = ["//apps/desktop/web:__pkg__"],
+)

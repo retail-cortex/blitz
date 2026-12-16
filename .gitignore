@@ -85,3 +85,8 @@ pnpm-debug.log*
 BLITZ.local.md
 CLAUDE.local.md
 
+# JetBrains plugin Gradle build outputs
+/apps/jetbrains/.gradle/
+/apps/jetbrains/build/
+
+
