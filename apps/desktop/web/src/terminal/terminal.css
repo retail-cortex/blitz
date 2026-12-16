@@ -50,9 +50,10 @@
 .terminal-view[hidden] { display: none; }
 /* The connection dropped, or typed keys go unanswered: the app's banner, compact (TRM-27) */
 .terminal-view .terminal-trouble { padding: 4px 8px 4px 12px; gap: 8px; flex: none; }
-.terminal-host { flex: 1; min-height: 0; padding: 8px 4px 4px 12px; }
-.terminal-host .xterm { height: 100%; }
-.terminal-host .xterm-viewport { background: transparent !important; }
+.terminal-host { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; padding: 8px 4px 8px 12px; }
+.terminal-canvas { flex: 1; min-height: 0; overflow: hidden; }
+.terminal-canvas .xterm { height: 100%; }
+.terminal-canvas .xterm-viewport { background: transparent !important; }
 
 /* The drop-down drawer (TRM-20): it slides down from under the top menu
    over the window's middle, Yakuake-style, half the window high until its
