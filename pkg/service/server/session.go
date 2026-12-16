@@ -850,6 +850,10 @@ func (h sessionService) Approve(ctx context.Context, r req[pb.ApproveRequest]) (
 	if r.Msg.Decision == pb.Decision_DECISION_UNSPECIFIED {
 		return nil, apiError(connect.CodeInvalidArgument, "INVALID_DECISION", errors.New("decision is required"))
 	}
+	// REM-01: reject DECISION_ALWAYS from remote clients by default.
+	if r.Msg.Decision == pb.Decision_DECISION_ALWAYS && isRemote(ctx) && !allowDecisionAlways(ctx) {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("DECISION_ALWAYS is not permitted for remote clients by default"))
+	}
 	if err := h.answer(ctx, r.Msg.Workspace, r.Msg.RequestId, reply{decision: decision(r.Msg.Decision)}); err != nil {
 		return nil, err
 	}

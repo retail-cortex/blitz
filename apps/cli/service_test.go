@@ -28,10 +28,13 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/retail-cortex/blitz/pkg/loginitem"
 	"github.com/retail-cortex/blitz/pkg/socket"
+	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"net/http"
 )
 
 func TestServiceInstallAndUninstall(t *testing.T) {
@@ -308,4 +311,37 @@ func TestServiceErrorPaths(t *testing.T) {
 		cancel()
 		assert.ErrorIs(t, waitStopped(ctx, sock), context.Canceled)
 	})
+}
+
+type fakeRemoteStatusService struct {
+	pb.UnimplementedWorkspaceServiceHandler
+}
+
+func (fakeRemoteStatusService) GetServiceInfo(context.Context, *connect.Request[pb.GetServiceInfoRequest]) (*connect.Response[pb.GetServiceInfoResponse], error) {
+	return connect.NewResponse(&pb.GetServiceInfoResponse{
+		Version:      "1.6.0",
+		RemoteStatus: &pb.RemoteBridgeStatus{State: "offline", Detail: "network offline"},
+	}), nil
+}
+
+// TestServiceStatusShowsRemoteBridgeState verifies REM-03 in blitz service status.
+func TestServiceStatusShowsRemoteBridgeState(t *testing.T) {
+	isolate(t)
+	dir, err := os.MkdirTemp("/tmp", "clirem")
+	require.NoError(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
+	t.Setenv("BLITZ_SOCKET", sock)
+
+	ln, err := socket.Listen(sock)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	mux.Handle(pb.NewWorkspaceServiceHandler(fakeRemoteStatusService{}))
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+
+	var out bytes.Buffer
+	require.NoError(t, serviceStatus(&out))
+	assert.Contains(t, out.String(), "remote:     offline (network offline)")
 }

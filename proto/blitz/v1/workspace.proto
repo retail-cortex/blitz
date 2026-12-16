@@ -740,6 +740,34 @@ message GetServiceInfoResponse {
   bool settings_changed = 6;
   // Directory for project-less scratch threads (~/.blitz/scratch-workspace; DESK-10, DSK-124).
   string scratch_workspace = 7;
+  // Remote-control bridge connectivity state (offline, reconnecting, connected, stopped; REM-03).
+  RemoteBridgeStatus remote_status = 8;
+}
+
+// Aggregate status of active remote-control bridges (Slack Socket Mode, mTLS, org-relay; REM-03).
+message RemoteBridgeStatus {
+  // Aggregate state: "", "connected", "connecting", "reconnecting", "offline", or "stopped".
+  string state = 1;
+  // Human-readable detail such as offline notice or last error.
+  string detail = 2;
+  // Per-transport connection snapshots.
+  repeated RemoteTransportStatus transports = 3;
+}
+
+// Connection state for a single remote-control transport (REM-03).
+message RemoteTransportStatus {
+  // Transport identifier ("slack", "relay", "mtls").
+  string transport = 1;
+  // Current state ("connected", "connecting", "reconnecting", "offline", "stopped").
+  string state = 2;
+  // Current reconnect attempt counter (0 when connected).
+  int32 attempt = 3;
+  // Last error observed on this transport, if any.
+  string last_error = 4;
+  // True when retries stopped immediately on 401/403/revoked-cert.
+  bool permanent_error = 5;
+  // Scheduled time of next reconnect attempt, when reconnecting or offline.
+  google.protobuf.Timestamp next_retry_at = 6;
 }
 
 // Request message for WorkspaceService.ListLogDays.

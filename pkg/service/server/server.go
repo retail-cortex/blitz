@@ -79,6 +79,8 @@ type Server struct {
 	prFetch    func(ctx context.Context, w *workspace, prNumber int) (engine.PullRequestStatus, error)
 	mcpToken   string      // bearer token guarding /mcp (SRV-08)
 	mcpSrv     *mcp.Server // shared MCP server instance for /mcp (SRV-08)
+	// remoteStatus returns live remote-control bridge connectivity for GetServiceInfo (REM-03).
+	remoteStatus func() *pb.RemoteBridgeStatus
 
 	voice        voices // the open voice conversations
 	mu           sync.Mutex
@@ -330,6 +332,45 @@ func (s *Server) openDirs() []string {
 }
 
 type callerContextKey struct{}
+
+type remotePolicyContextKey struct{}
+
+type remotePolicy struct {
+	allowDecisionAlways bool
+}
+
+// WithRemotePolicy marks ctx as originating from a remote client and sets
+// whether DECISION_ALWAYS approvals are permitted (default false; Implements: REM-01).
+func WithRemotePolicy(ctx context.Context, allowDecisionAlways bool) context.Context {
+	return context.WithValue(ctx, remotePolicyContextKey{}, remotePolicy{allowDecisionAlways: allowDecisionAlways})
+}
+
+// isRemote reports whether ctx originated from a remote-control client.
+func isRemote(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	_, ok := ctx.Value(remotePolicyContextKey{}).(remotePolicy)
+	return ok
+}
+
+// allowDecisionAlways reports whether a remote caller on ctx is permitted to
+// submit DECISION_ALWAYS approvals (Implements: REM-01).
+func allowDecisionAlways(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	p, ok := ctx.Value(remotePolicyContextKey{}).(remotePolicy)
+	return ok && p.allowDecisionAlways
+}
+
+// WithRemoteStatus attaches a callback reporting live remote-control bridge
+// connectivity state in GetServiceInfo (Implements: REM-03).
+func WithRemoteStatus(fn func() *pb.RemoteBridgeStatus) Option {
+	return func(s *Server) {
+		s.remoteStatus = fn
+	}
+}
 
 // WithCaller returns a child context carrying an authenticated caller identity
 // for service-level audit logging.

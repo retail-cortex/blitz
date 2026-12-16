@@ -103,6 +103,9 @@ type Config struct {
 	// connects to (spec_053_enterprise EN-10). Only the global settings
 	// set it: a workspace's can't.
 	Enterprise EnterpriseConfig `toml:"enterprise"`
+	// Remote configures optional remote-control bridges (Slack Socket Mode,
+	// direct mTLS, and org-relay; Implements: REM-01, REM-02, REM-03).
+	Remote RemoteConfig `toml:"remote"`
 	// Org is the organization's catalog on this computer, set as the
 	// settings load (never read from a file).
 	Org OrgLayer `toml:"-"`

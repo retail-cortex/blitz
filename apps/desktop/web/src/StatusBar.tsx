@@ -76,7 +76,7 @@ import { displayName, openWorkspace, type Prefs } from "./prefs";
 import { byWorkspace, countLabel, flaggedOf, isFlagged, processDetail, stopProcess, useProcesses } from "./processes";
 import { InboxDrawer } from "./RunsInbox";
 import { useAdvanced, useApp } from "./state";
-import { shownVersion } from "./serviceVersion";
+import { formatRemoteStatus, type RemoteBridgeStatus, serviceInfo, shownVersion } from "./serviceVersion";
 import { closeTerminal, showTerminals, termChoices, useTermDrawer } from "./terminal/drawer";
 import { contextShare, costByModel, costText, tokens, useWorkspaceStatus } from "./status";
 import { Button, Dialog, Icon, Menu, useSnackbar, type MenuEntry } from "@blitz/webui";
@@ -117,6 +117,7 @@ export function StatusBar({ serviceUp, version, onWorkspaceSettings }: { service
         <Icon path={mdiVectorPolyline} size="sm" />
       </span>
       {/* First on the left, clear of the turn's activity on the right. */}
+      {serviceUp && <RemoteStatusItem />}
       {serviceUp && <ProcessesItem dir={dir} />}
       {ws && serviceUp && <TerminalItem dir={effectiveDir} />}
       {ws && (
@@ -138,6 +139,56 @@ export function StatusBar({ serviceUp, version, onWorkspaceSettings }: { service
       {ws && <FailedItem dir={dir} />}
       {ws && serviceUp && <WorkspaceItems dir={dir} onWorkspaceSettings={() => onWorkspaceSettings(dir)} />}
     </footer>
+  );
+}
+
+/** How often remote-control bridge status is polled while visible (REM-03). */
+const remoteStatusPollMs = 10_000;
+
+const remoteStatusIcons: Record<string, string> = {
+  connected: mdiCloudCheckOutline,
+  connecting: mdiCloudSyncOutline,
+  reconnecting: mdiCloudSyncOutline,
+  offline: mdiCloudOffOutline,
+  stopped: mdiCloudAlertOutline,
+};
+
+/**
+ * Surfaces blitzd's remote-control bridge state (offline, reconnecting, stopped,
+ * connected) in Desktop Studio's status bar (Implements: REM-03).
+ */
+function RemoteStatusItem() {
+  const [status, setStatus] = useState<RemoteBridgeStatus>();
+  useEffect(() => {
+    let live = true;
+    const ask = () =>
+      serviceInfo()
+        .then((info) => {
+          if (live) setStatus(info?.remoteStatus);
+        })
+        .catch(() => {});
+    void ask();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void ask();
+    }, remoteStatusPollMs);
+    window.addEventListener("online", ask);
+    window.addEventListener("offline", ask);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener("online", ask);
+      window.removeEventListener("offline", ask);
+    };
+  }, []);
+  const fmt = formatRemoteStatus(status);
+  if (!fmt) return null;
+  const label = t(fmt.key);
+  const title = fmt.detail ? `${label} — ${fmt.detail}` : label;
+  return (
+    <span className={`sb-item ${fmt.warn ? "warn-text" : ""}`} role="status" title={title} aria-label={label}>
+      <Icon path={remoteStatusIcons[fmt.state] ?? mdiCloudOutline} size="sm" />
+      <span className="sb-low">{label}</span>
+    </span>
   );
 }
 

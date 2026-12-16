@@ -163,11 +163,26 @@ func serviceStatus(out io.Writer) error {
 		installed = i18n.T("service.item_installed", "path", path)
 	}
 	running := i18n.T("service.stopped")
+	var remoteLine string
 	if sock := socket.DefaultSocket(); socket.Running(sock) {
 		running = i18n.T("service.answering", "socket", sock)
+		// Surface remote bridge connectivity state when enabled (REM-03).
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		c := pb.NewWorkspaceServiceClient(socket.Client(sock), socket.BaseURL)
+		if info, err := c.GetServiceInfo(ctx, connect.NewRequest(&pb.GetServiceInfoRequest{})); err == nil && info.Msg.RemoteStatus.GetState() != "" {
+			rs := info.Msg.RemoteStatus
+			remoteLine = rs.State
+			if rs.Detail != "" {
+				remoteLine += " (" + rs.Detail + ")"
+			}
+		}
 	}
 	fmt.Fprintln(out, i18n.T("service.status_item", "state", installed))
 	fmt.Fprintln(out, i18n.T("service.status_service", "state", running))
+	if remoteLine != "" {
+		fmt.Fprintln(out, i18n.T("service.status_remote", "state", remoteLine))
+	}
 	return nil
 }
 

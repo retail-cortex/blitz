@@ -222,6 +222,72 @@ type CheckpointConfig struct {
 	MaxAgeDays int `toml:"max_age_days"`
 }
 
+// RemoteConfig configures remote-control access to blitzd over outbound Slack
+// Socket Mode, direct mTLS, or an org-relay stream (Implements: REM-01, REM-02, REM-03).
+type RemoteConfig struct {
+	// Enabled activates configured remote-control transports in blitzd.
+	Enabled bool `toml:"enabled"`
+	// AllowDecisionAlways allows remote clients to grant DECISION_ALWAYS when
+	// true; defaults to false so remote clients cannot persist approvals (REM-01).
+	AllowDecisionAlways bool `toml:"allow_decision_always"`
+	// TokenStorePath overrides the JSON file storing hashed remote-control tokens
+	// (default ~/.blitz/remote-tokens.json).
+	TokenStorePath string `toml:"token_store_path"`
+	// Slack configures outbound-only Slack Socket Mode remote control (REM-02).
+	Slack SlackRemoteConfig `toml:"slack"`
+	// MTLS configures direct mutual-TLS remote control without Tailscale (REM-02).
+	MTLS MTLSRemoteConfig `toml:"mtls"`
+	// Relay configures an outbound-only org-relay WebSocket stream (REM-02).
+	Relay RelayRemoteConfig `toml:"relay"`
+}
+
+// SlackRemoteConfig configures the outbound-only Slack Socket Mode bridge.
+// Slack tokens (BLITZ_SLACK_APP_TOKEN, BLITZ_SLACK_BOT_TOKEN) are read from
+// the OS keychain or environment, never stored plaintext in config (REM-02).
+type SlackRemoteConfig struct {
+	// Enabled activates the outbound Slack Socket Mode bridge.
+	Enabled bool `toml:"enabled"`
+	// AllowedUserIDs is the strict Slack user_id allowlist permitted to interact
+	// with blitzd; an empty list denies all Slack users fail-closed.
+	AllowedUserIDs []string `toml:"allowed_user_ids"`
+	// ChannelID is the default Slack channel for outbound approval notifications.
+	ChannelID string `toml:"channel_id"`
+	// APIBaseURL overrides the Slack Web API base URL (default https://slack.com/api).
+	APIBaseURL string `toml:"api_base_url"`
+}
+
+// MTLSRemoteConfig configures direct mTLS remote control in blitzd (REM-02).
+type MTLSRemoteConfig struct {
+	// Enabled activates the direct mTLS network listener in blitzd.
+	Enabled bool `toml:"enabled"`
+	// ListenAddr is the TCP address the mTLS listener binds to (e.g. "127.0.0.1:8443").
+	ListenAddr string `toml:"listen_addr"`
+	// CertFile is the PEM server certificate path.
+	CertFile string `toml:"cert_file"`
+	// KeyFile is the PEM server private key path.
+	KeyFile string `toml:"key_file"`
+	// ClientCAFile is the PEM client CA bundle verifying remote client certificates.
+	ClientCAFile string `toml:"client_ca_file"`
+	// RevokedSerials lists hex serial numbers of revoked client certificates (REM-03).
+	RevokedSerials []string `toml:"revoked_serials"`
+	// AllowedSubjects optionally restricts verified client certificate CN/SANs.
+	AllowedSubjects []string `toml:"allowed_subjects"`
+}
+
+// RelayRemoteConfig configures an outbound-only org-relay stream (REM-02).
+type RelayRemoteConfig struct {
+	// Enabled activates the outbound org-relay WebSocket stream.
+	Enabled bool `toml:"enabled"`
+	// URL is the org-relay WebSocket endpoint (wss://...).
+	URL string `toml:"url"`
+	// ClientCertFile optionally supplies a client certificate for mTLS to the relay.
+	ClientCertFile string `toml:"client_cert_file"`
+	// ClientKeyFile optionally supplies the client private key for mTLS to the relay.
+	ClientKeyFile string `toml:"client_key_file"`
+	// CAFile optionally supplies a custom CA bundle for the relay endpoint.
+	CAFile string `toml:"ca_file"`
+}
+
 func applyFeatureDefaults(c *Config) {
 	dir := Dir()
 	c.UI = UIConfig{

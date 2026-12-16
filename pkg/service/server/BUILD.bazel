@@ -179,6 +179,7 @@ go_test(
         "plugins_test.go",
         "prwatch_test.go",
         "reasons_test.go",
+        "remote_policy_test.go",
         "rules_test.go",
         "scheduler_test.go",
         "secrets_test.go",
