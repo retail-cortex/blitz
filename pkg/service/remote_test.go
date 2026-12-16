@@ -143,14 +143,14 @@ func TestRunRemoteMTLSNetwork(t *testing.T) {
 
 	base := "https://" + ln.Addr().String()
 	goodTLS := remote.BuildClientTLSConfig(clientCert, caPool, "")
-	goodTransport := &http.Transport{TLSClientConfig: goodTLS, ForceAttemptHTTP2: true}
-	defer goodTransport.CloseIdleConnections()
+	goodClient := remote.NewHTTPClient(remote.BackoffConfig{DialTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second}, goodTLS)
+	defer goodClient.CloseIdleConnections()
 
 	wsClient := func(tok string) pb.WorkspaceServiceClient {
-		return pb.NewWorkspaceServiceClient(&http.Client{Transport: bearer{tok, goodTransport}}, base)
+		return pb.NewWorkspaceServiceClient(&http.Client{Transport: bearer{tok, goodClient.Transport}}, base)
 	}
 	sessClient := func(tok string) pb.SessionServiceClient {
-		return pb.NewSessionServiceClient(&http.Client{Transport: bearer{tok, goodTransport}}, base)
+		return pb.NewSessionServiceClient(&http.Client{Transport: bearer{tok, goodClient.Transport}}, base)
 	}
 
 	t.Run("observe token reads GetServiceInfo with remote offline status (REM-01, REM-03)", func(t *testing.T) {
@@ -191,9 +191,9 @@ func TestRunRemoteMTLSNetwork(t *testing.T) {
 
 	t.Run("revoked client cert rejected over mTLS (REM-02, REM-03)", func(t *testing.T) {
 		revokedTLS := remote.BuildClientTLSConfig(revokedCert, caPool, "")
-		revokedTr := &http.Transport{TLSClientConfig: revokedTLS, ForceAttemptHTTP2: true}
-		defer revokedTr.CloseIdleConnections()
-		c := pb.NewWorkspaceServiceClient(&http.Client{Transport: bearer{obsTok, revokedTr}}, base)
+		revokedClient := remote.NewHTTPClient(remote.BackoffConfig{DialTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second}, revokedTLS)
+		defer revokedClient.CloseIdleConnections()
+		c := pb.NewWorkspaceServiceClient(&http.Client{Transport: bearer{obsTok, revokedClient.Transport}}, base)
 		_, err := c.GetServiceInfo(context.Background(), connect.NewRequest(&pb.GetServiceInfoRequest{}))
 		require.Error(t, err)
 		assert.True(t, remote.IsPermanentError(err), "revoked cert must classify as permanent: %v", err)
