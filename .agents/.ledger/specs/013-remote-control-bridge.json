@@ -4,7 +4,7 @@
     "REM-01": {
       "text": "`pkg/remote/` must implement scoped remote-control tokens (`observe` vs `approve`/`run`), rejecting unauthenticated requests (`401`) and insufficient scopes (`403`), and rejecting `DECISION_ALWAYS` from remote clients by default.",
       "fingerprint": "bdc4e5c1050c",
-      "verified_at": "2026-12-16T06:01:56.958865-06:00",
+      "verified_at": "2026-12-16T08:02:45.365685-06:00",
       "verified_fingerprint": "bdc4e5c1050c",
       "state": "traced",
       "evidence": [
@@ -22,19 +22,19 @@
         },
         {
           "path": "pkg/config/config.go",
-          "line": 110,
+          "line": 107,
           "kind": "code",
           "text": "// direct mTLS, and org-relay; Implements: REM-01, REM-02, REM-03)."
         },
         {
           "path": "pkg/config/features.go",
-          "line": 926,
+          "line": 226,
           "kind": "code",
           "text": "// Socket Mode, direct mTLS, or an org-relay stream (Implements: REM-01, REM-02, REM-03)."
         },
         {
           "path": "pkg/config/features.go",
-          "line": 931,
+          "line": 231,
           "kind": "code",
           "text": "// true; defaults to false so remote clients cannot persist approvals (REM-01)."
         },
@@ -61,55 +61,55 @@
     "REM-02": {
       "text": "Remote transport must support outbound-only Slack Socket Mode (with strict Slack `user_id` allowlist) and direct mTLS (`pkg/service/network.go`) / org-relay streaming without Tailscale.",
       "fingerprint": "1974f329651e",
-      "verified_at": "2026-12-16T06:01:56.958865-06:00",
+      "verified_at": "2026-12-16T08:02:45.365685-06:00",
       "verified_fingerprint": "1974f329651e",
       "state": "traced",
       "evidence": [
         {
           "path": "pkg/config/config.go",
-          "line": 110,
+          "line": 107,
           "kind": "code",
           "text": "// direct mTLS, and org-relay; Implements: REM-01, REM-02, REM-03)."
         },
         {
           "path": "pkg/config/features.go",
-          "line": 926,
+          "line": 226,
           "kind": "code",
           "text": "// Socket Mode, direct mTLS, or an org-relay stream (Implements: REM-01, REM-02, REM-03)."
         },
         {
           "path": "pkg/config/features.go",
-          "line": 936,
+          "line": 236,
           "kind": "code",
           "text": "// Slack configures outbound-only Slack Socket Mode remote control (REM-02)."
         },
         {
           "path": "pkg/config/features.go",
-          "line": 938,
+          "line": 238,
           "kind": "code",
           "text": "// MTLS configures direct mutual-TLS remote control without Tailscale (REM-02)."
         },
         {
           "path": "pkg/config/features.go",
-          "line": 940,
+          "line": 240,
           "kind": "code",
           "text": "// Relay configures an outbound-only org-relay WebSocket stream (REM-02)."
         },
         {
           "path": "pkg/config/features.go",
-          "line": 946,
+          "line": 246,
           "kind": "code",
           "text": "// the OS keychain or environment, never stored plaintext in config (REM-02)."
         },
         {
           "path": "pkg/config/features.go",
-          "line": 959,
+          "line": 259,
           "kind": "code",
           "text": "// MTLSRemoteConfig configures direct mTLS remote control in blitzd (REM-02)."
         },
         {
           "path": "pkg/config/features.go",
-          "line": 977,
+          "line": 277,
           "kind": "code",
           "text": "// RelayRemoteConfig configures an outbound-only org-relay stream (REM-02)."
         }
@@ -118,7 +118,7 @@
     "REM-03": {
       "text": "All remote streams and watchers must use connectivity- and sleep-aware exponential backoff with full jitter, stop immediately on `401`/`403`/revoked-cert errors, and surface offline/reconnecting state in `blitz-tray` and Desktop Studio.",
       "fingerprint": "66fbb8d6a856",
-      "verified_at": "2026-12-16T06:01:56.958865-06:00",
+      "verified_at": "2026-12-16T08:02:45.365685-06:00",
       "verified_fingerprint": "66fbb8d6a856",
       "state": "traced",
       "evidence": [

@@ -4,7 +4,7 @@
     "SEC-01": {
       "text": "On Linux, shell commands must run within Bubblewrap (`bwrap`) containers restricting filesystem and network access according to policy.",
       "fingerprint": "e366d1ec2532",
-      "verified_at": "2026-12-16T06:01:46.195735-06:00",
+      "verified_at": "2026-12-16T08:02:34.826292-06:00",
       "verified_fingerprint": "e366d1ec2532",
       "state": "traced",
       "evidence": [
@@ -30,7 +30,7 @@
     "SEC-02": {
       "text": "On macOS, shell commands must be constrained using Seatbelt sandbox profiles.",
       "fingerprint": "7a91473f1ed7",
-      "verified_at": "2026-12-16T06:01:46.195735-06:00",
+      "verified_at": "2026-12-16T08:02:34.826292-06:00",
       "verified_fingerprint": "7a91473f1ed7",
       "state": "traced",
       "evidence": [
@@ -62,7 +62,7 @@
     "SEC-03": {
       "text": "File write and delete operations outside the configured workspace root must be blocked by the file sandbox.",
       "fingerprint": "191285536dca",
-      "verified_at": "2026-12-16T06:01:46.195735-06:00",
+      "verified_at": "2026-12-16T08:02:34.826292-06:00",
       "verified_fingerprint": "191285536dca",
       "state": "traced",
       "evidence": [
@@ -88,7 +88,7 @@
     "SEC-04": {
       "text": "An interactive approval gate must prompt developers before executing file modifications or shell commands, offering single-turn, session-long, or permanent approval options.",
       "fingerprint": "08dccdaf845c",
-      "verified_at": "2026-12-16T06:01:46.195735-06:00",
+      "verified_at": "2026-12-16T08:02:34.826292-06:00",
       "verified_fingerprint": "08dccdaf845c",
       "state": "traced",
       "evidence": [
@@ -114,7 +114,7 @@
     "SEC-05": {
       "text": "Every turn that modifies files must create a reversible checkpoint allowing restoration via `/undo`.",
       "fingerprint": "c2885270facf",
-      "verified_at": "2026-12-16T06:01:46.195735-06:00",
+      "verified_at": "2026-12-16T08:02:34.826292-06:00",
       "verified_fingerprint": "c2885270facf",
       "state": "traced",
       "evidence": [
@@ -140,7 +140,7 @@
     "SEC-06": {
       "text": "Provider API keys must be retrieved from and written to the native OS keychain via `blitz config set-key`.",
       "fingerprint": "8042ca77a1cb",
-      "verified_at": "2026-12-16T06:01:46.195735-06:00",
+      "verified_at": "2026-12-16T08:02:34.826292-06:00",
       "verified_fingerprint": "8042ca77a1cb",
       "state": "traced",
       "evidence": [
@@ -166,7 +166,7 @@
     "SEC-07": {
       "text": "Pre-commit secret scanning hooks (`blitz security scan-secrets`) must prevent accidental commits containing credentials.",
       "fingerprint": "ef4545171be3",
-      "verified_at": "2026-12-16T06:01:46.195735-06:00",
+      "verified_at": "2026-12-16T08:02:34.826292-06:00",
       "verified_fingerprint": "ef4545171be3",
       "state": "traced",
       "evidence": [

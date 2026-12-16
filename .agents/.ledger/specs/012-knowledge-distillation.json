@@ -4,7 +4,7 @@
     "MEM-01": {
       "text": "A background distiller must hook into session end and compaction (`pkg/engine/summaries.go` / `pkg/engine/runtime/compact.go`), running on the workspace background workGroup with `lightweight` tiering when enabled.",
       "fingerprint": "6ae2c2913c15",
-      "verified_at": "2026-12-16T06:01:55.92586-06:00",
+      "verified_at": "2026-12-16T08:02:44.334451-06:00",
       "verified_fingerprint": "6ae2c2913c15",
       "state": "traced",
       "evidence": [
@@ -61,7 +61,7 @@
     "MEM-02": {
       "text": "Extracted durable facts and preferences must be deduplicated against existing `remember` notes and `.agents/EXPERIENCE.md`, and surfaced as proposals (never silently mutating tracked `.agents/EXPERIENCE.md`).",
       "fingerprint": "53143886b471",
-      "verified_at": "2026-12-16T06:01:55.92586-06:00",
+      "verified_at": "2026-12-16T08:02:44.334451-06:00",
       "verified_fingerprint": "53143886b471",
       "state": "traced",
       "evidence": [
@@ -118,7 +118,7 @@
     "MEM-03": {
       "text": "Background distiller goroutines must cancel cleanly on workspace close and pass `goleak` (`leak_test.go`) verification with zero leaked goroutines.",
       "fingerprint": "39a731a1d143",
-      "verified_at": "2026-12-16T06:01:55.92586-06:00",
+      "verified_at": "2026-12-16T08:02:44.334451-06:00",
       "verified_fingerprint": "39a731a1d143",
       "state": "traced",
       "evidence": [

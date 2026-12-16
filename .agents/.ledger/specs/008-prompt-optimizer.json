@@ -4,7 +4,7 @@
     "OPT-01": {
       "text": "Optimizer settings must be stored per session, read once per turn, and carried into the turn's sub-agent runs.",
       "fingerprint": "4fa3cec60d71",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "4fa3cec60d71",
       "state": "traced",
       "evidence": [
@@ -61,7 +61,7 @@
     "OPT-02": {
       "text": "With `opt:enabled` false the request contents must be sent unchanged.",
       "fingerprint": "df4de0a92a66",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "df4de0a92a66",
       "state": "traced",
       "evidence": [
@@ -87,7 +87,7 @@
     "OPT-03": {
       "text": "The optimizer must work on copies of the request contents, never mutate stored events, and be deterministic so prompt-cache prefixes stay stable between calls.",
       "fingerprint": "c13c19e8ddaf",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "c13c19e8ddaf",
       "state": "traced",
       "evidence": [
@@ -113,7 +113,7 @@
     "OPT-04": {
       "text": "In the `coding` profile, protected spans must stay byte-for-byte intact and prose may only lose trailing whitespace and filler.",
       "fingerprint": "b5fbb5b8db84",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "b5fbb5b8db84",
       "state": "traced",
       "evidence": [
@@ -150,7 +150,7 @@
     "OPT-05": {
       "text": "In the `general` profile, prose must be filler-stripped and whitespace-collapsed, JSON prose minified, and code spans protected.",
       "fingerprint": "a7f17468e902",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "a7f17468e902",
       "state": "traced",
       "evidence": [
@@ -187,7 +187,7 @@
     "OPT-06": {
       "text": "Tool output pruning must follow the tool output rules above and leave exempt tools and keys unchanged.",
       "fingerprint": "8f5abe155731",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "8f5abe155731",
       "state": "traced",
       "evidence": [
@@ -218,7 +218,7 @@
     "OPT-07": {
       "text": "A panic or error inside the optimizer must be recovered, logged as a warning, and the unmodified contents sent.",
       "fingerprint": "c477548fc05e",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "c477548fc05e",
       "state": "traced",
       "evidence": [
@@ -250,7 +250,7 @@
     "OPT-08": {
       "text": "Each optimized call must record a `blitz.optimizer.chars_saved` counter (attributes `mode`, `kind` = `prompt` | `tool`) and an `optimizer` event on the turn's span with `opt.enabled`, `opt.mode`, `opt.chars_saved` and `opt.tokens_saved_est`, carrying sizes only, never content.",
       "fingerprint": "6475f77857c0",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "6475f77857c0",
       "state": "traced",
       "evidence": [
@@ -275,7 +275,7 @@
     "OPT-09": {
       "text": "Settings must be readable and writable over `SessionService.GetSessionOptimizer` / `SetSessionOptimizer`, and with `/optimize [status|on|off|coding|general] [tokens N] [filler on|off]` in both the terminal and the desktop composer, read the same way in each.",
       "fingerprint": "e4b5606f16f8",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "e4b5606f16f8",
       "state": "traced",
       "evidence": [
@@ -332,7 +332,7 @@
     "OPT-10": {
       "text": "Turning the optimizer on (from off) must immediately show the user a warning that it is experimental and may reduce the agent's accuracy, and how to turn it off; showing or adjusting it while already on must not repeat the warning.",
       "fingerprint": "866531e963ba",
-      "verified_at": "2026-12-16T06:01:51.787045-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "866531e963ba",
       "state": "traced",
       "evidence": [

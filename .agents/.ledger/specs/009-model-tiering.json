@@ -4,7 +4,7 @@
     "TIER-01": {
       "text": "Model tiering must be opt-in (`[tiers] enabled = false` by default), with per-session overrides (`tier:*`) persisted in session metadata, overlaid onto `[tiers]` at turn start, and carried into sub-agent and background task runs.",
       "fingerprint": "b42a6519815e",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "b42a6519815e",
       "state": "traced",
       "evidence": [
@@ -22,13 +22,13 @@
         },
         {
           "path": "pkg/config/check.go",
-          "line": 197,
+          "line": 262,
           "kind": "code",
-          "text": "// [tiers] numeric thresholds (Implements: TIER-01)."
+          "text": "// checkTierSettings validates [tiers] numeric thresholds (Implements: TIER-01)."
         },
         {
           "path": "pkg/config/config.go",
-          "line": 126,
+          "line": 123,
           "kind": "code",
           "text": "// Hub-and-Spoke escalation (.agents/specs/009 TIER-01)."
         },
@@ -61,7 +61,7 @@
     "TIER-02": {
       "text": "Agent markdown specs must accept an optional `tier` frontmatter field (`lightweight`, `mid`, or `frontier`), strictly validated on load and inert when tiering is disabled; all 12 built-in agents must be annotated with their role-aligned tier.",
       "fingerprint": "22f6d5887b0d",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "22f6d5887b0d",
       "state": "traced",
       "evidence": [
@@ -112,7 +112,7 @@
     "TIER-03": {
       "text": "Model selection precedence for sub-agents must be strictly ordered: explicit `[agent_models]` pin or agent `default_model` \u003e explicit `invoke_agent` `tier` hint \u003e agent frontmatter `tier` \u003e session active model.",
       "fingerprint": "2cd4fa51a3f6",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "2cd4fa51a3f6",
       "state": "traced",
       "evidence": [
@@ -169,7 +169,7 @@
     "TIER-04": {
       "text": "Tier resolution must use a provider-aware same-provider default table (`gemini`, `anthropic`, `vertex-anthropic`, `openai`, `antigravity`, `claude-acp`, listed-model matching for `api`/`enterprise`, and graceful fallback to the active model for `bedrock`, `azure`, `ollama`, and unavailable models), honoring explicit `[tiers]` / session overrides (including cross-provider refs) and organization model policies (`ModelAllowed`).",
       "fingerprint": "c8d7b0cb3d27",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "cda6570de741",
       "state": "traced",
       "evidence": [
@@ -226,7 +226,7 @@
     "TIER-05": {
       "text": "Confidence-based waterfall escalation must escalate a Lightweight or Mid-Tier sub-agent or turn to Frontier after `escalate_after_failures` (default 2) deterministic tool or test failures.",
       "fingerprint": "0cb4cea92c9f",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "ee2ba77b3b32",
       "state": "traced",
       "evidence": [
@@ -283,7 +283,7 @@
     "TIER-06": {
       "text": "Dynamic budget-cap escalation must escalate a lower-tier sub-agent to Frontier when it consumes at least `escalate_budget_pct` (default 60%) of its `max_turns` or task cost budget while failures remain unresolved.",
       "fingerprint": "013804f917d9",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "c467eef9cb0b",
       "state": "traced",
       "evidence": [
@@ -340,7 +340,7 @@
     "TIER-07": {
       "text": "Optional edge context compression (`edge_compress`) must route oversized noisy tool outputs (`web_fetch`, `run_shell_command`, `manage_background_process`, MCP tools; never `read_file` or edit tools) exceeding `edge_compress_bytes` (default 16384) through the Lightweight tier before entering Mid/Frontier context, failing open on error and preserving full stored history.",
       "fingerprint": "360899f58274",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "360899f58274",
       "state": "traced",
       "evidence": [
@@ -373,7 +373,7 @@
     "TIER-08": {
       "text": "Optional asymmetric review (`verify_diff`) must run a short, output-capped Frontier diff critique after a Mid-Tier `coder` modifies files and feed concise critical findings back for a targeted fix pass.",
       "fingerprint": "f09f16fb5ede",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "5978e6b65576",
       "state": "traced",
       "evidence": [
@@ -430,7 +430,7 @@
     "TIER-09": {
       "text": "Prompt cache alignment must isolate OpenAI `prompt_cache_key` values per session and tier (`sessionID + \":\" + tier`) while preserving static system and tool prefixes across tiers.",
       "fingerprint": "87674626d390",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "54d7ec4f8fb5",
       "state": "traced",
       "evidence": [
@@ -487,7 +487,7 @@
     "TIER-10": {
       "text": "Tiering settings must be exposed via `SessionService.GetSessionTiers` / `SetSessionTiers` Connect RPCs and `/tiers` with CLI and Desktop parity, and emit `blitz.tier.calls` and `blitz.tier.escalations` OpenTelemetry counters.",
       "fingerprint": "f8dc21aeb69f",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "f8dc21aeb69f",
       "state": "traced",
       "evidence": [
@@ -544,7 +544,7 @@
     "TIER-11": {
       "text": "Subtask routing and live endpoint escalation must route unpinned `/plan` turns to `frontier` and approved `CarryOutPrompt` execution passes to `mid` when tiering is enabled, promote stalled lower-tier sub-agents directly onto the Frontier model endpoint (`escalatingModel`) for subsequent recovery turns after escalation succeeds (failing open when Frontier is unavailable), and supply cached `api`/`enterprise` gateway model lists to `ResolveTierRef` without per-turn network latency.",
       "fingerprint": "829b9af06ed4",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "83de3907e0de",
       "state": "traced",
       "evidence": [
@@ -601,7 +601,7 @@
     "TIER-12": {
       "text": "Dynamic thinking effort dialing must preserve `xhigh` distinctly across configuration and providers (`minimal|low|medium|high|xhigh|max`), default `dynamic_effort` to `true` whenever tiering is enabled (configurable via `[tiers] dynamic_effort` and `/tiers effort on|off`), dial `reasoning_effort` by active tier, failures, escalation, and estimated prompt size on effort-capable models without ever overriding explicit `/effort`, `[model_settings]`, or agent frontmatter settings or mutating `thinking_budget` mid-conversation.",
       "fingerprint": "ca44992b845b",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "01885a725e01",
       "state": "traced",
       "evidence": [
@@ -658,7 +658,7 @@
     "TIER-13": {
       "text": "Cost-per-finished-task telemetry must accumulate end-to-end USD cost, model-call count, tool failures, escalation state, and outcome (`ok`, `limit`, `canceled`, `error`) per finished turn and sub-agent (rolling child sub-agent spend into the parent turn without double-charging session billing), export `blitz.task.cost_usd` and `blitz.task.calls` OpenTelemetry histograms, persist compact numeric `task_outcome` audit records, and aggregate per-`(agent, tier)` Task Economics in harness evidence for `/reflect` threshold recalibration.",
       "fingerprint": "3d609ee2d8cf",
-      "verified_at": "2026-12-16T06:01:52.82473-06:00",
+      "verified_at": "2026-12-16T08:02:41.243825-06:00",
       "verified_fingerprint": "1f4974e80295",
       "state": "traced",
       "evidence": [

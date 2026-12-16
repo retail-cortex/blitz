@@ -4,7 +4,7 @@
     "SRV-01": {
       "text": "The service must communicate with clients over local domain sockets / named pipes using Connect-protocol gRPC APIs.",
       "fingerprint": "93a75557bc8f",
-      "verified_at": "2026-12-16T06:01:48.497919-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "93a75557bc8f",
       "state": "traced",
       "evidence": [
@@ -24,7 +24,7 @@
     "SRV-02": {
       "text": "Active sessions initiated in the CLI or desktop must be resumeable and observable from other attached front ends.",
       "fingerprint": "4c9d81c06532",
-      "verified_at": "2026-12-16T06:01:48.497919-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "4c9d81c06532",
       "state": "traced",
       "evidence": [
@@ -44,7 +44,7 @@
     "SRV-03": {
       "text": "The service must include an approval broker that routes approval requests to the currently active front end or desktop notification.",
       "fingerprint": "8b4b0cce483a",
-      "verified_at": "2026-12-16T06:01:48.497919-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "8b4b0cce483a",
       "state": "traced",
       "evidence": [
@@ -64,7 +64,7 @@
     "SRV-04": {
       "text": "Scheduled background workers configured via `WORKER.md` must execute tasks autonomously within sandboxed boundaries.",
       "fingerprint": "4a6cb4fbb5fe",
-      "verified_at": "2026-12-16T06:01:48.497919-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "4a6cb4fbb5fe",
       "state": "traced",
       "evidence": [
@@ -84,7 +84,7 @@
     "SRV-05": {
       "text": "The service must support OS login item management via `blitz service install` (systemd user unit on Linux, launchd agent on macOS).",
       "fingerprint": "51eed912bd49",
-      "verified_at": "2026-12-16T06:01:48.497919-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "51eed912bd49",
       "state": "traced",
       "evidence": [
@@ -104,7 +104,7 @@
     "SRV-06": {
       "text": "**Worktree Session Orchestration**: The daemon must manage worktree-backed sessions linked to their parent repository root while isolating each worktree's filesystem lock, checkpoints, and concurrent turns.",
       "fingerprint": "ce6a426d6b27",
-      "verified_at": "2026-12-16T06:01:48.497919-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "ce6a426d6b27",
       "state": "traced",
       "evidence": [
@@ -128,19 +128,13 @@
         },
         {
           "path": "pkg/config/config.go",
-          "line": 63,
+          "line": 60,
           "kind": "code",
           "text": "// settling git worktrees (Implements: DESK-07, SRV-06)."
         },
         {
-          "path": "pkg/config/config.go",
-          "line": 526,
-          "kind": "code",
-          "text": "// worktrees (Implements: DESK-07, SRV-06)."
-        },
-        {
           "path": "pkg/config/project.go",
-          "line": 164,
+          "line": 161,
           "kind": "code",
           "text": "// (PAR-CFG-03; Implements: DESK-07, SRV-06)."
         },
@@ -149,6 +143,12 @@
           "line": 629,
           "kind": "test",
           "text": "// Implements: DESK-07, SRV-06, SES-60, SES-61)."
+        },
+        {
+          "path": "pkg/config/types.go",
+          "line": 87,
+          "kind": "code",
+          "text": "// worktrees (Implements: DESK-07, SRV-06)."
         },
         {
           "path": "pkg/engine/session/session.go",
@@ -161,7 +161,7 @@
     "SRV-07": {
       "text": "**PR Watch Poller**: The daemon must run a periodic PR check/review poller (`2m` interval) that triggers a turn in the watching session when CI fails or new review comments arrive.",
       "fingerprint": "bd5686d9fbc4",
-      "verified_at": "2026-12-16T06:01:48.497919-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "bd5686d9fbc4",
       "state": "traced",
       "evidence": [
@@ -218,7 +218,7 @@
     "SRV-08": {
       "text": "**Daemon MCP Endpoint \u0026 Thread CLI**: The daemon must expose an authenticated `/mcp` HTTP endpoint on `blitzd` and support `blitz thread start|send --wait|show|list` CLI subcommands for external orchestrators.",
       "fingerprint": "f9b7e34c52b3",
-      "verified_at": "2026-12-16T06:01:48.497919-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "f9b7e34c52b3",
       "state": "traced",
       "evidence": [
@@ -254,7 +254,7 @@
         },
         {
           "path": "apps/desktop/web/src/UsageDrawer.test.tsx",
-          "line": 137,
+          "line": 138,
           "kind": "test",
           "text": "describe(\"UsageDrawer historical usage analytics (SRV-08)\", () =\u003e {"
         },
@@ -266,7 +266,7 @@
         },
         {
           "path": "apps/desktop/web/src/UsageDrawer.tsx",
-          "line": 113,
+          "line": 128,
           "kind": "code",
           "text": "* (\u003cid\u003e.usage.jsonl) over 24h / 7d / 30d / 90d windows (Implements: SRV-08)."
         }
@@ -275,7 +275,7 @@
     "SRV-09": {
       "text": "**Plugin Management \u0026 Sandboxed Micro-CLI Execution**: The daemon must expose `ConfigService` RPCs for global plugin install, enable/disable, update, remove, marketplace management, global hash-pinned trust, and per-plugin `review_writes`/`allow_agent_tools` preferences, plus `WorkspaceService` RPCs for running trusted plugin micro-CLIs in `ScriptBox` with `wsCopy` diff staging and workspace reload.",
       "fingerprint": "5a8e7a8aec39",
-      "verified_at": "2026-12-16T06:01:48.497919-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "5a8e7a8aec39",
       "state": "traced",
       "evidence": [

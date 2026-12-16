@@ -4,7 +4,7 @@
     "JB-01": {
       "text": "`apps/desktop/web/src/host.ts` must abstract host-specific bridge calls so VS Code and JetBrains JCEF hosts share the same web bundle without regressing `apps/vscode/`.",
       "fingerprint": "8103f49d3e7b",
-      "verified_at": "2026-12-16T06:01:58.029638-06:00",
+      "verified_at": "2026-12-16T08:02:46.392072-06:00",
       "verified_fingerprint": "8103f49d3e7b",
       "state": "traced",
       "evidence": [
@@ -61,16 +61,10 @@
     "JB-02": {
       "text": "`apps/jetbrains/` must implement a thin Kotlin/JVM IntelliJ Platform (`2024.3+`) plugin that embeds the `apps/desktop/web` bundle in a JCEF tool window and communicates with `blitzd` via Connect RPC / `blitz acp`.",
       "fingerprint": "388df8150030",
-      "verified_at": "2026-12-16T06:01:58.029638-06:00",
+      "verified_at": "2026-12-16T08:02:46.392072-06:00",
       "verified_fingerprint": "388df8150030",
       "state": "traced",
       "evidence": [
-        {
-          "path": "apps/jetbrains/contents_test.sh",
-          "line": 16,
-          "kind": "test",
-          "text": "# Verifies the hermetic JetBrains plugin archive (.agents/specs/014 JB-02, JB-03):"
-        },
         {
           "path": "MODULE.bazel",
           "line": 34,
@@ -88,6 +82,12 @@
           "line": 15,
           "kind": "code",
           "text": "# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): hermetic Kotlin/JVM"
+        },
+        {
+          "path": "apps/jetbrains/contents_test.sh",
+          "line": 16,
+          "kind": "test",
+          "text": "# Verifies the hermetic JetBrains plugin archive (.agents/specs/014 JB-02, JB-03):"
         },
         {
           "path": "apps/jetbrains/src/main/kotlin/com/retailcortex/blitz/AcpBridge.kt",
@@ -118,16 +118,10 @@
     "JB-03": {
       "text": "`apps/jetbrains/` must pass `./gradlew check verifyPlugin buildPlugin` and `bazel run //tools:check_deps` isolation checks.",
       "fingerprint": "aa178e4a2896",
-      "verified_at": "2026-12-16T06:01:58.029638-06:00",
+      "verified_at": "2026-12-16T08:02:46.392072-06:00",
       "verified_fingerprint": "713c506ef40c",
       "state": "traced",
       "evidence": [
-        {
-          "path": "apps/jetbrains/contents_test.sh",
-          "line": 16,
-          "kind": "test",
-          "text": "# Verifies the hermetic JetBrains plugin archive (.agents/specs/014 JB-02, JB-03):"
-        },
         {
           "path": "MODULE.bazel",
           "line": 34,
@@ -145,6 +139,12 @@
           "line": 15,
           "kind": "code",
           "text": "# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): hermetic Kotlin/JVM"
+        },
+        {
+          "path": "apps/jetbrains/contents_test.sh",
+          "line": 16,
+          "kind": "test",
+          "text": "# Verifies the hermetic JetBrains plugin archive (.agents/specs/014 JB-02, JB-03):"
         },
         {
           "path": "apps/jetbrains/src/test/kotlin/com/retailcortex/blitz/BlitzProxyServerTest.kt",
