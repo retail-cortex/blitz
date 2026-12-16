@@ -277,6 +277,13 @@ func blockedPathsForConfig(cfg *config.Config, rules *PermissionRules) []string 
 func buildOSSandbox(ws *Workspace, sb config.SandboxConfig) (*OSSandbox, error) {
 	// Shell-only writable dirs are optional; missing ones are skipped.
 	writable := append(ws.WritableDirs(), DefaultShellWritableDirs()...)
+	if len(ws.WritableDirs()) > 0 {
+		for _, d := range blitzWorktreeGitWritableDirs(ws.Dir()) {
+			if !slices.Contains(writable, d) && !pathInAnyWritable(d, ws.ReadOnlyDirs()) {
+				writable = append(writable, d)
+			}
+		}
+	}
 	for _, d := range sb.ShellWritablePaths {
 		if real, err := canonicalDir(resolveIn(ws.Dir(), d)); err == nil {
 			writable = append(writable, real)

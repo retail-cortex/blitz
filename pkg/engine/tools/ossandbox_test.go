@@ -315,3 +315,68 @@ func TestSeatbeltSkipsPrivateDirs(t *testing.T) {
 	assert.Contains(t, after, music, "a private folder's own metadata: %s", got)
 	assert.Contains(t, after, "package main", "the workspace inside a private folder: %s", got)
 }
+
+// A Blitz worktree (<repo>/.blitz/worktrees/<name>) can run git add and git
+// commit under the real OS sandbox while git's config, hooks, and attributes
+// remain protected in both the worktree gitdir and parent .git directory.
+func TestOSSandboxBlitzWorktreeGitCommit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	base, err := canonicalDir(t.TempDir())
+	require.NoError(t, err)
+	repo := filepath.Join(base, "repo")
+	require.NoError(t, os.MkdirAll(repo, 0o755))
+
+	gitRun := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v failed: %s", args, string(out))
+	}
+	gitRun(repo, "init")
+	gitRun(repo, "config", "user.email", "test@example.com")
+	gitRun(repo, "config", "user.name", "Test")
+	writeFile(t, filepath.Join(repo, "README.md"), "init\n")
+	gitRun(repo, "add", "README.md")
+	gitRun(repo, "commit", "-m", "initial")
+
+	wtRoot := filepath.Join(repo, ".blitz", "worktrees", "wt-1")
+	require.NoError(t, os.MkdirAll(filepath.Dir(wtRoot), 0o755))
+	gitRun(repo, "worktree", "add", wtRoot, "-b", "blitz/wt-1")
+
+	ws, err := OpenWorkspace(WorkspaceOptions{Dir: wtRoot})
+	require.NoError(t, err)
+	defer ws.Close()
+	osb, err := NewOSSandbox(OSSandboxSpec{
+		Mode:         SandboxRequired,
+		WritableDirs: append(ws.WritableDirs(), blitzWorktreeGitWritableDirs(ws.Dir())...),
+		ScanDirs:     ws.RootDirs(),
+		Blocked:      ws.Blocked(),
+	})
+	if err != nil {
+		t.Skipf("no usable OS sandbox on %s: %v", runtime.GOOS, err)
+	}
+	cfg := ShellConfig{Workspace: ws, Hooks: allowAll(), Exec: &ExecEnv{Sandbox: osb}}
+	run := func(cmd string) RunShellCommandOutput {
+		return runShellCommand(context.Background(), cfg, RunShellCommandInput{Command: cmd})
+	}
+
+	writeFile(t, filepath.Join(wtRoot, "change.txt"), "hello\n")
+	out := run("git -c user.name=Test -c user.email=test@example.com add change.txt && git -c user.name=Test -c user.email=test@example.com commit -m 'worktree commit'")
+	assert.Equal(t, 0, out.ExitCode, "git commit in sandboxed Blitz worktree failed: %+v", out)
+
+	// Control files in both parent .git and worktree gitdir remain unwritable.
+	wtGitDir := filepath.Join(repo, ".git", "worktrees", "wt-1")
+	mainGit := filepath.Join(repo, ".git")
+	for _, protected := range []string{
+		filepath.Join(wtRoot, ".git"),
+		filepath.Join(wtGitDir, "config"),
+		filepath.Join(wtGitDir, "hooks", "pre-commit"),
+		filepath.Join(mainGit, "config"),
+		filepath.Join(mainGit, "hooks", "pre-commit"),
+	} {
+		res := run("echo pwned >> '" + protected + "'")
+		assert.NotEqual(t, 0, res.ExitCode, "sandbox allowed write to %s", protected)
+	}
+}
