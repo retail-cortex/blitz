@@ -190,6 +190,10 @@ func remoteErrorCalls(ctx context.Context, r *Remote) map[string]func() error {
 			_, err := r.ResolveSpecComment(ctx, ".agents/specs/001-a.md", "rev-1", true, "")
 			return err
 		},
+		"StewardSpecs": func() error {
+			_, err := r.StewardSpecs(ctx, api.SpecStewardOptions{Base: "main"})
+			return err
+		},
 		"ForgetNote":        func() error { return r.ForgetNote("x") },
 		"Task":              func() error { _, _, err := r.Task("task-1"); return err },
 		"StopTask":          func() error { _, err := r.StopTask("task-1"); return err },

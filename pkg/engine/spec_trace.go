@@ -347,6 +347,10 @@ func (w *Workspace) linesAround(p string, line int) string {
 // contradicted); with estimate, only what judging would cost, nothing
 // written. The ledger keeps the result.
 func (w *Workspace) VerifySpec(ctx context.Context, p string, judge, estimate bool) (api.SpecVerification, error) {
+	return w.verifySpec(ctx, p, judge, estimate, true)
+}
+
+func (w *Workspace) verifySpec(ctx context.Context, p string, judge, estimate, persist bool) (api.SpecVerification, error) {
 	file, text, err := w.readSpecFile(p)
 	if err != nil {
 		return api.SpecVerification{}, err
@@ -409,8 +413,10 @@ func (w *Workspace) VerifySpec(ctx context.Context, p string, judge, estimate bo
 		}
 		tr.Evidence, tr.VerifiedAt, tr.VerifiedFingerprint = ev, &at, fp
 	}
-	if err := w.writeWorkspaceFile(ctx, specdoc.LedgerPath(file), l.Bytes()); err != nil {
-		return api.SpecVerification{}, err
+	if persist {
+		if err := w.writeWorkspaceFile(ctx, specdoc.LedgerPath(file), l.Bytes()); err != nil {
+			return api.SpecVerification{}, err
+		}
 	}
 	out.Requirements = requirements(s, l)
 	if l.Approved != nil {

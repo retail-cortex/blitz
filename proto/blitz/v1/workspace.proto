@@ -443,6 +443,9 @@ service WorkspaceService {
   // Resolves or reopens a persisted spec review comment in .agents/.ledger/
   // (REV-03).
   rpc ResolveSpecComment(ResolveSpecCommentRequest) returns (ResolveSpecCommentResponse);
+  // Combines spec verification, impact analysis, and optional capped Frontier
+  // diff critique into a diff-anchored steward report (STWD-01, STWD-02).
+  rpc StewardSpecs(StewardSpecsRequest) returns (StewardSpecsResponse);
   // Returns the image models Pictures offers and what each can do
   // (spec_058_pictures PIC-01..04).
   rpc ListPictureModels(ListPictureModelsRequest) returns (ListPictureModelsResponse);
@@ -3378,6 +3381,67 @@ message ResolveSpecCommentRequest {
 // Response message for WorkspaceService.ResolveSpecComment.
 message ResolveSpecCommentResponse {
   SpecReviewComment comment = 1;
+}
+
+// One diff-anchored finding emitted by WorkspaceService.StewardSpecs (STWD-01).
+message StewardFinding {
+  string source = 1;
+  string severity = 2;
+  string code = 3;
+  string spec = 4;
+  string requirement_id = 5;
+  string path = 6;
+  int32 line = 7;
+  bool in_diff = 8;
+  string message = 9;
+}
+
+// One approved requirement that drifted during a steward run (STWD-01, STWD-02).
+message SpecStewardDrift {
+  string spec = 1;
+  string id = 2;
+  string why = 3;
+}
+
+// Summary counts and pass/fail status for WorkspaceService.StewardSpecs (STWD-01, STWD-02).
+message SpecStewardSummary {
+  int32 specs_checked = 1;
+  int32 changed_files = 2;
+  int32 findings = 3;
+  int32 errors = 4;
+  int32 warnings = 5;
+  int32 drift_count = 6;
+  int32 untraced_count = 7;
+  int32 blocking_comments = 8;
+  int32 impact_places = 9;
+  int32 critique_findings = 10;
+  string critique_model = 11;
+  bool passed = 12;
+  string text = 13;
+}
+
+// Request message for WorkspaceService.StewardSpecs (STWD-01).
+message StewardSpecsRequest {
+  string workspace = 1;
+  // Git base ref to diff against (e.g. "origin/main"); empty inspects working tree.
+  string base = 2;
+  // Optional spec paths; empty inspects all numbered specs.
+  repeated string paths = 3;
+  // Frontier critique mode: "", "auto", "on", or "off".
+  string critique = 4;
+  // Optional model override ("model" or "provider/model") for Frontier diff critique.
+  string model = 5;
+}
+
+// Response message for WorkspaceService.StewardSpecs (STWD-01, STWD-02).
+message StewardSpecsResponse {
+  string base = 1;
+  repeated string changed_files = 2;
+  repeated StewardFinding findings = 3;
+  repeated SpecStewardDrift drift = 4;
+  SpecStewardSummary summary = 5;
+  double cost_usd = 6;
+  string problem = 7;
 }
 
 // A requirement that differs from its spec's approval.

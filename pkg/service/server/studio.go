@@ -90,7 +90,7 @@ func specReview(rev api.SpecReview) *pb.ReviewSpecResponse {
 // specError is a spec call's error on the wire.
 func specError(err error) error {
 	switch {
-	case errors.Is(err, engine.ErrNotASpec), errors.Is(err, engine.ErrEmptyComment):
+	case errors.Is(err, engine.ErrNotASpec), errors.Is(err, engine.ErrEmptyComment), errors.Is(err, engine.ErrInvalidBaseRef):
 		return invalid(err)
 	case errors.Is(err, engine.ErrSpecCommentNotFound):
 		return apiError(connect.CodeNotFound, "SPEC_COMMENT_NOT_FOUND", err)
@@ -317,4 +317,60 @@ func (h workspaceService) ResolveSpecComment(ctx context.Context, r req[pb.Resol
 		return nil, specError(err)
 	}
 	return ok(&pb.ResolveSpecCommentResponse{Comment: specComment(c)})
+}
+
+// StewardSpecs combines spec verification, impact scanning, and optional capped
+// Frontier diff critique into a diff-anchored report (Implements: STWD-01, STWD-02).
+func (h workspaceService) StewardSpecs(ctx context.Context, r req[pb.StewardSpecsRequest]) (*connect.Response[pb.StewardSpecsResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	rep, err := w.StewardSpecs(ctx, api.SpecStewardOptions{
+		Base:     r.Msg.Base,
+		Paths:    r.Msg.Paths,
+		Critique: r.Msg.Critique,
+		Model:    r.Msg.Model,
+	})
+	if err != nil {
+		return nil, specError(err)
+	}
+	out := &pb.StewardSpecsResponse{
+		Base:         rep.Base,
+		ChangedFiles: rep.ChangedFiles,
+		Summary: &pb.SpecStewardSummary{
+			SpecsChecked:     int32(rep.Summary.SpecsChecked),
+			ChangedFiles:     int32(rep.Summary.ChangedFiles),
+			Findings:         int32(rep.Summary.Findings),
+			Errors:           int32(rep.Summary.Errors),
+			Warnings:         int32(rep.Summary.Warnings),
+			DriftCount:       int32(rep.Summary.DriftCount),
+			UntracedCount:    int32(rep.Summary.UntracedCount),
+			BlockingComments: int32(rep.Summary.BlockingComments),
+			ImpactPlaces:     int32(rep.Summary.ImpactPlaces),
+			CritiqueFindings: int32(rep.Summary.CritiqueFindings),
+			CritiqueModel:    rep.Summary.CritiqueModel,
+			Passed:           rep.Summary.Passed,
+			Text:             rep.Summary.Text,
+		},
+		CostUsd: rep.CostUSD,
+		Problem: rep.Problem,
+	}
+	for _, f := range rep.Findings {
+		out.Findings = append(out.Findings, &pb.StewardFinding{
+			Source:        f.Source,
+			Severity:      f.Severity,
+			Code:          f.Code,
+			Spec:          f.Spec,
+			RequirementId: f.RequirementID,
+			Path:          f.Path,
+			Line:          int32(f.Line),
+			InDiff:        f.InDiff,
+			Message:       f.Message,
+		})
+	}
+	for _, d := range rep.Drift {
+		out.Drift = append(out.Drift, &pb.SpecStewardDrift{Spec: d.Spec, Id: d.ID, Why: d.Why})
+	}
+	return ok(out)
 }

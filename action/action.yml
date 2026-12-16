@@ -23,7 +23,7 @@ branding:
 
 inputs:
   mode:
-    description: "auto (answer a mention of the trigger phrase), review (review the pull request) or issue-to-pr (implement the issue in a pull request)"
+    description: "auto (answer a mention of the trigger phrase), review (review the pull request), steward (run spec-aware PR steward with inline review comments) or issue-to-pr (implement the issue in a pull request)"
     default: auto
   trigger-phrase:
     description: What a comment must contain to start a run (auto mode)
@@ -116,6 +116,29 @@ runs:
         BLITZ_SANDBOX_SHELL: ${{ inputs.sandbox }}
       run: |
         git fetch --quiet --no-tags origin "+refs/heads/*:refs/remotes/origin/*" || true
+        if [ "$MODE" = steward ]; then
+          # Implements: STWD-01, STWD-02, STWD-03 — run Spec-Aware PR Steward.
+          base="$(jq -r '.pull_request.base.ref // "main"' "$GITHUB_EVENT_PATH")"
+          git fetch --quiet --no-tags origin "+refs/heads/${base}:refs/remotes/origin/${base}" || true
+          steward_args=(spec steward --base "origin/${base}" --format json)
+          if [ -n "$GEMINI_API_KEY$ANTHROPIC_API_KEY$OPENAI_API_KEY" ]; then
+            [ -z "$GEMINI_API_KEY" ] && [ -n "$ANTHROPIC_API_KEY" ] && export LLM_PROVIDER=anthropic
+            [ -z "$GEMINI_API_KEY$ANTHROPIC_API_KEY" ] && export LLM_PROVIDER=openai
+            [ -n "$MODEL" ] && steward_args+=(--model "$MODEL")
+            steward_args+=(--critique)
+          else
+            steward_args+=(--no-critique)
+          fi
+          steward_exit=0
+          blitz "${steward_args[@]}" < /dev/null > "$RUNNER_TEMP/blitz-result.json" || steward_exit=$?
+          echo "steward_exit=$steward_exit" >> "$GITHUB_OUTPUT"
+          {
+            echo "result<<BLITZ_RESULT_EOF"
+            jq -r '.summary.text // ""' "$RUNNER_TEMP/blitz-result.json" 2>/dev/null || true
+            echo "BLITZ_RESULT_EOF"
+          } >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         prompt="$("$GITHUB_ACTION_PATH/blitz-action.sh" prompt)"
         args=(exec --output-format json --no-session-persistence
               --max-cost-usd "${{ inputs.max-cost-usd }}" --timeout "${{ inputs.timeout }}" --max-turns "${{ inputs.max-turns }}")
@@ -136,5 +159,9 @@ runs:
       env:
         MODE: ${{ inputs.mode }}
         GH_TOKEN: ${{ inputs.github-token }}
+        STEWARD_EXIT: ${{ steps.run.outputs.steward_exit }}
       run: |
         "$GITHUB_ACTION_PATH/blitz-action.sh" post "$RUNNER_TEMP/blitz-result.json"
+        if [ "$MODE" = steward ] && [ -n "$STEWARD_EXIT" ] && [ "$STEWARD_EXIT" != "0" ]; then
+          exit "$STEWARD_EXIT"
+        fi

@@ -164,3 +164,16 @@ func suggestionsModelRef(cfg *config.Config) string {
 	}
 	return ""
 }
+
+// frontierModelRef returns the Frontier tier model reference for diff critique
+// when [tiers] is enabled or tiers.frontier is configured, else "" for the
+// active model (Implements: STWD-01).
+func frontierModelRef(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	if cfg.Tiers.Enabled || strings.TrimSpace(cfg.Tiers.Frontier) != "" {
+		return runtime.ResolveTierRef(cfg, tiers.Settings{}, runtime.DefaultProvider(cfg), cfg.ModelName(), tiers.Frontier, nil)
+	}
+	return ""
+}

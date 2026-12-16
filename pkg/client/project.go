@@ -251,6 +251,62 @@ func (r *Remote) ResolveSpecComment(ctx context.Context, path, id string, resolv
 	return fromSpecComment(res.Msg.Comment), nil
 }
 
+// StewardSpecs runs the Spec-Aware PR Steward (WorkspaceService.StewardSpecs; Implements: STWD-01).
+func (r *Remote) StewardSpecs(ctx context.Context, opts api.SpecStewardOptions) (api.SpecStewardReport, error) {
+	res, err := r.workspaces.StewardSpecs(ctx, connect.NewRequest(&pb.StewardSpecsRequest{
+		Workspace: r.dir,
+		Base:      opts.Base,
+		Paths:     opts.Paths,
+		Critique:  opts.Critique,
+		Model:     opts.Model,
+	}))
+	if err != nil {
+		return api.SpecStewardReport{}, fromAPI(err)
+	}
+	out := api.SpecStewardReport{
+		Base:         res.Msg.Base,
+		ChangedFiles: res.Msg.ChangedFiles,
+		Findings:     make([]api.StewardFinding, 0, len(res.Msg.Findings)),
+		Drift:        make([]api.SpecStewardDrift, 0, len(res.Msg.Drift)),
+		CostUSD:      res.Msg.CostUsd,
+		Problem:      res.Msg.Problem,
+	}
+	for _, f := range res.Msg.Findings {
+		out.Findings = append(out.Findings, api.StewardFinding{
+			Source:        f.Source,
+			Severity:      f.Severity,
+			Code:          f.Code,
+			Spec:          f.Spec,
+			RequirementID: f.RequirementId,
+			Path:          f.Path,
+			Line:          int(f.Line),
+			InDiff:        f.InDiff,
+			Message:       f.Message,
+		})
+	}
+	for _, d := range res.Msg.Drift {
+		out.Drift = append(out.Drift, api.SpecStewardDrift{Spec: d.Spec, ID: d.Id, Why: d.Why})
+	}
+	if s := res.Msg.Summary; s != nil {
+		out.Summary = api.SpecStewardSummary{
+			SpecsChecked:     int(s.SpecsChecked),
+			ChangedFiles:     int(s.ChangedFiles),
+			Findings:         int(s.Findings),
+			Errors:           int(s.Errors),
+			Warnings:         int(s.Warnings),
+			DriftCount:       int(s.DriftCount),
+			UntracedCount:    int(s.UntracedCount),
+			BlockingComments: int(s.BlockingComments),
+			ImpactPlaces:     int(s.ImpactPlaces),
+			CritiqueFindings: int(s.CritiqueFindings),
+			CritiqueModel:    s.CritiqueModel,
+			Passed:           s.Passed,
+			Text:             s.Text,
+		}
+	}
+	return out, nil
+}
+
 // ints are ints from the wire.
 func ints(list []int32) []int {
 	out := make([]int, len(list))

@@ -15,7 +15,9 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -155,10 +157,100 @@ func TestPrintSpecs(t *testing.T) {
 func TestSpecCommandNoWorkspace(t *testing.T) {
 	isolate(t)
 	gone := filepath.Join(t.TempDir(), "gone")
-	for _, args := range [][]string{{"spec", "list"}, {"spec", "review"}, {"spec", "approve", "a.md"}, {"spec", "verify"}, {"spec", "implement", "a.md"}, {"spec", "impact", "a.md"}, {"do", "doctor"}} {
+	for _, args := range [][]string{{"spec", "list"}, {"spec", "review"}, {"spec", "approve", "a.md"}, {"spec", "verify"}, {"spec", "implement", "a.md"}, {"spec", "impact", "a.md"}, {"spec", "steward"}, {"do", "doctor"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			_, err := runCLI(t, append(args, "--dir", gone)...)
 			assert.Error(t, err)
 		})
 	}
+}
+
+// Proves STWD-01 and STWD-02: `blitz spec steward --base <ref> --format json`
+// produces deterministic diff-anchored JSON output and exits non-zero on spec
+// drift, missing requirement ID traceability, or unresolved blocking comments.
+func TestSpecStewardCommand(t *testing.T) {
+	isolate(t)
+	ws := t.TempDir()
+
+	// Invalid --format and conflicting critique flags fail with exitUsage.
+	_, err := runCLI(t, "spec", "steward", "--format", "yaml", "--dir", ws)
+	assert.Equal(t, exitUsage, exitCodeFor(err))
+	_, err = runCLI(t, "spec", "steward", "--critique", "--no-critique", "--dir", ws)
+	assert.Equal(t, exitUsage, exitCodeFor(err))
+
+	dir := filepath.Join(ws, ".agents", "specs")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "001-overview.md"), []byte("# 001. Overview\nStatus: approved\n- **OV-01** One store with 3 tills.\nDone when: tills run.\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, "internal"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(ws, "internal", "tills.go"), []byte("package internal\n\n// OV-01: three tills.\nfunc Open() {}\n"), 0o644))
+
+	_, err = runCLI(t, "spec", "approve", "001-overview.md", "--dir", ws)
+	require.NoError(t, err)
+	_, err = runCLI(t, "spec", "verify", "001-overview.md", "--dir", ws)
+	require.NoError(t, err)
+
+	if _, gerr := exec.LookPath("git"); gerr == nil {
+		git := func(args ...string) {
+			cmd := exec.Command("git", append([]string{"-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+			cmd.Dir = ws
+			out, cerr := cmd.CombinedOutput()
+			require.NoError(t, cerr, string(out))
+		}
+		git("init", "-q", "-b", "main")
+		git("add", "-A")
+		git("commit", "-q", "-m", "Base")
+	}
+
+	// Clean run passes with JSON output (--no-critique and --model flags accepted).
+	out, err := runCLI(t, "spec", "steward", "--base", "main", "--format", "json", "--no-critique", "--model", "anthropic/claude-opus-4-6", "--dir", ws)
+	require.NoError(t, err)
+	var rep api.SpecStewardReport
+	require.NoError(t, json.Unmarshal([]byte(out), &rep))
+	assert.True(t, rep.Summary.Passed)
+	assert.Empty(t, rep.Findings)
+	assert.Empty(t, rep.Drift)
+
+	// Introduce drift, untraced requirement, and unresolved blocking comment:
+	// non-zero exit + structured JSON report (STWD-02).
+	ledgerPath := filepath.Join(ws, ".agents", ".ledger", "specs", "001-overview.json")
+	ledgerRaw, err := os.ReadFile(ledgerPath)
+	require.NoError(t, err)
+	patched := strings.Replace(string(ledgerRaw), "\n}\n", ",\n  \"comments\": [{\"id\": \"rev-22222222\", \"requirement_id\": \"OV-01\", \"start_line\": 3, \"end_line\": 3, \"body\": \"Clarify till failover\", \"blocking\": true, \"created_at\": \"2026-11-08T00:00:00Z\"}]\n}\n", 1)
+	require.NoError(t, os.WriteFile(ledgerPath, []byte(patched), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "001-overview.md"), []byte("# 001. Overview\nStatus: approved\n- **OV-01** One store with 4 tills.\n- **OV-02** Backup till.\nDone when: tills run.\n"), 0o644))
+	out, err = runCLI(t, "spec", "steward", "--base", "main", "--format", "json", "--critique=false", "--dir", ws)
+	assert.ErrorIs(t, err, errSpecDrift)
+	assert.ErrorIs(t, err, errSpecUntraced)
+	assert.ErrorIs(t, err, errSpecBlockingComments)
+	assert.Equal(t, exitFailure, exitCodeFor(err))
+
+	rep = api.SpecStewardReport{}
+	require.NoError(t, json.Unmarshal([]byte(out), &rep), "stdout must remain valid JSON on non-zero exit: %s", out)
+	assert.False(t, rep.Summary.Passed)
+	assert.Equal(t, 1, rep.Summary.DriftCount)
+	assert.Equal(t, 1, rep.Summary.UntracedCount)
+	assert.Equal(t, 1, rep.Summary.BlockingComments)
+	assert.NotEmpty(t, rep.Findings)
+
+	// Text format also renders findings and fails non-zero (explicit spec arg & empty format default).
+	textOut, err := runCLI(t, "spec", "steward", "001-overview.md", "--base", "main", "--format", "", "--no-critique", "--dir", ws)
+	assert.ErrorIs(t, err, errSpecDrift)
+	assert.Contains(t, textOut, "spec-drift")
+	assert.Contains(t, textOut, "missing-traceability")
+	assert.Contains(t, textOut, "blocking-comment")
+
+	// Invalid --base returns error.
+	_, err = runCLI(t, "spec", "steward", "--base", "no-such-ref", "--no-critique", "--dir", ws)
+	assert.Error(t, err)
+
+	// printSteward and stewardFailureError edge cases.
+	var sb strings.Builder
+	printSteward(&sb, api.SpecStewardReport{
+		Findings: []api.StewardFinding{{Severity: "warning", Code: "impact-place", Spec: "001.md", Message: "commit impact"}},
+		Problem:  "model unavailable",
+		Summary:  api.SpecStewardSummary{Text: "done"},
+	})
+	assert.Contains(t, sb.String(), "001.md\twarning\timpact-place\tcommit impact")
+	assert.Contains(t, sb.String(), "model unavailable")
+	assert.ErrorIs(t, stewardFailureError(api.SpecStewardSummary{}), errSpecDrift)
 }

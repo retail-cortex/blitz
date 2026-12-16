@@ -129,6 +129,9 @@ type SpecBackend interface {
 	ListSpecComments(path string, includeResolved bool) ([]SpecComment, error)
 	AddSpecComment(ctx context.Context, path string, in SpecCommentInput) (SpecComment, error)
 	ResolveSpecComment(ctx context.Context, path, id string, resolved bool, resolution string) (SpecComment, error)
+	// StewardSpecs combines spec verification, impact analysis, and optional
+	// capped Frontier diff critique into a diff-anchored report (Implements: STWD-01).
+	StewardSpecs(ctx context.Context, opts SpecStewardOptions) (SpecStewardReport, error)
 }
 
 // TurnBackend handles executing turns and steering active turns.

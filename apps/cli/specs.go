@@ -15,6 +15,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,12 +33,16 @@ import (
 // CI can gate on the specification (spec_057_spec_driven SDD-06).
 var errSpecErrors = errors.New("the specification has errors")
 
-// errSpecDrift fails `blitz spec verify --ci` when an approved requirement
-// drifted (SDD-31, SDD-40).
+// errSpecDrift fails `blitz spec verify --ci` and `blitz spec steward` when an
+// approved requirement drifted (SDD-31, SDD-40, STWD-02).
 var errSpecDrift = errors.New("approved requirements drifted")
 
-// errSpecBlockingComments fails `blitz spec verify --ci` when unresolved
-// blocking review comments exist (Implements: REV-04).
+// errSpecUntraced fails `blitz spec steward` when requirements are missing ID
+// traceability (Implements: STWD-02).
+var errSpecUntraced = errors.New("requirements missing ID traceability")
+
+// errSpecBlockingComments fails `blitz spec verify --ci` and `blitz spec steward`
+// when unresolved blocking review comments exist (Implements: REV-04, STWD-02).
 var errSpecBlockingComments = errors.New("unresolved blocking review comments remain")
 
 // newSpecCommand is `blitz spec list|review|approve|verify|impact`: the
@@ -289,7 +294,76 @@ func newSpecCommand(g *globalFlags) *cobra.Command {
 	}
 	impact.Flags().BoolVar(&impactJudge, "judge", false, "have the model write the report (it costs; prints the estimate without --yes)")
 	impact.Flags().BoolVar(&impactYes, "yes", false, "with --judge: spend it")
-	cmd.AddCommand(list, review, approve, verify, impact, implement)
+
+	// Implements: STWD-01, STWD-02 — Spec-Aware PR Steward CLI subcommand.
+	var stewardBase, stewardFormat, stewardModel string
+	var stewardCritique, stewardNoCritique bool
+	steward := &cobra.Command{
+		Use:   "steward [file...]",
+		Short: "Run spec traceability, impact analysis, and optional Frontier diff critique for a pull request",
+		Long:  "Steward combines spec verification (drift, requirement ID traceability, blocking comments), AST+LSP change-impact scanning, and optional capped Frontier diff critique into a deterministic, diff-anchored report. It exits non-zero when spec drift, missing requirement ID traceability, or unresolved blocking spec comments are detected.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			format := strings.ToLower(strings.TrimSpace(stewardFormat))
+			if format == "" {
+				format = "text"
+			}
+			if format != "text" && format != "json" {
+				return withCode(exitUsage, fmt.Errorf("unknown --format %q: use text or json", stewardFormat))
+			}
+			if stewardCritique && stewardNoCritique {
+				return withCode(exitUsage, errors.New("cannot use --critique and --no-critique together"))
+			}
+			r, err := attachWorkspace(cmd.Context(), g)
+			if err != nil {
+				return err
+			}
+			paths := make([]string, len(args))
+			for i, a := range args {
+				paths[i] = specArg(a)
+			}
+			critiqueMode := "auto"
+			switch {
+			case stewardNoCritique:
+				critiqueMode = "off"
+			case cmd.Flags().Changed("critique"):
+				if stewardCritique {
+					critiqueMode = "on"
+				} else {
+					critiqueMode = "off"
+				}
+			}
+			rep, err := r.StewardSpecs(cmd.Context(), api.SpecStewardOptions{
+				Base:     stewardBase,
+				Paths:    paths,
+				Critique: critiqueMode,
+				Model:    stewardModel,
+			})
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if format == "json" {
+				enc := json.NewEncoder(out)
+				enc.SetIndent("", "  ")
+				if err := enc.Encode(rep); err != nil {
+					return err
+				}
+			} else {
+				printSteward(out, rep)
+			}
+			if !rep.Summary.Passed {
+				return withCode(exitFailure, stewardFailureError(rep.Summary))
+			}
+			return nil
+		},
+	}
+	steward.Flags().StringVar(&stewardBase, "base", "", "git base ref to diff against (e.g. origin/main)")
+	steward.Flags().StringVar(&stewardFormat, "format", "text", "output format: text or json")
+	steward.Flags().StringVar(&stewardModel, "model", "", `model override ("model" or "provider/model") for capped Frontier diff critique`)
+	steward.Flags().BoolVar(&stewardCritique, "critique", false, "run capped Frontier diff critique (auto when tiers.verify_diff is enabled)")
+	steward.Flags().BoolVar(&stewardNoCritique, "no-critique", false, "disable Frontier diff critique even when tiers.verify_diff is enabled")
+
+	cmd.AddCommand(list, review, approve, verify, impact, implement, steward)
 	return cmd
 }
 
@@ -401,4 +475,42 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// printSteward renders a steward report in human-readable text format (Implements: STWD-01).
+func printSteward(out io.Writer, rep api.SpecStewardReport) {
+	for _, f := range rep.Findings {
+		where := f.Path
+		if where != "" && f.Line > 0 {
+			where = fmt.Sprintf("%s:%d", where, f.Line)
+		} else if where == "" {
+			where = orDash(f.Spec)
+		}
+		fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", where, f.Severity, f.Code, f.Message)
+	}
+	if rep.Problem != "" {
+		fmt.Fprintln(out, rep.Problem)
+	}
+	if rep.Summary.Text != "" {
+		fmt.Fprintln(out, rep.Summary.Text)
+	}
+}
+
+// stewardFailureError maps failed steward summary counts to sentinel errors
+// so callers and tests can inspect exact failure reasons (Implements: STWD-02).
+func stewardFailureError(s api.SpecStewardSummary) error {
+	var errs []error
+	if s.DriftCount > 0 {
+		errs = append(errs, errSpecDrift)
+	}
+	if s.UntracedCount > 0 {
+		errs = append(errs, errSpecUntraced)
+	}
+	if s.BlockingComments > 0 {
+		errs = append(errs, errSpecBlockingComments)
+	}
+	if len(errs) == 0 {
+		return errSpecDrift
+	}
+	return errors.Join(errs...)
 }
