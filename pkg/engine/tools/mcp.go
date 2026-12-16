@@ -229,7 +229,13 @@ func startMCPProc(build func() (*guardedCmd, error)) (*mcpProc, error) {
 }
 
 // Write sends to the server's input.
-func (p *mcpProc) Write(b []byte) (int, error) { return p.stdin.Write(b) }
+func (p *mcpProc) Write(b []byte) (int, error) {
+	n, err := p.stdin.Write(b)
+	if errors.Is(err, os.ErrClosed) {
+		return n, io.ErrClosedPipe
+	}
+	return n, err
+}
 
 func (p *mcpProc) closeStdin() {
 	p.stdinOnce.Do(func() {
