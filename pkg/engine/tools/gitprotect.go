@@ -322,7 +322,7 @@ func gitControlFiles(writable []string) []string {
 		}
 	}
 	appendGitControlDir := func(g string, rels ...string) {
-		ensureGitControl(g)
+		ensureGitControl(g, rels...)
 		for _, rel := range rels {
 			addExisting(filepath.Join(g, rel))
 		}
@@ -355,19 +355,32 @@ func gitControlFiles(writable []string) []string {
 	return out
 }
 
-// ensureGitControl makes git dir g's hooks folder and info/attributes
-// when they're missing, empty, so bubblewrap can bind them read-only.
-// One that can't be made is left; the bind then skips it, as before.
-func ensureGitControl(g string) {
-	if _, err := os.Lstat(filepath.Join(g, "hooks")); os.IsNotExist(err) {
-		_ = os.Mkdir(filepath.Join(g, "hooks"), 0o755)
-	}
-	attrs := filepath.Join(g, "info", "attributes")
-	if _, err := os.Lstat(attrs); os.IsNotExist(err) {
-		if os.MkdirAll(filepath.Join(g, "info"), 0o755) == nil {
-			if f, err := os.OpenFile(attrs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err == nil {
+// ensureGitControl makes missing control targets under git dir g empty so
+// bubblewrap can bind them read-only. One that can't be made is left; the
+// bind then skips it, as before.
+func ensureGitControl(g string, rels ...string) {
+	touchEmpty := func(p string) {
+		if _, err := os.Lstat(p); os.IsNotExist(err) {
+			if f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err == nil {
 				_ = f.Close()
 			}
+		}
+	}
+	for _, rel := range rels {
+		p := filepath.Join(g, rel)
+		switch rel {
+		case "hooks":
+			if _, err := os.Lstat(p); os.IsNotExist(err) {
+				_ = os.Mkdir(p, 0o755)
+			}
+		case filepath.Join("info", "attributes"):
+			if _, err := os.Lstat(p); os.IsNotExist(err) {
+				if os.MkdirAll(filepath.Join(g, "info"), 0o755) == nil {
+					touchEmpty(p)
+				}
+			}
+		default:
+			touchEmpty(p)
 		}
 	}
 }
