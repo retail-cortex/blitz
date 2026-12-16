@@ -321,8 +321,8 @@ func gitControlFiles(writable []string) []string {
 			out = append(out, p)
 		}
 	}
-	appendGitControlDir := func(g string, rels ...string) {
-		ensureGitControl(g, rels...)
+	appendGitControlDir := func(g string, ensure, rels []string) {
+		ensureGitControl(g, ensure...)
 		for _, rel := range rels {
 			addExisting(filepath.Join(g, rel))
 		}
@@ -336,7 +336,11 @@ func gitControlFiles(writable []string) []string {
 				dirs = append(dirs, mods...)
 			}
 			for _, g := range dirs {
-				appendGitControlDir(g, "config", "config.worktree", "hooks", filepath.Join("info", "attributes"))
+				appendGitControlDir(
+					g,
+					[]string{"hooks", filepath.Join("info", "attributes")},
+					[]string{"config", "config.worktree", "hooks", filepath.Join("info", "attributes")},
+				)
 			}
 			continue
 		}
@@ -346,10 +350,12 @@ func gitControlFiles(writable []string) []string {
 		}
 		addExisting(wt.gitFile)
 		if wt.gitDir != "" && pathInAnyWritable(wt.gitDir, writable) {
-			appendGitControlDir(wt.gitDir, "config", "config.worktree", "hooks", filepath.Join("info", "attributes"))
+			rels := []string{"config", "config.worktree", "hooks", filepath.Join("info", "attributes")}
+			appendGitControlDir(wt.gitDir, rels, rels)
 		}
 		if wt.commonDir != "" && pathInAnyWritable(wt.commonDir, writable) {
-			appendGitControlDir(wt.commonDir, "config", "hooks", filepath.Join("info", "attributes"))
+			rels := []string{"config", "hooks", filepath.Join("info", "attributes")}
+			appendGitControlDir(wt.commonDir, rels, rels)
 		}
 	}
 	return out
