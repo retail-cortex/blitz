@@ -17,6 +17,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -282,4 +283,16 @@ func TestSharedMCPElicitationWithoutAskerDeclines(t *testing.T) {
 	res, err := m.elicit(s, &mcp.ElicitRequest{Params: &mcp.ElicitParams{Message: "ok?"}})
 	require.NoError(t, err)
 	assert.Equal(t, "decline", res.Action)
+}
+
+// Writing to a stopped mcpProc reports io.ErrClosedPipe rather than
+// os.ErrClosed so mcptoolset refreshes the session instead of failing.
+func TestMCPProcWriteAfterCloseReturnsErrClosedPipe(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer r.Close()
+	p := &mcpProc{stdin: w, done: make(chan struct{})}
+	p.closeStdin()
+	_, err = p.Write([]byte("x"))
+	assert.ErrorIs(t, err, io.ErrClosedPipe)
 }

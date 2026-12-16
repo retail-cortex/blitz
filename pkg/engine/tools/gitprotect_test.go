@@ -430,3 +430,83 @@ func TestReadSmallTextAndCommondirRejectSymlinks(t *testing.T) {
 	assert.Equal(t, wtGit, resolved.gitDir)
 	assert.Empty(t, resolved.commonDir, "resolveWorktreeGit must ignore symlinked commondir")
 }
+
+func TestBlitzWorktreeGitWritableDirs(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	// Non-Blitz path returns nil.
+	assert.Nil(t, blitzWorktreeGitWritableDirs(""))
+	outside := filepath.Join(base, "other-wt")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	assert.Nil(t, blitzWorktreeGitWritableDirs(outside))
+
+	// Valid Blitz worktree under <repo>/.blitz/worktrees/<name>.
+	repo := filepath.Join(base, "repo")
+	mainGit := filepath.Join(repo, ".git")
+	wtGit := filepath.Join(mainGit, "worktrees", "wt-1")
+	wtRoot := filepath.Join(repo, ".blitz", "worktrees", "wt-1")
+	require.NoError(t, os.MkdirAll(wtGit, 0o755))
+	require.NoError(t, os.MkdirAll(wtRoot, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wtGit, "commondir"), []byte("../..\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGit+"\n"), 0o644))
+
+	assert.Equal(t, []string{wtGit, mainGit}, blitzWorktreeGitWritableDirs(wtRoot))
+
+	// Mismatched gitdir pointer must not be trusted.
+	rogueWT := filepath.Join(repo, ".blitz", "worktrees", "rogue")
+	rogueGit := filepath.Join(mainGit, "worktrees", "rogue")
+	require.NoError(t, os.MkdirAll(rogueGit, 0o755))
+	require.NoError(t, os.MkdirAll(rogueWT, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(rogueWT, ".git"), []byte("gitdir: "+wtGit+"\n"), 0o644))
+	assert.Nil(t, blitzWorktreeGitWritableDirs(rogueWT))
+
+	// Symlinked .git dir must be rejected.
+	symRepo := filepath.Join(base, "symrepo")
+	symWT := filepath.Join(symRepo, ".blitz", "worktrees", "wt-1")
+	require.NoError(t, os.MkdirAll(symWT, 0o755))
+	if err := os.Symlink(mainGit, filepath.Join(symRepo, ".git")); err == nil {
+		require.NoError(t, os.WriteFile(filepath.Join(symWT, ".git"), []byte("gitdir: "+wtGit+"\n"), 0o644))
+		assert.Nil(t, blitzWorktreeGitWritableDirs(symWT))
+	}
+}
+
+func TestBuildOSSandboxBlitzWorktree(t *testing.T) {
+	orig := platformSandbox
+	t.Cleanup(func() { platformSandbox = orig })
+	var gotSpec OSSandboxSpec
+	platformSandbox = func(spec OSSandboxSpec) (sandboxWrapper, error) {
+		gotSpec = spec
+		return prefixWrapper("sbx"), nil
+	}
+
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	repo := filepath.Join(base, "repo")
+	mainGit := filepath.Join(repo, ".git")
+	wtGit := filepath.Join(mainGit, "worktrees", "wt-1")
+	wtRoot := filepath.Join(repo, ".blitz", "worktrees", "wt-1")
+	require.NoError(t, os.MkdirAll(wtGit, 0o755))
+	require.NoError(t, os.MkdirAll(wtRoot, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wtGit, "commondir"), []byte("../..\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGit+"\n"), 0o644))
+
+	ws, err := OpenWorkspace(WorkspaceOptions{Dir: wtRoot})
+	require.NoError(t, err)
+	defer ws.Close()
+	_, err = buildOSSandbox(ws, config.SandboxConfig{Shell: string(SandboxRequired)})
+	require.NoError(t, err)
+	assert.Contains(t, gotSpec.WritableDirs, wtGit)
+	assert.Contains(t, gotSpec.WritableDirs, mainGit)
+	assert.Equal(t, ws.RootDirs(), gotSpec.ScanDirs)
+
+	// Read-only workspace must not make parent git dirs writable.
+	gotSpec = OSSandboxSpec{}
+	roWS, err := OpenWorkspace(WorkspaceOptions{Dir: wtRoot, ReadOnly: "viewer"})
+	require.NoError(t, err)
+	defer roWS.Close()
+	_, err = buildOSSandbox(roWS, config.SandboxConfig{Shell: string(SandboxRequired)})
+	require.NoError(t, err)
+	assert.NotContains(t, gotSpec.WritableDirs, wtGit)
+	assert.NotContains(t, gotSpec.WritableDirs, mainGit)
+}

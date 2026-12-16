@@ -112,6 +112,62 @@ func resolveWorktreeGit(root string) (worktreeGitPaths, bool) {
 	return out, true
 }
 
+// blitzWorktreeGitWritableDirs returns the parent repository's
+// .git/worktrees/<name> and .git directories when wsDir is a Blitz-managed
+// worktree (<repo>/.blitz/worktrees/<name>) whose pointer metadata matches the
+// structurally derived directories on disk. That lets git add/commit inside a
+// worktree session succeed under the OS sandbox while gitprotect keeps git's
+// config, hooks, and attributes read-only (SH-23b, PAR-CFG-06).
+func blitzWorktreeGitWritableDirs(wsDir string) []string {
+	if wsDir == "" {
+		return nil
+	}
+	canon := filepath.Clean(wsDir)
+	if real, err := filepath.EvalSymlinks(canon); err == nil {
+		canon = filepath.Clean(real)
+	}
+	name := filepath.Base(canon)
+	worktreesDir := filepath.Dir(canon)
+	blitzDir := filepath.Dir(worktreesDir)
+	repoDir := filepath.Dir(blitzDir)
+	if name == "" || name == "." || name == ".." ||
+		filepath.Base(worktreesDir) != "worktrees" ||
+		filepath.Base(blitzDir) != ".blitz" ||
+		repoDir == blitzDir {
+		return nil
+	}
+	if !isRealDir(blitzDir) || !isRealDir(worktreesDir) || !isRealDir(canon) {
+		return nil
+	}
+	wantCommon := filepath.Join(repoDir, ".git")
+	wantWorktrees := filepath.Join(wantCommon, "worktrees")
+	wantGitDir := filepath.Join(wantWorktrees, name)
+	if !isRealDir(wantCommon) || !isRealDir(wantWorktrees) || !isRealDir(wantGitDir) {
+		return nil
+	}
+	wt, ok := resolveWorktreeGit(canon)
+	if !ok || !sameCleanPath(wt.gitDir, wantGitDir) || !sameCleanPath(wt.commonDir, wantCommon) {
+		return nil
+	}
+	return []string{wt.gitDir, wt.commonDir}
+}
+
+func isRealDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsDir()
+}
+
+func sameCleanPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if caseInsensitiveFS {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 func readSmallText(path string, maxBytes int64) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
@@ -265,8 +321,8 @@ func gitControlFiles(writable []string) []string {
 			out = append(out, p)
 		}
 	}
-	appendGitControlDir := func(g string, rels ...string) {
-		ensureGitControl(g)
+	appendGitControlDir := func(g string, ensure, rels []string) {
+		ensureGitControl(g, ensure...)
 		for _, rel := range rels {
 			addExisting(filepath.Join(g, rel))
 		}
@@ -280,7 +336,11 @@ func gitControlFiles(writable []string) []string {
 				dirs = append(dirs, mods...)
 			}
 			for _, g := range dirs {
-				appendGitControlDir(g, "config", "config.worktree", "hooks", filepath.Join("info", "attributes"))
+				appendGitControlDir(
+					g,
+					[]string{"hooks", filepath.Join("info", "attributes")},
+					[]string{"config", "config.worktree", "hooks", filepath.Join("info", "attributes")},
+				)
 			}
 			continue
 		}
@@ -290,28 +350,43 @@ func gitControlFiles(writable []string) []string {
 		}
 		addExisting(wt.gitFile)
 		if wt.gitDir != "" && pathInAnyWritable(wt.gitDir, writable) {
-			appendGitControlDir(wt.gitDir, "config", "config.worktree", "hooks", filepath.Join("info", "attributes"))
+			rels := []string{"config", "config.worktree", "hooks", filepath.Join("info", "attributes")}
+			appendGitControlDir(wt.gitDir, rels, rels)
 		}
 		if wt.commonDir != "" && pathInAnyWritable(wt.commonDir, writable) {
-			appendGitControlDir(wt.commonDir, "config", "hooks", filepath.Join("info", "attributes"))
+			rels := []string{"config", "hooks", filepath.Join("info", "attributes")}
+			appendGitControlDir(wt.commonDir, rels, rels)
 		}
 	}
 	return out
 }
 
-// ensureGitControl makes git dir g's hooks folder and info/attributes
-// when they're missing, empty, so bubblewrap can bind them read-only.
-// One that can't be made is left; the bind then skips it, as before.
-func ensureGitControl(g string) {
-	if _, err := os.Lstat(filepath.Join(g, "hooks")); os.IsNotExist(err) {
-		_ = os.Mkdir(filepath.Join(g, "hooks"), 0o755)
-	}
-	attrs := filepath.Join(g, "info", "attributes")
-	if _, err := os.Lstat(attrs); os.IsNotExist(err) {
-		if os.MkdirAll(filepath.Join(g, "info"), 0o755) == nil {
-			if f, err := os.OpenFile(attrs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err == nil {
+// ensureGitControl makes missing control targets under git dir g empty so
+// bubblewrap can bind them read-only. One that can't be made is left; the
+// bind then skips it, as before.
+func ensureGitControl(g string, rels ...string) {
+	touchEmpty := func(p string) {
+		if _, err := os.Lstat(p); os.IsNotExist(err) {
+			if f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err == nil {
 				_ = f.Close()
 			}
+		}
+	}
+	for _, rel := range rels {
+		p := filepath.Join(g, rel)
+		switch rel {
+		case "hooks":
+			if _, err := os.Lstat(p); os.IsNotExist(err) {
+				_ = os.Mkdir(p, 0o755)
+			}
+		case filepath.Join("info", "attributes"):
+			if _, err := os.Lstat(p); os.IsNotExist(err) {
+				if os.MkdirAll(filepath.Join(g, "info"), 0o755) == nil {
+					touchEmpty(p)
+				}
+			}
+		default:
+			touchEmpty(p)
 		}
 	}
 }

@@ -234,12 +234,16 @@ func (s *mcpServer) stopProcess() {
 		return
 	}
 	s.sessionMu.Lock()
+	cs := s.session
 	s.session = nil
 	s.sessionMu.Unlock()
 	s.stateMu.Lock()
 	s.listed, s.tools, s.lastErr = false, 0, ""
 	s.stateMu.Unlock()
 	s.transport.stopCurrent()
+	if cs != nil {
+		_ = cs.Close()
+	}
 }
 
 // restartShared starts the shared server s afresh for every workspace
