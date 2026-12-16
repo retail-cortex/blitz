@@ -17,6 +17,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "specs",
     srcs = [
+        "comments.go",
         "declaration.go",
         "evidence.go",
         "ledger.go",
@@ -30,6 +31,7 @@ go_library(
 go_test(
     name = "specs_test",
     srcs = [
+        "comments_test.go",
         "declaration_test.go",
         "ledger_test.go",
         "progress_test.go",

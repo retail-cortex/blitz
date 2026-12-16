@@ -124,6 +124,11 @@ type SpecBackend interface {
 	// PlanSpec is how the spec at path would be implemented: what's left,
 	// what it waits for, and the prompt for an agent.
 	PlanSpec(path string) (SpecPlan, error)
+	// ListSpecComments, AddSpecComment, and ResolveSpecComment manage persisted
+	// inline review comments stored in .agents/.ledger/ (Implements: REV-03).
+	ListSpecComments(path string, includeResolved bool) ([]SpecComment, error)
+	AddSpecComment(ctx context.Context, path string, in SpecCommentInput) (SpecComment, error)
+	ResolveSpecComment(ctx context.Context, path, id string, resolved bool, resolution string) (SpecComment, error)
 }
 
 // TurnBackend handles executing turns and steering active turns.

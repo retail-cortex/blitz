@@ -49,6 +49,10 @@ type SpecSummary struct {
 	Done      bool
 	Next      bool
 	BlockedBy []int
+	// UnresolvedComments and BlockingComments count persisted review comments
+	// in .agents/.ledger/ (Implements: REV-04).
+	UnresolvedComments int
+	BlockingComments   int
 }
 
 // SpecFinding is something a review found in a spec.
@@ -125,15 +129,48 @@ type SpecDrift struct {
 }
 
 // SpecVerification is a spec's verification: its requirements as found,
-// and (an approved spec's) those that drifted; with the model, what it
-// cost, or (estimate) what it would cost and whether the model has a price.
+// (an approved spec's) those that drifted, and any unresolved blocking review
+// comments (REV-04); with the model, what it cost, or (estimate) what it would
+// cost and whether the model has a price.
 type SpecVerification struct {
-	Requirements []SpecRequirement
-	Drift        []SpecDrift
-	CostUSD      float64
-	EstimatedUSD float64
-	Priced       bool
-	Problem      string
+	Requirements     []SpecRequirement
+	Drift            []SpecDrift
+	BlockingComments []SpecComment
+	CostUSD          float64
+	EstimatedUSD     float64
+	Priced           bool
+	Problem          string
+}
+
+// SpecComment is a persisted inline review comment stored in .agents/.ledger/
+// tied to a spec requirement ID and/or line range (Implements: REV-03, REV-04).
+type SpecComment struct {
+	ID            string
+	Spec          string
+	RequirementID string
+	StartLine     int
+	EndLine       int
+	Snippet       string
+	Body          string
+	Author        string
+	Blocking      bool
+	Resolved      bool
+	Resolution    string
+	ResolvedBy    string
+	CreatedAt     time.Time
+	ResolvedAt    time.Time
+}
+
+// SpecCommentInput holds the fields required to add a persisted spec review
+// comment (Implements: REV-03).
+type SpecCommentInput struct {
+	RequirementID string
+	StartLine     int
+	EndLine       int
+	Snippet       string
+	Body          string
+	Author        string
+	Blocking      bool
 }
 
 // SpecChange is a requirement that differs from its spec's approval: its

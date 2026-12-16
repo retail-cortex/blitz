@@ -187,6 +187,7 @@ go_test(
         "skills_edit_test.go",
         "skills_test.go",
         "skillscenarios_test.go",
+        "spec_comments_test.go",
         "tasks_test.go",
         "terminal_test.go",
         "threadprocs_test.go",

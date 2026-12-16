@@ -93,7 +93,8 @@ func (r *Remote) ListSpecs() ([]api.SpecSummary, error) {
 		out[i] = api.SpecSummary{File: s.File, Path: s.Path, Number: int(s.Number), Title: s.Title, Status: s.Status, DependsOn: ints(s.DependsOn),
 			Items: int(s.Items), Errors: int(s.Errors), Warnings: int(s.Warnings), OpenQuestions: int(s.OpenQuestions),
 			Approved: s.Approved, Traced: int(s.Traced), Implemented: int(s.Implemented), Changed: int(s.Changed),
-			Done: s.Done, Next: s.Next, BlockedBy: ints(s.BlockedBy)}
+			Done: s.Done, Next: s.Next, BlockedBy: ints(s.BlockedBy),
+			UnresolvedComments: int(s.UnresolvedComments), BlockingComments: int(s.BlockingComments)}
 	}
 	return out, nil
 }
@@ -151,11 +152,103 @@ func (r *Remote) VerifySpec(ctx context.Context, path string, judge, estimate bo
 	if err != nil {
 		return api.SpecVerification{}, fromAPI(err)
 	}
-	out := api.SpecVerification{Requirements: specRequirements(res.Msg.Requirements), CostUSD: res.Msg.CostUsd, EstimatedUSD: res.Msg.EstimatedUsd, Priced: res.Msg.Priced, Problem: res.Msg.Problem}
+	out := api.SpecVerification{
+		Requirements:     specRequirements(res.Msg.Requirements),
+		BlockingComments: fromSpecComments(res.Msg.BlockingComments),
+		CostUSD:          res.Msg.CostUsd,
+		EstimatedUSD:     res.Msg.EstimatedUsd,
+		Priced:           res.Msg.Priced,
+		Problem:          res.Msg.Problem,
+	}
 	for _, d := range res.Msg.Drift {
 		out.Drift = append(out.Drift, api.SpecDrift{ID: d.Id, Why: d.Why})
 	}
 	return out, nil
+}
+
+func fromSpecComment(c *pb.SpecReviewComment) api.SpecComment {
+	if c == nil {
+		return api.SpecComment{}
+	}
+	out := api.SpecComment{
+		ID:            c.Id,
+		Spec:          c.Spec,
+		RequirementID: c.RequirementId,
+		StartLine:     int(c.StartLine),
+		EndLine:       int(c.EndLine),
+		Snippet:       c.Snippet,
+		Body:          c.Body,
+		Author:        c.Author,
+		Blocking:      c.Blocking,
+		Resolved:      c.Resolved,
+		Resolution:    c.Resolution,
+		ResolvedBy:    c.ResolvedBy,
+	}
+	if c.CreatedAt != nil {
+		out.CreatedAt = c.CreatedAt.AsTime()
+	}
+	if c.ResolvedAt != nil {
+		out.ResolvedAt = c.ResolvedAt.AsTime()
+	}
+	return out
+}
+
+func fromSpecComments(list []*pb.SpecReviewComment) []api.SpecComment {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]api.SpecComment, len(list))
+	for i, c := range list {
+		out[i] = fromSpecComment(c)
+	}
+	return out
+}
+
+// ListSpecComments lists persisted spec review comments (WorkspaceService.ListSpecComments; REV-03).
+func (r *Remote) ListSpecComments(path string, includeResolved bool) ([]api.SpecComment, error) {
+	res, err := r.workspaces.ListSpecComments(context.Background(), connect.NewRequest(&pb.ListSpecCommentsRequest{
+		Workspace:       r.dir,
+		Path:            path,
+		IncludeResolved: includeResolved,
+	}))
+	if err != nil {
+		return nil, fromAPI(err)
+	}
+	return fromSpecComments(res.Msg.Comments), nil
+}
+
+// AddSpecComment persists a new inline spec review comment (WorkspaceService.AddSpecComment; REV-03).
+func (r *Remote) AddSpecComment(ctx context.Context, path string, in api.SpecCommentInput) (api.SpecComment, error) {
+	res, err := r.workspaces.AddSpecComment(ctx, connect.NewRequest(&pb.AddSpecCommentRequest{
+		Workspace:     r.dir,
+		Path:          path,
+		RequirementId: in.RequirementID,
+		StartLine:     int32(in.StartLine),
+		EndLine:       int32(in.EndLine),
+		Snippet:       in.Snippet,
+		Body:          in.Body,
+		Author:        in.Author,
+		Blocking:      in.Blocking,
+	}))
+	if err != nil {
+		return api.SpecComment{}, fromAPI(err)
+	}
+	return fromSpecComment(res.Msg.Comment), nil
+}
+
+// ResolveSpecComment resolves or reopens a persisted spec review comment (WorkspaceService.ResolveSpecComment; REV-03).
+func (r *Remote) ResolveSpecComment(ctx context.Context, path, id string, resolved bool, resolution string) (api.SpecComment, error) {
+	res, err := r.workspaces.ResolveSpecComment(ctx, connect.NewRequest(&pb.ResolveSpecCommentRequest{
+		Workspace:  r.dir,
+		Path:       path,
+		Id:         id,
+		Resolved:   resolved,
+		Resolution: resolution,
+	}))
+	if err != nil {
+		return api.SpecComment{}, fromAPI(err)
+	}
+	return fromSpecComment(res.Msg.Comment), nil
 }
 
 // ints are ints from the wire.

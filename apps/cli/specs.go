@@ -36,6 +36,10 @@ var errSpecErrors = errors.New("the specification has errors")
 // drifted (SDD-31, SDD-40).
 var errSpecDrift = errors.New("approved requirements drifted")
 
+// errSpecBlockingComments fails `blitz spec verify --ci` when unresolved
+// blocking review comments exist (Implements: REV-04).
+var errSpecBlockingComments = errors.New("unresolved blocking review comments remain")
+
 // newSpecCommand is `blitz spec list|review|approve|verify|impact`: the
 // project's specification (.agents/specs, as /spec writes it), listed in
 // order, reviewed, approved, verified and its changes' impact scanned, as
@@ -160,6 +164,7 @@ func newSpecCommand(g *globalFlags) *cobra.Command {
 			estimate := weigh && !yes
 			total := 0.0
 			drifted := 0
+			blocked := 0
 			for _, a := range args {
 				v, err := r.VerifySpec(cmd.Context(), specArg(a), weigh, estimate)
 				if err != nil {
@@ -180,6 +185,19 @@ func newSpecCommand(g *globalFlags) *cobra.Command {
 					fmt.Fprintln(out, i18n.T("spec.cli_drift."+d.Why, "spec", specArg(a), "id", d.ID))
 					drifted++
 				}
+				// Implements: REV-04 — include unresolved blocking comments in blitz spec verify diagnostics.
+				for _, c := range v.BlockingComments {
+					at := specArg(a)
+					if c.StartLine > 0 {
+						at = fmt.Sprintf("%s:%d", at, c.StartLine)
+					}
+					target := c.RequirementID
+					if target == "" {
+						target = c.ID
+					}
+					fmt.Fprintln(out, i18n.T("spec.cli_blocking_comment", "where", at, "target", target, "body", c.Body))
+					blocked++
+				}
 			}
 			switch {
 			case estimate:
@@ -189,6 +207,9 @@ func newSpecCommand(g *globalFlags) *cobra.Command {
 			}
 			if ci && drifted > 0 {
 				return withCode(exitFailure, errSpecDrift)
+			}
+			if ci && blocked > 0 {
+				return withCode(exitFailure, errSpecBlockingComments)
 			}
 			return nil
 		},
@@ -331,6 +352,9 @@ func specCounts(s api.SpecSummary) string {
 	}
 	if s.OpenQuestions > 0 {
 		parts = append(parts, i18n.N("spec.cli_questions", s.OpenQuestions))
+	}
+	if s.UnresolvedComments > 0 {
+		parts = append(parts, i18n.N("spec.cli_comments", s.UnresolvedComments))
 	}
 	return strings.Join(parts, ", ")
 }

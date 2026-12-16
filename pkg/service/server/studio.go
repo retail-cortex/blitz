@@ -59,6 +59,7 @@ func (h workspaceService) ListSpecs(ctx context.Context, r req[pb.ListSpecsReque
 			Items: int32(s.Items), Errors: int32(s.Errors), Warnings: int32(s.Warnings), OpenQuestions: int32(s.OpenQuestions),
 			Approved: s.Approved, Traced: int32(s.Traced), Implemented: int32(s.Implemented), Changed: int32(s.Changed),
 			Done: s.Done, Next: s.Next, BlockedBy: ints32(s.BlockedBy),
+			UnresolvedComments: int32(s.UnresolvedComments), BlockingComments: int32(s.BlockingComments),
 		})
 	}
 	return ok(out)
@@ -89,8 +90,10 @@ func specReview(rev api.SpecReview) *pb.ReviewSpecResponse {
 // specError is a spec call's error on the wire.
 func specError(err error) error {
 	switch {
-	case errors.Is(err, engine.ErrNotASpec):
+	case errors.Is(err, engine.ErrNotASpec), errors.Is(err, engine.ErrEmptyComment):
 		return invalid(err)
+	case errors.Is(err, engine.ErrSpecCommentNotFound):
+		return apiError(connect.CodeNotFound, "SPEC_COMMENT_NOT_FOUND", err)
 	case errors.Is(err, engine.ErrSpecNotReady):
 		return apiError(connect.CodeFailedPrecondition, "SPEC_NOT_READY", err)
 	}
@@ -149,7 +152,14 @@ func (h workspaceService) VerifySpec(ctx context.Context, r req[pb.VerifySpecReq
 	if err != nil {
 		return nil, specError(err)
 	}
-	out := &pb.VerifySpecResponse{Requirements: specRequirements(v.Requirements), CostUsd: v.CostUSD, EstimatedUsd: v.EstimatedUSD, Priced: v.Priced, Problem: v.Problem}
+	out := &pb.VerifySpecResponse{
+		Requirements:     specRequirements(v.Requirements),
+		BlockingComments: specComments(v.BlockingComments),
+		CostUsd:          v.CostUSD,
+		EstimatedUsd:     v.EstimatedUSD,
+		Priced:           v.Priced,
+		Problem:          v.Problem,
+	}
 	for _, d := range v.Drift {
 		out.Drift = append(out.Drift, &pb.SpecDrift{Id: d.ID, Why: d.Why})
 	}
@@ -224,4 +234,87 @@ func (h workspaceService) PlanSpec(ctx context.Context, r req[pb.PlanSpecRequest
 		return nil, specError(err)
 	}
 	return ok(&pb.PlanSpecResponse{Pending: specRequirements(p.Pending), BlockedBy: ints32(p.BlockedBy), Prompt: p.Prompt})
+}
+
+// specComment converts an api.SpecComment to its protobuf representation (Implements: REV-03).
+func specComment(c api.SpecComment) *pb.SpecReviewComment {
+	m := &pb.SpecReviewComment{
+		Id:            c.ID,
+		Spec:          c.Spec,
+		RequirementId: c.RequirementID,
+		StartLine:     int32(c.StartLine),
+		EndLine:       int32(c.EndLine),
+		Snippet:       c.Snippet,
+		Body:          c.Body,
+		Author:        c.Author,
+		Blocking:      c.Blocking,
+		Resolved:      c.Resolved,
+		Resolution:    c.Resolution,
+		ResolvedBy:    c.ResolvedBy,
+	}
+	if !c.CreatedAt.IsZero() {
+		m.CreatedAt = timestamppb.New(c.CreatedAt)
+	}
+	if !c.ResolvedAt.IsZero() {
+		m.ResolvedAt = timestamppb.New(c.ResolvedAt)
+	}
+	return m
+}
+
+func specComments(list []api.SpecComment) []*pb.SpecReviewComment {
+	out := make([]*pb.SpecReviewComment, len(list))
+	for i, c := range list {
+		out[i] = specComment(c)
+	}
+	return out
+}
+
+// ListSpecComments lists persisted spec review comments from .agents/.ledger/
+// (Implements: REV-03).
+func (h workspaceService) ListSpecComments(ctx context.Context, r req[pb.ListSpecCommentsRequest]) (*connect.Response[pb.ListSpecCommentsResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	list, err := w.ListSpecComments(r.Msg.Path, r.Msg.IncludeResolved)
+	if err != nil {
+		return nil, specError(err)
+	}
+	return ok(&pb.ListSpecCommentsResponse{Comments: specComments(list)})
+}
+
+// AddSpecComment persists a new inline review comment in .agents/.ledger/
+// (Implements: REV-03).
+func (h workspaceService) AddSpecComment(ctx context.Context, r req[pb.AddSpecCommentRequest]) (*connect.Response[pb.AddSpecCommentResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	c, err := w.AddSpecComment(ctx, r.Msg.Path, api.SpecCommentInput{
+		RequirementID: r.Msg.RequirementId,
+		StartLine:     int(r.Msg.StartLine),
+		EndLine:       int(r.Msg.EndLine),
+		Snippet:       r.Msg.Snippet,
+		Body:          r.Msg.Body,
+		Author:        r.Msg.Author,
+		Blocking:      r.Msg.Blocking,
+	})
+	if err != nil {
+		return nil, specError(err)
+	}
+	return ok(&pb.AddSpecCommentResponse{Comment: specComment(c)})
+}
+
+// ResolveSpecComment marks a persisted spec review comment resolved or reopens
+// it in .agents/.ledger/ (Implements: REV-03).
+func (h workspaceService) ResolveSpecComment(ctx context.Context, r req[pb.ResolveSpecCommentRequest]) (*connect.Response[pb.ResolveSpecCommentResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	c, err := w.ResolveSpecComment(ctx, r.Msg.Path, r.Msg.Id, r.Msg.Resolved, r.Msg.Resolution)
+	if err != nil {
+		return nil, specError(err)
+	}
+	return ok(&pb.ResolveSpecCommentResponse{Comment: specComment(c)})
 }

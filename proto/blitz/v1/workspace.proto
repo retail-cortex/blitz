@@ -436,6 +436,13 @@ service WorkspaceService {
   // Says how a spec would be implemented: what's left, what it waits for,
   // and the prompt for an agent (SDD-30).
   rpc PlanSpec(PlanSpecRequest) returns (PlanSpecResponse);
+  // Lists persisted spec review comments from .agents/.ledger/ (REV-03).
+  rpc ListSpecComments(ListSpecCommentsRequest) returns (ListSpecCommentsResponse);
+  // Adds a persisted spec review comment to .agents/.ledger/ (REV-03).
+  rpc AddSpecComment(AddSpecCommentRequest) returns (AddSpecCommentResponse);
+  // Resolves or reopens a persisted spec review comment in .agents/.ledger/
+  // (REV-03).
+  rpc ResolveSpecComment(ResolveSpecCommentRequest) returns (ResolveSpecCommentResponse);
   // Returns the image models Pictures offers and what each can do
   // (spec_058_pictures PIC-01..04).
   rpc ListPictureModels(ListPictureModelsRequest) returns (ListPictureModelsResponse);
@@ -3185,6 +3192,10 @@ message SpecSummary {
   bool next = 16;
   // The dependencies not done it waits for.
   repeated int32 blocked_by = 17;
+  // Unresolved review comments stored in .agents/.ledger/ (REV-04).
+  int32 unresolved_comments = 18;
+  // Unresolved blocking review comments stored in .agents/.ledger/ (REV-04).
+  int32 blocking_comments = 19;
 }
 
 // Response message for WorkspaceService.ListSpecs.
@@ -3288,12 +3299,85 @@ message VerifySpecResponse {
   repeated SpecRequirement requirements = 1;
   // An approved spec's requirements that drifted (SDD-31).
   repeated SpecDrift drift = 6;
+  // Unresolved blocking review comments on the spec (REV-04).
+  repeated SpecReviewComment blocking_comments = 7;
   double cost_usd = 2;
   double estimated_usd = 3;
   // The model has a price (the estimate means something).
   bool priced = 4;
   // Why the model's verdicts didn't come (the check's results are there).
   string problem = 5;
+}
+
+// A persisted inline review comment tied to a spec requirement ID and/or line
+// range in .agents/.ledger/ (REV-03, REV-04).
+message SpecReviewComment {
+  string id = 1;
+  // Spec file name (e.g. "010-inline-review-comments.md").
+  string spec = 2;
+  // Optional requirement ID (e.g. "REV-01").
+  string requirement_id = 3;
+  // 1-based line range in the spec file (0 if not line-anchored).
+  int32 start_line = 4;
+  int32 end_line = 5;
+  // Optional quoted snippet from the spec.
+  string snippet = 6;
+  string body = 7;
+  string author = 8;
+  // When true, an unresolved comment surfaces in blitz spec verify (REV-04).
+  bool blocking = 9;
+  bool resolved = 10;
+  string resolution = 11;
+  string resolved_by = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp resolved_at = 14;
+}
+
+// Request message for WorkspaceService.ListSpecComments.
+message ListSpecCommentsRequest {
+  string workspace = 1;
+  // Spec path (e.g. ".agents/specs/010-inline-review-comments.md"), or "" for all specs.
+  string path = 2;
+  // When true, include resolved comments alongside unresolved ones.
+  bool include_resolved = 3;
+}
+
+// Response message for WorkspaceService.ListSpecComments.
+message ListSpecCommentsResponse {
+  repeated SpecReviewComment comments = 1;
+}
+
+// Request message for WorkspaceService.AddSpecComment.
+message AddSpecCommentRequest {
+  string workspace = 1;
+  string path = 2;
+  string requirement_id = 3;
+  int32 start_line = 4;
+  int32 end_line = 5;
+  string snippet = 6;
+  string body = 7;
+  string author = 8;
+  bool blocking = 9;
+}
+
+// Response message for WorkspaceService.AddSpecComment.
+message AddSpecCommentResponse {
+  SpecReviewComment comment = 1;
+}
+
+// Request message for WorkspaceService.ResolveSpecComment.
+message ResolveSpecCommentRequest {
+  string workspace = 1;
+  string path = 2;
+  string id = 3;
+  // True to resolve the comment; false to reopen it.
+  bool resolved = 4;
+  string resolution = 5;
+}
+
+// Response message for WorkspaceService.ResolveSpecComment.
+message ResolveSpecCommentResponse {
+  SpecReviewComment comment = 1;
 }
 
 // A requirement that differs from its spec's approval.

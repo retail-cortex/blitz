@@ -44,11 +44,13 @@ const (
 	Contradicted = "contradicted"
 )
 
-// Ledger is one spec's entry: its approval and its requirements' traces.
+// Ledger is one spec's entry: its approval, its requirements' traces, and its
+// persisted review comments (Implements: REV-03).
 type Ledger struct {
 	Spec     string            `json:"spec"`
 	Approved *Approval         `json:"approved,omitempty"`
 	Items    map[string]*Trace `json:"items"`
+	Comments []ReviewComment   `json:"comments,omitempty"`
 }
 
 // Approval is when a spec was approved, by whom, and its text's hash.

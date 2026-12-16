@@ -116,6 +116,21 @@ func TestSpecCommand(t *testing.T) {
 	assert.Contains(t, out, "Implement Orders (.agents/specs/002-orders.md).")
 	assert.Contains(t, out, "- ORD-01: Checkout is fast.")
 	assert.Contains(t, out, "It waits for 007", "on stderr, mixed in here")
+
+	// Unresolved blocking review comments surface in blitz spec verify and fail --ci (REV-04).
+	_, err = runCLI(t, "spec", "approve", "001-overview.md", "--dir", ws)
+	require.NoError(t, err)
+	ledgerPath := filepath.Join(ws, ".agents", ".ledger", "specs", "001-overview.json")
+	ledgerRaw, err := os.ReadFile(ledgerPath)
+	require.NoError(t, err)
+	patched := strings.Replace(string(ledgerRaw), "\n}\n", ",\n  \"comments\": [{\"id\": \"rev-11111111\", \"requirement_id\": \"OV-01\", \"start_line\": 3, \"end_line\": 3, \"body\": \"Clarify till failover\", \"blocking\": true, \"created_at\": \"2026-11-08T00:00:00Z\"}]\n}\n", 1)
+	require.NoError(t, os.WriteFile(ledgerPath, []byte(patched), 0o644))
+	out, err = runCLI(t, "spec", "verify", "001-overview.md", "--ci", "--dir", ws)
+	assert.ErrorIs(t, err, errSpecBlockingComments)
+	assert.Contains(t, out, ".agents/specs/001-overview.md:3: blocking review comment (OV-01): Clarify till failover")
+	out, err = runCLI(t, "spec", "list", "--dir", ws)
+	require.NoError(t, err)
+	assert.Contains(t, out, "1 comment")
 }
 
 // The model's findings and report, as printed.

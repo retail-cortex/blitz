@@ -16,19 +16,21 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { mdiAlertCircleOutline, mdiAlertOutline, mdiArrowLeft, mdiArrowRightBoldCircleOutline, mdiAutoFix, mdiCheckDecagramOutline, mdiHammerWrench, mdiTimerSandEmpty, mdiFormatListBulleted, mdiMagnifyScan, mdiTableLarge, mdiCheckCircleOutline, mdiCompare, mdiContentSaveOutline, mdiDeleteOutline, mdiFileDocumentOutline, mdiFormatListNumbered, mdiInformationOutline, mdiLoading, mdiPlus, mdiRobotOutline, mdiShieldSearch, mdiUndoVariant } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiAlertOutline, mdiArrowLeft, mdiArrowRightBoldCircleOutline, mdiAutoFix, mdiCheckDecagramOutline, mdiCommentTextMultipleOutline, mdiHammerWrench, mdiTimerSandEmpty, mdiFormatListBulleted, mdiMagnifyScan, mdiTableLarge, mdiCheckCircleOutline, mdiCompare, mdiContentSaveOutline, mdiDeleteOutline, mdiFileDocumentOutline, mdiFormatListNumbered, mdiInformationOutline, mdiLoading, mdiPlus, mdiRobotOutline, mdiShieldSearch, mdiUndoVariant } from "@mdi/js";
 import { Button, Dialog, Field, Icon, IconButton, useSnackbar } from "@blitz/webui";
 import { files, workspaces } from "../api";
 import { message, reason } from "../errors";
-import type { ImpactSpecResponse, PlanSpecResponse, SpecFinding, SpecRequirement, SpecSummary } from "../gen/blitz/v1/workspace_pb";
+import type { ImpactSpecResponse, PlanSpecResponse, SpecFinding, SpecRequirement, SpecReviewComment, SpecSummary } from "../gen/blitz/v1/workspace_pb";
 import { copyText } from "../clipboard";
-import { compose, showView } from "../events";
+import { addReviewComment, compose, showView } from "../events";
+import type { VisualReviewComment } from "../files/visual/reviewComment";
 import { t, tn } from "../i18n";
 import { cost } from "../workflowRuns";
 import { ComposeDialog } from "./ComposeDialog";
 import { DraftButton } from "./Draft";
 import { MarkdownField } from "./MarkdownField";
 import { ConfirmDialog, useDiscardGuard } from "./paneParts";
+import { commentCountsByRequirement, SpecCommentsPanel, type SpecCommentDraft, type SpecCommentSubmit } from "./SpecComments";
 import { applyHunks, lineHunks, newSpecFile, newSpecText, specsDir, specsIndex } from "./specs";
 import { ImpactPanel, RequirementTable, stepsText } from "./SpecTrace";
 
@@ -87,6 +89,11 @@ export function SpecsPane({ workspace, onDirty, onLeave }: { workspace: string; 
   const [impactEstimate, setImpactEstimate] = useState<{ usd: number; priced: boolean } | null>(null);
   // How the open spec would be implemented (SDD-30).
   const [plan, setPlan] = useState<PlanSpecResponse | null>(null);
+  // Persisted spec review comments in .agents/.ledger/ (Implements: REV-01, REV-03, REV-04).
+  const [comments, setComments] = useState<SpecReviewComment[]>([]);
+  const [commentDraft, setCommentDraft] = useState<SpecCommentDraft | null>(null);
+  const [commentBusy, setCommentBusy] = useState(false);
+  const commentsByReq = useMemo(() => commentCountsByRequirement(comments), [comments]);
 
   const refresh = useCallback(async () => {
     try {
@@ -120,6 +127,73 @@ export function SpecsPane({ workspace, onDirty, onLeave }: { workspace: string; 
       (r) => setReqs(r.requirements),
       (e) => snack(message(e), { error: true }),
     );
+  const loadComments = (p: string) =>
+    workspaces.listSpecComments({ workspace, path: p, includeResolved: true }).then(
+      (r) => setComments(r.comments),
+      (e) => snack(message(e), { error: true }),
+    );
+  const addComment = async (c: SpecCommentSubmit) => {
+    if (!open) return;
+    setCommentBusy(true);
+    try {
+      await workspaces.addSpecComment({
+        workspace,
+        path: open.spec.path,
+        requirementId: c.requirementId,
+        startLine: c.startLine,
+        endLine: c.endLine,
+        snippet: c.snippet,
+        body: c.body,
+        author: "",
+        blocking: c.blocking,
+      });
+      // Implements: REV-01 — reuse review_comment attachment model alongside ledger persistence.
+      addReviewComment({
+        dir: workspace,
+        path: open.spec.path,
+        startLine: c.startLine || 1,
+        endLine: c.endLine || c.startLine || 1,
+        snippet: [c.requirementId ? `[${c.requirementId}]` : "", c.snippet].filter(Boolean).join(" "),
+        comment: c.body,
+      });
+      snack(t("desktop.review.saved"));
+      await loadComments(open.spec.path);
+      void refresh();
+    } catch (e) {
+      snack(message(e), { error: true });
+    } finally {
+      setCommentBusy(false);
+    }
+  };
+  const onVisualComment = (c: VisualReviewComment) => {
+    if (!open || open.spec.file === specsIndex) {
+      addReviewComment({ dir: workspace, path: c.path, startLine: c.startLine, endLine: c.endLine, snippet: c.snippet, comment: c.comment });
+      snack(t("desktop.review.added"));
+      return;
+    }
+    void addComment({
+      requirementId: c.requirementId ?? "",
+      startLine: c.startLine,
+      endLine: c.endLine,
+      snippet: c.snippet,
+      body: c.comment,
+      blocking: !!c.blocking,
+    });
+  };
+  const resolveComment = async (id: string, resolved: boolean, resolution: string) => {
+    if (!open) return;
+    setCommentBusy(true);
+    try {
+      await workspaces.resolveSpecComment({ workspace, path: open.spec.path, id, resolved, resolution });
+      snack(t(resolved ? "desktop.review.resolved_notice" : "desktop.review.reopened_notice"));
+      await loadComments(open.spec.path);
+      void refresh();
+    } catch (e) {
+      snack(message(e), { error: true });
+    } finally {
+      setCommentBusy(false);
+    }
+  };
   const begin = (spec: SpecSummary, body: string, version: string) => {
     setOpen({ spec, base: body, version });
     setText(body);
@@ -127,9 +201,14 @@ export function SpecsPane({ workspace, onDirty, onLeave }: { workspace: string; 
     setChecks([]);
     setJudged(null);
     setReqs([]);
+    setComments([]);
+    setCommentDraft(null);
     setChangedSince(0);
     setImpact(null);
-    if (spec.file !== specsIndex) void trace(spec.path);
+    if (spec.file !== specsIndex) {
+      void trace(spec.path);
+      void loadComments(spec.path);
+    }
   };
   const showMatrix = async () => {
     try {
@@ -176,8 +255,10 @@ export function SpecsPane({ workspace, onDirty, onLeave }: { workspace: string; 
       }
       setReqs(v.requirements);
       if (v.problem) snack(t("desktop.specs.verify_problem", { problem: v.problem }), { error: true });
+      else if (v.blockingComments.length) snack(tn("desktop.review.blocking_verify", v.blockingComments.length), { error: true });
       else if (v.drift.length) snack(tn("desktop.specs.drifted", v.drift.length, { ids: v.drift.map((d) => d.id).join(", ") }), { error: true });
       else snack(judge ? t("desktop.specs.verified_cost", { cost: cost(v.costUsd) }) : t("desktop.specs.verified"));
+      void loadComments(open.spec.path);
       void refresh();
     } catch (e) {
       snack(message(e), { error: true });
@@ -369,6 +450,11 @@ export function SpecsPane({ workspace, onDirty, onLeave }: { workspace: string; 
                   <Icon path={mdiAlertCircleOutline} size="sm" /> {tn("desktop.specs.changed", s.changed)}
                 </span>
               )}
+              {s.unresolvedComments > 0 && (
+                <span className={`row t-body-sm ${s.blockingComments > 0 ? "error-text" : "muted"}`} style={{ gap: 4 }} title={t("desktop.review.spec_comments")}>
+                  <Icon path={mdiCommentTextMultipleOutline} size="sm" /> {s.unresolvedComments}
+                </span>
+              )}
               {s.errors > 0 ? (
                 <span className="row t-body-sm error-text" style={{ gap: 4 }} title={tn("desktop.specs.errors", s.errors)}>
                   <Icon path={mdiAlertCircleOutline} size="sm" /> {s.errors}
@@ -404,6 +490,8 @@ export function SpecsPane({ workspace, onDirty, onLeave }: { workspace: string; 
                 rows={18}
                 height={440}
                 onSave={() => void save()}
+                onComment={onVisualComment}
+                allowBlocking={!isIndex}
                 tools={
                   <>
                     {!isIndex && (
@@ -468,8 +556,33 @@ export function SpecsPane({ workspace, onDirty, onLeave }: { workspace: string; 
                       </Button>
                     )}
                   </div>
-                  <RequirementTable requirements={reqs} />
+                  <RequirementTable
+                    requirements={reqs}
+                    commentsByReq={commentsByReq}
+                    onComment={(r) =>
+                      setCommentDraft({
+                        requirementId: r.id,
+                        startLine: r.line,
+                        endLine: r.line,
+                        snippet: `${r.id}: ${r.text}`,
+                      })
+                    }
+                  />
                 </div>
+              )}
+              {!isIndex && (
+                <SpecCommentsPanel
+                  workspace={workspace}
+                  specPath={open.spec.path}
+                  requirements={reqs}
+                  comments={comments}
+                  draft={commentDraft}
+                  busy={commentBusy}
+                  onDraft={setCommentDraft}
+                  onAdd={addComment}
+                  onResolve={resolveComment}
+                  onAttachNotice={() => snack(t("desktop.review.added"))}
+                />
               )}
             </div>
             <div className="row wrap agent-actions slide-actions">
