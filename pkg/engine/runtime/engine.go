@@ -398,6 +398,7 @@ type Engine struct {
 	steering map[string]int // runs taking steer messages, by session (parallel workflow steps share one)
 
 	notice     func(string)
+	onCompact  func(sessionID, reason string) // notified after compaction completes (Implements: MEM-01)
 	settingsMu sync.RWMutex
 	settings   map[string]config.ModelSettings // model name -> [model_settings]
 	effort     string                          // session-wide reasoning effort (/effort)
@@ -721,7 +722,15 @@ func (e *Engine) Execute(ctx context.Context, sessionID, prompt string, handler 
 		}
 		return handler(ev)
 	}
+	compactionsBefore := 0
+	if e.onCompact != nil && st.adkSessionID == "" {
+		compactionsBefore = e.compactionCount(ctx, adkID)
+	}
 	err = drain(r.Run(ctx, "user", adkID, userContent(prompt, st.attachments), rc), seen)
+	if e.onCompact != nil && st.adkSessionID == "" && e.compactionCount(ctx, adkID) > compactionsBefore {
+		// ADK automatic compaction appended a summary event during this turn (Implements: MEM-01).
+		e.onCompact(sessionID, "auto")
+	}
 	if errors.Is(err, api.ErrContextLength) && !answered && ctx.Err() == nil {
 		// Longer than the model reads: summarised to fit, without asking
 		// (the owner's decision), and the same model tried once more

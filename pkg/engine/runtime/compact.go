@@ -162,6 +162,10 @@ func (e *Engine) compact(ctx context.Context, sessionID, focus, reason string, a
 	defer func() {
 		if err == nil {
 			hooks.Async(ctx, "post_compact", "", tools.HookEvent{SessionID: sessionID, Reason: reason})
+			if e.onCompact != nil {
+				// Trigger background knowledge distillation after compaction (Implements: MEM-01).
+				e.onCompact(sessionID, reason)
+			}
 		}
 	}()
 	sess := got.Session
@@ -260,6 +264,22 @@ func (e *Engine) EventCount(ctx context.Context, sessionID string) int {
 	n := len(finalEvents(got.Session))
 	if l, ok := e.sessions.(storedLog); ok {
 		n += l.Hidden(sessionID)
+	}
+	return n
+}
+
+// compactionCount returns the number of compaction events recorded in
+// sessionID so Execute can detect automatic ADK compaction (Implements: MEM-01).
+func (e *Engine) compactionCount(ctx context.Context, sessionID string) int {
+	got, err := e.sessions.Get(ctx, &session.GetRequest{AppName: appName, UserID: "user", SessionID: sessionID})
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for ev := range got.Session.Events().All() {
+		if ev != nil && !ev.Partial && ev.Actions.Compaction != nil {
+			n++
+		}
 	}
 	return n
 }

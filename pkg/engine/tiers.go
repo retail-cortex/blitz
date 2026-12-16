@@ -177,3 +177,17 @@ func frontierModelRef(cfg *config.Config) string {
 	}
 	return ""
 }
+
+// distillModelRef returns the model reference for background knowledge
+// distillation: the lightweight tier whenever model tiering is enabled
+// (globally or on the session), else suggestionsModelRef (Implements: MEM-01).
+func distillModelRef(cfg *config.Config, s tiers.Settings, listed []string) string {
+	if cfg == nil {
+		return ""
+	}
+	resolved := s.Resolve(cfg.Tiers)
+	if resolved.IsEnabled() {
+		return runtime.ResolveTierRef(cfg, resolved, runtime.DefaultProvider(cfg), cfg.ModelName(), tiers.Lightweight, listed)
+	}
+	return suggestionsModelRef(cfg)
+}

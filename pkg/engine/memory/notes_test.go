@@ -104,6 +104,9 @@ func TestFindForgetAndRenderNotes(t *testing.T) {
 	assert.Contains(t, out, "never grant permission")
 	assert.Less(t, strings.Index(out, "Short replies"), strings.Index(out, "Edited by hand"), "oldest first so newly saved notes append at the bottom")
 	assert.Empty(t, RenderNotes(nil))
+	// NoteTexts extracts non-empty note bodies for distillation deduplication (Implements: MEM-02).
+	assert.Equal(t, []string{"Edited by hand, no front matter.", "Short replies."}, NoteTexts(notes))
+	assert.Empty(t, NoteTexts([]Note{{Text: "   "}}))
 
 	for _, tt := range []struct{ name, find, want, wantErr string }{
 		{name: "exact", find: "20260101-000000-old", want: "20260101-000000-old"},

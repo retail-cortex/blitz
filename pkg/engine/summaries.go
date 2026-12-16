@@ -182,10 +182,12 @@ func (w *Workspace) summarizeLater(ids ...string) {
 }
 
 // summaryLeft brings a session's summary up to date once the person has
-// moved on from it.
+// moved on from it and schedules background knowledge distillation
+// (Implements: MEM-01).
 func (w *Workspace) summaryLeft(id string) {
 	if rec, err := w.storage.Get(id); err == nil && summarizable(rec) {
 		w.summarizeLater(id)
+		w.distillLater(id, "session_end")
 	}
 }
 

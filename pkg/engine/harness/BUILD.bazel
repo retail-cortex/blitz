@@ -18,6 +18,7 @@ go_library(
     name = "harness",
     srcs = [
         "corrections.go",
+        "distill.go",
         "evidence.go",
     ],
     importpath = "github.com/retail-cortex/blitz/pkg/engine/harness",
@@ -34,7 +35,10 @@ go_library(
 go_test(
     name = "harness_test",
     size = "small",
-    srcs = ["evidence_test.go"],
+    srcs = [
+        "distill_test.go",
+        "evidence_test.go",
+    ],
     embed = [":harness"],
     deps = [
         "//pkg/engine/audit",
