@@ -12,31 +12,203 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): thin Kotlin/JVM
+# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): hermetic Kotlin/JVM
 # IntelliJ Platform (2024.3+) plugin embedding //apps/desktop/web:page in JCEF.
-# Build the web bundle first, then invoke Gradle:
-#   bazel build //apps/jetbrains:web_bundle
-#   cd apps/jetbrains && ./gradlew check verifyPlugin buildPlugin
+#   bazel build //apps/jetbrains:blitz_jetbrains
+#   bazel test //apps/jetbrains:all
 
 load("@bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@rules_java//java:java_import.bzl", "java_import")
+load("@rules_java//java:java_test.bzl", "java_test")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
+load("@rules_pkg//pkg:zip.bzl", "pkg_zip")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-# The shared apps/desktop/web bundle prepared for Gradle processResources.
-filegroup(
-    name = "web_bundle",
+# Compile-time IntelliJ Platform 2024.3 SDK jars (provided by the host IDE at
+# runtime; neverlink ensures they are never packaged into blitz-jetbrains.jar).
+java_import(
+    name = "intellij_platform_sdk",
+    jars = [
+        "@intellij_jcef//jar:file",
+        "@intellij_platform_analysis//jar:file",
+        "@intellij_platform_core//jar:file",
+        "@intellij_platform_core_ui//jar:file",
+        "@intellij_platform_diff//jar:file",
+        "@intellij_platform_editor//jar:file",
+        "@intellij_platform_extensions//jar:file",
+        "@intellij_platform_ide//jar:file",
+        "@intellij_platform_ide_core//jar:file",
+        "@intellij_platform_project_model//jar:file",
+        "@intellij_platform_ui_jcef//jar:file",
+        "@intellij_platform_util//jar:file",
+        "@intellij_platform_util_base//jar:file",
+        "@intellij_platform_util_ex//jar:file",
+        "@intellij_platform_util_rt//jar:file",
+        "@intellij_platform_util_ui//jar:file",
+        "@jetbrains_annotations//jar:file",
+    ],
+    neverlink = True,
+)
+
+# Pure Kotlin/JVM core (no IntelliJ Platform dependencies): UDS HTTP proxy,
+# host protocol, HTML/CSP rewriting, unified diff applier, ACP bridge, bundle loader.
+kt_jvm_library(
+    name = "core",
     srcs = [
-        "//apps/desktop/web:page",
-        "//:LICENSE",
+        "src/main/kotlin/com/retailcortex/blitz/AcpBridge.kt",
+        "src/main/kotlin/com/retailcortex/blitz/BlitzProxyServer.kt",
+        "src/main/kotlin/com/retailcortex/blitz/ComposeFormatter.kt",
+        "src/main/kotlin/com/retailcortex/blitz/HostProtocol.kt",
+        "src/main/kotlin/com/retailcortex/blitz/PageHtml.kt",
+        "src/main/kotlin/com/retailcortex/blitz/PatchApplier.kt",
+        "src/main/kotlin/com/retailcortex/blitz/SocketPath.kt",
+        "src/main/kotlin/com/retailcortex/blitz/WebBundleSource.kt",
     ],
 )
 
-filegroup(
-    name = "plugin_sources",
-    srcs = glob([
-        "build.gradle.kts",
-        "gradle.properties",
-        "settings.gradle.kts",
-        "src/**",
-    ]),
+# IntelliJ Platform 2024.3+ integration layer (JCEF tool window, actions, settings).
+kt_jvm_library(
+    name = "plugin_lib",
+    srcs = [
+        "src/main/kotlin/com/retailcortex/blitz/BlitzActions.kt",
+        "src/main/kotlin/com/retailcortex/blitz/BlitzProjectService.kt",
+        "src/main/kotlin/com/retailcortex/blitz/BlitzSettings.kt",
+        "src/main/kotlin/com/retailcortex/blitz/BlitzSettingsConfigurable.kt",
+        "src/main/kotlin/com/retailcortex/blitz/BlitzToolWindowFactory.kt",
+        "src/main/kotlin/com/retailcortex/blitz/BlitzToolWindowPanel.kt",
+    ],
+    deps = [
+        ":core",
+        ":intellij_platform_sdk",
+    ],
+)
+
+# JUnit 5 unit tests compiled against :core (no host Gradle/JDK needed).
+kt_jvm_library(
+    name = "unit_tests_lib",
+    testonly = True,
+    srcs = [
+        "src/test/kotlin/com/retailcortex/blitz/AcpBridgeTest.kt",
+        "src/test/kotlin/com/retailcortex/blitz/BlitzProxyServerTest.kt",
+        "src/test/kotlin/com/retailcortex/blitz/ComposeFormatterTest.kt",
+        "src/test/kotlin/com/retailcortex/blitz/HostProtocolTest.kt",
+        "src/test/kotlin/com/retailcortex/blitz/PageHtmlTest.kt",
+        "src/test/kotlin/com/retailcortex/blitz/PatchApplierTest.kt",
+        "src/test/kotlin/com/retailcortex/blitz/SocketPathTest.kt",
+    ],
+    deps = [
+        ":core",
+        "@junit_platform_console_standalone//jar",
+    ],
+)
+
+_TEST_CLASSES = [
+    "AcpBridgeTest",
+    "BlitzProxyServerTest",
+    "ComposeFormatterTest",
+    "HostProtocolTest",
+    "PageHtmlTest",
+    "PatchApplierTest",
+    "SocketPathTest",
+]
+
+[
+    java_test(
+        name = cls,
+        size = "small",
+        args = [
+            "execute",
+            "--fail-if-no-tests",
+            "--disable-banner",
+            "--select-class",
+            "com.retailcortex.blitz." + cls,
+        ],
+        main_class = "org.junit.platform.console.ConsoleLauncher",
+        use_testrunner = False,
+        runtime_deps = [
+            ":unit_tests_lib",
+            "@junit_platform_console_standalone//jar",
+        ],
+    )
+    for cls in _TEST_CLASSES
+]
+
+# Assembles Blitz/lib/blitz-jetbrains.jar with compiled classes from :core and
+# :plugin_lib, plugin descriptor, icon, and //apps/desktop/web:page under web/.
+genrule(
+    name = "blitz_jetbrains_jar",
+    srcs = [
+        ":core",
+        ":plugin_lib",
+        "src/main/resources/META-INF/plugin.xml",
+        "src/main/resources/icons/blitz.svg",
+        "//apps/desktop/web:page",
+    ],
+    outs = ["blitz-jetbrains.jar"],
+    cmd = """
+set -euo pipefail
+jar_bin="$$(cd "$$(dirname "$(JAVABASE)/bin/jar")" && pwd)/jar"
+stage="$$(mktemp -d)"
+trap 'rm -rf "$$stage"' EXIT
+
+for f in $(locations :core) $(locations :plugin_lib); do
+    case "$$f" in
+        *.jar)
+            abs_jar="$$(cd "$$(dirname "$$f")" && pwd)/$$(basename "$$f")"
+            (cd "$$stage" && "$$jar_bin" xf "$$abs_jar")
+            rm -f "$$stage/META-INF/MANIFEST.MF"
+            ;;
+    esac
+done
+
+mkdir -p "$$stage/META-INF" "$$stage/icons" "$$stage/web"
+cp "$(execpath src/main/resources/META-INF/plugin.xml)" "$$stage/META-INF/plugin.xml"
+cp "$(execpath src/main/resources/icons/blitz.svg)" "$$stage/icons/blitz.svg"
+cp -R "$(execpath //apps/desktop/web:page)/." "$$stage/web/"
+
+"$$jar_bin" --create --date="2026-01-01T00:00:00Z" --file "$@" -C "$$stage" .
+""",
+    toolchains = ["@rules_java//toolchains:current_java_runtime"],
+)
+
+pkg_files(
+    name = "plugin_jar_files",
+    srcs = [":blitz_jetbrains_jar"],
+    prefix = "lib",
+)
+
+pkg_files(
+    name = "plugin_legal_files",
+    srcs = [
+        "//:LICENSE",
+        "//:NOTICE",
+    ],
+)
+
+# Installable JetBrains plugin archive (Settings -> Plugins -> Install Plugin from Disk...).
+pkg_zip(
+    name = "blitz_jetbrains",
+    srcs = [
+        ":plugin_jar_files",
+        ":plugin_legal_files",
+    ],
+    package_dir = "Blitz",
+)
+
+sh_test(
+    name = "contents_test",
+    size = "small",
+    srcs = ["contents_test.sh"],
+    args = [
+        "$(location :blitz_jetbrains)",
+        "$(JAVABASE)/bin/jar",
+    ],
+    data = [
+        ":blitz_jetbrains",
+        "@rules_java//toolchains:current_java_runtime",
+    ],
+    toolchains = ["@rules_java//toolchains:current_java_runtime"],
 )
 
 # The package's Markdown, for the visual editor's round-trip test

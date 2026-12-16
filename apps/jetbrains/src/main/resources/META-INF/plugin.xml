@@ -17,12 +17,14 @@
 <idea-plugin>
     <id>com.retailcortex.blitz</id>
     <name>Blitz</name>
+    <version>1.6.0</version>
     <vendor url="https://github.com/retail-cortex/blitz">Retail Cortex</vendor>
     <description><![CDATA[
         Blitz coding agent inside JetBrains IDEs. Shares live <code>blitzd</code> sessions,
         native diff previews, and file/selection context with the Blitz CLI and desktop app.
     ]]></description>
 
+    <idea-version since-build="243"/>
     <depends>com.intellij.modules.platform</depends>
 
     <extensions defaultExtensionNs="com.intellij">

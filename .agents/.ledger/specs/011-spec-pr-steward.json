@@ -4,7 +4,7 @@
     "STWD-01": {
       "text": "`blitz spec steward --base \u003cref\u003e --format json` must combine `blitz spec verify --ci`, `blitz spec impact`, and (when configured) capped Frontier `verifyDiff` critique into a structured JSON report with file/line anchors.",
       "fingerprint": "1b495c51271b",
-      "verified_at": "2026-12-15T23:42:02.878846-06:00",
+      "verified_at": "2026-12-16T06:01:54.892518-06:00",
       "verified_fingerprint": "1b495c51271b",
       "state": "traced",
       "evidence": [
@@ -61,7 +61,7 @@
     "STWD-02": {
       "text": "`blitz spec steward` must exit non-zero when spec drift or missing requirement ID traceability is detected.",
       "fingerprint": "1c93ea86a308",
-      "verified_at": "2026-12-15T23:42:02.878846-06:00",
+      "verified_at": "2026-12-16T06:01:54.892518-06:00",
       "verified_fingerprint": "1c93ea86a308",
       "state": "traced",
       "evidence": [
@@ -118,7 +118,7 @@
     "STWD-03": {
       "text": "`action/blitz-action.sh` must consume `blitz spec steward --format json` output and post diff-anchored inline PR review comments (falling back to a summary comment when a finding has no diff line).",
       "fingerprint": "f5295a60c587",
-      "verified_at": "2026-12-15T23:42:02.878846-06:00",
+      "verified_at": "2026-12-16T06:01:54.892518-06:00",
       "verified_fingerprint": "f5295a60c587",
       "state": "traced",
       "evidence": [

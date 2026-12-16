@@ -4,7 +4,7 @@
     "JB-01": {
       "text": "`apps/desktop/web/src/host.ts` must abstract host-specific bridge calls so VS Code and JetBrains JCEF hosts share the same web bundle without regressing `apps/vscode/`.",
       "fingerprint": "8103f49d3e7b",
-      "verified_at": "2026-12-15T23:42:05.936644-06:00",
+      "verified_at": "2026-12-16T06:01:58.029638-06:00",
       "verified_fingerprint": "8103f49d3e7b",
       "state": "traced",
       "evidence": [
@@ -61,33 +61,33 @@
     "JB-02": {
       "text": "`apps/jetbrains/` must implement a thin Kotlin/JVM IntelliJ Platform (`2024.3+`) plugin that embeds the `apps/desktop/web` bundle in a JCEF tool window and communicates with `blitzd` via Connect RPC / `blitz acp`.",
       "fingerprint": "388df8150030",
-      "verified_at": "2026-12-15T23:42:05.936644-06:00",
+      "verified_at": "2026-12-16T06:01:58.029638-06:00",
       "verified_fingerprint": "388df8150030",
       "state": "traced",
       "evidence": [
         {
+          "path": "apps/jetbrains/contents_test.sh",
+          "line": 16,
+          "kind": "test",
+          "text": "# Verifies the hermetic JetBrains plugin archive (.agents/specs/014 JB-02, JB-03):"
+        },
+        {
+          "path": "MODULE.bazel",
+          "line": 34,
+          "kind": "code",
+          "text": "# for the JetBrains plugin (apps/jetbrains, .agents/specs/014 JB-02, JB-03)."
+        },
+        {
+          "path": "MODULE.bazel",
+          "line": 231,
+          "kind": "code",
+          "text": "# .agents/specs/014 JB-02, JB-03): minimal pinned IntelliJ Platform 2024.3"
+        },
+        {
           "path": "apps/jetbrains/BUILD.bazel",
           "line": 15,
           "kind": "code",
-          "text": "# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): thin Kotlin/JVM"
-        },
-        {
-          "path": "apps/jetbrains/build.gradle.kts",
-          "line": 17,
-          "kind": "code",
-          "text": "// Thin Kotlin/JVM IntelliJ Platform (2024.3+) plugin build (.agents/specs/014 JB-02, JB-03)."
-        },
-        {
-          "path": "apps/jetbrains/gradle.properties",
-          "line": 15,
-          "kind": "code",
-          "text": "# Plugin metadata and IntelliJ Platform target (.agents/specs/014 JB-02, JB-03)."
-        },
-        {
-          "path": "apps/jetbrains/settings.gradle.kts",
-          "line": 17,
-          "kind": "code",
-          "text": "// Gradle settings for the native JetBrains plugin (.agents/specs/014 JB-02)."
+          "text": "# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): hermetic Kotlin/JVM"
         },
         {
           "path": "apps/jetbrains/src/main/kotlin/com/retailcortex/blitz/AcpBridge.kt",
@@ -118,27 +118,33 @@
     "JB-03": {
       "text": "`apps/jetbrains/` must pass `./gradlew check verifyPlugin buildPlugin` and `bazel run //tools:check_deps` isolation checks.",
       "fingerprint": "aa178e4a2896",
-      "verified_at": "2026-12-15T23:42:05.936644-06:00",
-      "verified_fingerprint": "aa178e4a2896",
+      "verified_at": "2026-12-16T06:01:58.029638-06:00",
+      "verified_fingerprint": "713c506ef40c",
       "state": "traced",
       "evidence": [
+        {
+          "path": "apps/jetbrains/contents_test.sh",
+          "line": 16,
+          "kind": "test",
+          "text": "# Verifies the hermetic JetBrains plugin archive (.agents/specs/014 JB-02, JB-03):"
+        },
+        {
+          "path": "MODULE.bazel",
+          "line": 34,
+          "kind": "code",
+          "text": "# for the JetBrains plugin (apps/jetbrains, .agents/specs/014 JB-02, JB-03)."
+        },
+        {
+          "path": "MODULE.bazel",
+          "line": 231,
+          "kind": "code",
+          "text": "# .agents/specs/014 JB-02, JB-03): minimal pinned IntelliJ Platform 2024.3"
+        },
         {
           "path": "apps/jetbrains/BUILD.bazel",
           "line": 15,
           "kind": "code",
-          "text": "# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): thin Kotlin/JVM"
-        },
-        {
-          "path": "apps/jetbrains/build.gradle.kts",
-          "line": 17,
-          "kind": "code",
-          "text": "// Thin Kotlin/JVM IntelliJ Platform (2024.3+) plugin build (.agents/specs/014 JB-02, JB-03)."
-        },
-        {
-          "path": "apps/jetbrains/gradle.properties",
-          "line": 15,
-          "kind": "code",
-          "text": "# Plugin metadata and IntelliJ Platform target (.agents/specs/014 JB-02, JB-03)."
+          "text": "# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): hermetic Kotlin/JVM"
         },
         {
           "path": "apps/jetbrains/src/test/kotlin/com/retailcortex/blitz/BlitzProxyServerTest.kt",
@@ -163,11 +169,6 @@
           "line": 55,
           "kind": "code",
           "text": "# Native JetBrains plugin isolation (.agents/specs/014 JB-03)."
-        },
-        {
-          "path": "41ea4c75",
-          "kind": "commit",
-          "text": "feat(jetbrains,web): add native JetBrains plugin and generalize editor host bridge"
         }
       ]
     }

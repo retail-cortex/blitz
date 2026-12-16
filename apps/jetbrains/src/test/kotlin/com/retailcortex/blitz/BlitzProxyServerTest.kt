@@ -109,7 +109,15 @@ class BlitzProxyServerTest {
     @Test
     fun `forwards Connect RPC requests to Unix socket with blitz-client jetbrains and dechunks streaming responses`(@TempDir tmp: Path) {
         val bundleDir = Files.createDirectory(tmp.resolve("web"))
-        val sock = tmp.resolve("blitz.sock")
+        // macOS limits Unix domain socket paths (sun_path) to 104 bytes; Bazel's
+        // sandbox TEST_TMPDIR can exceed that, so fall back to a short /tmp path.
+        val candidateSock = tmp.resolve("blitz.sock")
+        val shortSockDir = if (candidateSock.toString().toByteArray().size >= 96) {
+            Files.createTempDirectory(Path.of("/tmp"), "bz-")
+        } else {
+            null
+        }
+        val sock = (shortSockDir ?: tmp).resolve("blitz.sock")
         val pool = Executors.newSingleThreadExecutor()
         val seenHeaders = mutableListOf<String>()
 
@@ -172,6 +180,8 @@ class BlitzProxyServerTest {
         } finally {
             serverSocket.close()
             pool.shutdownNow()
+            Files.deleteIfExists(sock)
+            if (shortSockDir != null) Files.deleteIfExists(shortSockDir)
         }
     }
 }

@@ -28,4 +28,4 @@ Blitz 1.6.0 adds **inline review comments on specs, visual Markdown files, and p
   - Connectivity- and sleep-aware exponential backoff with full jitter pauses offline dials, stops immediately on `401`/`403`/revoked-cert errors, and surfaces remote status in `blitzd`, `blitz-tray`, Desktop Studio, and `blitz service status`.
 - **Native JetBrains plugin (`JB-01`–`JB-03`).**
   - Generalized `apps/desktop/web/src/host.ts` so VS Code and JetBrains JCEF hosts share the same web bundle.
-  - Added `apps/jetbrains/`—a thin Kotlin/JVM IntelliJ Platform (`2024.3+`) plugin hosting the Blitz web UI in a JCEF tool window with live Look & Feel theme sync, native diff previews, file navigation, and `blitzd` Connect RPC / `blitz acp` bridging.
+  - Added `apps/jetbrains/`—a thin Kotlin/JVM IntelliJ Platform (`2024.3+`) plugin built, tested, and packaged hermetically via Bazel (`bazel build //apps/jetbrains:blitz_jetbrains`, `bazel test //apps/jetbrains:all`) hosting the Blitz web UI in a JCEF tool window with live Look & Feel theme sync, native diff previews, file navigation, and `blitzd` Connect RPC / `blitz acp` bridging.

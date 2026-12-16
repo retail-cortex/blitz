@@ -7,14 +7,18 @@ Blitz, the coding agent, beside your code in IntelliJ Platform IDEs (`2024.3+`).
 - **Context**: **Blitz: Add Selection to Chat** (⌘⌥B, or Ctrl+Alt+B) sends the selected code range to the composer; **Blitz: Add File to Chat** mentions the current file.
 - **Links**: file links in chat open directly in the IDE at their line and column.
 
-## Building and Verifying
+## Building, Testing, and Packaging
 
-Requires JDK 21 (IntelliJ Platform `2024.3+`) and Gradle `8.x` (or `./gradlew`).
+Built, tested, and packaged hermetically via Bazel (using `rules_java` remote JDK 21, `rules_kotlin` Kotlin 2.x, pinned IntelliJ Platform `2024.3` compile-only SDK jars, and `rules_pkg`)—no host Java or Gradle installation is required.
 
 ```bash
-bazel build //apps/jetbrains:web_bundle
-cd apps/jetbrains
-./gradlew check verifyPlugin buildPlugin
+# Build the installable plugin archive (bazel-bin/apps/jetbrains/blitz_jetbrains.zip)
+bazel build //apps/jetbrains:blitz_jetbrains
+
+# Run all JUnit 5 unit tests and archive contents verification
+bazel test //apps/jetbrains:all
 ```
 
-During development, you can override the bundled web assets directory with `-PblitzWebBundleDir=/path/to/dist` or `BLITZ_WEB_DIR`.
+Install `bazel-bin/apps/jetbrains/blitz_jetbrains.zip` in any JetBrains IDE (`2024.3+`) via **Settings → Plugins → Gear Icon → Install Plugin from Disk...**.
+
+During local UI development, you can override the bundled web assets directory by setting `BLITZ_WEB_DIR=/path/to/dist` in the IDE environment.

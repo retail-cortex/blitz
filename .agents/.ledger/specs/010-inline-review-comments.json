@@ -4,7 +4,7 @@
     "REV-01": {
       "text": "`VisualEditor.tsx` and `SpecsPane.tsx` must support selecting a line/block or requirement ID and adding an inline review comment, reusing the `review_comment` attachment model.",
       "fingerprint": "938f8529b613",
-      "verified_at": "2026-12-15T23:42:01.858218-06:00",
+      "verified_at": "2026-12-16T06:01:53.861425-06:00",
       "verified_fingerprint": "938f8529b613",
       "state": "traced",
       "evidence": [
@@ -61,7 +61,7 @@
     "REV-02": {
       "text": "`/plan` mode (`pkg/engine/tools/plan.go`) must support returning structured inline comments alongside `keep` / `revise` actions so the agent revises the plan before `CarryOutPrompt` execution.",
       "fingerprint": "793b2566a463",
-      "verified_at": "2026-12-15T23:42:01.858218-06:00",
+      "verified_at": "2026-12-16T06:01:53.861425-06:00",
       "verified_fingerprint": "793b2566a463",
       "state": "traced",
       "evidence": [
@@ -118,7 +118,7 @@
     "REV-03": {
       "text": "`WorkspaceService` (`proto/blitz/v1/workspace.proto`) must expose RPCs to list, add, and resolve persisted spec review comments stored in `.agents/.ledger/`.",
       "fingerprint": "896db46181fc",
-      "verified_at": "2026-12-15T23:42:01.858218-06:00",
+      "verified_at": "2026-12-16T06:01:53.861425-06:00",
       "verified_fingerprint": "896db46181fc",
       "state": "traced",
       "evidence": [
@@ -175,7 +175,7 @@
     "REV-04": {
       "text": "Resolved and unresolved spec review comments must be surfaced in `SpecsPane.tsx` and included in `blitz spec verify` diagnostics when unresolved blocking comments exist.",
       "fingerprint": "8baef6aea813",
-      "verified_at": "2026-12-15T23:42:01.858218-06:00",
+      "verified_at": "2026-12-16T06:01:53.861425-06:00",
       "verified_fingerprint": "8baef6aea813",
       "state": "traced",
       "evidence": [
