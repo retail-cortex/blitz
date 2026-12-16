@@ -180,8 +180,8 @@ func remoteErrorCalls(ctx context.Context, r *Remote) map[string]func() error {
 		"VerifySpec":           func() error { _, err := r.VerifySpec(ctx, ".agents/specs/001-a.md", false, false); return err },
 		"RecordSpecChange":     func() error { _, err := r.RecordSpecChange(ctx, ".agents/specs/001-a.md"); return err },
 		"ImpactSpec":           func() error { _, err := r.ImpactSpec(ctx, ".agents/specs/001-a.md", false, false); return err },
-		"PlanSpec": func() error { _, err := r.PlanSpec(".agents/specs/001-a.md"); return err },
-		"ListSpecComments": func() error { _, err := r.ListSpecComments(".agents/specs/001-a.md", true); return err },
+		"PlanSpec":             func() error { _, err := r.PlanSpec(".agents/specs/001-a.md"); return err },
+		"ListSpecComments":     func() error { _, err := r.ListSpecComments(".agents/specs/001-a.md", true); return err },
 		"AddSpecComment": func() error {
 			_, err := r.AddSpecComment(ctx, ".agents/specs/001-a.md", api.SpecCommentInput{Body: "x"})
 			return err
