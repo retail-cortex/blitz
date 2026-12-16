@@ -1,0 +1,233 @@
+{
+  "spec": "010-inline-review-comments.md",
+  "items": {
+    "REV-01": {
+      "text": "`VisualEditor.tsx` and `SpecsPane.tsx` must support selecting a line/block or requirement ID and adding an inline review comment, reusing the `review_comment` attachment model.",
+      "fingerprint": "938f8529b613",
+      "verified_at": "2026-12-15T23:42:01.858218-06:00",
+      "verified_fingerprint": "938f8529b613",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/files/visual/VisualCommentPopover.tsx",
+          "line": 17,
+          "kind": "code",
+          "text": "// Implements: REV-01 — inline review comment popover for VisualEditor.tsx."
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/VisualEditor.test.tsx",
+          "line": 192,
+          "kind": "test",
+          "text": "// Proves REV-01: VisualEditor supports selecting a line/block or requirement ID"
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/VisualEditor.test.tsx",
+          "line": 195,
+          "kind": "test",
+          "text": "describe(\"VisualEditor inline review comments (REV-01)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/VisualEditor.test.tsx",
+          "line": 197,
+          "kind": "test",
+          "text": "const specDoc = \"# 010. Review\\n\\n- REV-01: VisualEditor inline comments.\\n\";"
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/VisualEditor.test.tsx",
+          "line": 217,
+          "kind": "test",
+          "text": "if (n.isText \u0026\u0026 n.text?.includes(\"REV-01\")) pos = p + 1;"
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/VisualEditor.test.tsx",
+          "line": 246,
+          "kind": "test",
+          "text": "requirementId: \"REV-01\","
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/VisualEditor.tsx",
+          "line": 200,
+          "kind": "code",
+          "text": "/** Handles an inline review comment from the editor; defaults to attaching a review_comment chip (Implements: REV-01). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/VisualEditor.tsx",
+          "line": 202,
+          "kind": "code",
+          "text": "/** When true, the inline comment popover offers a \"Blocking\" toggle (for spec documents; REV-01, REV-04). */"
+        }
+      ]
+    },
+    "REV-02": {
+      "text": "`/plan` mode (`pkg/engine/tools/plan.go`) must support returning structured inline comments alongside `keep` / `revise` actions so the agent revises the plan before `CarryOutPrompt` execution.",
+      "fingerprint": "793b2566a463",
+      "verified_at": "2026-12-15T23:42:01.858218-06:00",
+      "verified_fingerprint": "793b2566a463",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/conversation/PlanReviewBox.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves REV-02: /plan review UI parses exit_plan_mode prompts, lets users"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/PlanReviewBox.test.tsx",
+          "line": 59,
+          "kind": "test",
+          "text": "describe(\"PlanReviewBox (REV-02)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/PlanReviewBox.tsx",
+          "line": 17,
+          "kind": "code",
+          "text": "// Implements: REV-02 — line-anchored inline comments on /plan review cards,"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/PlanReviewBox.tsx",
+          "line": 67,
+          "kind": "code",
+          "text": "/** Encodes a structured plan review response for exit_plan_mode (Implements: REV-02). */"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/PlanReviewBox.tsx",
+          "line": 75,
+          "kind": "code",
+          "text": "* (Implements: REV-02)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/reviewComment.test.ts",
+          "line": 34,
+          "kind": "test",
+          "text": "const doc = [\"# 010. Review\", \"\", \"## Requirements\", \"- `REV-01`: First req.\", \"- `REV-02`: Second req.\"].join(\"\\n\");"
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/reviewComment.test.ts",
+          "line": 35,
+          "kind": "test",
+          "text": "expect(lineRangeForSnippet(doc, \"- `REV-02`: Second req.\")).toEqual({ startLine: 5, endLine: 5 });"
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/reviewComment.test.ts",
+          "line": 36,
+          "kind": "test",
+          "text": "expect(lineRangeForSnippet(doc, \"- `REV-01`: First req.\\n- `REV-02`: Second req.\")).toEqual({ startLine: 4, endLine: 5 });"
+        }
+      ]
+    },
+    "REV-03": {
+      "text": "`WorkspaceService` (`proto/blitz/v1/workspace.proto`) must expose RPCs to list, add, and resolve persisted spec review comments stored in `.agents/.ledger/`.",
+      "fingerprint": "896db46181fc",
+      "verified_at": "2026-12-15T23:42:01.858218-06:00",
+      "verified_fingerprint": "896db46181fc",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/studio/SpecsPane.tsx",
+          "line": 92,
+          "kind": "code",
+          "text": "// Persisted spec review comments in .agents/.ledger/ (Implements: REV-01, REV-03, REV-04)."
+        },
+        {
+          "path": "pkg/api/backend.go",
+          "line": 128,
+          "kind": "code",
+          "text": "// inline review comments stored in .agents/.ledger/ (Implements: REV-03)."
+        },
+        {
+          "path": "pkg/api/specs.go",
+          "line": 146,
+          "kind": "code",
+          "text": "// tied to a spec requirement ID and/or line range (Implements: REV-03, REV-04)."
+        },
+        {
+          "path": "pkg/api/specs.go",
+          "line": 165,
+          "kind": "code",
+          "text": "// comment (Implements: REV-03)."
+        },
+        {
+          "path": "pkg/client/project.go",
+          "line": 207,
+          "kind": "code",
+          "text": "// ListSpecComments lists persisted spec review comments (WorkspaceService.ListSpecComments; REV-03)."
+        },
+        {
+          "path": "pkg/client/project.go",
+          "line": 220,
+          "kind": "code",
+          "text": "// AddSpecComment persists a new inline spec review comment (WorkspaceService.AddSpecComment; REV-03)."
+        },
+        {
+          "path": "pkg/client/project.go",
+          "line": 239,
+          "kind": "code",
+          "text": "// ResolveSpecComment resolves or reopens a persisted spec review comment (WorkspaceService.ResolveSpecComment; REV-03)."
+        },
+        {
+          "path": "pkg/engine/spec_comments.go",
+          "line": 28,
+          "kind": "code",
+          "text": "// in the spec's ledger (Implements: REV-03)."
+        }
+      ]
+    },
+    "REV-04": {
+      "text": "Resolved and unresolved spec review comments must be surfaced in `SpecsPane.tsx` and included in `blitz spec verify` diagnostics when unresolved blocking comments exist.",
+      "fingerprint": "8baef6aea813",
+      "verified_at": "2026-12-15T23:42:01.858218-06:00",
+      "verified_fingerprint": "8baef6aea813",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/specs.go",
+          "line": 45,
+          "kind": "code",
+          "text": "// when unresolved blocking review comments exist (Implements: REV-04, STWD-02)."
+        },
+        {
+          "path": "apps/cli/specs.go",
+          "line": 193,
+          "kind": "code",
+          "text": "// Implements: REV-04 — include unresolved blocking comments in blitz spec verify diagnostics."
+        },
+        {
+          "path": "apps/cli/specs_test.go",
+          "line": 122,
+          "kind": "test",
+          "text": "// Unresolved blocking review comments surface in blitz spec verify and fail --ci (REV-04)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/visual/VisualEditor.tsx",
+          "line": 202,
+          "kind": "code",
+          "text": "/** When true, the inline comment popover offers a \"Blocking\" toggle (for spec documents; REV-01, REV-04). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/MarkdownField.tsx",
+          "line": 80,
+          "kind": "code",
+          "text": "/** Offers a \"Blocking\" checkbox in VisualEditor's comment popover (Implements: REV-04). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SpecComments.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves REV-01 and REV-04: SpecsPane SpecCommentsPanel surfaces resolved and"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SpecComments.test.tsx",
+          "line": 96,
+          "kind": "test",
+          "text": "describe(\"SpecComments helpers \u0026 panel (REV-01, REV-04)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SpecComments.test.tsx",
+          "line": 102,
+          "kind": "test",
+          "text": "makeComment({ id: \"c-other\", requirementId: \"REV-04\", resolved: false, blocking: false }),"
+        }
+      ]
+    }
+  }
+}

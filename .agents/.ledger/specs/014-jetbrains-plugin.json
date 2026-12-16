@@ -1,0 +1,175 @@
+{
+  "spec": "014-jetbrains-plugin.md",
+  "items": {
+    "JB-01": {
+      "text": "`apps/desktop/web/src/host.ts` must abstract host-specific bridge calls so VS Code and JetBrains JCEF hosts share the same web bundle without regressing `apps/vscode/`.",
+      "fingerprint": "8103f49d3e7b",
+      "verified_at": "2026-12-15T23:42:05.936644-06:00",
+      "verified_fingerprint": "8103f49d3e7b",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/host.test.ts",
+          "line": 17,
+          "kind": "test",
+          "text": "// Unit tests for the generalized editor host bridge (.agents/specs/014 JB-01):"
+        },
+        {
+          "path": "apps/desktop/web/src/host.test.ts",
+          "line": 81,
+          "kind": "test",
+          "text": "describe(\"host bridge outside an editor (JB-01)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/host.test.ts",
+          "line": 91,
+          "kind": "test",
+          "text": "describe(\"VS Code host adapter regression (JB-01)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/host.test.ts",
+          "line": 160,
+          "kind": "test",
+          "text": "describe(\"JetBrains JCEF host adapter (JB-01)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/host.ts",
+          "line": 17,
+          "kind": "code",
+          "text": "// The page inside an editor (spec_027_parity PAR-INT-02; .agents/specs/014 JB-01):"
+        },
+        {
+          "path": "apps/desktop/web/src/host.ts",
+          "line": 22,
+          "kind": "code",
+          "text": "/** Supported IDE hosts for the embedded web bundle (JB-01). */"
+        },
+        {
+          "path": "apps/desktop/web/src/host.ts",
+          "line": 25,
+          "kind": "code",
+          "text": "/** What the host IDE tells the page as it loads (JB-01). */"
+        },
+        {
+          "path": "apps/desktop/web/src/host.ts",
+          "line": 49,
+          "kind": "code",
+          "text": "/** Bridge injected by the JetBrains JCEF host via JBCefJSQuery (JB-01). */"
+        }
+      ]
+    },
+    "JB-02": {
+      "text": "`apps/jetbrains/` must implement a thin Kotlin/JVM IntelliJ Platform (`2024.3+`) plugin that embeds the `apps/desktop/web` bundle in a JCEF tool window and communicates with `blitzd` via Connect RPC / `blitz acp`.",
+      "fingerprint": "388df8150030",
+      "verified_at": "2026-12-15T23:42:05.936644-06:00",
+      "verified_fingerprint": "388df8150030",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/jetbrains/BUILD.bazel",
+          "line": 15,
+          "kind": "code",
+          "text": "# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): thin Kotlin/JVM"
+        },
+        {
+          "path": "apps/jetbrains/build.gradle.kts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Thin Kotlin/JVM IntelliJ Platform (2024.3+) plugin build (.agents/specs/014 JB-02, JB-03)."
+        },
+        {
+          "path": "apps/jetbrains/gradle.properties",
+          "line": 15,
+          "kind": "code",
+          "text": "# Plugin metadata and IntelliJ Platform target (.agents/specs/014 JB-02, JB-03)."
+        },
+        {
+          "path": "apps/jetbrains/settings.gradle.kts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Gradle settings for the native JetBrains plugin (.agents/specs/014 JB-02)."
+        },
+        {
+          "path": "apps/jetbrains/src/main/kotlin/com/retailcortex/blitz/AcpBridge.kt",
+          "line": 23,
+          "kind": "code",
+          "text": "* Thin process bridge for `blitz acp` (.agents/specs/014 JB-02)."
+        },
+        {
+          "path": "apps/jetbrains/src/main/kotlin/com/retailcortex/blitz/BlitzActions.kt",
+          "line": 29,
+          "kind": "code",
+          "text": "/** Focuses the Blitz tool window (.agents/specs/014 JB-02). */"
+        },
+        {
+          "path": "apps/jetbrains/src/main/kotlin/com/retailcortex/blitz/BlitzActions.kt",
+          "line": 39,
+          "kind": "code",
+          "text": "/** Sends the active editor selection (or current file if empty) to Blitz's composer (.agents/specs/014 JB-02). */"
+        },
+        {
+          "path": "apps/jetbrains/src/main/kotlin/com/retailcortex/blitz/BlitzActions.kt",
+          "line": 76,
+          "kind": "code",
+          "text": "/** Mentions the active editor or Project View file in Blitz's composer (.agents/specs/014 JB-02). */"
+        }
+      ]
+    },
+    "JB-03": {
+      "text": "`apps/jetbrains/` must pass `./gradlew check verifyPlugin buildPlugin` and `bazel run //tools:check_deps` isolation checks.",
+      "fingerprint": "aa178e4a2896",
+      "verified_at": "2026-12-15T23:42:05.936644-06:00",
+      "verified_fingerprint": "aa178e4a2896",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/jetbrains/BUILD.bazel",
+          "line": 15,
+          "kind": "code",
+          "text": "# Native JetBrains plugin (.agents/specs/014 JB-02, JB-03): thin Kotlin/JVM"
+        },
+        {
+          "path": "apps/jetbrains/build.gradle.kts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Thin Kotlin/JVM IntelliJ Platform (2024.3+) plugin build (.agents/specs/014 JB-02, JB-03)."
+        },
+        {
+          "path": "apps/jetbrains/gradle.properties",
+          "line": 15,
+          "kind": "code",
+          "text": "# Plugin metadata and IntelliJ Platform target (.agents/specs/014 JB-02, JB-03)."
+        },
+        {
+          "path": "apps/jetbrains/src/test/kotlin/com/retailcortex/blitz/BlitzProxyServerTest.kt",
+          "line": 38,
+          "kind": "test",
+          "text": "/** Unit tests for [BlitzProxyServer] Connect RPC UDS proxying and static serving (.agents/specs/014 JB-02, JB-03). */"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 6,
+          "kind": "doc",
+          "text": "Blitz 1.6.0 adds **inline review comments on specs, visual Markdown files, and plans** (`REV-01`–`REV-04`), a **spec-aware GitHub PR Steward** (`STWD-01`–`STWD…"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 29,
+          "kind": "doc",
+          "text": "- **Native JetBrains plugin (`JB-01`–`JB-03`).**"
+        },
+        {
+          "path": "tools/check_deps.sh",
+          "line": 55,
+          "kind": "code",
+          "text": "# Native JetBrains plugin isolation (.agents/specs/014 JB-03)."
+        },
+        {
+          "path": "41ea4c75",
+          "kind": "commit",
+          "text": "feat(jetbrains,web): add native JetBrains plugin and generalize editor host bridge"
+        }
+      ]
+    }
+  }
+}

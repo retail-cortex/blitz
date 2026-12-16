@@ -1,0 +1,176 @@
+{
+  "spec": "012-knowledge-distillation.md",
+  "items": {
+    "MEM-01": {
+      "text": "A background distiller must hook into session end and compaction (`pkg/engine/summaries.go` / `pkg/engine/runtime/compact.go`), running on the workspace background workGroup with `lightweight` tiering when enabled.",
+      "fingerprint": "6ae2c2913c15",
+      "verified_at": "2026-12-15T23:42:03.896693-06:00",
+      "verified_fingerprint": "6ae2c2913c15",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "docs/content/about/specs/spec_012_memory.md",
+          "line": 22,
+          "kind": "doc",
+          "text": "- **MEM-01** Disabled by `[memory] enabled = false`."
+        },
+        {
+          "path": "docs/content/about/specs/spec_012_memory.md",
+          "line": 43,
+          "kind": "doc",
+          "text": "- **MEM-22** *Reworked 2026-10-01 (was a fixed prompt writing `BLITZ.md`); 2026-10-03, `.agents/AGENT.md` renamed `.agents/AGENTS.md`, the AGENTS.md standard's…"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 6,
+          "kind": "doc",
+          "text": "Blitz 1.6.0 adds **inline review comments on specs, visual Markdown files, and plans** (`REV-01`–`REV-04`), a **spec-aware GitHub PR Steward** (`STWD-01`–`STWD…"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 23,
+          "kind": "doc",
+          "text": "- **Automatic cross-session knowledge distillation (`MEM-01`–`MEM-03`).**"
+        },
+        {
+          "path": "pkg/engine/distill.go",
+          "line": 36,
+          "kind": "code",
+          "text": "// Automatic cross-session knowledge distillation (.agents/specs/012 MEM-01..03):"
+        },
+        {
+          "path": "pkg/engine/distill.go",
+          "line": 79,
+          "kind": "code",
+          "text": "// without blocking the interactive turn (Implements: MEM-01)."
+        },
+        {
+          "path": "pkg/engine/distill.go",
+          "line": 87,
+          "kind": "code",
+          "text": "// (Implements: MEM-01, MEM-03)."
+        },
+        {
+          "path": "pkg/engine/distill.go",
+          "line": 141,
+          "kind": "code",
+          "text": "// lightweight tier when model tiering is enabled (Implements: MEM-01)."
+        }
+      ]
+    },
+    "MEM-02": {
+      "text": "Extracted durable facts and preferences must be deduplicated against existing `remember` notes and `.agents/EXPERIENCE.md`, and surfaced as proposals (never silently mutating tracked `.agents/EXPERIENCE.md`).",
+      "fingerprint": "53143886b471",
+      "verified_at": "2026-12-15T23:42:03.896693-06:00",
+      "verified_fingerprint": "53143886b471",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "docs/content/about/specs/spec_012_memory.md",
+          "line": 24,
+          "kind": "doc",
+          "text": "- **MEM-02** Order: the global file (`memory.global`, default `~/.blitz/BLITZ.md`) and the global rules (`memory.global_rules`, `~/.blitz/rules/`) first; then,…"
+        },
+        {
+          "path": "pkg/engine/distill.go",
+          "line": 69,
+          "kind": "code",
+          "text": "// human-gated /reflect proposals apply to (Implements: MEM-02)."
+        },
+        {
+          "path": "pkg/engine/distill.go",
+          "line": 163,
+          "kind": "code",
+          "text": "// workspace knowledge for deduplication (Implements: MEM-02)."
+        },
+        {
+          "path": "pkg/engine/distill.go",
+          "line": 201,
+          "kind": "code",
+          "text": "// (Implements: MEM-01, MEM-02, MEM-03)."
+        },
+        {
+          "path": "pkg/engine/distill_test.go",
+          "line": 72,
+          "kind": "test",
+          "text": "// mutates .agents/EXPERIENCE.md (Implements: MEM-01, MEM-02)."
+        },
+        {
+          "path": "pkg/engine/distill_test.go",
+          "line": 147,
+          "kind": "test",
+          "text": "// Tracked .agents/EXPERIENCE.md must never be silently modified (MEM-02)."
+        },
+        {
+          "path": "pkg/engine/distill_test.go",
+          "line": 152,
+          "kind": "test",
+          "text": "// /reflect evidence surfaces the distilled proposals for human approval (MEM-02)."
+        },
+        {
+          "path": "pkg/engine/distill_test.go",
+          "line": 162,
+          "kind": "test",
+          "text": "// re-distilling already-distilled messages at session end (Implements: MEM-01, MEM-02)."
+        }
+      ]
+    },
+    "MEM-03": {
+      "text": "Background distiller goroutines must cancel cleanly on workspace close and pass `goleak` (`leak_test.go`) verification with zero leaked goroutines.",
+      "fingerprint": "39a731a1d143",
+      "verified_at": "2026-12-15T23:42:03.896693-06:00",
+      "verified_fingerprint": "39a731a1d143",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "docs/content/about/specs/spec_012_memory.md",
+          "line": 25,
+          "kind": "doc",
+          "text": "- **MEM-03** The repository root is the nearest ancestor (up to 10 levels) containing `.git`. Without one, only the workspace directory is searched."
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 6,
+          "kind": "doc",
+          "text": "Blitz 1.6.0 adds **inline review comments on specs, visual Markdown files, and plans** (`REV-01`–`REV-04`), a **spec-aware GitHub PR Steward** (`STWD-01`–`STWD…"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 23,
+          "kind": "doc",
+          "text": "- **Automatic cross-session knowledge distillation (`MEM-01`–`MEM-03`).**"
+        },
+        {
+          "path": "pkg/engine/distill.go",
+          "line": 87,
+          "kind": "code",
+          "text": "// (Implements: MEM-01, MEM-03)."
+        },
+        {
+          "path": "pkg/engine/distill.go",
+          "line": 201,
+          "kind": "code",
+          "text": "// (Implements: MEM-01, MEM-02, MEM-03)."
+        },
+        {
+          "path": "pkg/engine/distill_test.go",
+          "line": 50,
+          "kind": "test",
+          "text": "// goleak (Implements: MEM-03)."
+        },
+        {
+          "path": "pkg/engine/distill_test.go",
+          "line": 240,
+          "kind": "test",
+          "text": "// exits cleanly without leaking goroutines under goleak (Implements: MEM-03)."
+        },
+        {
+          "path": "pkg/engine/distill_test.go",
+          "line": 267,
+          "kind": "test",
+          "text": "// Workspace.Close must cancel bgCtx, unblock the distiller, and wait cleanly (MEM-03)."
+        }
+      ]
+    }
+  }
+}
