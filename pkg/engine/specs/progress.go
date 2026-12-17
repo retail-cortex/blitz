@@ -19,10 +19,11 @@ import (
 	"strings"
 )
 
-// Done reports that s is done: approved, unchanged since, and every
-// requirement found in the work (traced, or judged implemented).
+// Done reports that s is done: approved, unchanged since, no unresolved
+// blocking review comments, and every requirement found in the work (traced,
+// or judged implemented) (Implements: REV-04).
 func Done(s Spec, l Ledger) bool {
-	if l.Approved == nil || len(s.Items) == 0 || len(l.Changes(s)) > 0 {
+	if l.Approved == nil || len(s.Items) == 0 || len(l.Changes(s)) > 0 || len(l.UnresolvedBlocking()) > 0 {
 		return false
 	}
 	for _, it := range s.Items {

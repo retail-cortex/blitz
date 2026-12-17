@@ -347,6 +347,10 @@ func (w *Workspace) linesAround(p string, line int) string {
 // contradicted); with estimate, only what judging would cost, nothing
 // written. The ledger keeps the result.
 func (w *Workspace) VerifySpec(ctx context.Context, p string, judge, estimate bool) (api.SpecVerification, error) {
+	return w.verifySpec(ctx, p, judge, estimate, true)
+}
+
+func (w *Workspace) verifySpec(ctx context.Context, p string, judge, estimate, persist bool) (api.SpecVerification, error) {
 	file, text, err := w.readSpecFile(p)
 	if err != nil {
 		return api.SpecVerification{}, err
@@ -409,8 +413,10 @@ func (w *Workspace) VerifySpec(ctx context.Context, p string, judge, estimate bo
 		}
 		tr.Evidence, tr.VerifiedAt, tr.VerifiedFingerprint = ev, &at, fp
 	}
-	if err := w.writeWorkspaceFile(ctx, specdoc.LedgerPath(file), l.Bytes()); err != nil {
-		return api.SpecVerification{}, err
+	if persist {
+		if err := w.writeWorkspaceFile(ctx, specdoc.LedgerPath(file), l.Bytes()); err != nil {
+			return api.SpecVerification{}, err
+		}
 	}
 	out.Requirements = requirements(s, l)
 	if l.Approved != nil {
@@ -419,6 +425,10 @@ func (w *Workspace) VerifySpec(ctx context.Context, p string, judge, estimate bo
 				out.Drift = append(out.Drift, api.SpecDrift{ID: r.ID, Why: why})
 			}
 		}
+	}
+	// Implements: REV-04 — surface unresolved blocking spec review comments in verify diagnostics.
+	for _, c := range l.UnresolvedBlocking() {
+		out.BlockingComments = append(out.BlockingComments, toAPISpecComment(file, c))
 	}
 	return out, nil
 }
@@ -518,13 +528,15 @@ func parseVerdicts(reply string) (map[string]verdict, bool) {
 }
 
 // specCounts adds s's trace to its summary: approved, traced (named by the
-// work, or judged implemented), implemented, changed since approval.
+// work, or judged implemented), implemented, changed since approval, and
+// persisted review comment counts (Implements: REV-04).
 func (w *Workspace) specCounts(sum *api.SpecSummary, s specdoc.Spec) {
 	l, err := w.readLedger(s.File)
 	if err != nil {
 		return
 	}
 	sum.Approved = l.Approved != nil
+	sum.UnresolvedComments, sum.BlockingComments, _ = l.CommentCounts()
 	for _, r := range requirements(s, l) {
 		if r.Change != "" {
 			sum.Changed++

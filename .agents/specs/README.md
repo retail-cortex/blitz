@@ -13,3 +13,8 @@ Blitz is a zero-gimmick, high-performance Go coding agent (kind: software) compr
 - [007-desktop-app.md](007-desktop-app.md) — Electron desktop IDE environment, file tree navigation, diff inspection, and session integration.
 - [008-prompt-optimizer.md](008-prompt-optimizer.md) — Per-session prompt and tool-output optimizer: coding and general profiles, request-time pruning, savings telemetry, `/optimize`.
 - [009-model-tiering.md](009-model-tiering.md) — Opt-in complexity-based model tiering and Hub-and-Spoke escalation: agent `tier` frontmatter, provider tier resolution, waterfall/budget escalation, edge compression, asymmetric review, cache-key isolation, `/tiers`.
+- [010-inline-review-comments.md](010-inline-review-comments.md) — Inline review comments on `/plan` outputs, visual Markdown documents, and `.agents/specs/`, persisted in `.agents/.ledger/`.
+- [011-spec-pr-steward.md](011-spec-pr-steward.md) — Spec-aware PR Steward (`blitz spec steward`) combining spec traceability, AST+LSP impact scan, and Frontier diff critique with inline PR comments.
+- [012-knowledge-distillation.md](012-knowledge-distillation.md) — Automatic background cross-session knowledge distillation at compaction/session end with human-gated `.agents/EXPERIENCE.md` proposals.
+- [013-remote-control-bridge.md](013-remote-control-bridge.md) — Scoped remote control over Slack Socket Mode and mTLS/org-relay (no Tailscale) with connectivity- and sleep-aware exponential backoff.
+- [014-jetbrains-plugin.md](014-jetbrains-plugin.md) — Thin Kotlin/JVM JetBrains IDE plugin (`apps/jetbrains/`) hosting `apps/desktop/web` in JCEF and talking to `blitzd` over Connect RPC / ACP.

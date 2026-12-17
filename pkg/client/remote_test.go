@@ -181,18 +181,31 @@ func remoteErrorCalls(ctx context.Context, r *Remote) map[string]func() error {
 		"RecordSpecChange":     func() error { _, err := r.RecordSpecChange(ctx, ".agents/specs/001-a.md"); return err },
 		"ImpactSpec":           func() error { _, err := r.ImpactSpec(ctx, ".agents/specs/001-a.md", false, false); return err },
 		"PlanSpec":             func() error { _, err := r.PlanSpec(".agents/specs/001-a.md"); return err },
-		"ForgetNote":           func() error { return r.ForgetNote("x") },
-		"Task":                 func() error { _, _, err := r.Task("task-1"); return err },
-		"StopTask":             func() error { _, err := r.StopTask("task-1"); return err },
-		"AnswerTaskRequest":    func() error { return r.AnswerTaskRequest("r", api.DecisionOnce, "") },
-		"WaitAll":              func() error { return r.Processes().WaitAll(ctx) },
-		"StartBackground":      func() error { _, err := r.StartBackground(ctx, api.Turn{Text: "x", Timeout: time.Minute}); return err },
-		"FollowBackground":     func() error { _, err := r.FollowBackground(ctx, "bg-1", func(api.Event) {}); return err },
-		"RevokeApprovals":      func() error { _, err := r.RevokeApprovals("k"); return err },
-		"Search":               func() error { _, err := r.Search(ctx, api.SearchQuery{Text: "x"}); return err },
-		"QueryGraph":           func() error { _, err := r.QueryGraph(ctx, api.GraphQuery{Operation: "overview"}); return err },
-		"Reindex":              r.Reindex,
-		"ClearApprovals":       func() error { _, err := r.ClearApprovals(); return err },
+		"ListSpecComments":     func() error { _, err := r.ListSpecComments(".agents/specs/001-a.md", true); return err },
+		"AddSpecComment": func() error {
+			_, err := r.AddSpecComment(ctx, ".agents/specs/001-a.md", api.SpecCommentInput{Body: "x"})
+			return err
+		},
+		"ResolveSpecComment": func() error {
+			_, err := r.ResolveSpecComment(ctx, ".agents/specs/001-a.md", "rev-1", true, "")
+			return err
+		},
+		"StewardSpecs": func() error {
+			_, err := r.StewardSpecs(ctx, api.SpecStewardOptions{Base: "main"})
+			return err
+		},
+		"ForgetNote":        func() error { return r.ForgetNote("x") },
+		"Task":              func() error { _, _, err := r.Task("task-1"); return err },
+		"StopTask":          func() error { _, err := r.StopTask("task-1"); return err },
+		"AnswerTaskRequest": func() error { return r.AnswerTaskRequest("r", api.DecisionOnce, "") },
+		"WaitAll":           func() error { return r.Processes().WaitAll(ctx) },
+		"StartBackground":   func() error { _, err := r.StartBackground(ctx, api.Turn{Text: "x", Timeout: time.Minute}); return err },
+		"FollowBackground":  func() error { _, err := r.FollowBackground(ctx, "bg-1", func(api.Event) {}); return err },
+		"RevokeApprovals":   func() error { _, err := r.RevokeApprovals("k"); return err },
+		"Search":            func() error { _, err := r.Search(ctx, api.SearchQuery{Text: "x"}); return err },
+		"QueryGraph":        func() error { _, err := r.QueryGraph(ctx, api.GraphQuery{Operation: "overview"}); return err },
+		"Reindex":           r.Reindex,
+		"ClearApprovals":    func() error { _, err := r.ClearApprovals(); return err },
 	}
 }
 

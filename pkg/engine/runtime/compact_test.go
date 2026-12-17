@@ -258,3 +258,29 @@ func TestCompactUsesTheActiveAgentsModel(t *testing.T) {
 		})
 	}
 }
+
+// TestCompactOnCompactCallback verifies WithOnCompact fires after successful
+// manual compaction and does not fire when compaction fails (Implements: MEM-01).
+func TestCompactOnCompactCallback(t *testing.T) {
+	type call struct{ session, reason string }
+	var calls []call
+	f := newEngineWith(t, fixtureOpts{
+		opts: []Option{WithOnCompact(func(sessionID, reason string) {
+			calls = append(calls, call{session: sessionID, reason: reason})
+		})},
+	}, textContent("r1"), textContent("r2"), textContent(""), textContent("SUMMARY-OK"))
+
+	runTurns(t, f.eng, "s-distill", "turn-one", "turn-two")
+
+	// Empty summary fails compaction: callback must not run.
+	_, err := f.eng.Compact(context.Background(), "s-distill", "", 1)
+	require.Error(t, err)
+	assert.Empty(t, calls)
+
+	// Valid summary succeeds: callback receives session ID and reason.
+	_, err = f.eng.Compact(context.Background(), "s-distill", "", 1)
+	require.NoError(t, err)
+	assert.Equal(t, []call{{session: "s-distill", reason: "manual"}}, calls)
+	assert.Equal(t, 1, f.eng.compactionCount(context.Background(), "s-distill"))
+	assert.Equal(t, 0, f.eng.compactionCount(context.Background(), "missing"))
+}

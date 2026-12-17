@@ -199,6 +199,14 @@ func WithTierOverride(tier string) ExecOption {
 // observations pruned from earlier turns (empty keeps them in memory only).
 func WithObservationDir(dir string) Option { return func(e *Engine) { e.obsDir = dir } }
 
+// WithOnCompact registers a non-blocking callback invoked after a session's
+// history is compacted (manually or automatically), so the workspace can
+// trigger asynchronous knowledge distillation without blocking interactive
+// turns (Implements: MEM-01).
+func WithOnCompact(fn func(sessionID, reason string)) Option {
+	return func(e *Engine) { e.onCompact = fn }
+}
+
 // WithIsolatedSession runs Execute in stepSessionID's ADK event history
 // instead of the parent sessionID while keeping usage accounting, audit
 // records, and observation recall fallback attached to sessionID

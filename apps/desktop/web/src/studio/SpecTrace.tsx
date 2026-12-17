@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import { mdiAlertCircleOutline, mdiCheckCircleOutline, mdiCircleOutline, mdiCircleSlice4, mdiCloseCircleOutline, mdiContentCopy, mdiFunctionVariant, mdiLinkVariant, mdiLinkVariantOff, mdiMessageArrowRightOutline, mdiRobotOutline, mdiSourceCommit } from "@mdi/js";
-import { Button, Icon } from "@blitz/webui";
+import { mdiAlertCircleOutline, mdiCheckCircleOutline, mdiCircleOutline, mdiCircleSlice4, mdiCloseCircleOutline, mdiCommentPlusOutline, mdiContentCopy, mdiFunctionVariant, mdiLinkVariant, mdiLinkVariantOff, mdiMessageArrowRightOutline, mdiRobotOutline, mdiSourceCommit } from "@mdi/js";
+import { Button, Icon, IconButton } from "@blitz/webui";
 import type { ImpactSpecResponse, SpecEvidence, SpecPlace, SpecRequirement } from "../gen/blitz/v1/workspace_pb";
 import { t, tn } from "../i18n";
 
@@ -63,7 +63,21 @@ function EvidenceLine({ e }: { e: SpecEvidence }) {
  * evidence. With spec, the matrix's column naming the spec, each row opening
  * it (onOpen).
  */
-export function RequirementTable({ requirements, matrix, onOpen }: { requirements: SpecRequirement[]; matrix?: boolean; onOpen?: (spec: string) => void }) {
+export function RequirementTable({
+  requirements,
+  matrix,
+  onOpen,
+  commentsByReq,
+  onComment,
+}: {
+  requirements: SpecRequirement[];
+  matrix?: boolean;
+  onOpen?: (spec: string) => void;
+  /** Unresolved and blocking comment counts keyed by requirement ID (REV-04). */
+  commentsByReq?: ReadonlyMap<string, { open: number; blocking: number }>;
+  /** Opens the inline review comment composer anchored to a requirement ID (REV-01). */
+  onComment?: (r: SpecRequirement) => void;
+}) {
   if (requirements.length === 0) return <p className="t-body-sm muted">{t("desktop.specs.no_requirements")}</p>;
   return (
     <div className="table-wrap">
@@ -74,10 +88,13 @@ export function RequirementTable({ requirements, matrix, onOpen }: { requirement
             <th>{t("desktop.specs.col_requirement")}</th>
             <th>{t("desktop.specs.col_state")}</th>
             <th>{t("desktop.specs.col_evidence")}</th>
+            {onComment && <th aria-label={t("desktop.review.add_comment")} />}
           </tr>
         </thead>
         <tbody>
-          {requirements.map((r) => (
+          {requirements.map((r) => {
+            const counts = commentsByReq?.get(r.id);
+            return (
             <tr key={`${r.spec}/${r.id}`} className={onOpen ? "clickable" : ""} onClick={onOpen ? () => onOpen(r.spec) : undefined}>
               {matrix && (
                 <td>
@@ -88,6 +105,11 @@ export function RequirementTable({ requirements, matrix, onOpen }: { requirement
                 <span className="stack" style={{ gap: 2 }}>
                   <span className="row" style={{ gap: 6 }}>
                     <strong>{r.id}</strong>
+                    {counts && counts.open > 0 && (
+                      <span className={`chip static ${counts.blocking > 0 ? "error-text" : ""}`} title={t("desktop.review.spec_comments")}>
+                        {counts.open}
+                      </span>
+                    )}
                     {r.change && (
                       <span className={`t-body-sm ${r.change === "removed" ? "error-text" : "warn-text"}`}>
                         <Icon path={mdiAlertCircleOutline} size="sm" /> {t(`desktop.specs.change.${r.change}`)}
@@ -111,8 +133,22 @@ export function RequirementTable({ requirements, matrix, onOpen }: { requirement
                   {r.evidence.length > 3 && <span className="t-body-sm muted">{t("desktop.specs.more_evidence", { count: r.evidence.length - 3 })}</span>}
                 </span>
               </td>
+              {onComment && (
+                <td>
+                  <IconButton
+                    small
+                    icon={mdiCommentPlusOutline}
+                    label={`${t("desktop.review.add_comment")} (${r.id})`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onComment(r);
+                    }}
+                  />
+                </td>
+              )}
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>

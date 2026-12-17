@@ -50,6 +50,7 @@ es_proto_library(
 # read and write back unchanged (spec_037_visual_editor VE-90).
 _markdown = [
     "//:markdown",
+    "//apps/jetbrains:markdown",
     "//apps/vscode:markdown",
     "//docs:markdown",
     "//pkg/engine:markdown",
@@ -84,6 +85,7 @@ vite_bin.vite(
     tags = ["no-sandbox"],
     visibility = [
         "//apps/electron:__pkg__",
+        "//apps/jetbrains:__pkg__",
         "//apps/tray:__pkg__",
         "//apps/vscode:__pkg__",
     ],

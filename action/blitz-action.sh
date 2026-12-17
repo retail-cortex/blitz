@@ -13,17 +13,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# The GitHub Action's steps (spec_027_parity PAR-INT-01), from the event in
-# GITHUB_EVENT_PATH:
+# The GitHub Action's steps (spec_027_parity PAR-INT-01; STWD-03), from the
+# event in GITHUB_EVENT_PATH:
 #
-#   blitz-action.sh decide   prints run=true|false and why, for GITHUB_OUTPUT
-#   blitz-action.sh prompt   prints the prompt for blitz exec
-#   blitz-action.sh post <result.json>   comments the answer, or opens a
-#                                         pull request with the changes
+#   blitz-action.sh decide        prints run=true|false and why, for GITHUB_OUTPUT
+#   blitz-action.sh prompt        prints the prompt for blitz exec
+#   blitz-action.sh post <json>   comments the answer, posts steward inline PR
+#                                 review comments (MODE=steward), or opens a PR
+#   blitz-action.sh post-steward <steward.json>
+#                                 posts diff-anchored inline PR review comments
+#                                 from `blitz spec steward --format json`
 #
-# MODE is auto (answer a mention), review (review the pull request) or
-# issue-to-pr (implement the issue on a branch); TRIGGER is the phrase a
-# comment must hold (auto mode); PROMPT, when set, replaces the made-up one.
+# MODE is auto (answer a mention), review (review the pull request), steward
+# (run spec-aware PR steward with inline review comments), or issue-to-pr
+# (implement the issue on a branch); TRIGGER is the phrase a comment must hold
+# (auto mode); PROMPT, when set, replaces the made-up one.
 
 set -euo pipefail
 
@@ -42,6 +46,9 @@ decide() {
   case "$mode" in
     review)
       if is_pr; then echo "run=true"; else echo "run=false"; echo "reason=review needs a pull request event"; fi
+      return ;;
+    steward)
+      if is_pr; then echo "run=true"; else echo "run=false"; echo "reason=steward needs a pull request event"; fi
       return ;;
     issue-to-pr)
       if [ -n "$(j '.issue.number')" ] && ! is_pr; then echo "run=true"; else echo "run=false"; echo "reason=issue-to-pr needs an issue event"; fi
@@ -89,8 +96,127 @@ prompt() {
   esac
 }
 
+# post_steward consumes `blitz spec steward --format json` output and posts
+# diff-anchored inline PR review comments via the GitHub Pull Request Reviews
+# API, falling back to a summary comment when findings have no diff line or if
+# review submission fails (Implements: STWD-03).
+post_steward() {
+  report="${1:?post-steward needs the steward JSON file}"
+  if [ ! -s "$report" ] || ! jq -e 'type == "object"' "$report" >/dev/null 2>&1; then
+    echo "blitz spec steward produced no JSON report; skipping PR review comments" >&2
+    return 0
+  fi
+  n="$(number)"
+  repo="${GITHUB_REPOSITORY:-$(j '.repository.full_name')}"
+  [ -n "$repo" ] || repo="{owner}/{repo}"
+  commit_id="$(j '.pull_request.head.sha')"
+  tmp="${RUNNER_TEMP:-/tmp}"
+
+  cost="$(jq -r 'if (.cost_usd // 0) > 0 then "$" + (.cost_usd * 100 | round / 100 | tostring) else "" end' "$report")"
+  footer="—
+*Blitz Spec Steward${cost:+, $cost}*"
+
+  inline_count="$(jq '[(.findings // [])[] | select(.in_diff == true and ((.path // "") != "") and ((.line // 0) > 0))] | length' "$report")"
+
+  summary_md="$(jq -r --arg footer "$footer" '
+    def loc:
+      if ((.path // "") != "") and ((.line // 0) > 0) then "`" + .path + ":" + (.line | tostring) + "` "
+      elif ((.path // "") != "") then "`" + .path + "` "
+      elif ((.spec // "") != "") then "`" + .spec + "` "
+      else ""
+      end;
+    def bullet:
+      "- **[" + ((.severity // "info") | ascii_upcase) + "]** "
+      + loc
+      + "(" + (.code // "finding") + (if ((.requirement_id // "") != "") then ", `" + .requirement_id + "`" else "" end) + "): "
+      + (.message // "");
+    (if .summary.passed == false then "FAILED" else "PASSED" end) as $summary_status |
+    [(.findings // [])[] | select((.in_diff != true) or ((.path // "") == "") or ((.line // 0) <= 0))] as $non_diff |
+    [
+      "### Spec Steward: " + $summary_status,
+      "",
+      (.summary.text // ""),
+      (if ($non_diff | length) > 0 then
+        "\n#### Findings without a diff line\n" + ($non_diff | map(bullet) | join("\n"))
+      else empty end),
+      (if ((.problem // "") != "") then "\n> Note: " + .problem else empty end),
+      "",
+      $footer
+    ] | join("\n")
+  ' "$report")"
+
+  if [ "$inline_count" -gt 0 ]; then
+    review_file="$tmp/blitz-steward-review.json"
+    jq --arg body "$summary_md" --arg commit_id "$commit_id" '
+      {
+        event: "COMMENT",
+        body: $body,
+        comments: [
+          (.findings // [])[]
+          | select(.in_diff == true and ((.path // "") != "") and ((.line // 0) > 0))
+          | {
+              path: .path,
+              line: .line,
+              side: "RIGHT",
+              body: (
+                "**[" + ((.severity // "info") | ascii_upcase) + "] "
+                + (.code // "finding")
+                + (if ((.requirement_id // "") != "") then " (`" + .requirement_id + "`)" else "" end)
+                + "**\n\n"
+                + (.message // "")
+              )
+            }
+        ]
+      }
+      + (if $commit_id != "" then {commit_id: $commit_id} else {} end)
+    ' "$report" > "$review_file"
+
+    if gh api --method POST \
+      -H "Accept: application/vnd.github+json" \
+      "repos/${repo}/pulls/${n}/reviews" \
+      --input "$review_file"; then
+      return 0
+    fi
+
+    # Fallback if inline PR review submission fails: include every finding in a summary comment.
+    jq -r --arg footer "$footer" '
+      def loc:
+        if ((.path // "") != "") and ((.line // 0) > 0) then "`" + .path + ":" + (.line | tostring) + "` "
+        elif ((.path // "") != "") then "`" + .path + "` "
+        elif ((.spec // "") != "") then "`" + .spec + "` "
+        else ""
+        end;
+      def bullet:
+        "- **[" + ((.severity // "info") | ascii_upcase) + "]** "
+        + loc
+        + "(" + (.code // "finding") + (if ((.requirement_id // "") != "") then ", `" + .requirement_id + "`" else "" end) + "): "
+        + (.message // "");
+      [
+        "### Spec Steward: " + (if .summary.passed == false then "FAILED" else "PASSED" end),
+        "",
+        (.summary.text // ""),
+        (if ((.findings // []) | length) > 0 then
+          "\n#### Findings\n" + ((.findings // []) | map(bullet) | join("\n"))
+        else empty end),
+        (if ((.problem // "") != "") then "\n> Note: " + .problem else empty end),
+        "",
+        $footer
+      ] | join("\n")
+    ' "$report" > "$tmp/blitz-comment.md"
+    gh issue comment "$n" --body-file "$tmp/blitz-comment.md"
+    return 0
+  fi
+
+  printf '%s\n' "$summary_md" > "$tmp/blitz-comment.md"
+  gh issue comment "$n" --body-file "$tmp/blitz-comment.md"
+}
+
 post() {
   result="${1:?post needs the result file}"
+  if [ "$mode" = steward ]; then
+    post_steward "$result"
+    return
+  fi
   n="$(number)"
   answer="$(jq -r '.result // ""' "$result")"
   failed="$(jq -r '.is_error // false' "$result")"
@@ -122,5 +248,6 @@ case "${1:-}" in
   decide) decide ;;
   prompt) prompt ;;
   post) post "${2:-}" ;;
-  *) echo "usage: blitz-action.sh decide|prompt|post <result.json>" >&2; exit 2 ;;
+  post-steward) post_steward "${2:-}" ;;
+  *) echo "usage: blitz-action.sh decide|prompt|post|post-steward <result.json>" >&2; exit 2 ;;
 esac

@@ -50,6 +50,27 @@ func TestMenuFor(t *testing.T) {
 		assert.Equal(t, "Acme Assist — Blitz service: running", m.Tooltip)
 		assert.Equal(t, "Blitz service: running", m.State.Title)
 	})
+	t.Run("remote bridge offline and reconnecting states (REM-03)", func(t *testing.T) {
+		for _, tc := range []struct {
+			state       string
+			wantRemote  string
+			wantTooltip bool
+		}{
+			{"offline", "Remote bridge: offline", true},
+			{"reconnecting", "Remote bridge: reconnecting…", true},
+			{"stopped", "Remote bridge: stopped (auth/cert error)", true},
+			{"connected", "Remote bridge: connected", false},
+		} {
+			m := MenuFor(Status{Running: true, Version: "1.6.0", RemoteState: tc.state})
+			assert.Equal(t, tc.wantRemote, m.Remote.Title)
+			assert.False(t, m.Remote.Enabled)
+			if tc.wantTooltip {
+				assert.Contains(t, m.Tooltip, tc.wantRemote)
+			} else {
+				assert.NotContains(t, m.Tooltip, tc.wantRemote)
+			}
+		}
+	})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			m := MenuFor(c.s)
@@ -72,7 +93,12 @@ func (infoService) ListLogDays(context.Context, *connect.Request[pb.ListLogDaysR
 }
 
 func (infoService) GetServiceInfo(context.Context, *connect.Request[pb.GetServiceInfoRequest]) (*connect.Response[pb.GetServiceInfoResponse], error) {
-	return connect.NewResponse(&pb.GetServiceInfoResponse{Version: "1.4.0", Pid: 4242, Executable: "/Applications/Blitz.app/Contents/Resources/app/bin/blitzd"}), nil
+	return connect.NewResponse(&pb.GetServiceInfoResponse{
+		Version:      "1.4.0",
+		Pid:          4242,
+		Executable:   "/Applications/Blitz.app/Contents/Resources/app/bin/blitzd",
+		RemoteStatus: &pb.RemoteBridgeStatus{State: "reconnecting", Detail: "network offline"},
+	}), nil
 }
 
 func TestProbe(t *testing.T) {
@@ -87,7 +113,7 @@ func TestProbe(t *testing.T) {
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	assert.Equal(t, Status{Running: true, Installed: true, Version: "1.4.0", PID: 4242}, Probe(context.Background(), sock, installed))
+	assert.Equal(t, Status{Running: true, Installed: true, Version: "1.4.0", PID: 4242, RemoteState: "reconnecting", RemoteDetail: "network offline"}, Probe(context.Background(), sock, installed))
 	assert.Equal(t, "/var/log/blitz", ServiceLogDir(context.Background(), sock))
 	assert.Empty(t, ServiceLogDir(context.Background(), filepath.Join(shortTemp(t), "none.sock")), "nothing listening")
 }

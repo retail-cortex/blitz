@@ -35,9 +35,11 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/engine/workers"
 	"github.com/retail-cortex/blitz/pkg/observability"
+	"github.com/retail-cortex/blitz/pkg/remote"
 	"github.com/retail-cortex/blitz/pkg/service/server"
 	"github.com/retail-cortex/blitz/pkg/shellpath"
 	"github.com/retail-cortex/blitz/pkg/socket"
+	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 )
 
 // grace is how long turns in progress may finish when the service stops.
@@ -78,6 +80,11 @@ type Options struct {
 	// for a program that runs the service for many people. Nil for
 	// blitzd, which never listens on the network.
 	Network *Network
+	// RemoteTracker optionally supplies the StatusTracker surfaced in
+	// GetServiceInfo for remote-control bridges (REM-03).
+	RemoteTracker *remote.StatusTracker
+	// RemoteTokens optionally overrides the scoped remote token store (REM-01).
+	RemoteTokens *remote.TokenStore
 }
 
 // schedules reports whether the service runs the workers' schedules.
@@ -138,6 +145,19 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return fmt.Errorf("failed to load configuration: %w", err)
 	}
+	remoteTracker := o.RemoteTracker
+	if remoteTracker == nil {
+		remoteTracker = remote.NewStatusTracker()
+	}
+	remoteMgr, err := configureRemote(ctx, cfg, &o, remoteTracker)
+	if err != nil {
+		return err
+	}
+	if o.Network != nil {
+		if err := o.Network.check(); err != nil {
+			return err
+		}
+	}
 	// Started by the tray, launchd or systemd, the service has the system's
 	// bare PATH: the terminal's is the one the user's tools and language
 	// servers are on.
@@ -189,7 +209,7 @@ func Run(ctx context.Context, o Options) error {
 		}
 		slog.Info("workspace opened", "workspace", dir)
 		return w, nil
-	}, server.WithScheduler(server.SchedulerConfig{Store: store, Runs: runs, MaxConcurrent: cfg.Workers.Policy.MaxConcurrent}), server.WithVersion(o.Version), server.WithConfigDir(o.Config), server.WithCLIAddDirs(o.Run.AddDirs), server.WithLogDir(logDir(cfg)), server.WithShutdown(stop), server.WithUse(use))
+	}, server.WithScheduler(server.SchedulerConfig{Store: store, Runs: runs, MaxConcurrent: cfg.Workers.Policy.MaxConcurrent}), server.WithVersion(o.Version), server.WithConfigDir(o.Config), server.WithCLIAddDirs(o.Run.AddDirs), server.WithLogDir(logDir(cfg)), server.WithShutdown(stop), server.WithUse(use), server.WithRemoteStatus(func() *pb.RemoteBridgeStatus { return BridgeStatusProto(remoteTracker.Snapshot()) }))
 	defer s.Close()
 	go server.RetryPings(ctx, use, pingRetry)
 
@@ -201,6 +221,10 @@ func Run(ctx context.Context, o Options) error {
 	go watch(ctx, stop, o, s.IdleFor)
 	if o.schedules(cfg) {
 		s.StartScheduler(ctx)
+	}
+	if remoteMgr != nil {
+		remoteMgr.Start(ctx)
+		defer remoteMgr.Stop()
 	}
 	fmt.Fprintf(os.Stderr, "Blitz service listening on %s\n", o.Socket)
 	slog.Info("serve", "socket", o.Socket)

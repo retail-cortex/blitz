@@ -247,6 +247,19 @@ func RenderNotes(notes []Note) string {
 	return b.String()
 }
 
+// NoteTexts returns the non-empty text bodies of notes, for deduplicating
+// distilled cross-session knowledge against existing remember notes
+// (Implements: MEM-02).
+func NoteTexts(notes []Note) []string {
+	out := make([]string, 0, len(notes))
+	for _, n := range notes {
+		if t := strings.TrimSpace(n.Text); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 func firstWords(s string, n int) string {
 	f := strings.Fields(s)
 	if len(f) > n {

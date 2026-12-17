@@ -19,6 +19,16 @@
 
 load("@rules_go//go:def.bzl", "nogo")
 load("@rules_go//proto:compiler.bzl", "go_proto_compiler")
+load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain")
+
+# Kotlin 2.x toolchain targeting JDK 21 and Kotlin 2.0 API/language compatibility
+# for IntelliJ Platform 2024.3+ (.agents/specs/014 JB-02, JB-03).
+define_kt_toolchain(
+    name = "kotlin_toolchain",
+    api_version = "2.1",
+    jvm_target = "21",
+    language_version = "2.1",
+)
 
 # Connect's handlers and clients, in the same package as the messages
 # (package_suffix empty), since go_proto_library makes one package.

@@ -4,7 +4,7 @@
     "CLI-01": {
       "text": "Cold startup latency of `blitz` must not exceed 50 milliseconds (target ~20 ms).",
       "fingerprint": "d06b2ad1b0aa",
-      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_at": "2026-12-16T08:02:38.005624-06:00",
       "verified_fingerprint": "d06b2ad1b0aa",
       "state": "traced",
       "evidence": [
@@ -42,7 +42,7 @@
     "CLI-02": {
       "text": "Interactive REPL mode must support multi-line prompt editing, history search, and slash commands (including `/undo`, `/help`, `/model`, `/doctor`).",
       "fingerprint": "821e2c831f39",
-      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_at": "2026-12-16T08:02:38.005624-06:00",
       "verified_fingerprint": "0367ca4cab74",
       "state": "traced",
       "evidence": [
@@ -68,7 +68,7 @@
     "CLI-03": {
       "text": "Single-argument or piped invocations (e.g. `blitz \"query\"`) must execute non-interactively and exit with distinct exit codes reflecting completion, error, or budget exhaustion.",
       "fingerprint": "355b58edc646",
-      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_at": "2026-12-16T08:02:38.005624-06:00",
       "verified_fingerprint": "355b58edc646",
       "state": "traced",
       "evidence": [
@@ -94,7 +94,7 @@
     "CLI-04": {
       "text": "Scriptable output must support raw JSON and streaming line-delimited JSON formats with `--json`.",
       "fingerprint": "d457173abe51",
-      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_at": "2026-12-16T08:02:38.005624-06:00",
       "verified_fingerprint": "63548437fa5d",
       "state": "traced",
       "evidence": [
@@ -120,7 +120,7 @@
     "CLI-05": {
       "text": "File modifications must display colored unified diffs in the terminal prior to prompting for developer approval.",
       "fingerprint": "cc7192f5c508",
-      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_at": "2026-12-16T08:02:38.005624-06:00",
       "verified_fingerprint": "cc7192f5c508",
       "state": "traced",
       "evidence": [
@@ -146,7 +146,7 @@
     "CLI-06": {
       "text": "Diagnostic checks via `blitz doctor` must verify environment configuration, API keys, and sandbox functionality.",
       "fingerprint": "e23808ec1e27",
-      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_at": "2026-12-16T08:02:38.005624-06:00",
       "verified_fingerprint": "e23808ec1e27",
       "state": "traced",
       "evidence": [
@@ -178,7 +178,7 @@
     "CLI-07": {
       "text": "**Plugin Micro-CLIs (`/plugin` \u0026 `blitz plugin run|trust|config`)**: The CLI and TUI must support running executable plugin micro-CLIs (Python and Go) via `/plugin \u003cname\u003e [subcmd] [args...]` and `blitz plugin run`, enforcing global hash-pinned trust acknowledgement and staged diff confirmation before writing workspace files.",
       "fingerprint": "4b07ab69e44f",
-      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_at": "2026-12-16T08:02:38.005624-06:00",
       "verified_fingerprint": "4b07ab69e44f",
       "state": "traced",
       "evidence": [
@@ -235,57 +235,57 @@
     "CLI-08": {
       "text": "**Agent Client Protocol (`blitz acp` \u0026 `blitz login`)**: Provide a thin `blitz acp` stdio subcommand bridging newline-delimited JSON-RPC 2.0 ACP clients (via `coder/acp-go-sdk` v1 with a protocol-agnostic `pkg/acp/bridge` core ready for ACP v2) to `blitzd` over Connect/gRPC without importing `pkg/engine`, together with an interactive `blitz login` subcommand for ACP terminal authentication and first-time provider setup (`spec_069_acp`).",
       "fingerprint": "7053ec757075",
-      "verified_at": "2026-12-13T16:54:00.426995-06:00",
+      "verified_at": "2026-12-16T08:02:38.005624-06:00",
       "verified_fingerprint": "7053ec757075",
       "state": "traced",
       "evidence": [
         {
-          "path": "apps/cli/login.go",
-          "line": 29,
+          "path": "apps/cli/acp.go",
+          "line": 36,
           "kind": "code",
-          "text": "// Implements: CLI-08, ACP-02"
+          "text": "// Implements: CLI-08, ACP-01, ACP-08"
         },
         {
-          "path": "apps/cli/login.go",
-          "line": 60,
+          "path": "apps/cli/acp.go",
+          "line": 47,
           "kind": "code",
-          "text": "// via AuthMethodTerminalInline{Args: [\"login\"]} (Implements: CLI-08, ACP-02)."
+          "text": "// (Implements: CLI-08, ACP-01, ACP-08)."
         },
         {
-          "path": "apps/cli/login_test.go",
-          "line": 34,
-          "kind": "test",
-          "text": "// Implements: CLI-08, ACP-02"
-        },
-        {
-          "path": "apps/cli/login_test.go",
-          "line": 51,
-          "kind": "test",
-          "text": "// at top level in the \"models\" help group with expected flags (Implements: CLI-08, ACP-02)."
-        },
-        {
-          "path": "apps/cli/login_test.go",
+          "path": "apps/cli/acp.go",
           "line": 74,
-          "kind": "test",
-          "text": "// flag-driven API key setup, including key validation and rejection (Implements: CLI-08, ACP-02)."
+          "kind": "code",
+          "text": "// strictly free of non-JSON-RPC output (Implements: CLI-08, ACP-01, ACP-08)."
         },
         {
-          "path": "apps/cli/login_test.go",
-          "line": 113,
+          "path": "apps/cli/acp_test.go",
+          "line": 36,
           "kind": "test",
-          "text": "// API-key providers do not modify settings (Implements: CLI-08, ACP-02)."
+          "text": "// Implements: CLI-08, ACP-01, ACP-08"
         },
         {
-          "path": "apps/cli/login_test.go",
-          "line": 136,
+          "path": "apps/cli/acp_test.go",
+          "line": 128,
           "kind": "test",
-          "text": "// (Implements: CLI-08, ACP-02)."
+          "text": "// assignment, flag definitions, and argument validation (Implements: CLI-08, ACP-01)."
         },
         {
-          "path": "apps/cli/login_test.go",
-          "line": 241,
+          "path": "apps/cli/acp_test.go",
+          "line": 157,
           "kind": "test",
-          "text": "// (Implements: CLI-08, ACP-02)."
+          "text": "// validation errors for invalid paths (Implements: CLI-08, ACP-01)."
+        },
+        {
+          "path": "apps/cli/acp_test.go",
+          "line": 256,
+          "kind": "test",
+          "text": "// (Implements: CLI-08, ACP-01)."
+        },
+        {
+          "path": "apps/cli/acp_test.go",
+          "line": 330,
+          "kind": "test",
+          "text": "// hygiene, and clean EOF shutdown (Implements: CLI-08, ACP-01, ACP-08)."
         }
       ]
     }

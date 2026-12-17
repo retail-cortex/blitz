@@ -15,7 +15,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { shownVersion, staleReason, waitForService, withTimeout } from "./serviceVersion";
+import { formatRemoteStatus, shownVersion, staleReason, waitForService, withTimeout } from "./serviceVersion";
 
 describe("staleReason", () => {
   const info = { version: "1.4.0", executable: "/usr/lib/blitz-desktop/blitzd", pid: 42 };
@@ -82,5 +82,28 @@ describe("shownVersion", () => {
   });
   it("leaves anything else as it is", () => {
     for (const v of ["dev", "abc1234-dirty.5f3e2a1", "?", ""]) expect(shownVersion(v)).toBe(v);
+  });
+});
+
+// REM-03: Desktop Studio remote bridge status indicator formatting.
+describe("formatRemoteStatus", () => {
+  it.each([
+    { state: "offline" as const, detail: "network offline", wantKey: "desktop.status.remote.offline", wantWarn: true },
+    { state: "reconnecting" as const, detail: "dial timeout", wantKey: "desktop.status.remote.reconnecting", wantWarn: true },
+    { state: "stopped" as const, detail: "http 401", wantKey: "desktop.status.remote.stopped", wantWarn: true },
+    { state: "connecting" as const, detail: "", wantKey: "desktop.status.remote.connecting", wantWarn: false },
+    { state: "connected" as const, detail: "", wantKey: "desktop.status.remote.connected", wantWarn: false },
+  ])("formats $state state", ({ state, detail, wantKey, wantWarn }) => {
+    expect(formatRemoteStatus({ state, detail })).toEqual({
+      state,
+      key: wantKey,
+      warn: wantWarn,
+      detail,
+    });
+  });
+
+  it("returns undefined when disabled or unknown", () => {
+    expect(formatRemoteStatus(undefined)).toBeUndefined();
+    expect(formatRemoteStatus({ state: "" })).toBeUndefined();
   });
 });

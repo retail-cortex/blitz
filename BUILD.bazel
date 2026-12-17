@@ -23,6 +23,7 @@ load("@npm//:defs.bzl", "npm_link_all_packages")
 # gazelle:resolve go github.com/retail-cortex/blitz/proto/blitz/v1 //proto/blitz/v1:blitzv1_go_proto
 # Not Go, or not this module.
 # gazelle:exclude apps/desktop/web
+# gazelle:exclude apps/jetbrains
 # gazelle:exclude apps/vscode
 # An IDE's own Bazel aspects (Build Server Protocol), which Bazel still
 # loads from the tree.
@@ -51,6 +52,7 @@ exports_files(
     ],
     visibility = [
         "//apps/electron:__subpackages__",
+        "//apps/jetbrains:__pkg__",
         "//apps/vscode:__pkg__",
         "//pkg/legal:__pkg__",
         "//proto/blitz/v1:__pkg__",

@@ -4,7 +4,7 @@
     "SRV-01": {
       "text": "The service must communicate with clients over local domain sockets / named pipes using Connect-protocol gRPC APIs.",
       "fingerprint": "93a75557bc8f",
-      "verified_at": "2026-12-05T13:49:08.560749262-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "93a75557bc8f",
       "state": "traced",
       "evidence": [
@@ -13,13 +13,18 @@
           "line": 17,
           "kind": "code",
           "text": "// (.agents/specs/005 SRV-01, SRV-02)."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         }
       ]
     },
     "SRV-02": {
       "text": "Active sessions initiated in the CLI or desktop must be resumeable and observable from other attached front ends.",
       "fingerprint": "4c9d81c06532",
-      "verified_at": "2026-12-05T13:49:08.560749262-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "4c9d81c06532",
       "state": "traced",
       "evidence": [
@@ -28,13 +33,18 @@
           "line": 17,
           "kind": "code",
           "text": "// (.agents/specs/005 SRV-01, SRV-02)."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         }
       ]
     },
     "SRV-03": {
       "text": "The service must include an approval broker that routes approval requests to the currently active front end or desktop notification.",
       "fingerprint": "8b4b0cce483a",
-      "verified_at": "2026-12-05T13:49:08.560749262-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "8b4b0cce483a",
       "state": "traced",
       "evidence": [
@@ -43,13 +53,18 @@
           "line": 33,
           "kind": "code",
           "text": "// and waits for the client's Approve or Answer (.agents/specs/003 SEC-04; .agents/specs/005 SRV-03)."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         }
       ]
     },
     "SRV-04": {
       "text": "Scheduled background workers configured via `WORKER.md` must execute tasks autonomously within sandboxed boundaries.",
       "fingerprint": "4a6cb4fbb5fe",
-      "verified_at": "2026-12-05T13:49:08.560749262-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "4a6cb4fbb5fe",
       "state": "traced",
       "evidence": [
@@ -58,13 +73,18 @@
           "line": 40,
           "kind": "code",
           "text": "// SchedulerConfig configures the service's worker scheduler (.agents/specs/005 SRV-04)."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         }
       ]
     },
     "SRV-05": {
       "text": "The service must support OS login item management via `blitz service install` (systemd user unit on Linux, launchd agent on macOS).",
       "fingerprint": "51eed912bd49",
-      "verified_at": "2026-12-05T13:49:08.560749262-06:00",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
       "verified_fingerprint": "51eed912bd49",
       "state": "traced",
       "evidence": [
@@ -73,6 +93,239 @@
           "line": 40,
           "kind": "code",
           "text": "// Installs and manages the per-user service login item (.agents/specs/005 SRV-05)."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
+        }
+      ]
+    },
+    "SRV-06": {
+      "text": "**Worktree Session Orchestration**: The daemon must manage worktree-backed sessions linked to their parent repository root while isolating each worktree's filesystem lock, checkpoints, and concurrent turns.",
+      "fingerprint": "ce6a426d6b27",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
+      "verified_fingerprint": "ce6a426d6b27",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "docs/content/about/specs/spec_017_sessions.md",
+          "line": 93,
+          "kind": "doc",
+          "text": "- **SES-60** **Worktree-backed sessions** (DESK-07, SRV-06): A session can be bound to an isolated git worktree (`worktree`, `worktree_path`, `worktree_branch`…"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.5.1.md",
+          "line": 16,
+          "kind": "doc",
+          "text": "- **Desktop Worktrees management \u0026 advanced-mode gating (`DESK-07`, `SRV-06`).** See [Working in parallel (worktrees)](../../guide/worktrees.md) for a plain-En…"
+        },
+        {
+          "path": "pkg/api/sessions.go",
+          "line": 48,
+          "kind": "code",
+          "text": "// Implements: DESK-07, SRV-06, SES-60)."
+        },
+        {
+          "path": "pkg/config/config.go",
+          "line": 60,
+          "kind": "code",
+          "text": "// settling git worktrees (Implements: DESK-07, SRV-06)."
+        },
+        {
+          "path": "pkg/config/project.go",
+          "line": 161,
+          "kind": "code",
+          "text": "// (PAR-CFG-03; Implements: DESK-07, SRV-06)."
+        },
+        {
+          "path": "pkg/config/project_test.go",
+          "line": 629,
+          "kind": "test",
+          "text": "// Implements: DESK-07, SRV-06, SES-60, SES-61)."
+        },
+        {
+          "path": "pkg/config/types.go",
+          "line": 87,
+          "kind": "code",
+          "text": "// worktrees (Implements: DESK-07, SRV-06)."
+        },
+        {
+          "path": "pkg/engine/session/session.go",
+          "line": 151,
+          "kind": "code",
+          "text": "// Implements: DESK-07, SRV-06, SES-60)."
+        }
+      ]
+    },
+    "SRV-07": {
+      "text": "**PR Watch Poller**: The daemon must run a periodic PR check/review poller (`2m` interval) that triggers a turn in the watching session when CI fails or new review comments arrive.",
+      "fingerprint": "bd5686d9fbc4",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
+      "verified_fingerprint": "bd5686d9fbc4",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/ChangesToolbar.tsx",
+          "line": 17,
+          "kind": "code",
+          "text": "// Implements: DESK-03, DESK-09, SRV-07, DSK-118, DSK-119, DSK-121, DSK-122, DSK-123"
+        },
+        {
+          "path": "apps/desktop/web/src/ChangesToolbar.tsx",
+          "line": 244,
+          "kind": "code",
+          "text": "{/* Implements: DESK-09, SRV-07, DSK-121, DSK-122, DSK-123 — Create PR button or PR #N badge with CI \u0026 Watch PR toggle. */}"
+        },
+        {
+          "path": "apps/desktop/web/src/PullRequest.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Implements: DESK-09, SRV-07, SES-64, SES-65, DSK-121, DSK-122, DSK-123"
+        },
+        {
+          "path": "apps/desktop/web/src/PullRequest.test.tsx",
+          "line": 210,
+          "kind": "test",
+          "text": "describe(\"GitHub PR loop UI (DESK-09, SRV-07, DSK-121, DSK-122, DSK-123)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/PullRequestControl.tsx",
+          "line": 17,
+          "kind": "code",
+          "text": "// Implements: DESK-09, SRV-07, SES-64, SES-65, DSK-121, DSK-122, DSK-123"
+        },
+        {
+          "path": "apps/desktop/web/src/PullRequestControl.tsx",
+          "line": 113,
+          "kind": "code",
+          "text": "* and opt-in Watch PR toggle (Implements: DESK-09, SRV-07, DSK-121, DSK-122, DSK-123)."
+        },
+        {
+          "path": "docs/content/about/specs/spec_017_sessions.md",
+          "line": 97,
+          "kind": "doc",
+          "text": "- **SES-64** **Pull request metadata** (DESK-09, SRV-07): A session associated with a pull request records `pr_number` (integer GitHub PR/issue number) and `wa…"
+        },
+        {
+          "path": "pkg/api/sessions.go",
+          "line": 53,
+          "kind": "code",
+          "text": "// background PR watch polling (Implements: DESK-09, SRV-07, SES-64, SES-65)."
+        }
+      ]
+    },
+    "SRV-08": {
+      "text": "**Daemon MCP Endpoint \u0026 Thread CLI**: The daemon must expose an authenticated `/mcp` HTTP endpoint on `blitzd` and support `blitz thread start|send --wait|show|list` CLI subcommands for external orchestrators.",
+      "fingerprint": "f9b7e34c52b3",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
+      "verified_fingerprint": "f9b7e34c52b3",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/thread.go",
+          "line": 35,
+          "kind": "code",
+          "text": "// Implements: SRV-08"
+        },
+        {
+          "path": "apps/cli/thread.go",
+          "line": 123,
+          "kind": "code",
+          "text": "// (Implements: SRV-08)."
+        },
+        {
+          "path": "apps/cli/thread_test.go",
+          "line": 30,
+          "kind": "test",
+          "text": "// Implements: SRV-08"
+        },
+        {
+          "path": "apps/desktop/web/src/App.tsx",
+          "line": 398,
+          "kind": "code",
+          "text": "// Historical usage \u0026 cost drawer (Implements: SRV-08)."
+        },
+        {
+          "path": "apps/desktop/web/src/UsageDrawer.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Implements: SRV-08"
+        },
+        {
+          "path": "apps/desktop/web/src/UsageDrawer.test.tsx",
+          "line": 138,
+          "kind": "test",
+          "text": "describe(\"UsageDrawer historical usage analytics (SRV-08)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/UsageDrawer.tsx",
+          "line": 17,
+          "kind": "code",
+          "text": "// Implements: SRV-08"
+        },
+        {
+          "path": "apps/desktop/web/src/UsageDrawer.tsx",
+          "line": 128,
+          "kind": "code",
+          "text": "* (\u003cid\u003e.usage.jsonl) over 24h / 7d / 30d / 90d windows (Implements: SRV-08)."
+        }
+      ]
+    },
+    "SRV-09": {
+      "text": "**Plugin Management \u0026 Sandboxed Micro-CLI Execution**: The daemon must expose `ConfigService` RPCs for global plugin install, enable/disable, update, remove, marketplace management, global hash-pinned trust, and per-plugin `review_writes`/`allow_agent_tools` preferences, plus `WorkspaceService` RPCs for running trusted plugin micro-CLIs in `ScriptBox` with `wsCopy` diff staging and workspace reload.",
+      "fingerprint": "5a8e7a8aec39",
+      "verified_at": "2026-12-16T08:02:36.928703-06:00",
+      "verified_fingerprint": "5a8e7a8aec39",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/api/backend.go",
+          "line": 230,
+          "kind": "code",
+          "text": "// (spec_033_plugins PLG-50..PLG-54; SRV-09)."
+        },
+        {
+          "path": "pkg/api/backend.go",
+          "line": 231,
+          "kind": "code",
+          "text": "// Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54"
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 24,
+          "kind": "code",
+          "text": "// operations (spec_033_plugins PLG-45, PLG-48, PLG-50..PLG-55; SRV-09)."
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 25,
+          "kind": "code",
+          "text": "// Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54, PLG-55"
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 53,
+          "kind": "code",
+          "text": "// Implements: SRV-09, PLG-50"
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 66,
+          "kind": "code",
+          "text": "// Implements: SRV-09, PLG-50"
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 81,
+          "kind": "code",
+          "text": "// Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54"
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 108,
+          "kind": "code",
+          "text": "// Implements: SRV-09, PLG-52, PLG-55"
         }
       ]
     }
