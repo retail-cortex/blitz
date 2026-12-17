@@ -628,7 +628,11 @@ func newOpenAIModel(ctx context.Context, name, apiKey, baseURL string, opts ...o
 // newOpenAIModelFor is newOpenAIModel speaking api: OpenAI's Responses or
 // Chat Completions (an OpenAI-compatible server's, MDL-112).
 func newOpenAIModelFor(ctx context.Context, name, apiKey, baseURL string, api openaimodel.API, opts ...option.RequestOption) (model.LLM, error) {
-	mws := []option.Middleware{openAIImageMiddleware, openAIOutputMiddleware, openAIProviderToolsMiddleware}
+	mws := []option.Middleware{openAIImageMiddleware}
+	if localBaseURL(baseURL) && api == openaimodel.APIResponses {
+		mws = append(mws, openAIReasoningMiddleware)
+	}
+	mws = append(mws, openAIOutputMiddleware, openAIProviderToolsMiddleware)
 	if !localBaseURL(baseURL) {
 		mws = append(mws, openAICacheKeyMiddleware)
 	}
@@ -687,6 +691,7 @@ func (m *toolCallParsingModel) GenerateContent(ctx context.Context, req *model.L
 			ctx = withSkipCacheKey(ctx)
 		}
 		ctx, req := replaceImagesWithMarkers(ctx, req)
+		ctx = withLocalReasoning(ctx, m.baseURL, req)
 		ctx, unshown := withUnshown(ctx)
 		for resp, err := range m.inner.GenerateContent(ctx, req, stream) {
 			if err != nil {
