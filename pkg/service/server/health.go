@@ -48,6 +48,7 @@ type upkeep struct {
 	// how far each is.
 	checks      sync.Map // dir → context.CancelFunc
 	reflections sync.Map // dir → true while a scheduled reflection runs
+	sift        sync.Map // dir → true while a SIFT run is active
 	progress    sync.Map // dir → engine.HealthProgress
 }
 

@@ -223,6 +223,13 @@ func eventMsg(e api.Event) *pb.TurnEvent {
 		out.Kind = &pb.TurnEvent_ModelFile{ModelFile: &pb.ModelFile{Uri: f.URI, Name: f.Name, MimeType: f.MIME, Path: f.Path, Size: f.Size}}
 	case e.Reflect != nil:
 		out.Kind = &pb.TurnEvent_ReflectDue{ReflectDue: &pb.ReflectDue{Patterns: int32(e.Reflect.Patterns), Score: int32(e.Reflect.Score)}}
+	case e.SelfImprove != nil:
+		si := e.SelfImprove
+		out.Kind = &pb.TurnEvent_SelfImproveDue{SelfImproveDue: &pb.SelfImproveDue{
+			Target: si.Target, Reason: si.Reason, Patterns: int32(si.Patterns),
+			CodingModel: si.CodingModel, ExpandModel: si.ExpandModel, JudgeModel: si.JudgeModel,
+			EstCostUsd: si.EstCostUSD, MaxCostUsd: si.MaxCostUSD, Command: si.Command,
+		}}
 	case len(e.Citations) > 0:
 		cites := &pb.Citations{}
 		for _, c := range e.Citations {

@@ -26,6 +26,7 @@ import (
 
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/engine/optimizer"
+	"github.com/retail-cortex/blitz/pkg/engine/sift"
 	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -435,6 +436,43 @@ func TestTiersPersists(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	assert.Error(t, s2.SetTiers("../bad", tiers.Settings{}))
 	assert.ErrorIs(t, s2.SetTiers("session-20200101-000000-00000000", tiers.Settings{}), os.ErrNotExist)
+}
+
+func TestSelfImprovePersists(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewStorage(dir)
+	require.NoError(t, err)
+	get := func(st *Storage, id string) sift.Settings {
+		t.Helper()
+		si, err := st.SelfImprove(id)
+		require.NoError(t, err)
+		return si
+	}
+	on, off := true, false
+	a, _ := s.CreateSession("a", "A", "blitz")
+	require.NoError(t, s.AddMessage("user", "hi"))
+	assert.Equal(t, sift.Settings{}, get(s, a.ID))
+	require.NoError(t, s.SetSelfImprove(a.ID, sift.Settings{Enabled: &on, CodingModel: "gpt-5-mini", MaxCostUSD: 3.5}))
+
+	b, _ := s.CreateSession("b", "B", "blitz")
+	require.NoError(t, s.AddMessage("user", "hi"))
+	assert.Equal(t, "gpt-5-mini", get(s, a.ID).CodingModel)
+	require.NoError(t, s.SetSelfImprove(a.ID, sift.Settings{Enabled: &on, JudgeModel: "gpt-5.4", Nudge: &off, MaxCostUSD: 4.0}))
+	assert.Equal(t, sift.Settings{}, get(s, b.ID))
+
+	s2, _ := NewStorage(dir)
+	got := get(s2, a.ID)
+	assert.True(t, got.IsEnabled())
+	assert.Equal(t, "gpt-5.4", got.JudgeModel)
+	assert.False(t, got.NudgeEnabled())
+	assert.Equal(t, 4.0, got.MaxCostUSD)
+
+	_, err = s2.SelfImprove("../bad")
+	assert.Error(t, err)
+	_, err = s2.SelfImprove("session-20200101-000000-00000000")
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.Error(t, s2.SetSelfImprove("../bad", sift.Settings{}))
+	assert.ErrorIs(t, s2.SetSelfImprove("session-20200101-000000-00000000", sift.Settings{}), os.ErrNotExist)
 }
 
 func TestUsagePersists(t *testing.T) {

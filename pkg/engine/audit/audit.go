@@ -51,6 +51,7 @@ const (
 	KindUserSearch  = "user_search"  // a web search the user ran with /search web
 	KindTurnEnd     = "turn_end"     // a turn that didn't finish: stopped, or at a limit (Decision)
 	KindTaskOutcome = "task_outcome" // end-to-end cost, calls, and outcome of a finished turn or sub-agent (TIER-13)
+	KindReview      = "review"       // Frontier diff verification findings (/tiers verify; SIFT-08)
 	KindExternalDir = "external_dir" // workspace external directory addition, mode change, or removal
 )
 

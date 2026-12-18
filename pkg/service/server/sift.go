@@ -1,0 +1,257 @@
+// Copyright 2026 Retail Cortex
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package server
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/retail-cortex/blitz/pkg/api"
+	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
+)
+
+func (h workspaceService) RecommendSelfImprove(ctx context.Context, r req[pb.RecommendSelfImproveRequest]) (*connect.Response[pb.RecommendSelfImproveResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := w.RecommendSelfImprove(ctx, api.SelfImproveRecommendRequest{
+		SessionID: r.Msg.SessionId,
+		Target:    r.Msg.Target,
+		Mode:      r.Msg.Mode,
+		Overrides: siftSettingsFromMsg(r.Msg.Overrides),
+	})
+	if err != nil {
+		return nil, toAPI(err)
+	}
+	presets := make([]*pb.SelfImprovePreset, len(rec.Presets))
+	for i, p := range rec.Presets {
+		presets[i] = &pb.SelfImprovePreset{
+			Name:              p.Name,
+			MaxNodes:          int32(p.MaxNodes),
+			MaxComparisons:    int32(p.MaxComparisons),
+			ConsistencyTrials: int32(p.ConsistencyTrials),
+			MaxCostUsd:        p.MaxCostUSD,
+			EstCostUsd:        p.EstCostUSD,
+		}
+	}
+	return ok(&pb.RecommendSelfImproveResponse{
+		Target:             rec.Target,
+		Mode:               rec.Mode,
+		CodingModel:        rec.CodingModel,
+		ExpandModel:        rec.ExpandModel,
+		JudgeModel:         rec.JudgeModel,
+		FrontierJudgeModel: rec.FrontierJudgeModel,
+		CodingPriced:       rec.CodingPriced,
+		ExpandPriced:       rec.ExpandPriced,
+		JudgePriced:        rec.JudgePriced,
+		FrontierPriced:     rec.FrontierPriced,
+		EstExpandUsd:       rec.EstExpandUSD,
+		EstJudgeUsd:        rec.EstJudgeUSD,
+		EstEvalUsd:         rec.EstEvalUSD,
+		EstTotalUsd:        rec.EstTotalUSD,
+		MaxCostUsd:         rec.MaxCostUSD,
+		MaxNodes:           int32(rec.MaxNodes),
+		MaxComparisons:     int32(rec.MaxComparisons),
+		ConsistencyTrials:  int32(rec.ConsistencyTrials),
+		Warnings:           rec.Warnings,
+		Presets:            presets,
+		Command:            rec.Command,
+	})
+}
+
+func (h workspaceService) StartSelfImprove(ctx context.Context, r req[pb.StartSelfImproveRequest], stream *connect.ServerStream[pb.StartSelfImproveResponse]) error {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return err
+	}
+	if _, busy := h.s.upkeep.sift.LoadOrStore(w.Dir(), true); busy {
+		return apiError(connect.CodeFailedPrecondition, "FAILED_PRECONDITION", errors.New("a SIFT self-improvement run is already active in this workspace"))
+	}
+	defer h.s.upkeep.sift.Delete(w.Dir())
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-h.s.upkeep.ctx.Done():
+			cancel()
+		case <-runCtx.Done():
+		}
+	}()
+
+	res, err := w.StartSelfImprove(runCtx, api.SelfImproveStartRequest{
+		SessionID:   r.Msg.SessionId,
+		Target:      r.Msg.Target,
+		Mode:        r.Msg.Mode,
+		Settings:    siftSettingsFromMsg(r.Msg.Settings),
+		AllowPaths:  r.Msg.AllowPaths,
+		EasyCmd:     r.Msg.EasyCmd,
+		EvalCmd:     r.Msg.EvalCmd,
+		ScoreFormat: r.Msg.ScoreFormat,
+	}, func(run api.SelfImproveRun) {
+		_ = stream.Send(&pb.StartSelfImproveResponse{Run: siftRunMsg(run)})
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		return toAPI(err)
+	}
+	return stream.Send(&pb.StartSelfImproveResponse{Run: siftRunMsg(res), Done: true})
+}
+
+func (h workspaceService) StopSelfImprove(ctx context.Context, r req[pb.StopSelfImproveRequest]) (*connect.Response[pb.StopSelfImproveResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	run, err := w.StopSelfImprove(ctx, r.Msg.RunId)
+	if err != nil {
+		return nil, toAPI(err)
+	}
+	return ok(&pb.StopSelfImproveResponse{Run: siftRunMsg(run)})
+}
+
+func (h workspaceService) ListSelfImproveRuns(ctx context.Context, r req[pb.ListSelfImproveRunsRequest]) (*connect.Response[pb.ListSelfImproveRunsResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := w.ListSelfImproveRuns(ctx, int(r.Msg.Limit))
+	if err != nil {
+		return nil, toAPI(err)
+	}
+	out := make([]*pb.SelfImproveRun, len(runs))
+	for i, run := range runs {
+		out[i] = siftRunMsg(run)
+	}
+	return ok(&pb.ListSelfImproveRunsResponse{Runs: out})
+}
+
+func (h workspaceService) GetSelfImproveDiff(ctx context.Context, r req[pb.GetSelfImproveDiffRequest]) (*connect.Response[pb.GetSelfImproveDiffResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	d, err := w.GetSelfImproveDiff(ctx, r.Msg.RunId, int(r.Msg.NodeId))
+	if err != nil {
+		return nil, toAPI(err)
+	}
+	return ok(&pb.GetSelfImproveDiffResponse{
+		RunId:        d.RunID,
+		NodeId:       int32(d.NodeID),
+		Branch:       d.Branch,
+		Summary:      d.Summary,
+		ChangedFiles: d.ChangedFiles,
+		Diff:         d.Diff,
+	})
+}
+
+func (h workspaceService) ApplySelfImproveNode(ctx context.Context, r req[pb.ApplySelfImproveNodeRequest]) (*connect.Response[pb.ApplySelfImproveNodeResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	d, err := w.ApplySelfImproveNode(ctx, r.Msg.RunId, int(r.Msg.NodeId))
+	if err != nil {
+		return nil, toAPI(err)
+	}
+	return ok(&pb.ApplySelfImproveNodeResponse{
+		RunId:        d.RunID,
+		NodeId:       int32(d.NodeID),
+		Branch:       d.Branch,
+		Summary:      d.Summary,
+		ChangedFiles: d.ChangedFiles,
+		Diff:         d.Diff,
+	})
+}
+
+func siftRunMsg(r api.SelfImproveRun) *pb.SelfImproveRun {
+	nodes := make([]*pb.SelfImproveNode, len(r.Nodes))
+	for i, n := range r.Nodes {
+		nodes[i] = &pb.SelfImproveNode{
+			Id:            int32(n.ID),
+			ParentId:      int32(n.ParentID),
+			Branch:        n.Branch,
+			Summary:       n.Summary,
+			ChangedFiles:  n.ChangedFiles,
+			BtScore:       n.BTScore,
+			Accuracy:      n.Accuracy,
+			RawAccuracies: n.RawAccuracies,
+			EvalDone:      n.EvalDone,
+			FailedGate:    n.FailedGate,
+			Visits:        int32(n.Visits),
+			BtRank:        int32(n.BTRank),
+			AccRank:       int32(n.AccRank),
+		}
+	}
+	return &pb.SelfImproveRun{
+		RunId:       r.RunID,
+		Workspace:   r.Workspace,
+		Target:      r.Target,
+		Mode:        r.Mode,
+		Status:      r.Status,
+		StopReason:  r.StopReason,
+		Settings:    siftSettingsMsg(r.Settings),
+		AllowPaths:  r.AllowPaths,
+		BestNodeId:  int32(r.BestNodeID),
+		JudgeBestId: int32(r.JudgeBestID),
+		Nodes:       nodes,
+		Cost: &pb.SelfImproveCost{
+			MaxCostUsd:    r.Cost.MaxCostUSD,
+			TotalUsd:      r.Cost.TotalUSD,
+			ReservedUsd:   r.Cost.ReservedUSD,
+			ExpandUsd:     r.Cost.ExpandUSD,
+			JudgeUsd:      r.Cost.JudgeUSD,
+			EvalUsd:       r.Cost.EvalUSD,
+			ExpandCalls:   int32(r.Cost.ExpandCalls),
+			JudgeCalls:    int32(r.Cost.JudgeCalls),
+			EvalCalls:     int32(r.Cost.EvalCalls),
+			UnpricedCalls: int32(r.Cost.UnpricedCalls),
+		},
+		CreatedAt: ts(r.CreatedAt),
+		UpdatedAt: ts(r.UpdatedAt),
+	}
+}
+
+// siDue runs scheduled SIFT self-improvement runs on open workspaces when
+// [self_improve] enabled = true and schedule is due (Implements: SIFT-03, SIFT-09).
+func (s *Server) siDue() {
+	now := time.Now()
+	for _, dir := range s.openDirs() {
+		s.mu.Lock()
+		w := s.workspaces[dir]
+		s.mu.Unlock()
+		if w == nil {
+			continue
+		}
+		if _, busy := s.upkeep.sift.LoadOrStore(dir, true); busy {
+			continue
+		}
+		if !w.SelfImproveDue(now) {
+			s.upkeep.sift.Delete(dir)
+			continue
+		}
+		if !s.goUpkeep(func(ctx context.Context) {
+			defer s.upkeep.sift.Delete(dir)
+			if err := w.ScheduledSelfImprove(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				slog.Warn("scheduled SIFT run", "workspace", dir, "error", err)
+			}
+		}) {
+			s.upkeep.sift.Delete(dir)
+		}
+	}
+}
