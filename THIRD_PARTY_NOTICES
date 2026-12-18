@@ -45,7 +45,7 @@ Go modules linked into blitz, blitzd and the desktop app
   github.com/a2aproject/a2a-go/v2 v2.8.0                         Apache-2.0
   github.com/ajg/form v1.5.1                                     BSD-3-Clause
   github.com/alecthomas/chroma/v2 v2.20.0                        MIT
-  github.com/andybalholm/brotli v1.0.5                           MIT
+  github.com/andybalholm/brotli v1.2.7                           MIT
   github.com/anthropics/anthropic-sdk-go v1.84.0                 MIT
   github.com/antlr4-go/antlr/v4 v4.13.0                          BSD-3-Clause
   github.com/apache/arrow/go/v15 v15.0.2                         Apache-2.0
@@ -639,7 +639,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-github.com/andybalholm/brotli v1.0.5
+github.com/andybalholm/brotli v1.2.7
 ------------------------------------
 
 Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
