@@ -49,6 +49,10 @@ type SpecSummary struct {
 	Done      bool
 	Next      bool
 	BlockedBy []int
+	// UnresolvedComments and BlockingComments count persisted review comments
+	// in .agents/.ledger/ (Implements: REV-04).
+	UnresolvedComments int
+	BlockingComments   int
 }
 
 // SpecFinding is something a review found in a spec.
@@ -125,15 +129,48 @@ type SpecDrift struct {
 }
 
 // SpecVerification is a spec's verification: its requirements as found,
-// and (an approved spec's) those that drifted; with the model, what it
-// cost, or (estimate) what it would cost and whether the model has a price.
+// (an approved spec's) those that drifted, and any unresolved blocking review
+// comments (REV-04); with the model, what it cost, or (estimate) what it would
+// cost and whether the model has a price.
 type SpecVerification struct {
-	Requirements []SpecRequirement
-	Drift        []SpecDrift
-	CostUSD      float64
-	EstimatedUSD float64
-	Priced       bool
-	Problem      string
+	Requirements     []SpecRequirement
+	Drift            []SpecDrift
+	BlockingComments []SpecComment
+	CostUSD          float64
+	EstimatedUSD     float64
+	Priced           bool
+	Problem          string
+}
+
+// SpecComment is a persisted inline review comment stored in .agents/.ledger/
+// tied to a spec requirement ID and/or line range (Implements: REV-03, REV-04).
+type SpecComment struct {
+	ID            string
+	Spec          string
+	RequirementID string
+	StartLine     int
+	EndLine       int
+	Snippet       string
+	Body          string
+	Author        string
+	Blocking      bool
+	Resolved      bool
+	Resolution    string
+	ResolvedBy    string
+	CreatedAt     time.Time
+	ResolvedAt    time.Time
+}
+
+// SpecCommentInput holds the fields required to add a persisted spec review
+// comment (Implements: REV-03).
+type SpecCommentInput struct {
+	RequirementID string
+	StartLine     int
+	EndLine       int
+	Snippet       string
+	Body          string
+	Author        string
+	Blocking      bool
 }
 
 // SpecChange is a requirement that differs from its spec's approval: its
@@ -211,4 +248,82 @@ type SpecPlan struct {
 	Pending   []SpecRequirement
 	BlockedBy []int
 	Prompt    string
+}
+
+// SpecStewardOptions configures a Spec-Aware PR Steward run (Implements: STWD-01).
+type SpecStewardOptions struct {
+	// Base is the git base ref to diff against (e.g. "origin/main" or "HEAD~1").
+	// When empty, working-tree changes against HEAD are inspected.
+	Base string
+	// Paths restricts analysis to specific spec paths; empty inspects all numbered specs.
+	Paths []string
+	// Critique controls optional capped Frontier diff critique:
+	// "" or "auto" runs when tiers.enabled && tiers.verify_diff is configured,
+	// "on" always attempts it, and "off" disables it.
+	Critique string
+	// Model optionally overrides the Frontier critique model ("model" or "provider/model").
+	Model string
+}
+
+// StewardFinding is one structured finding emitted by blitz spec steward,
+// optionally anchored to a file and 1-based line in the PR diff
+// (Implements: STWD-01, STWD-03).
+type StewardFinding struct {
+	// Source is "verify", "impact", or "critique".
+	Source string `json:"source"`
+	// Severity is "error", "warning", or "info".
+	Severity string `json:"severity"`
+	// Code classifies the finding (spec-drift, missing-traceability,
+	// blocking-comment, impact-place, impact-touched, diff-critique).
+	Code string `json:"code"`
+	// Spec is the spec file name (e.g. "011-spec-pr-steward.md"), if applicable.
+	Spec string `json:"spec,omitempty"`
+	// RequirementID is the requirement ID (e.g. "STWD-01"), if applicable.
+	RequirementID string `json:"requirement_id,omitempty"`
+	// Path is the workspace-relative slash-separated file path, if anchored.
+	Path string `json:"path,omitempty"`
+	// Line is the 1-based right-side line number in Path (0 when not line-anchored).
+	Line int `json:"line,omitempty"`
+	// InDiff reports whether Path:Line falls on a valid right-side diff hunk line.
+	InDiff bool `json:"in_diff"`
+	// Message describes the finding.
+	Message string `json:"message"`
+}
+
+// SpecStewardDrift records an approved requirement that drifted during a
+// steward run (Implements: STWD-01, STWD-02).
+type SpecStewardDrift struct {
+	Spec string `json:"spec"`
+	ID   string `json:"id"`
+	Why  string `json:"why"`
+}
+
+// SpecStewardSummary aggregates counts and pass/fail status for a steward run
+// (Implements: STWD-01, STWD-02).
+type SpecStewardSummary struct {
+	SpecsChecked     int    `json:"specs_checked"`
+	ChangedFiles     int    `json:"changed_files"`
+	Findings         int    `json:"findings"`
+	Errors           int    `json:"errors"`
+	Warnings         int    `json:"warnings"`
+	DriftCount       int    `json:"drift_count"`
+	UntracedCount    int    `json:"untraced_count"`
+	BlockingComments int    `json:"blocking_comments"`
+	ImpactPlaces     int    `json:"impact_places"`
+	CritiqueFindings int    `json:"critique_findings"`
+	CritiqueModel    string `json:"critique_model,omitempty"`
+	Passed           bool   `json:"passed"`
+	Text             string `json:"text"`
+}
+
+// SpecStewardReport is the structured JSON output of blitz spec steward
+// (Implements: STWD-01, STWD-02).
+type SpecStewardReport struct {
+	Base         string             `json:"base,omitempty"`
+	ChangedFiles []string           `json:"changed_files,omitempty"`
+	Findings     []StewardFinding   `json:"findings"`
+	Drift        []SpecStewardDrift `json:"drift"`
+	Summary      SpecStewardSummary `json:"summary"`
+	CostUSD      float64            `json:"cost_usd,omitempty"`
+	Problem      string             `json:"problem,omitempty"`
 }

@@ -52,6 +52,9 @@ libs='kind("go_library", %s)'
 		"$(printf "$libs" 'deps(kind("go_library", //apps/electron/...))') intersect (//apps/cli/... + //apps/service/... + //pkg/service/... + //apps/tray/...)"
 	empty "the tray doesn't reach the other apps or the engine" \
 		"$(printf "$libs" 'deps(kind("go_library", //apps/tray/...))') intersect (//apps/cli/... + //apps/service/... + //pkg/service/... + //apps/electron/... + //pkg/engine/...)"
+	# Native JetBrains plugin isolation (.agents/specs/014 JB-03).
+	empty "the JetBrains plugin doesn't reach other apps or the engine" \
+		'deps(//apps/jetbrains/...) intersect (//apps/cli/... + //apps/service/... + //pkg/service/... + //apps/tray/... + //apps/electron/... + //apps/vscode/... + //pkg/engine/...)'
 	empty "the page's host doesn't reach the engine (it runs in the tray, the desktop app's host)" \
 		"$(printf "$libs" 'deps(kind("go_library", //pkg/pagehost/...))') intersect //pkg/engine/..."
 	empty "no engine library is public" \

@@ -518,6 +518,12 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 .diff-comment-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--md-on-surface-variant); }
 .diff-comment-input { width: 100%; resize: vertical; font-family: var(--md-font); font-size: 13px; }
 .diff-comment-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.spec-comment-form { margin: 0; }
+.spec-comment-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--md-shape-sm); border: 1px solid var(--md-outline-variant); background: var(--md-surface-container-low); }
+.spec-comment-item.is-blocking { border-color: var(--md-error); }
+.spec-comment-item.is-resolved { opacity: 0.72; }
+.spec-comment-item p { margin: 0; }
+.plan-review-lines { max-height: 320px; overflow: auto; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-md); }
 .add-count { color: var(--md-diff-add-fg); font-family: var(--md-mono); font-size: 12px; }
 .del-count { color: var(--md-diff-del-fg); font-family: var(--md-mono); font-size: 12px; margin-left: 4px; }
 

@@ -203,6 +203,12 @@ type Workspace struct {
 	// hookCtxMu).
 	summaryMu     sync.Mutex
 	summaryQueued map[string]bool
+	// distillMu serializes background knowledge distillation; distillQueued
+	// and distillMsgs track queued sessions and the last distilled message
+	// count per session (guarded by hookCtxMu) (Implements: MEM-01, MEM-03).
+	distillMu     sync.Mutex
+	distillQueued map[string]bool
+	distillMsgs   map[string]int
 	// search is the workspace's open index (nil: off); searchSettings are
 	// the [search] settings it follows, searchProblem why they don't apply
 	// in full. searchMu guards them and searchExtRoots. searchReloadMu
@@ -507,6 +513,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 		runtime.WithTurnStore(w.storage),
 		runtime.WithUsageStore(w.storage),
 		runtime.WithNotice(o.Warn),
+		runtime.WithOnCompact(w.onCompacted), // background knowledge distillation after compaction (Implements: MEM-01)
 		runtime.WithTaskDone(w.taskEnded),
 		runtime.WithProjectTrusted(w.project.Loaded),
 		runtime.WithSecrets(w.expandSecrets),

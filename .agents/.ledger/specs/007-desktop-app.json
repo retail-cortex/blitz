@@ -4,7 +4,7 @@
     "DESK-01": {
       "text": "The application must package and run across macOS (`dmg`), Linux (`deb`, `pkg.tar.zst`), and Windows (`zip`).",
       "fingerprint": "f4164b677ffe",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "f4164b677ffe",
       "state": "traced",
       "evidence": [
@@ -24,7 +24,7 @@
     "DESK-02": {
       "text": "The workspace view must display the file explorer tree, open file editor tabs, and syntax highlighting.",
       "fingerprint": "08612f49c241",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "08612f49c241",
       "state": "traced",
       "evidence": [
@@ -44,7 +44,7 @@
     "DESK-03": {
       "text": "Proposed file modifications must be presented in a dedicated side-by-side or unified visual diff view with granular review controls.",
       "fingerprint": "287bea2d07df",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "bd1692741345",
       "state": "traced",
       "evidence": [
@@ -101,13 +101,13 @@
     "DESK-04": {
       "text": "Approval gates for file edits and shell commands must display contextual command details and risk assessments before confirmation.",
       "fingerprint": "675d1576ce64",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "675d1576ce64",
       "state": "traced",
       "evidence": [
         {
           "path": "apps/desktop/web/src/conversation/ApprovalCards.tsx",
-          "line": 28,
+          "line": 29,
           "kind": "code",
           "text": "/** An approval request, with its decisions (the canvas shows one too; .agents/specs/007 DESK-04). */"
         },
@@ -121,7 +121,7 @@
     "DESK-05": {
       "text": "The chat interface must support task progress tracking, tool execution inspection, and reasoning trace inspection.",
       "fingerprint": "0a025f784f73",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "0a025f784f73",
       "state": "traced",
       "evidence": [
@@ -141,7 +141,7 @@
     "DESK-06": {
       "text": "The application must gracefully detect if `blitzd` is absent and start or manage the local service instance transparently.",
       "fingerprint": "c21a47690358",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "c21a47690358",
       "state": "traced",
       "evidence": [
@@ -161,7 +161,7 @@
     "DESK-07": {
       "text": "**Worktree Threads \u0026 Parallel Chats**: One-click isolated git worktree creation (`\u003crepo\u003e/.blitz/worktrees/\u003cname\u003e` on branch `blitz/\u003cname\u003e`) from the Desktop chat header, parallel turn execution across worktree sessions, and lifecycle settle/merge/remove actions.",
       "fingerprint": "f20faea1a051",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "f20faea1a051",
       "state": "traced",
       "evidence": [
@@ -173,7 +173,7 @@
         },
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 323,
+          "line": 334,
           "kind": "code",
           "text": "// Implements: DESK-07, DSK-111 — track all concurrently running/waiting threads in workspace activity."
         },
@@ -185,7 +185,7 @@
         },
         {
           "path": "apps/desktop/web/src/Conversation.worktree.test.tsx",
-          "line": 148,
+          "line": 149,
           "kind": "test",
           "text": "describe(\"Conversation worktree UI sync, parallel turns, and squash merge (DESK-07, DSK-110, DSK-111, DSK-112)\", () =\u003e {"
         },
@@ -218,55 +218,55 @@
     "DESK-08": {
       "text": "**Composer Queue, Steer, Stash, Cite \u0026 Inline Rewind**: Mid-turn follow-up queue (reorder, edit, promote to immediate steer), `Cmd/Ctrl+S` draft/attachment stash, assistant text selection citation chips, and first-class inline rewind mode selection (`both`, `conversation`, `code`).",
       "fingerprint": "0f3fed63fac9",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "0f3fed63fac9",
       "state": "traced",
       "evidence": [
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 280,
+          "line": 291,
           "kind": "code",
           "text": "// Implements: DESK-08, DSK-113, DSK-114, DSK-115 — per-session follow-up queue and per-workspace draft stash."
         },
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 366,
+          "line": 377,
           "kind": "code",
           "text": "// Implements: DESK-08, DSK-114 — immediately steer the active running turn."
         },
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 383,
+          "line": 394,
           "kind": "code",
           "text": "// Implements: DESK-08, DSK-113 — queue a follow-up prompt (with its attachments/context) while running."
         },
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 395,
+          "line": 406,
           "kind": "code",
           "text": "// Implements: DESK-08, DSK-114 — promote a queued item into an immediate sessions.steer call."
         },
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 405,
+          "line": 416,
           "kind": "code",
           "text": "// Implements: DESK-08, DSK-115 — stash the current draft \u0026 attachments (Cmd/Ctrl+S) with Undo snackbar."
         },
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 444,
+          "line": 455,
           "kind": "code",
           "text": "// Implements: DESK-08, DSK-113 — while a turn runs, Enter / Queue appends to the per-session queue."
         },
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 556,
+          "line": 567,
           "kind": "code",
           "text": "// Implements: DESK-08, DSK-113 — auto-pop next queued item when a turn completes without Stop."
         },
         {
           "path": "apps/desktop/web/src/app.css",
-          "line": 759,
+          "line": 765,
           "kind": "code",
           "text": "/* Queued follow-up prompts above the composer textarea (DESK-08, DSK-113, DSK-114). */"
         }
@@ -275,7 +275,7 @@
     "DESK-09": {
       "text": "**Pull Request \u0026 CI Watch Integration**: PR creation/status in the Changes/Git toolbar, `#` PR/issue composer autocomplete chips, and opt-in `Watch PR` background polling that wakes the thread on CI check failures or review comments.",
       "fingerprint": "3f6e96b0396d",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "3f6e96b0396d",
       "state": "traced",
       "evidence": [
@@ -332,7 +332,7 @@
     "DESK-10": {
       "text": "**Thread Lifecycle \u0026 Sidebar Grouping**: Grouping threads into `Pinned`, `Working`, `Active`, `Snoozed`, and `Settled`, plus project-less scratch threads promotable to a workspace.",
       "fingerprint": "98cb0d877a0c",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "98cb0d877a0c",
       "state": "traced",
       "evidence": [
@@ -344,13 +344,13 @@
         },
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 655,
+          "line": 666,
           "kind": "code",
           "text": "// Implements: DESK-10, DSK-124 — include active background runs in Working sidebar grouping."
         },
         {
           "path": "apps/desktop/web/src/Conversation.tsx",
-          "line": 671,
+          "line": 682,
           "kind": "code",
           "text": "// Implements: DESK-10, SES-62 — refresh session list when a snoozed session wakes on approval/question or timer expiry."
         },
@@ -389,13 +389,13 @@
     "DESK-11": {
       "text": "**Built-In Browser Element Picker, Annotations \u0026 Cookie Import**: Click-to-pick DOM element selector/HTML capture, screenshot region annotation, and local browser cookie import into preview profiles.",
       "fingerprint": "f71530400511",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "f71530400511",
       "state": "traced",
       "evidence": [
         {
           "path": "apps/desktop/web/src/app.css",
-          "line": 1465,
+          "line": 1471,
           "kind": "code",
           "text": "/* Built-in browser DOM picker banner \u0026 screenshot region annotator (DESK-11, DSK-125). */"
         },
@@ -446,7 +446,7 @@
     "DESK-12": {
       "text": "**Plugin Management Settings \u0026 `/plugin` Execution UX**: Provide **Settings › Resources › Plugins** for installing, updating, removing, enabling/disabling, managing marketplaces, trusting/revoking plugins globally, and toggling `review_writes` (default ON) and `allow_agent_tools` (default OFF), plus `/plugin \u003cname\u003e [subcmd] [args...]` autocomplete, manual trust modal, and staged diff review modal in the conversation view.",
       "fingerprint": "d41932f48194",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "d41932f48194",
       "state": "traced",
       "evidence": [
@@ -503,7 +503,7 @@
     "DESK-13": {
       "text": "**Custom API Tab \u0026 Model Discovery JSON Path Mapping**: On the Providers settings page (`ProviderSettings.tsx`), label the custom gateway / organization provider tab `\"Custom API\"` (`desktop.keys.tabs.api`), and provide optional JSON path mapping fields (`models_values_path`, `models_id_path`, `models_display_name_path`) in `ApiProviderForm.tsx` when model listing is enabled so users can map non-standard discovery responses directly.",
       "fingerprint": "6e322902fa9a",
-      "verified_at": "2026-12-13T15:55:58.733902-06:00",
+      "verified_at": "2026-12-16T08:02:39.164022-06:00",
       "verified_fingerprint": "6e322902fa9a",
       "state": "traced",
       "evidence": [

@@ -164,3 +164,30 @@ func suggestionsModelRef(cfg *config.Config) string {
 	}
 	return ""
 }
+
+// frontierModelRef returns the Frontier tier model reference for diff critique
+// when [tiers] is enabled or tiers.frontier is configured, else "" for the
+// active model (Implements: STWD-01).
+func frontierModelRef(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	if cfg.Tiers.Enabled || strings.TrimSpace(cfg.Tiers.Frontier) != "" {
+		return runtime.ResolveTierRef(cfg, tiers.Settings{}, runtime.DefaultProvider(cfg), cfg.ModelName(), tiers.Frontier, nil)
+	}
+	return ""
+}
+
+// distillModelRef returns the model reference for background knowledge
+// distillation: the lightweight tier whenever model tiering is enabled
+// (globally or on the session), else suggestionsModelRef (Implements: MEM-01).
+func distillModelRef(cfg *config.Config, s tiers.Settings, listed []string) string {
+	if cfg == nil {
+		return ""
+	}
+	resolved := s.Resolve(cfg.Tiers)
+	if resolved.IsEnabled() {
+		return runtime.ResolveTierRef(cfg, resolved, runtime.DefaultProvider(cfg), cfg.ModelName(), tiers.Lightweight, listed)
+	}
+	return suggestionsModelRef(cfg)
+}

@@ -188,3 +188,90 @@ describe("VisualEditor read-only gating", () => {
     expect(changes).toEqual([]);
   });
 });
+
+// Proves REV-01: VisualEditor supports selecting a line/block or requirement ID
+// and submitting an inline review comment (reusing review_comment attachment or
+// invoking onComment with line range and detected requirement ID).
+describe("VisualEditor inline review comments (REV-01)", () => {
+  it("opens the comment popover from the toolbar, detects requirement IDs, and submits via onComment or review_comment event", () => {
+    const specDoc = "# 010. Review\n\n- REV-01: VisualEditor inline comments.\n";
+    const captured: Array<{ path: string; startLine: number; endLine: number; snippet: string; comment: string; requirementId?: string; blocking?: boolean }> = [];
+    host ??= document.body.appendChild(document.createElement("div"));
+    root ??= createRoot(host);
+    act(() =>
+      root!.render(
+        <VisualEditor
+          dir="/w"
+          path=".agents/specs/010-inline-review-comments.md"
+          text={specDoc}
+          allowBlocking
+          onComment={(c) => captured.push(c)}
+          onChange={() => {}}
+          onSave={() => {}}
+        />,
+      ),
+    );
+    const editor = view();
+    let pos = 0;
+    editor.state.doc.descendants((n, p) => {
+      if (n.isText && n.text?.includes("REV-01")) pos = p + 1;
+    });
+    expect(pos).toBeGreaterThan(0);
+    act(() => editor.commands.setTextSelection(pos));
+
+    const commentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Add review comment"]');
+    expect(commentBtn).not.toBeNull();
+    act(() => commentBtn!.click());
+
+    const textarea = document.body.querySelector<HTMLTextAreaElement>(".visual-comment textarea");
+    expect(textarea).not.toBeNull();
+    const blockingBox = document.body.querySelector<HTMLInputElement>('.visual-comment input[type="checkbox"]');
+    expect(blockingBox).not.toBeNull();
+
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea!, "Clarify attachment format");
+      textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+      blockingBox!.click();
+    });
+    const submitBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>(".visual-comment button")).find((b) => b.textContent?.includes("Add comment"));
+    expect(submitBtn).not.toBeNull();
+    act(() => submitBtn!.click());
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({
+      path: ".agents/specs/010-inline-review-comments.md",
+      startLine: 3,
+      endLine: 3,
+      requirementId: "REV-01",
+      comment: "Clarify attachment format",
+      blocking: true,
+    });
+
+    // Without onComment, submitting dispatches blitz:add-web with a review_comment block.
+    const events: CustomEvent[] = [];
+    const listener = (e: Event) => events.push(e as CustomEvent);
+    window.addEventListener("blitz:add-web", listener);
+    try {
+      act(() => root!.render(<VisualEditor key="README.md" dir="/w" path="README.md" text={readme} onChange={() => {}} onSave={() => {}} />));
+      const btn2 = host.querySelector<HTMLButtonElement>('button[aria-label="Add review comment"]');
+      act(() => btn2!.click());
+      const ta2 = document.body.querySelector<HTMLTextAreaElement>(".visual-comment textarea")!;
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
+        setter?.call(ta2, "Check usage wording");
+        ta2.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const sub2 = Array.from(document.body.querySelectorAll<HTMLButtonElement>(".visual-comment button")).find((b) => b.textContent?.includes("Add comment"))!;
+      act(() => sub2.click());
+      expect(events).toHaveLength(1);
+      expect(events[0].detail.block).toMatchObject({
+        kind: "review_comment",
+        url: "README.md:1-1",
+      });
+      expect(events[0].detail.block.text).toContain("Comment: Check usage wording");
+    } finally {
+      window.removeEventListener("blitz:add-web", listener);
+    }
+  });
+});

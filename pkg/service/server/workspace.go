@@ -37,6 +37,10 @@ func ok[T any](msg *T) (*connect.Response[T], error) { return connect.NewRespons
 
 func (h workspaceService) GetServiceInfo(context.Context, req[pb.GetServiceInfoRequest]) (*connect.Response[pb.GetServiceInfoResponse], error) {
 	exe, _ := os.Executable()
+	var remoteSt *pb.RemoteBridgeStatus
+	if h.s.remoteStatus != nil {
+		remoteSt = h.s.remoteStatus()
+	}
 	return ok(&pb.GetServiceInfoResponse{
 		Version:          h.s.version,
 		Executable:       exe,
@@ -45,6 +49,7 @@ func (h workspaceService) GetServiceInfo(context.Context, req[pb.GetServiceInfoR
 		Replaced:         replaced(h.s.program, exe),
 		SettingsChanged:  config.RestartStamp(h.s.configDir) != h.s.settings,
 		ScratchWorkspace: config.ScratchWorkspace(h.s.configDir),
+		RemoteStatus:     remoteSt,
 	})
 }
 

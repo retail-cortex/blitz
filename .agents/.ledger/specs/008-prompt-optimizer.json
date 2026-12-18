@@ -4,7 +4,7 @@
     "OPT-01": {
       "text": "Optimizer settings must be stored per session, read once per turn, and carried into the turn's sub-agent runs.",
       "fingerprint": "4fa3cec60d71",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "4fa3cec60d71",
       "state": "traced",
       "evidence": [
@@ -34,34 +34,34 @@
         },
         {
           "path": "pkg/engine/runtime/engine_options.go",
-          "line": 164,
+          "line": 166,
           "kind": "code",
           "text": "// optimizer settings (.agents/specs/008 OPT-01); its sub-agent runs get"
         },
         {
           "path": "pkg/engine/session/session.go",
-          "line": 97,
+          "line": 131,
           "kind": "code",
           "text": "// OPT-01)."
         },
         {
           "path": "pkg/engine/session/session_test.go",
-          "line": 361,
+          "line": 362,
           "kind": "test",
           "text": "// (.agents/specs/008 OPT-01)."
         },
         {
-          "path": "proto/blitz/v1/session.proto",
-          "line": 297,
+          "path": "pkg/engine/spec_steward.go",
+          "line": 62,
           "kind": "code",
-          "text": "// (.agents/specs/008 OPT-01)."
+          "text": "Reply with JSON only, no fences: {\"findings\": [{\"path\": \"pkg/foo.go\", \"line\": 42, \"severity\": \"error|warning|info\", \"requirement_id\": \"OPT-01\", \"message\": \"con…"
         }
       ]
     },
     "OPT-02": {
       "text": "With `opt:enabled` false the request contents must be sent unchanged.",
       "fingerprint": "df4de0a92a66",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "df4de0a92a66",
       "state": "traced",
       "evidence": [
@@ -87,7 +87,7 @@
     "OPT-03": {
       "text": "The optimizer must work on copies of the request contents, never mutate stored events, and be deterministic so prompt-cache prefixes stay stable between calls.",
       "fingerprint": "c13c19e8ddaf",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "c13c19e8ddaf",
       "state": "traced",
       "evidence": [
@@ -113,7 +113,7 @@
     "OPT-04": {
       "text": "In the `coding` profile, protected spans must stay byte-for-byte intact and prose may only lose trailing whitespace and filler.",
       "fingerprint": "b5fbb5b8db84",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "b5fbb5b8db84",
       "state": "traced",
       "evidence": [
@@ -136,6 +136,11 @@
           "text": "// (OPT-04): trailing spaces and tabs on prose lines and, with filler,"
         },
         {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
+        },
+        {
           "path": "38acefc6",
           "kind": "commit",
           "text": "Blitz 1.3.7: an experimental optimizer for each conversation (#140)"
@@ -145,7 +150,7 @@
     "OPT-05": {
       "text": "In the `general` profile, prose must be filler-stripped and whitespace-collapsed, JSON prose minified, and code spans protected.",
       "fingerprint": "a7f17468e902",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "a7f17468e902",
       "state": "traced",
       "evidence": [
@@ -168,6 +173,11 @@
           "text": "// OptimizeGeneral is text with its prose compressed (OPT-05): runs of"
         },
         {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
+        },
+        {
           "path": "38acefc6",
           "kind": "commit",
           "text": "Blitz 1.3.7: an experimental optimizer for each conversation (#140)"
@@ -177,7 +187,7 @@
     "OPT-06": {
       "text": "Tool output pruning must follow the tool output rules above and leave exempt tools and keys unchanged.",
       "fingerprint": "8f5abe155731",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "8f5abe155731",
       "state": "traced",
       "evidence": [
@@ -194,6 +204,11 @@
           "text": "// PruneText is tool output s with its noise removed (OPT-06): terminal"
         },
         {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
+        },
+        {
           "path": "38acefc6",
           "kind": "commit",
           "text": "Blitz 1.3.7: an experimental optimizer for each conversation (#140)"
@@ -203,7 +218,7 @@
     "OPT-07": {
       "text": "A panic or error inside the optimizer must be recovered, logged as a warning, and the unmodified contents sent.",
       "fingerprint": "c477548fc05e",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "c477548fc05e",
       "state": "traced",
       "evidence": [
@@ -215,7 +230,7 @@
         },
         {
           "path": "pkg/engine/runtime/optimize.go",
-          "line": 35,
+          "line": 36,
           "kind": "code",
           "text": "// out as they were (OPT-07)."
         },
@@ -235,15 +250,20 @@
     "OPT-08": {
       "text": "Each optimized call must record a `blitz.optimizer.chars_saved` counter (attributes `mode`, `kind` = `prompt` | `tool`) and an `optimizer` event on the turn's span with `opt.enabled`, `opt.mode`, `opt.chars_saved` and `opt.tokens_saved_est`, carrying sizes only, never content.",
       "fingerprint": "6475f77857c0",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "6475f77857c0",
       "state": "traced",
       "evidence": [
         {
           "path": "pkg/observability/metrics.go",
-          "line": 96,
+          "line": 140,
           "kind": "code",
           "text": "// (.agents/specs/008 OPT-08)."
+        },
+        {
+          "path": "e98d5cb2",
+          "kind": "commit",
+          "text": "Fix/code review remediation (#142)"
         },
         {
           "path": "38acefc6",
@@ -255,7 +275,7 @@
     "OPT-09": {
       "text": "Settings must be readable and writable over `SessionService.GetSessionOptimizer` / `SetSessionOptimizer`, and with `/optimize [status|on|off|coding|general] [tokens N] [filler on|off]` in both the terminal and the desktop composer, read the same way in each.",
       "fingerprint": "e4b5606f16f8",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "e4b5606f16f8",
       "state": "traced",
       "evidence": [
@@ -267,13 +287,13 @@
         },
         {
           "path": "apps/desktop/web/src/slashCommands.ts",
-          "line": 477,
+          "line": 548,
           "kind": "code",
           "text": "// OPT-09): shown, or changed from its next model call; turning it on"
         },
         {
           "path": "pkg/api/backend.go",
-          "line": 161,
+          "line": 169,
           "kind": "code",
           "text": "// (.agents/specs/008 OPT-09; /optimize)."
         },
@@ -303,7 +323,7 @@
         },
         {
           "path": "pkg/service/server/handlers_test.go",
-          "line": 434,
+          "line": 445,
           "kind": "test",
           "text": "// The conversation's optimizer (.agents/specs/008 OPT-09)."
         }
@@ -312,7 +332,7 @@
     "OPT-10": {
       "text": "Turning the optimizer on (from off) must immediately show the user a warning that it is experimental and may reduce the agent's accuracy, and how to turn it off; showing or adjusting it while already on must not repeat the warning.",
       "fingerprint": "866531e963ba",
-      "verified_at": "2026-12-05T13:28:35.532104251-06:00",
+      "verified_at": "2026-12-16T08:02:40.208807-06:00",
       "verified_fingerprint": "866531e963ba",
       "state": "traced",
       "evidence": [
@@ -324,13 +344,13 @@
         },
         {
           "path": "apps/desktop/web/src/slashCommands.test.ts",
-          "line": 357,
+          "line": 435,
           "kind": "test",
           "text": "it(\"warns once, when it turns on (OPT-10)\", async () =\u003e {"
         },
         {
           "path": "apps/desktop/web/src/slashCommands.ts",
-          "line": 478,
+          "line": 549,
           "kind": "code",
           "text": "// says at once that it is experimental (OPT-10)."
         },

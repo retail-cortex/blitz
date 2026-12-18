@@ -1,0 +1,176 @@
+{
+  "spec": "013-remote-control-bridge.md",
+  "items": {
+    "REM-01": {
+      "text": "`pkg/remote/` must implement scoped remote-control tokens (`observe` vs `approve`/`run`), rejecting unauthenticated requests (`401`) and insufficient scopes (`403`), and rejecting `DECISION_ALWAYS` from remote clients by default.",
+      "fingerprint": "bdc4e5c1050c",
+      "verified_at": "2026-12-16T08:02:45.365685-06:00",
+      "verified_fingerprint": "bdc4e5c1050c",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 6,
+          "kind": "doc",
+          "text": "Blitz 1.6.0 adds **inline review comments on specs, visual Markdown files, and plans** (`REV-01`–`REV-04`), a **spec-aware GitHub PR Steward** (`STWD-01`–`STWD…"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 25,
+          "kind": "doc",
+          "text": "- **Remote control, Slack Socket Mode \u0026 mTLS / org relay (`REM-01`–`REM-03`).**"
+        },
+        {
+          "path": "pkg/config/config.go",
+          "line": 107,
+          "kind": "code",
+          "text": "// direct mTLS, and org-relay; Implements: REM-01, REM-02, REM-03)."
+        },
+        {
+          "path": "pkg/config/features.go",
+          "line": 226,
+          "kind": "code",
+          "text": "// Socket Mode, direct mTLS, or an org-relay stream (Implements: REM-01, REM-02, REM-03)."
+        },
+        {
+          "path": "pkg/config/features.go",
+          "line": 231,
+          "kind": "code",
+          "text": "// true; defaults to false so remote clients cannot persist approvals (REM-01)."
+        },
+        {
+          "path": "pkg/remote/auth.go",
+          "line": 48,
+          "kind": "code",
+          "text": "// Principal describes an authenticated remote-control caller (Implements: REM-01)."
+        },
+        {
+          "path": "pkg/remote/auth.go",
+          "line": 58,
+          "kind": "code",
+          "text": "// remain distinct so least-privilege tokens cannot cross capabilities (Implements: REM-01)."
+        },
+        {
+          "path": "pkg/remote/auth.go",
+          "line": 84,
+          "kind": "code",
+          "text": "// Raw token material is never retained after Issue returns (Implements: REM-01)."
+        }
+      ]
+    },
+    "REM-02": {
+      "text": "Remote transport must support outbound-only Slack Socket Mode (with strict Slack `user_id` allowlist) and direct mTLS (`pkg/service/network.go`) / org-relay streaming without Tailscale.",
+      "fingerprint": "1974f329651e",
+      "verified_at": "2026-12-16T08:02:45.365685-06:00",
+      "verified_fingerprint": "1974f329651e",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/config/config.go",
+          "line": 107,
+          "kind": "code",
+          "text": "// direct mTLS, and org-relay; Implements: REM-01, REM-02, REM-03)."
+        },
+        {
+          "path": "pkg/config/features.go",
+          "line": 226,
+          "kind": "code",
+          "text": "// Socket Mode, direct mTLS, or an org-relay stream (Implements: REM-01, REM-02, REM-03)."
+        },
+        {
+          "path": "pkg/config/features.go",
+          "line": 236,
+          "kind": "code",
+          "text": "// Slack configures outbound-only Slack Socket Mode remote control (REM-02)."
+        },
+        {
+          "path": "pkg/config/features.go",
+          "line": 238,
+          "kind": "code",
+          "text": "// MTLS configures direct mutual-TLS remote control without Tailscale (REM-02)."
+        },
+        {
+          "path": "pkg/config/features.go",
+          "line": 240,
+          "kind": "code",
+          "text": "// Relay configures an outbound-only org-relay WebSocket stream (REM-02)."
+        },
+        {
+          "path": "pkg/config/features.go",
+          "line": 246,
+          "kind": "code",
+          "text": "// the OS keychain or environment, never stored plaintext in config (REM-02)."
+        },
+        {
+          "path": "pkg/config/features.go",
+          "line": 259,
+          "kind": "code",
+          "text": "// MTLSRemoteConfig configures direct mTLS remote control in blitzd (REM-02)."
+        },
+        {
+          "path": "pkg/config/features.go",
+          "line": 277,
+          "kind": "code",
+          "text": "// RelayRemoteConfig configures an outbound-only org-relay stream (REM-02)."
+        }
+      ]
+    },
+    "REM-03": {
+      "text": "All remote streams and watchers must use connectivity- and sleep-aware exponential backoff with full jitter, stop immediately on `401`/`403`/revoked-cert errors, and surface offline/reconnecting state in `blitz-tray` and Desktop Studio.",
+      "fingerprint": "66fbb8d6a856",
+      "verified_at": "2026-12-16T08:02:45.365685-06:00",
+      "verified_fingerprint": "66fbb8d6a856",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/service.go",
+          "line": 169,
+          "kind": "code",
+          "text": "// Surface remote bridge connectivity state when enabled (REM-03)."
+        },
+        {
+          "path": "apps/cli/service_test.go",
+          "line": 327,
+          "kind": "test",
+          "text": "// TestServiceStatusShowsRemoteBridgeState verifies REM-03 in blitz service status."
+        },
+        {
+          "path": "apps/desktop/web/src/StatusBar.tsx",
+          "line": 145,
+          "kind": "code",
+          "text": "/** How often remote-control bridge status is polled while visible (REM-03). */"
+        },
+        {
+          "path": "apps/desktop/web/src/StatusBar.tsx",
+          "line": 158,
+          "kind": "code",
+          "text": "* connected) in Desktop Studio's status bar (Implements: REM-03)."
+        },
+        {
+          "path": "apps/desktop/web/src/serviceVersion.test.ts",
+          "line": 88,
+          "kind": "test",
+          "text": "// REM-03: Desktop Studio remote bridge status indicator formatting."
+        },
+        {
+          "path": "apps/desktop/web/src/serviceVersion.ts",
+          "line": 32,
+          "kind": "code",
+          "text": "/** Aggregate remote-control bridge connectivity state (REM-03). */"
+        },
+        {
+          "path": "apps/desktop/web/src/serviceVersion.ts",
+          "line": 35,
+          "kind": "code",
+          "text": "/** Snapshot of blitzd's remote-control bridges (Slack Socket Mode, mTLS, org-relay; REM-03). */"
+        },
+        {
+          "path": "apps/desktop/web/src/serviceVersion.ts",
+          "line": 52,
+          "kind": "code",
+          "text": "/** Remote-control bridge state (offline, reconnecting, connected, stopped; REM-03). */"
+        }
+      ]
+    }
+  }
+}

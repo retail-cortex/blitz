@@ -17,6 +17,7 @@
 import { lazy, Suspense, useId, useState, type ReactNode } from "react";
 import { Segmented } from "@blitz/webui";
 import { t } from "../i18n";
+import type { VisualReviewComment } from "../files/visual/reviewComment";
 import { SuggestTextarea } from "../SecretSuggest";
 
 const VisualEditor = lazy(() => import("../files/visual/VisualEditor").then((m) => ({ default: m.VisualEditor })));
@@ -52,6 +53,8 @@ export function MarkdownField({
   disabled,
   tools,
   onSave,
+  onComment,
+  allowBlocking,
 }: {
   label: string;
   supporting?: ReactNode;
@@ -72,6 +75,10 @@ export function MarkdownField({
   tools?: ReactNode;
   /** ⌘S in Visual. */
   onSave?: () => void;
+  /** Handles an inline review comment from VisualEditor (Implements: REV-01). */
+  onComment?: (c: VisualReviewComment) => void;
+  /** Offers a "Blocking" checkbox in VisualEditor's comment popover (Implements: REV-04). */
+  allowBlocking?: boolean;
 }) {
   const id = useId();
   const [view, setView] = useState<MarkdownView>(lastView);
@@ -101,7 +108,7 @@ export function MarkdownField({
       {visual ? (
         <div id={id} className="preview preview-markdown visual-host markdown-field-visual" style={{ height: height ?? Math.max(200, rows * 26 + 64), ["--placeholder" as string]: JSON.stringify(placeholder ?? "") }}>
           <Suspense fallback={null}>
-            <VisualEditor dir={dir} path={path} text={value} onChange={onValue} onSave={onSave ?? noop} autoFocus={false} />
+            <VisualEditor dir={dir} path={path} text={value} onChange={onValue} onSave={onSave ?? noop} autoFocus={false} onComment={onComment} allowBlocking={allowBlocking} />
           </Suspense>
         </div>
       ) : (

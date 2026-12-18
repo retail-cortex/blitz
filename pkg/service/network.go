@@ -50,6 +50,10 @@ type Network struct {
 	// and Blitz's alike: a program's own session standing in for the
 	// credentials Auth reads (the enterprise admin console's cookie, say).
 	Wrap func(http.Handler) http.Handler
+	// AllowDecisionAlways permits remote callers on this network listener
+	// to grant DECISION_ALWAYS approvals when true; defaults to false so
+	// remote clients cannot persist approvals (Implements: REM-01).
+	AllowDecisionAlways bool
 }
 
 // Caller is who a request on the network listener is from.
@@ -113,7 +117,9 @@ func (n *Network) guard(h http.Handler) http.Handler {
 				return
 			}
 		}
-		h.ServeHTTP(w, r.WithContext(server.WithCaller(r.Context(), c.ID)))
+		ctx := server.WithCaller(r.Context(), c.ID)
+		ctx = server.WithRemotePolicy(ctx, n.AllowDecisionAlways)
+		h.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

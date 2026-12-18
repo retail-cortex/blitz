@@ -42,6 +42,11 @@ type Status struct {
 	// Org is the organization Blitz is connected to: its branding's name,
 	// else its service's (spec_053_enterprise EN-51); "" for none.
 	Org string
+	// RemoteState is the aggregate remote-control bridge connectivity state
+	// ("", "connected", "connecting", "reconnecting", "offline", "stopped"; REM-03).
+	RemoteState string
+	// RemoteDetail describes the remote bridge's last error or offline reason (REM-03).
+	RemoteDetail string
 }
 
 // Item is a menu item's state.
@@ -55,7 +60,10 @@ type Menu struct {
 	Running bool // which icon
 	Tooltip string
 	// State is the first line: what the service is doing (not clickable).
-	State                Item
+	State Item
+	// Remote is the optional second status line showing remote bridge connectivity
+	// (offline, reconnecting, connected, stopped; REM-03).
+	Remote               Item
 	Start, Stop, Restart Item
 }
 
@@ -77,10 +85,28 @@ func MenuFor(s Status) Menu {
 	if s.Org != "" {
 		m.Tooltip = s.Org + " — " + m.State.Title
 	}
+	// Surface remote bridge offline/reconnecting/stopped/connected state (REM-03).
+	if s.Running && s.RemoteState != "" {
+		if title := remoteStateTitle(s.RemoteState); title != "" {
+			m.Remote = Item{Title: title}
+			if s.RemoteState == "offline" || s.RemoteState == "reconnecting" || s.RemoteState == "stopped" {
+				m.Tooltip += " · " + title
+			}
+		}
+	}
 	m.Start.Enabled = !s.Running
 	m.Stop.Enabled = s.Running
 	m.Restart.Enabled = s.Running
 	return m
+}
+
+func remoteStateTitle(state string) string {
+	switch state {
+	case "connected", "connecting", "reconnecting", "offline", "stopped":
+		return i18n.T("tray.remote." + state)
+	default:
+		return ""
+	}
 }
 
 // clients are the tray's HTTP clients, one per socket for its whole life.
@@ -117,6 +143,10 @@ func Probe(ctx context.Context, sock string, installed func() bool) Status {
 	c := pb.NewWorkspaceServiceClient(clientFor(sock), socket.BaseURL)
 	if res, err := c.GetServiceInfo(ctx, connect.NewRequest(&pb.GetServiceInfoRequest{})); err == nil {
 		st.Version, st.PID = res.Msg.Version, int(res.Msg.Pid)
+		if rs := res.Msg.RemoteStatus; rs != nil {
+			st.RemoteState = rs.State
+			st.RemoteDetail = rs.Detail
+		}
 	}
 	st.Org = orgName(ctx, sock)
 	return st

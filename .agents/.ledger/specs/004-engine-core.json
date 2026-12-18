@@ -4,7 +4,7 @@
     "ENG-01": {
       "text": "The engine must implement the turn lifecycle adhering to ADK conventions, coordinating model requests and tool invocation.",
       "fingerprint": "e6f858c8673f",
-      "verified_at": "2026-12-13T15:55:58.733677-06:00",
+      "verified_at": "2026-12-16T08:02:35.878153-06:00",
       "verified_fingerprint": "e6f858c8673f",
       "state": "traced",
       "evidence": [
@@ -30,7 +30,7 @@
     "ENG-02": {
       "text": "Model adapters must support Gemini, Anthropic Claude, OpenAI-compatible APIs, and local Ollama endpoints.",
       "fingerprint": "70631a8af5be",
-      "verified_at": "2026-12-13T15:55:58.733677-06:00",
+      "verified_at": "2026-12-16T08:02:35.878153-06:00",
       "verified_fingerprint": "50c148d32555",
       "state": "traced",
       "evidence": [
@@ -62,7 +62,7 @@
     "ENG-03": {
       "text": "The engine must detect model response stalls and support configured retry/fallback policies across backup models.",
       "fingerprint": "7e87a32cabad",
-      "verified_at": "2026-12-13T15:55:58.733677-06:00",
+      "verified_at": "2026-12-16T08:02:35.878153-06:00",
       "verified_fingerprint": "7e87a32cabad",
       "state": "traced",
       "evidence": [
@@ -94,7 +94,7 @@
     "ENG-04": {
       "text": "Context window compaction must summarize or prune historical turn state when token limits approach model thresholds while preserving critical instructions.",
       "fingerprint": "2a10e82c9f6a",
-      "verified_at": "2026-12-13T15:55:58.733677-06:00",
+      "verified_at": "2026-12-16T08:02:35.878153-06:00",
       "verified_fingerprint": "2a10e82c9f6a",
       "state": "traced",
       "evidence": [
@@ -120,7 +120,7 @@
     "ENG-05": {
       "text": "Project instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) must be discovered and loaded into context automatically.",
       "fingerprint": "90172fd83ac5",
-      "verified_at": "2026-12-13T15:55:58.733677-06:00",
+      "verified_at": "2026-12-16T08:02:35.878153-06:00",
       "verified_fingerprint": "90172fd83ac5",
       "state": "traced",
       "evidence": [
@@ -146,7 +146,7 @@
     "ENG-06": {
       "text": "Tool invocations must be dispatched through the permission and approval brokers before execution.",
       "fingerprint": "9880e4bbd3a3",
-      "verified_at": "2026-12-13T15:55:58.733677-06:00",
+      "verified_at": "2026-12-16T08:02:35.878153-06:00",
       "verified_fingerprint": "9880e4bbd3a3",
       "state": "traced",
       "evidence": [
@@ -172,16 +172,10 @@
     "ENG-07": {
       "text": "**Custom API model discovery fallback**: When the `api` provider's model discovery endpoint (`models_path`) returns a response outside the standard OpenAI/Anthropic/Gemini/Ollama/array shapes, the engine must parse it using user-configured JSON paths (`models_values_path`, `models_id_path`, and optional `models_display_name_path`) when specified, or—when no JSON paths are configured and an available configured LLM exists—send a safely redacted and bounded copy of the response to that LLM to transform it into model IDs and optional display names.",
       "fingerprint": "e1491d33f350",
-      "verified_at": "2026-12-13T15:55:58.733677-06:00",
+      "verified_at": "2026-12-16T08:02:35.878153-06:00",
       "verified_fingerprint": "e1491d33f350",
       "state": "traced",
       "evidence": [
-        {
-          "path": "pkg/config/jsonpath.go",
-          "line": 27,
-          "kind": "code",
-          "text": "// (spec_015_models MDL-116; .agents/specs/004 ENG-07)."
-        },
         {
           "path": "docs/content/about/specs/spec_015_models.md",
           "line": 95,
@@ -195,34 +189,40 @@
           "text": "- **ENG-07** The runner always has a compaction config, because it honours compaction events only then: `retain_events` (default 20) and the threshold, or `Max…"
         },
         {
+          "path": "docs/content/releases/blitz-1.5.2.md",
+          "line": 19,
+          "kind": "doc",
+          "text": "- **Custom API tab \u0026 model discovery fallback (`ENG-07`, `MDL-116`, `DESK-13`).**"
+        },
+        {
           "path": "pkg/config/apiprovider.go",
-          "line": 106,
+          "line": 102,
           "kind": "code",
           "text": "// for a root array; MDL-116, ENG-07)."
         },
         {
           "path": "pkg/config/apiprovider.go",
-          "line": 110,
+          "line": 106,
           "kind": "code",
           "text": "// ENG-07)."
         },
         {
           "path": "pkg/config/apiprovider.go",
-          "line": 114,
+          "line": 110,
           "kind": "code",
           "text": "// \"label\"; MDL-116, ENG-07)."
         },
         {
           "path": "pkg/config/apiprovider.go",
-          "line": 189,
-          "kind": "code",
-          "text": "// parsing the model discovery response (MDL-116, ENG-07)."
-        },
-        {
-          "path": "pkg/config/apiprovider.go",
-          "line": 510,
+          "line": 255,
           "kind": "code",
           "text": "// JSON discovery responses to model entries (MDL-116, ENG-07)."
+        },
+        {
+          "path": "pkg/config/apiprovider_routes.go",
+          "line": 79,
+          "kind": "code",
+          "text": "// parsing the model discovery response (MDL-116, ENG-07)."
         }
       ]
     }

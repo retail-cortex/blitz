@@ -155,3 +155,107 @@ func TestEnterPlanMode(t *testing.T) {
 	require.Equal(t, "", errOf(out), "enter: %v", out)
 	require.True(t, g.Planning(), "enter: %v", out)
 }
+
+// Proves REV-02: exit_plan_mode accepts structured inline comments alongside
+// keep/revise actions and withholds CarryOutPrompt approval until revised and
+// approved cleanly.
+func TestExitPlanModeStructuredComments(t *testing.T) {
+	ws, _ := newTestWorkspace(t)
+	hooks := NewHooks(Policy{})
+	var reply string
+	hooks.SetUserPrompter(func(_ context.Context, _ string, _ []string) (string, error) {
+		return reply, nil
+	})
+	exit := toolOf(t)(NewExitPlanModeTool(ws, hooks))
+	plan := map[string]any{"plan": "1. Add RPCs\n2. Wire UI\n3. Run tests"}
+
+	// Nil gate returns nil comments.
+	var nilGate *PlanGate
+	assert.Nil(t, nilGate.Comments())
+
+	// ParsePlanReviewAnswer rejects plain text, invalid JSON, and empty objects.
+	for _, raw := range []string{"plain text", "{bad json", `{"action":"  ","comments":[{"comment":"  "}]}`} {
+		_, ok := ParsePlanReviewAnswer(raw)
+		assert.False(t, ok, "raw=%q", raw)
+	}
+
+	// Revise with structured inline comments stays in plan mode before CarryOutPrompt (REV-02).
+	g := NewPlanGate(true)
+	reply = EncodePlanReviewAnswer(PlanReviewResponse{
+		Action:   "revise",
+		Feedback: "Tighten step 2",
+		Comments: []PlanInlineComment{
+			{StartLine: 2, EndLine: 1, Snippet: "2. Wire UI\n", Comment: "Include SpecsPane too"},
+			{StartLine: -1, EndLine: 5, Comment: "General note"},
+			{StartLine: 3, Comment: "   "}, // dropped
+		},
+	})
+	out, _ := exit.Run(planContext(context.Background(), g), plan)
+	assert.Equal(t, false, out["approved"])
+	assert.Equal(t, "revise", out["action"])
+	assert.True(t, g.Planning())
+	_, _, _, ok := g.Take()
+	assert.False(t, ok, "must not approve for CarryOutPrompt while revisions are requested")
+
+	rawComments, castOK := out["comments"].([]any)
+	require.True(t, castOK)
+	require.Len(t, rawComments, 2)
+	comments := g.Comments()
+	require.Len(t, comments, 2)
+	assert.Equal(t, 2, comments[0].StartLine)
+	assert.Equal(t, 2, comments[0].EndLine)
+	assert.Equal(t, "2. Wire UI", comments[0].Snippet)
+	assert.Equal(t, "Include SpecsPane too", comments[0].Comment)
+	assert.Equal(t, 0, comments[1].StartLine)
+	assert.Equal(t, 0, comments[1].EndLine)
+	assert.Contains(t, out["feedback"], "Tighten step 2")
+	assert.Contains(t, out["feedback"], "Line 2:")
+	assert.Contains(t, out["feedback"], "Include SpecsPane too")
+
+	// Keep with inline comments stays in plan mode and surfaces comments (REV-02).
+	reply = EncodePlanReviewAnswer(PlanReviewResponse{
+		Action: "keep",
+		Comments: []PlanInlineComment{
+			{StartLine: 1, EndLine: 2, Comment: "Split RPCs from UI"},
+		},
+	})
+	out, _ = exit.Run(planContext(context.Background(), g), plan)
+	assert.Equal(t, false, out["approved"])
+	assert.Equal(t, "keep", out["action"])
+	assert.True(t, g.Planning())
+	assert.Contains(t, out["feedback"], "Lines 1-2:")
+	assert.Len(t, g.Comments(), 1)
+
+	// Execute with unresolved inline comments coerces to revise so comments aren't lost (REV-02).
+	for _, action := range []string{"execute", "execute_edits"} {
+		reply = EncodePlanReviewAnswer(PlanReviewResponse{
+			Action: action,
+			Comments: []PlanInlineComment{
+				{StartLine: 3, Comment: "Add race flag"},
+			},
+		})
+		out, _ = exit.Run(planContext(context.Background(), g), plan)
+		assert.Equal(t, false, out["approved"], "action=%s", action)
+		assert.Equal(t, "revise", out["action"], "action=%s", action)
+		assert.True(t, g.Planning())
+	}
+
+	// Clean structured execute_edits approves and clears pending comments.
+	reply = EncodePlanReviewAnswer(PlanReviewResponse{Action: "execute_edits"})
+	out, _ = exit.Run(planContext(context.Background(), g), plan)
+	assert.Equal(t, true, out["approved"])
+	assert.False(t, g.Planning())
+	assert.Empty(t, g.Comments())
+	_, _, mode, approved := g.Take()
+	assert.True(t, approved)
+	assert.Equal(t, api.ModeAcceptEdits, mode)
+
+	// Clean structured execute approves with default mode.
+	g2 := NewPlanGate(true)
+	reply = EncodePlanReviewAnswer(PlanReviewResponse{Action: "execute"})
+	out, _ = exit.Run(planContext(context.Background(), g2), plan)
+	assert.Equal(t, true, out["approved"])
+	_, _, mode, approved = g2.Take()
+	assert.True(t, approved)
+	assert.Equal(t, api.ModeDefault, mode)
+}

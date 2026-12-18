@@ -24,6 +24,7 @@ import { t } from "../i18n";
 import { Markdown } from "../Markdown";
 import { useAdvanced } from "../state";
 import { parseDiff } from "../turns";
+import { extractPlanReview, PlanReviewBox } from "./PlanReviewBox";
 
 /** An approval request, with its decisions (the canvas shows one too; .agents/specs/007 DESK-04). */
 export function ApprovalCard({ req, onDecide, who, autoFocus = true }: { req: ApprovalRequest; onDecide: (d: Decision) => void; who?: string; autoFocus?: boolean }) {
@@ -75,6 +76,7 @@ export function QuestionCard({ q, onAnswer, who, autoFocus = true }: { q: Questi
   // A multi-select question: the options chosen, sent together (one per line).
   const [chosen, setChosen] = useState<string[]>([]);
   const toggle = (o: string) => setChosen((c) => (c.includes(o) ? c.filter((x) => x !== o) : [...c, o]));
+  const planReview = extractPlanReview(q);
   // A plan review lists "carry it out" first: make that the primary choice.
   return (
     <div className={`card question ${who ? "task-request" : ""}`} role="alertdialog" aria-label={t("desktop.question.title")}>
@@ -85,49 +87,55 @@ export function QuestionCard({ q, onAnswer, who, autoFocus = true }: { q: Questi
           <span className="t-title">{t("desktop.question.title")}</span>
         </div>
       </div>
-      <div className="question-text">
-        <Markdown text={q.question} />
-      </div>
-      {q.order && <span className="t-body-sm muted question-order">{t("desktop.question.order", { why: q.order })}</span>}
-      {q.options.length > 0 && q.multiSelect && (
-        <div className="stack" role="group" aria-label={t("desktop.question.choose_several")}>
-          <span className="t-label muted">{t("desktop.question.choose_several")}</span>
-          {q.options.map((o, i) => (
-            <ChoiceRow key={o} choice={choiceOf(q, o)} recommended={i === 0 && q.choices.length > 0}>
-              <label className="row check choice-tip" data-tip={choiceOf(q, o)?.summary || undefined}>
-                <input type="checkbox" checked={chosen.includes(o)} onChange={() => toggle(o)} />
-                <span>{o}</span>
-              </label>
-            </ChoiceRow>
-          ))}
-          <div className="row">
-            <Button variant="filled" disabled={chosen.length === 0} onClick={() => onAnswer(q.options.filter((o) => chosen.includes(o)).join("\n"))}>
-              {t("desktop.send")}
-            </Button>
+      {planReview ? (
+        <PlanReviewBox review={planReview} feedback={text} onAnswer={onAnswer} />
+      ) : (
+        <>
+          <div className="question-text">
+            <Markdown text={q.question} />
           </div>
-        </div>
-      )}
-      {q.options.length > 0 && !q.multiSelect && q.choices.length === 0 && (
-        <div className="row wrap answer-options">
-          {q.options.map((o, i) => (
-            <Button key={o} variant={i === 0 ? "filled" : "tonal"} onClick={() => onAnswer(o)}>
-              {o}
-            </Button>
-          ))}
-        </div>
-      )}
-      {q.options.length > 0 && !q.multiSelect && q.choices.length > 0 && (
-        <div className="stack question-choices">
-          {q.options.map((o, i) => (
-            <ChoiceRow key={o} choice={choiceOf(q, o)} recommended={i === 0}>
-              <span className="choice-tip" data-tip={choiceOf(q, o)?.summary || undefined}>
-                <Button variant={i === 0 ? "filled" : "tonal"} onClick={() => onAnswer(o)}>
+          {q.order && <span className="t-body-sm muted question-order">{t("desktop.question.order", { why: q.order })}</span>}
+          {q.options.length > 0 && q.multiSelect && (
+            <div className="stack" role="group" aria-label={t("desktop.question.choose_several")}>
+              <span className="t-label muted">{t("desktop.question.choose_several")}</span>
+              {q.options.map((o, i) => (
+                <ChoiceRow key={o} choice={choiceOf(q, o)} recommended={i === 0 && q.choices.length > 0}>
+                  <label className="row check choice-tip" data-tip={choiceOf(q, o)?.summary || undefined}>
+                    <input type="checkbox" checked={chosen.includes(o)} onChange={() => toggle(o)} />
+                    <span>{o}</span>
+                  </label>
+                </ChoiceRow>
+              ))}
+              <div className="row">
+                <Button variant="filled" disabled={chosen.length === 0} onClick={() => onAnswer(q.options.filter((o) => chosen.includes(o)).join("\n"))}>
+                  {t("desktop.send")}
+                </Button>
+              </div>
+            </div>
+          )}
+          {q.options.length > 0 && !q.multiSelect && q.choices.length === 0 && (
+            <div className="row wrap answer-options">
+              {q.options.map((o, i) => (
+                <Button key={o} variant={i === 0 ? "filled" : "tonal"} onClick={() => onAnswer(o)}>
                   {o}
                 </Button>
-              </span>
-            </ChoiceRow>
-          ))}
-        </div>
+              ))}
+            </div>
+          )}
+          {q.options.length > 0 && !q.multiSelect && q.choices.length > 0 && (
+            <div className="stack question-choices">
+              {q.options.map((o, i) => (
+                <ChoiceRow key={o} choice={choiceOf(q, o)} recommended={i === 0}>
+                  <span className="choice-tip" data-tip={choiceOf(q, o)?.summary || undefined}>
+                    <Button variant={i === 0 ? "filled" : "tonal"} onClick={() => onAnswer(o)}>
+                      {o}
+                    </Button>
+                  </span>
+                </ChoiceRow>
+              ))}
+            </div>
+          )}
+        </>
       )}
       <form
         className="row"

@@ -263,3 +263,75 @@ func TestWorkspaceGatewayListedModelsCache(t *testing.T) {
 	require.NoError(t, w.ReloadProviders(context.Background(), nonAPI))
 	assert.Empty(t, w.listedModelIDs())
 }
+
+// TestDistillModelRef verifies background knowledge distillation selects the
+// lightweight tier when model tiering is enabled (globally or per session) and
+// falls back to suggestionsModelRef otherwise (Implements: MEM-01).
+func TestDistillModelRef(t *testing.T) {
+	on := true
+	cases := []struct {
+		name    string
+		cfg     func() *config.Config
+		session tiers.Settings
+		listed  []string
+		want    string
+	}{
+		{
+			name: "nil config",
+			cfg:  func() *config.Config { return nil },
+			want: "",
+		},
+		{
+			name: "tiering enabled globally picks lightweight tier even with suggestions model",
+			cfg: func() *config.Config {
+				c := config.DefaultConfig()
+				c.LLM.Provider = "anthropic"
+				c.LLM.Anthropic.Model = "claude-opus-5"
+				c.Tiers.Enabled = true
+				c.Suggestions.Model = "custom-suggestions"
+				return c
+			},
+			want: "claude-haiku-4-5",
+		},
+		{
+			name: "tiering enabled per session picks session lightweight override",
+			cfg: func() *config.Config {
+				c := config.DefaultConfig()
+				c.LLM.Provider = "openai"
+				c.Tiers.Enabled = false
+				return c
+			},
+			session: tiers.Settings{Enabled: &on, Lightweight: "openai/gpt-5-mini"},
+			want:    "openai/gpt-5-mini",
+		},
+		{
+			name: "tiering enabled with gateway listed models matches lightweight",
+			cfg: func() *config.Config {
+				c := config.DefaultConfig()
+				c.LLM.Provider = "api"
+				c.LLM.API.Model = "gw/claude-sonnet-5"
+				c.Tiers.Enabled = true
+				return c
+			},
+			listed: []string{"gw/claude-haiku-4-5", "gw/claude-sonnet-5"},
+			want:   "gw/claude-haiku-4-5",
+		},
+		{
+			name: "tiering disabled falls back to suggestions model",
+			cfg: func() *config.Config {
+				c := config.DefaultConfig()
+				c.LLM.Provider = "openai"
+				c.Tiers.Enabled = false
+				c.Suggestions.Model = "small-fallback"
+				return c
+			},
+			want: "small-fallback",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, distillModelRef(tc.cfg(), tc.session, tc.listed))
+		})
+	}
+}

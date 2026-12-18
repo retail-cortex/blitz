@@ -27,6 +27,12 @@ bazel_dep(name = "bazel_lib", version = "3.7.2")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_pkg", version = "1.3.0")
 bazel_dep(name = "rules_buf", version = "0.5.4")
+bazel_dep(name = "rules_java", version = "9.3.0")
+bazel_dep(name = "rules_kotlin", version = "2.3.20")
+
+# Kotlin 2.x toolchain targeting JDK 21 and Kotlin 2.0 API/language compatibility
+# for the JetBrains plugin (apps/jetbrains, .agents/specs/014 JB-02, JB-03).
+register_toolchains("//build:kotlin_toolchain")
 
 # zstd, which compresses the Arch Linux package
 # (//apps/electron/packaging:pacman): bazel_lib's prebuilt binaries.
@@ -218,5 +224,58 @@ exports_files(glob(["electron", "electron.exe", "chrome-sandbox", "Electron.app/
         "linux-arm64": "ee1790d743af1abd6a7e3971589dcd8635b58dab51ca1359123ba5216ce3a453",
         "linux-x64": "5bcd217611d6843ececd6c9e9c1fcd1da3ab066c43d8b1a9e4b44689a1fba6f5",
         "win32-x64": "9b382492dcfee91f8f9e92c91f7972550a1b95d2299cac72279dab33a600d7db",
+    }.items()
+]
+
+# Hermetic JVM dependencies for the JetBrains plugin (apps/jetbrains,
+# .agents/specs/014 JB-02, JB-03): minimal pinned IntelliJ Platform 2024.3
+# (build 243.21565.193) compile-only SDK jars and JUnit 5 ConsoleLauncher.
+http_jar = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_jar")
+
+http_jar(
+    name = "junit_platform_console_standalone",
+    sha256 = "b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc",
+    url = "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar",
+)
+
+http_jar(
+    name = "jetbrains_annotations",
+    sha256 = "27a770dc7ce50500918bb8c3c0660c98290630ec796b5e3cf6b90f403b3033c6",
+    url = "https://repo1.maven.org/maven2/org/jetbrains/annotations/24.1.0/annotations-24.1.0.jar",
+)
+
+http_jar(
+    name = "intellij_jcef",
+    sha256 = "da1a0d3e31eb33c7bfd72b64ce89f0883479d574041bb933138308fa0c2cc54e",
+    url = "https://packages.jetbrains.team/maven/p/ij/intellij-dependencies/org/jetbrains/intellij/deps/jcef/jcef/122.1.9-gd14e051-chromium-122.0.6261.94-api-1.17-dev-b538/jcef-122.1.9-gd14e051-chromium-122.0.6261.94-api-1.17-dev-b538.jar",
+)
+
+_INTELLIJ_PLATFORM_VERSION = "243.21565.193"
+
+[
+    http_jar(
+        name = "intellij_platform_" + module.replace("-", "_"),
+        sha256 = sha256,
+        url = "https://www.jetbrains.com/intellij-repository/releases/com/jetbrains/intellij/platform/{m}/{v}/{m}-{v}.jar".format(
+            m = module,
+            v = _INTELLIJ_PLATFORM_VERSION,
+        ),
+    )
+    for module, sha256 in {
+        "analysis": "4986eaa46d461ed9261d92547f02f094c0e8a2c4ca82f204384a8e7ad73f9c71",
+        "core": "45fb33a981d3238f69a533b1a8b2bf7b6f9f5dbd7d396f5d0c5b8d43b771882d",
+        "core-ui": "4f5d6c1e8d730125133955e67ca104b51ab2665f7df7d31caa4ec9a30375fa7c",
+        "diff": "e6311752c5274c6cc16b98ebfa988bd3d4b33bde6f7bd7ddd0a7113e44dd864d",
+        "editor": "3c4c0417a1af778d4d7c81d5a299563b73853e104025859631792a83e354d327",
+        "extensions": "524a332517825df17b84e199bb1d5837a2b06daa8ae9801fb69ca471e711db69",
+        "ide": "23b7c5a31dc52bb9ac95815b44233872a6ef39e3da938f11c872c3eea2cfc2b7",
+        "ide-core": "52bba23c59418ed8413d507a975a19c94ff9d729fb1d8c541eaf700ed116fbf0",
+        "project-model": "6a012e4ef03e1776358f41c75282ea989cb486e6671558dc97838395b4a056ac",
+        "ui-jcef": "61acfaeb7c31a3410553a5cfa781a67bd6449c4025fc9eee80fc2d2e13d2e596",
+        "util": "560e8ae77ff91c076e81df0c91ee6cdcc9cac6f4335cfcba9733da662f8b8395",
+        "util-base": "60450a50baec51a97aaef28ed6120bd0cca378b3cd099f4878bfc11ca610565e",
+        "util-ex": "932174ea426ba3cd1277c64ffc0525e72f6f5f436841a62edb202c57d71fa7f3",
+        "util-rt": "85aad22477a847b6f2d913634edcef8fd564a49754dec5bdf1f005147a651288",
+        "util-ui": "b89c86877ce230fa563f9373f477899211b34b4fc9249e1d2104ebd7f7e764fb",
     }.items()
 ]

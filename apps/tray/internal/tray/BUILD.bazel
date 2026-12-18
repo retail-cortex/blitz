@@ -50,6 +50,7 @@ go_library(
         "//pkg/i18n",
         "//pkg/loginitem",
         "//pkg/pageserver",
+        "//pkg/remote",
         "//pkg/selfupdate",
         "//pkg/socket",
         "//pkg/textutil",

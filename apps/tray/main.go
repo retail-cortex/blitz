@@ -318,6 +318,10 @@ func onReady() {
 	systray.SetTitle("")
 	state := systray.AddMenuItem(i18n.T("tray.service"), "")
 	state.Disable()
+	// Remote-control bridge state (offline, reconnecting, connected, stopped; REM-03).
+	remoteState := systray.AddMenuItem("", "")
+	remoteState.Disable()
+	remoteState.Hide()
 	// What's going on (spec_038_electron EL-111): a heading and an item
 	// per run, each with Show and Stop, shown while there are some.
 	runningHead := systray.AddMenuItem(i18n.T("tray.running"), "")
@@ -411,11 +415,19 @@ func onReady() {
 	show := func(m tray.Menu, note string) {
 		icon.set(m.Running, m.Running && isWaiting())
 		title := m.State.Title
+		tooltip := m.Tooltip
 		if note != "" {
 			title = note
+			tooltip = note
 		}
 		state.SetTitle(title)
-		systray.SetTooltip(title)
+		systray.SetTooltip(tooltip)
+		if m.Remote.Title != "" {
+			remoteState.SetTitle(m.Remote.Title)
+			remoteState.Show()
+		} else {
+			remoteState.Hide()
+		}
 		for _, x := range []struct {
 			mi *systray.MenuItem
 			it tray.Item

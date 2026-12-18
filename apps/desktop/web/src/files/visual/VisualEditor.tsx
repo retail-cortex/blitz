@@ -30,6 +30,7 @@ import {
   mdiCheckboxMarkedOutline,
   mdiCodeBraces,
   mdiCodeTags,
+  mdiCommentPlusOutline,
   mdiFormatBold,
   mdiFormatHeader1,
   mdiFormatHeader2,
@@ -54,6 +55,7 @@ import {
   mdiUpload,
 } from "@mdi/js";
 import { message } from "../../errors";
+import { addReviewComment } from "../../events";
 import { t } from "../../i18n";
 import { followLink } from "../../Markdown";
 import { Button, ContextMenu, Icon, IconButton, useSnackbar, type MenuEntry } from "@blitz/webui";
@@ -74,8 +76,12 @@ interface DocRef {
 import { rawInlineView } from "./htmlView";
 import { MathInlineView } from "./mathInline";
 import { fingerprints, parseMarkdown, serializeMarkdown, type Parsed } from "./markdown";
+import { selectionTargetAt, type VisualReviewComment, type VisualSelectionTarget } from "./reviewComment";
 import { sourceAttr, visualExtensions } from "./schema";
+import { VisualCommentForm } from "./VisualCommentPopover";
 import "./visual.css";
+
+export type { VisualReviewComment };
 
 /** How long typing waits before the Markdown is written (VE-06). */
 const writeDelay = 150;
@@ -191,10 +197,14 @@ interface Props {
   language?: LanguageHooks;
   /** Focus the document when it loads (a tab); a form's field waits for a click. */
   autoFocus?: boolean;
+  /** Handles an inline review comment from the editor; defaults to attaching a review_comment chip (Implements: REV-01). */
+  onComment?: (c: VisualReviewComment) => void;
+  /** When true, the inline comment popover offers a "Blocking" toggle (for spec documents; REV-01, REV-04). */
+  allowBlocking?: boolean;
 }
 
 /** A Markdown file, edited in its rendered form. */
-export function VisualEditor({ dir, path, readOnly = false, externalRoots = emptyRoots, spot, onChange, onSave, language, text, onSpot, autoFocus = true }: Props) {
+export function VisualEditor({ dir, path, readOnly = false, externalRoots = emptyRoots, spot, onChange, onSave, language, text, onSpot, autoFocus = true, onComment, allowBlocking = false }: Props) {
   const snack = useSnackbar();
   const parsed = useRef<Parsed | null>(null);
   const prints = useRef(new Map<string, string>());
@@ -245,6 +255,7 @@ export function VisualEditor({ dir, path, readOnly = false, externalRoots = empt
   slashRef.current = slash;
   const [linking, setLinking] = useState<LinkState | null>(null);
   const [imaging, setImaging] = useState<ImageState | null>(null);
+  const [commenting, setCommenting] = useState<VisualSelectionTarget | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   // Markdown out: only when editable and it says something new.
@@ -389,6 +400,7 @@ export function VisualEditor({ dir, path, readOnly = false, externalRoots = empt
       setMenu(null);
       setLinking(null);
       setImaging(null);
+      setCommenting(null);
     }
   }, [editor, readOnly]);
 
@@ -439,6 +451,13 @@ export function VisualEditor({ dir, path, readOnly = false, externalRoots = empt
         return true;
       }
     }
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "m" && editor) {
+      // Implements: REV-01 — Cmd/Ctrl+Shift+M opens inline review comment popover.
+      event.preventDefault();
+      event.stopPropagation();
+      setCommenting(selectionTargetAt(editor, text, parsed.current));
+      return true;
+    }
     const s = slashRef.current;
     if (!s || !editor) return false;
     const items = slashItems(s.query);
@@ -459,7 +478,38 @@ export function VisualEditor({ dir, path, readOnly = false, externalRoots = empt
   };
 
   if (!editor || editor.isDestroyed) return null;
-  const open: Openers = { link: () => setLinking(linkAt(editor)), image: () => setImaging(imageAt(editor)) };
+  const open: Openers = {
+    link: () => setLinking(linkAt(editor)),
+    image: () => setImaging(imageAt(editor)),
+    comment: () => setCommenting(selectionTargetAt(editor, text, parsed.current)),
+  };
+  const submitVisualComment = (note: string, blocking: boolean) => {
+    if (!commenting) return;
+    const payload: VisualReviewComment = {
+      path,
+      startLine: commenting.startLine,
+      endLine: commenting.endLine,
+      snippet: commenting.snippet,
+      comment: note,
+      requirementId: commenting.requirementId || undefined,
+      blocking: allowBlocking ? blocking : undefined,
+    };
+    if (onComment) {
+      onComment(payload);
+    } else {
+      // Implements: REV-01 — reuse review_comment attachment model.
+      addReviewComment({ dir, path: payload.path, startLine: payload.startLine, endLine: payload.endLine, snippet: payload.snippet, comment: payload.comment });
+      snack(t("desktop.review.added"));
+    }
+    setCommenting(null);
+  };
+  const commentCoords = () => {
+    try {
+      return editor.view.coordsAtPos(commenting!.from);
+    } catch {
+      return { top: 0, bottom: 0, left: 0 };
+    }
+  };
   return (
     <div
       ref={wrapper}
@@ -488,6 +538,11 @@ export function VisualEditor({ dir, path, readOnly = false, externalRoots = empt
       )}
       {!readOnly && linking && <LinkEditor editor={editor} state={linking} onClose={() => setLinking(null)} />}
       {!readOnly && imaging && <ImageEditor editor={editor} state={imaging} dir={dir} path={path} externalRoots={externalRoots} onClose={() => setImaging(null)} />}
+      {!readOnly && commenting && (
+        <Popover at={commentCoords()} className="visual-comment">
+          <VisualCommentForm editor={editor} path={path} target={commenting} allowBlocking={allowBlocking} onCancel={() => setCommenting(null)} onSubmit={submitVisualComment} />
+        </Popover>
+      )}
     </div>
   );
 }
@@ -617,10 +672,11 @@ function useEditorTick(editor: Editor) {
   }, [editor]);
 }
 
-/** The link and image editors the actions open. */
+/** The link, image, and inline review comment editors the actions open. */
 interface Openers {
   link: () => void;
   image: () => void;
+  comment: () => void;
 }
 
 interface Action {
@@ -663,6 +719,7 @@ export function actionGroups(editor: Editor, open: Openers): Action[][] {
       a("link", mdiLinkVariant, open.link, editor.isActive("link")),
       a("image", mdiImageOutline, open.image, editor.isActive("image")),
       a("table", mdiTable, () => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), editor.isActive("table")),
+      { id: "comment", icon: mdiCommentPlusOutline, label: t("desktop.review.add_comment"), run: open.comment },
     ],
   ];
   if (editor.isActive("table"))

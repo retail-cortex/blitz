@@ -29,6 +29,15 @@ import { programExists } from "./desktop";
  */
 export const shownVersion = (v: string) => (/^\d+\.\d+\.\d+/.test(v) ? `v${v}` : v);
 
+/** Aggregate remote-control bridge connectivity state (REM-03). */
+export type RemoteBridgeState = "" | "connected" | "connecting" | "reconnecting" | "offline" | "stopped";
+
+/** Snapshot of blitzd's remote-control bridges (Slack Socket Mode, mTLS, org-relay; REM-03). */
+export interface RemoteBridgeStatus {
+  state: RemoteBridgeState;
+  detail?: string;
+}
+
 /** What the running service says about itself (GetServiceInfo). */
 export interface ServiceInfo {
   version: string;
@@ -40,6 +49,21 @@ export interface ServiceInfo {
   settingsChanged?: boolean;
   /** Directory for project-less scratch threads (~/.blitz/scratch-workspace; DESK-10, DSK-124). */
   scratchWorkspace?: string;
+  /** Remote-control bridge state (offline, reconnecting, connected, stopped; REM-03). */
+  remoteStatus?: RemoteBridgeStatus;
+}
+
+/** Normalized presentation metadata for Desktop Studio's remote status indicator (REM-03). */
+export function formatRemoteStatus(st?: RemoteBridgeStatus): { state: RemoteBridgeState; key: string; warn: boolean; detail: string } | undefined {
+  const state = st?.state;
+  if (!state) return undefined;
+  if (!["connected", "connecting", "reconnecting", "offline", "stopped"].includes(state)) return undefined;
+  return {
+    state,
+    key: `desktop.status.remote.${state}`,
+    warn: state === "offline" || state === "reconnecting" || state === "stopped",
+    detail: st?.detail ?? "",
+  };
 }
 
 /** Why the service should be restarted, or "" when it's the expected one. */
@@ -63,6 +87,8 @@ export function staleReason(appVersion: string, info: ServiceInfo | undefined, p
 export async function serviceInfo(): Promise<ServiceInfo | undefined> {
   try {
     const res = await workspaces.getServiceInfo({});
+    const rs = res.remoteStatus;
+    const remoteState = (rs?.state ?? "") as RemoteBridgeState;
     return {
       version: res.version,
       executable: res.executable,
@@ -70,6 +96,7 @@ export async function serviceInfo(): Promise<ServiceInfo | undefined> {
       replaced: res.replaced,
       settingsChanged: res.settingsChanged,
       scratchWorkspace: res.scratchWorkspace || undefined,
+      remoteStatus: remoteState ? { state: remoteState, detail: rs?.detail || undefined } : undefined,
     };
   } catch (e) {
     if (e instanceof ConnectError && (e.code === Code.Unimplemented || e.code === Code.NotFound)) return undefined;

@@ -210,6 +210,12 @@ func Ask(ctx context.Context, llm model.LLM, instruction, prompt string) (text, 
 	return askWithLimit(ctx, llm, instruction, prompt, 0)
 }
 
+// AskCapped is Ask with a MaxOutputTokens cap (0: uncapped), keeping the call
+// one-shot with no tool schemas for bounded critique steps (Implements: STWD-01).
+func AskCapped(ctx context.Context, llm model.LLM, instruction, prompt string, maxOutputTokens int32) (text, served string, usage *genai.GenerateContentResponseUsageMetadata, err error) {
+	return askWithLimit(ctx, llm, instruction, prompt, maxOutputTokens)
+}
+
 func askWithLimit(ctx context.Context, llm model.LLM, instruction, prompt string, maxOutputTokens int32) (text, served string, usage *genai.GenerateContentResponseUsageMetadata, err error) {
 	ctx = withOneShot(ctx)
 	cfg := &genai.GenerateContentConfig{

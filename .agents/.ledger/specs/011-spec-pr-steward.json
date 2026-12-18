@@ -1,0 +1,176 @@
+{
+  "spec": "011-spec-pr-steward.md",
+  "items": {
+    "STWD-01": {
+      "text": "`blitz spec steward --base \u003cref\u003e --format json` must combine `blitz spec verify --ci`, `blitz spec impact`, and (when configured) capped Frontier `verifyDiff` critique into a structured JSON report with file/line anchors.",
+      "fingerprint": "1b495c51271b",
+      "verified_at": "2026-12-16T08:02:43.307237-06:00",
+      "verified_fingerprint": "1b495c51271b",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "action/action.yml",
+          "line": 120,
+          "kind": "code",
+          "text": "# Implements: STWD-01, STWD-02, STWD-03 — run Spec-Aware PR Steward."
+        },
+        {
+          "path": "action/blitz-action_test.sh",
+          "line": 114,
+          "kind": "test",
+          "text": "\"requirement_id\": \"STWD-01\","
+        },
+        {
+          "path": "action/blitz-action_test.sh",
+          "line": 118,
+          "kind": "test",
+          "text": "\"message\": \"Requirement STWD-01 has no code traceability.\""
+        },
+        {
+          "path": "action/blitz-action_test.sh",
+          "line": 196,
+          "kind": "test",
+          "text": "grep -q \"Requirement STWD-01 has no code traceability.\" \"$GH_LOG\" || fail \"inline finding dropped on API fallback: $(cat \"$GH_LOG\")\""
+        },
+        {
+          "path": "apps/cli/specs.go",
+          "line": 298,
+          "kind": "code",
+          "text": "// Implements: STWD-01, STWD-02 — Spec-Aware PR Steward CLI subcommand."
+        },
+        {
+          "path": "apps/cli/specs.go",
+          "line": 480,
+          "kind": "code",
+          "text": "// printSteward renders a steward report in human-readable text format (Implements: STWD-01)."
+        },
+        {
+          "path": "apps/cli/specs_test.go",
+          "line": 168,
+          "kind": "test",
+          "text": "// Proves STWD-01 and STWD-02: `blitz spec steward --base \u003cref\u003e --format json`"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 6,
+          "kind": "doc",
+          "text": "Blitz 1.6.0 adds **inline review comments on specs, visual Markdown files, and plans** (`REV-01`–`REV-04`), a **spec-aware GitHub PR Steward** (`STWD-01`–`STWD…"
+        }
+      ]
+    },
+    "STWD-02": {
+      "text": "`blitz spec steward` must exit non-zero when spec drift or missing requirement ID traceability is detected.",
+      "fingerprint": "1c93ea86a308",
+      "verified_at": "2026-12-16T08:02:43.307237-06:00",
+      "verified_fingerprint": "1c93ea86a308",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "action/action.yml",
+          "line": 120,
+          "kind": "code",
+          "text": "# Implements: STWD-01, STWD-02, STWD-03 — run Spec-Aware PR Steward."
+        },
+        {
+          "path": "action/blitz-action_test.sh",
+          "line": 125,
+          "kind": "test",
+          "text": "\"requirement_id\": \"STWD-02\","
+        },
+        {
+          "path": "apps/cli/specs.go",
+          "line": 37,
+          "kind": "code",
+          "text": "// approved requirement drifted (SDD-31, SDD-40, STWD-02)."
+        },
+        {
+          "path": "apps/cli/specs.go",
+          "line": 41,
+          "kind": "code",
+          "text": "// traceability (Implements: STWD-02)."
+        },
+        {
+          "path": "apps/cli/specs.go",
+          "line": 45,
+          "kind": "code",
+          "text": "// when unresolved blocking review comments exist (Implements: REV-04, STWD-02)."
+        },
+        {
+          "path": "apps/cli/specs.go",
+          "line": 298,
+          "kind": "code",
+          "text": "// Implements: STWD-01, STWD-02 — Spec-Aware PR Steward CLI subcommand."
+        },
+        {
+          "path": "apps/cli/specs.go",
+          "line": 500,
+          "kind": "code",
+          "text": "// so callers and tests can inspect exact failure reasons (Implements: STWD-02)."
+        },
+        {
+          "path": "apps/cli/specs_test.go",
+          "line": 168,
+          "kind": "test",
+          "text": "// Proves STWD-01 and STWD-02: `blitz spec steward --base \u003cref\u003e --format json`"
+        }
+      ]
+    },
+    "STWD-03": {
+      "text": "`action/blitz-action.sh` must consume `blitz spec steward --format json` output and post diff-anchored inline PR review comments (falling back to a summary comment when a finding has no diff line).",
+      "fingerprint": "f5295a60c587",
+      "verified_at": "2026-12-16T08:02:43.307237-06:00",
+      "verified_fingerprint": "f5295a60c587",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "action/action.yml",
+          "line": 120,
+          "kind": "code",
+          "text": "# Implements: STWD-01, STWD-02, STWD-03 — run Spec-Aware PR Steward."
+        },
+        {
+          "path": "action/blitz-action.sh",
+          "line": 16,
+          "kind": "code",
+          "text": "# The GitHub Action's steps (spec_027_parity PAR-INT-01; STWD-03), from the"
+        },
+        {
+          "path": "action/blitz-action.sh",
+          "line": 102,
+          "kind": "code",
+          "text": "# review submission fails (Implements: STWD-03)."
+        },
+        {
+          "path": "action/blitz-action_test.sh",
+          "line": 101,
+          "kind": "test",
+          "text": "# Proves STWD-03: steward mode posts diff-anchored inline PR review comments"
+        },
+        {
+          "path": "action/blitz-action_test.sh",
+          "line": 158,
+          "kind": "test",
+          "text": "# Proves STWD-03 fallback: when no finding has a diff line, posts a summary comment."
+        },
+        {
+          "path": "action/blitz-action_test.sh",
+          "line": 192,
+          "kind": "test",
+          "text": "# Proves STWD-03 resilience: if PR review API fails, falls back to summary comment with all findings."
+        },
+        {
+          "path": "action/blitz-action_test.sh",
+          "line": 199,
+          "kind": "test",
+          "text": "# Proves STWD-03 resilience: empty or non-JSON steward output skips posting without crashing."
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.0.md",
+          "line": 6,
+          "kind": "doc",
+          "text": "Blitz 1.6.0 adds **inline review comments on specs, visual Markdown files, and plans** (`REV-01`–`REV-04`), a **spec-aware GitHub PR Steward** (`STWD-01`–`STWD…"
+        }
+      ]
+    }
+  }
+}
