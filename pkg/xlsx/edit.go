@@ -85,145 +85,37 @@ func ApplyEdits(data []byte, sheet string, edits []Edit) ([]byte, error) {
 	for _, e := range edits {
 		switch e.Op {
 		case EditUpdateCell:
-			if e.Row < 1 || e.Col < 0 {
-				return nil, fmt.Errorf("invalid cell coordinates (%d, %d)", e.Row, e.Col)
-			}
-			cell, err := excelize.CoordinatesToCellName(e.Col+1, e.Row+1)
-			if err != nil {
-				return nil, err
-			}
-			wroteFormula, err := writeEditedCell(f, target, cell, e.Value)
+			wroteFormula, err := applyUpdateCell(f, target, e)
 			if err != nil {
 				return nil, err
 			}
 			hasFormula = hasFormula || wroteFormula
 
 		case EditInsertRow:
-			excelRow := e.Row + 1
-			if e.Row < 1 {
-				// Append after the last existing XML row (including blank rows).
-				rowCount, err := countSheetRows(f, target)
-				if err != nil {
-					return nil, err
-				}
-				excelRow = max(rowCount+1, 2)
-			} else {
-				if err := f.InsertRows(target, excelRow, 1); err != nil {
-					return nil, err
-				}
+			wroteFormula, err := applyInsertRow(f, target, e)
+			if err != nil {
+				return nil, err
 			}
-			if len(e.Values) == 0 {
-				cell, err := excelize.CoordinatesToCellName(1, excelRow)
-				if err != nil {
-					return nil, err
-				}
-				if err := f.SetCellStr(target, cell, ""); err != nil {
-					return nil, err
-				}
-			} else {
-				for c, v := range e.Values {
-					cell, err := excelize.CoordinatesToCellName(c+1, excelRow)
-					if err != nil {
-						return nil, err
-					}
-					wroteFormula, err := writeEditedCell(f, target, cell, v)
-					if err != nil {
-						return nil, err
-					}
-					hasFormula = hasFormula || wroteFormula
-				}
-			}
+			hasFormula = hasFormula || wroteFormula
 
 		case EditDeleteRows:
-			if len(e.Rows) == 0 {
-				continue
-			}
-			sorted := append([]int(nil), e.Rows...)
-			sort.Sort(sort.Reverse(sort.IntSlice(sorted)))
-			prev := -1
-			for _, r := range sorted {
-				if r < 1 || r == prev {
-					continue
-				}
-				prev = r
-				if err := f.RemoveRow(target, r+1); err != nil {
-					return nil, err
-				}
+			if err := applyDeleteRows(f, target, e.Rows); err != nil {
+				return nil, err
 			}
 
 		case EditAddColumn:
-			if e.Name == "" {
-				return nil, fmt.Errorf("column name is required")
-			}
-			newCol := len(cols)
-			cell, err := excelize.CoordinatesToCellName(newCol+1, 1)
-			if err != nil {
+			if err := applyAddColumn(f, target, &cols, e.Name); err != nil {
 				return nil, err
 			}
-			if err := f.SetCellStr(target, cell, e.Name); err != nil {
-				return nil, err
-			}
-			cols = append(cols, e.Name)
 
 		case EditRenameColumn:
-			if e.Col < 0 || e.Name == "" {
-				return nil, fmt.Errorf("invalid rename column (%d, %q)", e.Col, e.Name)
-			}
-			cell, err := excelize.CoordinatesToCellName(e.Col+1, 1)
-			if err != nil {
+			if err := applyRenameColumn(f, target, cols, e.Col, e.Name); err != nil {
 				return nil, err
-			}
-			if err := f.SetCellStr(target, cell, e.Name); err != nil {
-				return nil, err
-			}
-			if e.Col < len(cols) {
-				cols[e.Col] = e.Name
 			}
 
 		case EditFormatCells:
-			patch, err := parseCellFormat(e.Value)
-			if err != nil {
-				return nil, fmt.Errorf("invalid cell format: %w", err)
-			}
-			rowList := e.Rows
-			if len(rowList) == 0 && e.Row >= 1 {
-				rowList = []int{e.Row}
-			}
-			colList := e.Columns
-			if len(colList) == 0 && e.Col >= 0 {
-				colList = []int{e.Col}
-			}
-			styleMap := map[int]int{}
-			for _, r := range rowList {
-				if r < 1 {
-					continue
-				}
-				for _, c := range colList {
-					if c < 0 {
-						continue
-					}
-					cell, err := excelize.CoordinatesToCellName(c+1, r+1)
-					if err != nil {
-						return nil, err
-					}
-					baseID, err := f.GetCellStyle(target, cell)
-					if err != nil {
-						return nil, err
-					}
-					newID, cached := styleMap[baseID]
-					if !cached {
-						baseStyle, _ := f.GetStyle(baseID)
-						merged := applyFormatPatch(baseStyle, patch)
-						newID, err = f.NewStyle(merged)
-						if err != nil {
-							return nil, err
-						}
-						styleMap[baseID] = newID
-					}
-					if err := f.SetCellStyle(target, cell, cell, newID); err != nil {
-						return nil, err
-					}
-				}
+			if err := applyFormatCells(f, target, e); err != nil {
+				return nil, err
 			}
 
 		default:
@@ -240,6 +132,149 @@ func ApplyEdits(data []byte, sheet string, edits []Edit) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+func applyUpdateCell(f *excelize.File, target string, e Edit) (bool, error) {
+	if e.Row < 1 || e.Col < 0 {
+		return false, fmt.Errorf("invalid cell coordinates (%d, %d)", e.Row, e.Col)
+	}
+	cell, err := excelize.CoordinatesToCellName(e.Col+1, e.Row+1)
+	if err != nil {
+		return false, err
+	}
+	return writeEditedCell(f, target, cell, e.Value)
+}
+
+func applyInsertRow(f *excelize.File, target string, e Edit) (bool, error) {
+	excelRow := e.Row + 1
+	if e.Row < 1 {
+		// Append after the last existing XML row (including blank rows).
+		rowCount, err := countSheetRows(f, target)
+		if err != nil {
+			return false, err
+		}
+		excelRow = max(rowCount+1, 2)
+	} else if err := f.InsertRows(target, excelRow, 1); err != nil {
+		return false, err
+	}
+	if len(e.Values) == 0 {
+		cell, err := excelize.CoordinatesToCellName(1, excelRow)
+		if err != nil {
+			return false, err
+		}
+		return false, f.SetCellStr(target, cell, "")
+	}
+	hasFormula := false
+	for c, v := range e.Values {
+		cell, err := excelize.CoordinatesToCellName(c+1, excelRow)
+		if err != nil {
+			return false, err
+		}
+		wroteFormula, err := writeEditedCell(f, target, cell, v)
+		if err != nil {
+			return false, err
+		}
+		hasFormula = hasFormula || wroteFormula
+	}
+	return hasFormula, nil
+}
+
+func applyDeleteRows(f *excelize.File, target string, rows []int) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	sorted := append([]int(nil), rows...)
+	sort.Sort(sort.Reverse(sort.IntSlice(sorted)))
+	prev := -1
+	for _, r := range sorted {
+		if r < 1 || r == prev {
+			continue
+		}
+		prev = r
+		if err := f.RemoveRow(target, r+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyAddColumn(f *excelize.File, target string, cols *[]string, name string) error {
+	if name == "" {
+		return fmt.Errorf("column name is required")
+	}
+	cell, err := excelize.CoordinatesToCellName(len(*cols)+1, 1)
+	if err != nil {
+		return err
+	}
+	if err := f.SetCellStr(target, cell, name); err != nil {
+		return err
+	}
+	*cols = append(*cols, name)
+	return nil
+}
+
+func applyRenameColumn(f *excelize.File, target string, cols []string, col int, name string) error {
+	if col < 0 || name == "" {
+		return fmt.Errorf("invalid rename column (%d, %q)", col, name)
+	}
+	cell, err := excelize.CoordinatesToCellName(col+1, 1)
+	if err != nil {
+		return err
+	}
+	if err := f.SetCellStr(target, cell, name); err != nil {
+		return err
+	}
+	if col < len(cols) {
+		cols[col] = name
+	}
+	return nil
+}
+
+func applyFormatCells(f *excelize.File, target string, e Edit) error {
+	patch, err := parseCellFormat(e.Value)
+	if err != nil {
+		return fmt.Errorf("invalid cell format: %w", err)
+	}
+	rowList := e.Rows
+	if len(rowList) == 0 && e.Row >= 1 {
+		rowList = []int{e.Row}
+	}
+	colList := e.Columns
+	if len(colList) == 0 && e.Col >= 0 {
+		colList = []int{e.Col}
+	}
+	styleMap := map[int]int{}
+	for _, r := range rowList {
+		if r < 1 {
+			continue
+		}
+		for _, c := range colList {
+			if c < 0 {
+				continue
+			}
+			cell, err := excelize.CoordinatesToCellName(c+1, r+1)
+			if err != nil {
+				return err
+			}
+			baseID, err := f.GetCellStyle(target, cell)
+			if err != nil {
+				return err
+			}
+			newID, cached := styleMap[baseID]
+			if !cached {
+				baseStyle, _ := f.GetStyle(baseID)
+				newID, err = f.NewStyle(applyFormatPatch(baseStyle, patch))
+				if err != nil {
+					return err
+				}
+				styleMap[baseID] = newID
+			}
+			if err := f.SetCellStyle(target, cell, cell, newID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func countSheetRows(f *excelize.File, sheet string) (int, error) {

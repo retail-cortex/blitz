@@ -72,21 +72,23 @@ describe("chart spec & rendering", () => {
   });
 
   it("resolves relative data.file against docPath and falls back to workspace root", async () => {
+    const fixtures: Record<string, unknown> = {
+      ".agents/scratch/v161-demo/sales.csv": {
+        columns: [
+          { name: "date", kind: "date" },
+          { name: "region", kind: "text" },
+          { name: "revenue", kind: "number" },
+        ],
+        rows: [
+          { number: 1, cells: ["2026-01-05", "North", "48000"] },
+          { number: 2, cells: ["2026-02-03", "East", "22800"] },
+        ],
+      },
+    };
     mockReadTable.mockImplementation(async (req: { path: string }) => {
-      if (req.path === ".agents/scratch/v161-demo/sales.csv") {
-        return {
-          columns: [
-            { name: "date", kind: "date" },
-            { name: "region", kind: "text" },
-            { name: "revenue", kind: "number" },
-          ],
-          rows: [
-            { number: 1, cells: ["2026-01-05", "North", "48000"] },
-            { number: 2, cells: ["2026-02-03", "East", "22800"] },
-          ],
-        };
-      }
-      throw new Error("not found");
+      const hit = fixtures[req.path];
+      if (!hit) throw new Error("not found");
+      return hit;
     });
 
     try {

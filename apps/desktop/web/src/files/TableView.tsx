@@ -39,6 +39,14 @@ import { activeFilters, offsetFor, pageRange, pageSize, rowOfLine, type Sort } f
 const TableChartPanel = lazy(() => import("../charts/TableChartPanel").then((m) => ({ default: m.TableChartPanel })));
 
 const tableViewCache = new Map<string, { sheet: string; mode: "table" | "chart" }>();
+const tableViewCacheMax = 64;
+
+function saveTableViewCache(key: string, val: { sheet: string; mode: "table" | "chart" }) {
+  if (!tableViewCache.has(key) && tableViewCache.size >= tableViewCacheMax) {
+    tableViewCache.delete(tableViewCache.keys().next().value!);
+  }
+  tableViewCache.set(key, val);
+}
 
 function toProtoEdit(e: GridEdit): TableEdit {
   switch (e.op) {
@@ -105,7 +113,7 @@ export function TableView({
     (next: string) => {
       setSheetState(next);
       const cur = tableViewCache.get(viewKey) ?? { sheet: "", mode: "table" as const };
-      tableViewCache.set(viewKey, { ...cur, sheet: next });
+      saveTableViewCache(viewKey, { ...cur, sheet: next });
     },
     [viewKey],
   );
@@ -113,7 +121,7 @@ export function TableView({
     (next: "table" | "chart") => {
       setModeState(next);
       const cur = tableViewCache.get(viewKey) ?? { sheet: "", mode: "table" as const };
-      tableViewCache.set(viewKey, { ...cur, mode: next });
+      saveTableViewCache(viewKey, { ...cur, mode: next });
     },
     [viewKey],
   );

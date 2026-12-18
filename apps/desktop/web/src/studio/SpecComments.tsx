@@ -23,6 +23,8 @@ import { useMemo, useState } from "react";
 import {
   mdiAlertCircleOutline,
   mdiCheckCircleOutline,
+  mdiChevronDown,
+  mdiChevronUp,
   mdiCommentPlusOutline,
   mdiCommentTextMultipleOutline,
   mdiMessageArrowRightOutline,
@@ -86,6 +88,7 @@ export function SpecCommentsPanel({
   comments,
   draft,
   busy,
+  defaultCollapsed = false,
   onDraft,
   onAdd,
   onResolve,
@@ -97,16 +100,19 @@ export function SpecCommentsPanel({
   comments: SpecReviewComment[];
   draft: SpecCommentDraft | null;
   busy?: boolean;
+  defaultCollapsed?: boolean;
   onDraft: (d: SpecCommentDraft | null) => void;
   onAdd: (c: SpecCommentSubmit) => Promise<void> | void;
   onResolve: (id: string, resolved: boolean, resolution: string) => Promise<void> | void;
   onAttachNotice?: () => void;
 }) {
   const [filter, setFilter] = useState<CommentFilter>("all");
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [body, setBody] = useState("");
   const [blocking, setBlocking] = useState(false);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [resolutionText, setResolutionText] = useState("");
+  const showList = !collapsed || !!draft;
 
   const openCount = useMemo(() => comments.filter((c) => !c.resolved).length, [comments]);
   const blockingCount = useMemo(() => comments.filter((c) => !c.resolved && c.blocking).length, [comments]);
@@ -162,6 +168,14 @@ export function SpecCommentsPanel({
         >
           {t("desktop.review.submit")}
         </Button>
+        {comments.length > 0 && (
+          <IconButton
+            small
+            icon={showList ? mdiChevronUp : mdiChevronDown}
+            label={t("desktop.review.toggle_comments", { count: comments.length })}
+            onClick={() => setCollapsed((v) => !v)}
+          />
+        )}
       </div>
 
       {draft && (
@@ -235,10 +249,11 @@ export function SpecCommentsPanel({
         </div>
       )}
 
-      {visible.length === 0 ? (
-        <p className="t-body-sm muted">{t("desktop.review.spec_comments_none")}</p>
-      ) : (
-        <div className="stack" style={{ gap: 6 }}>
+      {showList &&
+        (visible.length === 0 ? (
+          <p className="t-body-sm muted">{t("desktop.review.spec_comments_none")}</p>
+        ) : (
+          <div className="stack" style={{ gap: 6 }}>
           {visible.map((c) => (
             <div key={c.id} className={`spec-comment-item ${c.resolved ? "is-resolved" : ""} ${c.blocking && !c.resolved ? "is-blocking" : ""}`}>
               <div className="row wrap" style={{ gap: 6 }}>
@@ -320,8 +335,8 @@ export function SpecCommentsPanel({
               )}
             </div>
           ))}
-        </div>
-      )}
+          </div>
+        ))}
     </div>
   );
 }

@@ -22,7 +22,7 @@
 // changes and conflicts work as in Source.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { getSchema, type Editor, type JSONContent, type NodeViewRendererProps } from "@tiptap/core";
+import { Extension, getSchema, type Editor, type JSONContent, type NodeViewRendererProps } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import type { Node as PMNode, Slice } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
@@ -64,7 +64,9 @@ import { files } from "../../api";
 import { altText, imageExtensions, insertsIn, readDocDrop, relativeLink, type Insert } from "../docDrop";
 import { pictureURL } from "../pictures";
 import type { ExternalRootInfo } from "../roots";
+import type { SpecReviewComment } from "../../gen/blitz/v1/workspace_pb";
 import { CodeBlockView, type BlockContext } from "./codeBlock";
+import { inlineCommentsKey, inlineCommentsPlugin, type InlineCommentsState } from "./inlineComments";
 
 const emptyRoots: readonly ExternalRootInfo[] = [];
 
@@ -201,10 +203,33 @@ interface Props {
   onComment?: (c: VisualReviewComment) => void;
   /** When true, the inline comment popover offers a "Blocking" toggle (for spec documents; REV-01, REV-04). */
   allowBlocking?: boolean;
+  /** Existing spec review comments rendered inline beneath their anchored blocks (REV-01, REV-04). */
+  comments?: readonly SpecReviewComment[];
+  /** Resolves or reopens an inline spec review comment. */
+  onResolveComment?: (id: string, resolved: boolean, resolution: string) => Promise<void> | void;
+  /** Attaches an inline spec review comment to the chat composer. */
+  onAttachComment?: (c: SpecReviewComment) => void;
 }
 
 /** A Markdown file, edited in its rendered form. */
-export function VisualEditor({ dir, path, readOnly = false, externalRoots = emptyRoots, spot, onChange, onSave, language, text, onSpot, autoFocus = true, onComment, allowBlocking = false }: Props) {
+export function VisualEditor({
+  dir,
+  path,
+  readOnly = false,
+  externalRoots = emptyRoots,
+  spot,
+  onChange,
+  onSave,
+  language,
+  text,
+  onSpot,
+  autoFocus = true,
+  onComment,
+  allowBlocking = false,
+  comments = [],
+  onResolveComment,
+  onAttachComment,
+}: Props) {
   const snack = useSnackbar();
   const parsed = useRef<Parsed | null>(null);
   const prints = useRef(new Map<string, string>());
@@ -232,9 +257,34 @@ export function VisualEditor({ dir, path, readOnly = false, externalRoots = empt
   const hooks = useRef(language);
   hooks.current = language;
   const hasServers = !!language;
+  const [expandedComments, setExpandedComments] = useState<Map<string, boolean>>(() => new Map());
+  const [commenting, setCommenting] = useState<VisualSelectionTarget | null>(null);
+  const inlineCommentsRef = useRef<InlineCommentsState>({
+    comments,
+    parsed: parsed.current,
+    expanded: expandedComments,
+    onToggle: () => {},
+  });
+  inlineCommentsRef.current = {
+    comments,
+    parsed: parsed.current,
+    expanded: expandedComments,
+    onToggle: (anchorKey, currentlyExpanded) => {
+      setExpandedComments((cur) => {
+        const next = new Map(cur);
+        next.set(anchorKey, !currentlyExpanded);
+        return next;
+      });
+    },
+    onResolve: onResolveComment,
+    onAttach: onAttachComment,
+    onReply: (pos, startLine, requirementId, snippet) => {
+      setCommenting({ startLine, endLine: startLine, snippet, requirementId, from: pos });
+    },
+  };
   const extensions = useMemo(
-    () =>
-      editorExtensions(
+    () => [
+      ...editorExtensions(
         docBox.current,
         hasServers
           ? {
@@ -248,6 +298,13 @@ export function VisualEditor({ dir, path, readOnly = false, externalRoots = empt
             }
           : undefined,
       ),
+      Extension.create({
+        name: "inlineComments",
+        addProseMirrorPlugins() {
+          return [inlineCommentsPlugin(inlineCommentsRef)];
+        },
+      }),
+    ],
     [dir, path, hasServers],
   );
   const [slash, setSlash] = useState<SlashState | null>(null);
@@ -255,7 +312,6 @@ export function VisualEditor({ dir, path, readOnly = false, externalRoots = empt
   slashRef.current = slash;
   const [linking, setLinking] = useState<LinkState | null>(null);
   const [imaging, setImaging] = useState<ImageState | null>(null);
-  const [commenting, setCommenting] = useState<VisualSelectionTarget | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   // Markdown out: only when editable and it says something new.
@@ -476,6 +532,14 @@ export function VisualEditor({ dir, path, readOnly = false, externalRoots = empt
     }
     return false;
   };
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    inlineCommentsRef.current.parsed = parsed.current;
+    inlineCommentsRef.current.comments = comments;
+    inlineCommentsRef.current.expanded = expandedComments;
+    editor.view.dispatch(editor.state.tr.setMeta(inlineCommentsKey, true).setMeta("addToHistory", false));
+  }, [editor, comments, expandedComments, text]);
 
   if (!editor || editor.isDestroyed) return null;
   const open: Openers = {

@@ -206,3 +206,13 @@
 .visual-editor .visual-doc .visual-math-view .katex { font-size: 1.15em; }
 .visual-math-field input { width: min(420px, 70vw); font-family: var(--md-mono); }
 
+/* Inline spec review comments (REV-01, REV-04) */
+.visual-editor .visual-doc .has-inline-comment { position: relative; border-left: 3px solid var(--md-primary); padding-left: 10px; border-radius: 0 var(--md-shape-xs) var(--md-shape-xs) 0; background: color-mix(in srgb, var(--md-primary) 5%, transparent); }
+.visual-editor .visual-doc .has-inline-comment.is-blocking { border-left-color: var(--md-error); background: color-mix(in srgb, var(--md-error) 6%, transparent); }
+.visual-editor .visual-doc .has-inline-comment.is-resolved { border-left-color: var(--md-outline-variant); background: transparent; }
+.visual-editor .visual-doc .visual-comment-toggle { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 1px 6px; border: 1px solid color-mix(in srgb, var(--md-primary) 35%, transparent); border-radius: var(--md-shape-full); background: color-mix(in srgb, var(--md-primary) 12%, var(--md-surface)); color: var(--md-primary); cursor: pointer; vertical-align: middle; font: 600 11px/16px var(--md-font); }
+.visual-editor .visual-doc .visual-comment-toggle.is-blocking { border-color: color-mix(in srgb, var(--md-error) 45%, transparent); background: var(--md-error-container); color: var(--md-on-error-container); }
+.visual-editor .visual-doc .visual-comment-toggle.is-resolved { border-color: var(--md-outline-variant); background: var(--md-surface-container); color: var(--md-on-surface-variant); }
+.visual-editor .visual-doc .visual-comment-toggle:hover { filter: brightness(0.95); }
+.visual-editor .visual-doc .visual-inline-thread { margin: 4px 0 12px 12px; }
+

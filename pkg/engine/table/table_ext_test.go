@@ -783,4 +783,52 @@ func TestQueryAndTable_RemainingBranches(t *testing.T) {
 	assert.ErrorIs(t, err, boom)
 	_, _, err = ProfileSource(errSrc, 10)
 	assert.ErrorIs(t, err, boom)
+
+	// EditFormatCells on CSV fails cleanly.
+	_, err = ApplyCSVEdits(strings.NewReader("a,b\n1,2\n"), Format{Delimiter: ','}, []Edit{{Op: EditFormatCells, Row: 1, Col: 0, Value: "{}"}})
+	assert.Error(t, err)
+
+	// FormatSource and FormulaSource propagate through ReadSource.
+	richSrc := &richRowSource{
+		cols:     []string{"a", "b"},
+		rows:     [][]string{{"10", "20"}},
+		formulas: [][]string{{"", "=A2*2"}},
+		formats:  [][]string{{`{"bold":true}`, ""}},
+	}
+	richPage, err := ReadSource(context.Background(), richSrc, Query{Sort: -1})
+	require.NoError(t, err)
+	require.Len(t, richPage.Rows, 1)
+	assert.Equal(t, []string{"", "=A2*2"}, richPage.Rows[0].Formulas)
+	assert.Equal(t, []string{`{"bold":true}`, ""}, richPage.Rows[0].Formats)
+}
+
+type richRowSource struct {
+	cols     []string
+	rows     [][]string
+	formulas [][]string
+	formats  [][]string
+	idx      int
+}
+
+func (r *richRowSource) Columns() []string { return r.cols }
+func (r *richRowSource) Close() error      { return nil }
+func (r *richRowSource) Next() ([]string, error) {
+	if r.idx >= len(r.rows) {
+		return nil, io.EOF
+	}
+	out := r.rows[r.idx]
+	r.idx++
+	return out, nil
+}
+func (r *richRowSource) RowFormulas() []string {
+	if r.idx == 0 || r.idx > len(r.formulas) {
+		return nil
+	}
+	return r.formulas[r.idx-1]
+}
+func (r *richRowSource) RowFormats() []string {
+	if r.idx == 0 || r.idx > len(r.formats) {
+		return nil
+	}
+	return r.formats[r.idx-1]
 }

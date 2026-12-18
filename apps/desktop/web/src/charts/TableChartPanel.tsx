@@ -59,6 +59,7 @@ export interface SavedChartConfig {
 }
 
 const sessionChartCache = new Map<string, SavedChartConfig>();
+const sessionChartCacheMax = 64;
 
 function chartStorageKey(dir: string | undefined, path: string | undefined, sheet: string | undefined, columns: readonly GridColumn[]): string {
   if (path) return `${dir ?? ""}::${path}::${sheet ?? ""}`;
@@ -90,6 +91,9 @@ function loadSavedChart(key: string, columns: readonly GridColumn[], defaults: {
 }
 
 function saveChartConfig(key: string, cfg: SavedChartConfig) {
+  if (!sessionChartCache.has(key) && sessionChartCache.size >= sessionChartCacheMax) {
+    sessionChartCache.delete(sessionChartCache.keys().next().value!);
+  }
   sessionChartCache.set(key, cfg);
   if (typeof sessionStorage !== "undefined") {
     try {

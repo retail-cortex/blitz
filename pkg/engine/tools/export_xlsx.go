@@ -16,7 +16,6 @@ package tools
 
 import (
 	"cmp"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -185,7 +184,7 @@ func NewExportXlsxTool(ws *Workspace, hooks *Hooks) (tool.Tool, error) {
 			var readErr error
 			if existed {
 				if !input.Overwrite {
-					return fail(fmt.Sprintf("file '%s' already exists; set overwrite=true to replace it", out))
+					return fail(alreadyExistsMsg(out))
 				}
 				verb = "Overwrite"
 				existing, readErr = ws.ReadFile(rel)
@@ -211,7 +210,7 @@ func NewExportXlsxTool(ws *Workspace, hooks *Hooks) (tool.Tool, error) {
 			} else {
 				err = ws.CreateExclusive(ctx, rel, doc)
 				if errors.Is(err, fs.ErrExist) {
-					return fail(fmt.Sprintf("file '%s' already exists; set overwrite=true to replace it", out))
+					return fail(alreadyExistsMsg(out))
 				}
 			}
 			if err != nil {
@@ -298,5 +297,6 @@ func openAgentTableSource(f *os.File, rel, sheet string) (table.RowSource, error
 	}
 }
 
-// ensure csv import is used when needed in sibling files
-var _ = csv.ErrFieldCount
+func alreadyExistsMsg(out string) string {
+	return fmt.Sprintf("file '%s' already exists; set overwrite=true to replace it", out)
+}

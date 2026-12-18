@@ -107,6 +107,7 @@ go_library(
         "suggestions.go",
         "summaries.go",
         "tables.go",
+        "tables_export.go",
         "tasks.go",
         "terminals.go",
         "tiers.go",

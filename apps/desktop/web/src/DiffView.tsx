@@ -18,7 +18,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { extractDiffRange, filterDiffFiles } from "./diffSearch";
-import { DiffFileBlock, type LineSelection } from "./diffViewParts";
+import { DiffFileBlock, type LineSelection, type SubmittedDiffComment } from "./diffViewParts";
 import { t } from "./i18n";
 import type { FileDiff } from "./turns";
 
@@ -34,6 +34,8 @@ export interface ReviewCommentInput {
 function useLineSelection(files: FileDiff[], onComment?: (c: ReviewCommentInput) => void) {
   const [selection, setSelection] = useState<LineSelection | null>(null);
   const [note, setNote] = useState("");
+  const [commentsByFile, setCommentsByFile] = useState<Map<string, SubmittedDiffComment[]>>(() => new Map());
+  const [expandedByFile, setExpandedByFile] = useState<Map<string, Set<number>>>(() => new Map());
 
   useEffect(() => {
     if (!selection?.dragging) return;
@@ -81,21 +83,49 @@ function useLineSelection(files: FileDiff[], onComment?: (c: ReviewCommentInput)
     setSelection((cur) => (cur && cur.dragging && cur.path === path ? { ...cur, endIdx: idx } : cur));
   };
 
+  const toggleLineComments = (path: string, lineNum: number) => {
+    setExpandedByFile((cur) => {
+      const next = new Map(cur);
+      const set = new Set(next.get(path) ?? []);
+      if (set.has(lineNum)) set.delete(lineNum);
+      else set.add(lineNum);
+      next.set(path, set);
+      return next;
+    });
+  };
+
   const submitComment = (file: FileDiff, sel: LineSelection) => {
     if (!onComment || !note.trim()) return;
     const range = extractDiffRange(file, sel.anchorIdx, sel.endIdx);
     if (!range) return;
+    const trimmed = note.trim();
     onComment({
       path: file.path,
       startLine: range.startLine,
       endLine: range.endLine,
       snippet: range.snippet,
-      comment: note.trim(),
+      comment: trimmed,
+    });
+    setCommentsByFile((cur) => {
+      const next = new Map(cur);
+      const list = next.get(file.path) ?? [];
+      next.set(file.path, [
+        ...list,
+        { id: `${file.path}:${range.endLine}:${list.length}`, startLine: range.startLine, endLine: range.endLine, comment: trimmed },
+      ]);
+      return next;
+    });
+    setExpandedByFile((cur) => {
+      const next = new Map(cur);
+      const set = new Set(next.get(file.path) ?? []);
+      set.add(range.endLine);
+      next.set(file.path, set);
+      return next;
     });
     cancel();
   };
 
-  return { selection, note, setNote, cancel, openForRange, startDrag, extendDrag, submitComment };
+  return { selection, note, setNote, commentsByFile, expandedByFile, toggleLineComments, cancel, openForRange, startDrag, extendDrag, submitComment };
 }
 
 /**
@@ -157,6 +187,9 @@ export function DiffView({
             selection={sel.selection}
             note={sel.note}
             canComment={Boolean(onComment)}
+            comments={sel.commentsByFile.get(entry.file.path)}
+            expandedLines={sel.expandedByFile.get(entry.file.path)}
+            onToggleLineComments={sel.toggleLineComments}
             onNote={sel.setNote}
             onCancelComment={sel.cancel}
             onSubmitComment={sel.submitComment}

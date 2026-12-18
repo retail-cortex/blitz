@@ -492,6 +492,20 @@ export function SpecsPane({ workspace, onDirty, onLeave }: { workspace: string; 
                 onSave={() => void save()}
                 onComment={onVisualComment}
                 allowBlocking={!isIndex}
+                comments={!isIndex ? comments : undefined}
+                onResolveComment={resolveComment}
+                onAttachComment={(c) => {
+                  const snippetParts = [c.requirementId ? `[${c.requirementId}]` : "", c.snippet].filter(Boolean);
+                  addReviewComment({
+                    dir: workspace,
+                    path: open.spec.path,
+                    startLine: c.startLine || 1,
+                    endLine: c.endLine || c.startLine || 1,
+                    snippet: snippetParts.join(" "),
+                    comment: c.body,
+                  });
+                  snack(t("desktop.review.added"));
+                }}
                 tools={
                   <>
                     {!isIndex && (
@@ -578,6 +592,7 @@ export function SpecsPane({ workspace, onDirty, onLeave }: { workspace: string; 
                   comments={comments}
                   draft={commentDraft}
                   busy={commentBusy}
+                  defaultCollapsed
                   onDraft={setCommentDraft}
                   onAdd={addComment}
                   onResolve={resolveComment}

@@ -502,12 +502,15 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 .dl.hunk { padding-left: 12px; color: var(--md-secondary); background: color-mix(in srgb, var(--md-secondary-container) 40%, transparent); }
 .dl.meta { padding-left: 12px; color: var(--md-on-surface-variant); font-style: italic; }
 .dl.selected { outline: 1px solid var(--md-primary); background: color-mix(in srgb, var(--md-primary) 16%, transparent); }
+.dl.has-comment { background: color-mix(in srgb, var(--md-primary) 7%, transparent); }
 .dl-ln { width: 40px; flex: none; padding: 0 6px 0 4px; text-align: right; color: var(--md-on-surface-variant); opacity: 0.65; user-select: none; }
 .dl-ln.selectable { cursor: pointer; }
 .dl-ln.selectable:hover { opacity: 1; color: var(--md-primary); }
-.dl-comment-btn { width: 20px; height: 20px; padding: 0; margin: 1px 2px 0 0; flex: none; border: none; border-radius: 4px; background: transparent; color: var(--md-primary); opacity: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-.dl:hover .dl-comment-btn, .dl.selected .dl-comment-btn, .dl-comment-btn:focus-visible { opacity: 1; }
+.dl-comment-btn { min-width: 22px; height: 20px; padding: 0 3px; margin: 1px 2px 0 0; flex: none; border: none; border-radius: 4px; background: transparent; color: var(--md-primary); opacity: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
+.dl:hover .dl-comment-btn, .dl.selected .dl-comment-btn, .dl-comment-btn:focus-visible, .dl-comment-btn.has-comments { opacity: 1; }
+.dl-comment-btn.has-comments { background: color-mix(in srgb, var(--md-primary) 14%, transparent); color: var(--md-primary); }
 .dl-comment-btn:hover { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.dl-comment-count { font-size: 10px; font-weight: 700; line-height: 1; }
 .dl-sign { width: 14px; flex: none; text-align: center; user-select: none; }
 .dl-code { flex: 1; min-width: 0; }
 .diff-match { background: color-mix(in srgb, var(--md-tertiary-container, var(--md-primary-container)) 70%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
@@ -518,6 +521,19 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 .diff-comment-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--md-on-surface-variant); }
 .diff-comment-input { width: 100%; resize: vertical; font-family: var(--md-font); font-size: 13px; }
 .diff-comment-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.inline-comment-thread { display: flex; flex-direction: column; gap: 6px; margin: 6px 12px 8px 28px; padding: 8px 12px; border-radius: var(--md-shape-md); border: 1px solid color-mix(in srgb, var(--md-primary) 28%, var(--md-outline-variant)); border-left: 3px solid var(--md-primary); background: var(--md-surface-container-low, var(--md-surface-container)); white-space: normal; font-family: var(--md-font); box-shadow: var(--md-elev-1, none); }
+.inline-comment-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--md-on-surface-variant); }
+.inline-comment-entry { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--md-outline-variant); }
+.inline-comment-entry.is-blocking { border-top-color: color-mix(in srgb, var(--md-error) 35%, var(--md-outline-variant)); }
+.inline-comment-entry.is-resolved { opacity: 0.72; }
+.inline-comment-body { margin: 0; line-height: 1.45; white-space: pre-wrap; }
+.inline-comment-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.inline-comment-badge { padding: 1px 6px; border-radius: var(--md-shape-full); font-size: 11px; font-weight: 600; }
+.inline-comment-badge.is-blocking { background: var(--md-error-container); color: var(--md-on-error-container); }
+.inline-comment-badge.is-resolved { background: var(--md-tertiary-container, var(--md-secondary-container)); color: var(--md-on-tertiary-container, var(--md-on-secondary-container)); }
+.inline-comment-icon-btn, .inline-comment-action-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: none; border-radius: 6px; background: transparent; color: var(--md-on-surface-variant); cursor: pointer; font: 500 12px/18px var(--md-font); }
+.inline-comment-icon-btn:hover, .inline-comment-action-btn:hover { background: var(--md-surface-container-high); color: var(--md-on-surface); }
+.plan-review-footer { align-items: center; padding-top: 4px; }
 .spec-comment-form { margin: 0; }
 .spec-comment-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--md-shape-sm); border: 1px solid var(--md-outline-variant); background: var(--md-surface-container-low); }
 .spec-comment-item.is-blocking { border-color: var(--md-error); }

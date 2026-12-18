@@ -303,6 +303,15 @@ describe("Changes review ergonomics (DESK-03, DSK-118, DSK-119, DSK-120)", () =>
       expect(dispatched[0].block?.url).toBe("branch.go:11-12");
       expect(dispatched[0].block?.title).toBe("branch.go (L11–12)");
       expect(dispatched[0].block?.text).toBe("+newBranchLine\n+extraBranchLine\n\nComment: Validate edge case here.");
+
+      // Gutter icon switches to comment icon and expands/collapses the inline thread.
+      const toggleBtn = host.querySelector<HTMLButtonElement>("button.dl-comment-btn.has-comments")!;
+      expect(toggleBtn).not.toBeNull();
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(host.querySelector(".inline-comment-thread")?.textContent).toContain("Validate edge case here.");
+      act(() => toggleBtn.click());
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(host.querySelector(".inline-comment-thread")).toBeNull();
     } finally {
       window.removeEventListener(addWebEvent, listener);
     }

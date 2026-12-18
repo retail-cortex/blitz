@@ -18,23 +18,15 @@
 // query results (DataTableView), and Markdown tables (TAB-04, TAB-09).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from "react";
-import { mdiArrowDown, mdiArrowUp, mdiContentCopy, mdiDeleteOutline, mdiFunctionVariant, mdiPlus, mdiTableColumnPlusAfter } from "@mdi/js";
-import { Icon, IconButton, useSnackbar } from "@blitz/webui";
+import { mdiArrowDown, mdiArrowUp } from "@mdi/js";
+import { Icon, useSnackbar } from "@blitz/webui";
 import { nextSort, type Sort } from "../files/table";
 import { t } from "../i18n";
 import { columnLetter, parseClipboardBlock, serializeDelimited, serializeMarkdownTable } from "./clientTable";
-import {
-  applyFormulaSuggestion,
-  formatCellWithStyle,
-  generateFillValue,
-  getFormulaSuggestions,
-  parseCellFormat,
-  serializeCellFormat,
-  type CellFormat,
-  type FormulaSuggestion,
-} from "./formula";
-import { FormatToolbar } from "./FormatToolbar";
+import { applyFormulaSuggestion, formatCellWithStyle, getFormulaSuggestions, parseCellFormat, serializeCellFormat, type CellFormat, type FormulaSuggestion } from "./formula";
 import { FormulaSuggest } from "./FormulaSuggest";
+import { GridEditBar } from "./GridEditBar";
+import { buildFillEdits, computeFillBounds, inGridBounds, type GridBounds, type GridCoord } from "./gridFill";
 
 /** Column definition and optional summary statistics for DataGrid. */
 export interface GridColumn {
@@ -85,18 +77,6 @@ export interface DataGridProps {
   emptyMessage?: string;
 }
 
-interface Coord {
-  rIdx: number;
-  cIdx: number;
-}
-
-interface Bounds {
-  rMin: number;
-  rMax: number;
-  cMin: number;
-  cMax: number;
-}
-
 const isNumericKind = (kind: string) => kind === "number" || kind === "integer";
 
 function columnStatsTitle(c: GridColumn): string {
@@ -111,28 +91,6 @@ function columnStatsTitle(c: GridColumn): string {
     parts.push(t("desktop.table.stat.mean", { mean: Number(c.mean.toFixed(2)).toLocaleString() }));
   }
   return parts.join(" · ");
-}
-
-function computeFillBounds(sel: Bounds, target: Coord): { axis: "row" | "col"; bounds: Bounds } | null {
-  const drDown = target.rIdx - sel.rMax;
-  const drUp = sel.rMin - target.rIdx;
-  const dcRight = target.cIdx - sel.cMax;
-  const dcLeft = sel.cMin - target.cIdx;
-  const maxVert = Math.max(drDown, drUp);
-  const maxHoriz = Math.max(dcRight, dcLeft);
-  if (maxVert <= 0 && maxHoriz <= 0) return null;
-  if (maxVert >= maxHoriz) {
-    return drDown > 0
-      ? { axis: "row", bounds: { rMin: sel.rMax + 1, rMax: target.rIdx, cMin: sel.cMin, cMax: sel.cMax } }
-      : { axis: "row", bounds: { rMin: target.rIdx, rMax: sel.rMin - 1, cMin: sel.cMin, cMax: sel.cMax } };
-  }
-  return dcRight > 0
-    ? { axis: "col", bounds: { rMin: sel.rMin, rMax: sel.rMax, cMin: sel.cMax + 1, cMax: target.cIdx } }
-    : { axis: "col", bounds: { rMin: sel.rMin, rMax: sel.rMax, cMin: target.cIdx, cMax: sel.cMin - 1 } };
-}
-
-function inBounds(b: Bounds | null, rIdx: number, cIdx: number): boolean {
-  return !!b && rIdx >= b.rMin && rIdx <= b.rMax && cIdx >= b.cMin && cIdx <= b.cMax;
 }
 
 /** Shared interactive data grid with sorting, filtering, stats, copy, and inline editing. */
@@ -155,20 +113,17 @@ export function DataGrid({
   const snack = useSnackbar();
   const focusedRef = useRef<HTMLTableRowElement>(null);
   const cellInputRef = useRef<HTMLInputElement>(null);
-  const formulaInputRef = useRef<HTMLInputElement>(null);
   const pendingSelectEndRef = useRef(false);
 
-  const [selected, setSelected] = useState<Coord | null>(null);
-  const [rangeEnd, setRangeEnd] = useState<Coord | null>(null);
+  const [selected, setSelected] = useState<GridCoord | null>(null);
+  const [rangeEnd, setRangeEnd] = useState<GridCoord | null>(null);
   const [editing, setEditing] = useState<{ rIdx: number; cIdx: number; draft: string; cursor: number } | null>(null);
   const [formulaDraft, setFormulaDraft] = useState("");
   const [formulaCursor, setFormulaCursor] = useState(0);
   const [formulaFocused, setFormulaFocused] = useState(false);
   const [suggestIdx, setSuggestIdx] = useState(0);
   const [suggestDismissed, setSuggestDismissed] = useState(false);
-  const [fillTarget, setFillTarget] = useState<Coord | null>(null);
-  const [addingCol, setAddingCol] = useState(false);
-  const [newColName, setNewColName] = useState("");
+  const [fillTarget, setFillTarget] = useState<GridCoord | null>(null);
   const [renamingCol, setRenamingCol] = useState<{ col: number; draft: string } | null>(null);
 
   useEffect(() => {
@@ -178,32 +133,23 @@ export function DataGrid({
   useEffect(() => {
     if (pendingSelectEndRef.current && rows.length > 0) {
       pendingSelectEndRef.current = false;
-      const coord = { rIdx: rows.length - 1, cIdx: 0 };
-      setSelected(coord);
+      setSelected({ rIdx: rows.length - 1, cIdx: 0 });
       setRangeEnd(null);
     }
   }, [rows]);
 
   const cellInputValue = useCallback(
-    (rIdx: number, cIdx: number) => {
-      const row = rows[rIdx];
-      if (!row) return "";
-      return row.formulas?.[cIdx] || row.cells[cIdx] || "";
-    },
+    (rIdx: number, cIdx: number) => rows[rIdx]?.formulas?.[cIdx] || rows[rIdx]?.cells[cIdx] || "",
     [rows],
   );
 
   useEffect(() => {
-    if (!selected) {
-      setFormulaDraft("");
-      return;
-    }
-    const v = cellInputValue(selected.rIdx, selected.cIdx);
+    const v = selected ? cellInputValue(selected.rIdx, selected.cIdx) : "";
     setFormulaDraft(v);
     setFormulaCursor(v.length);
   }, [selected, cellInputValue]);
 
-  const selBounds: Bounds | null = useMemo(() => {
+  const selBounds: GridBounds | null = useMemo(() => {
     if (!selected) return null;
     const end = rangeEnd ?? selected;
     return {
@@ -214,54 +160,15 @@ export function DataGrid({
     };
   }, [selected, rangeEnd]);
 
-  const fillInfo = useMemo(() => {
-    if (!selBounds || !fillTarget) return null;
-    return computeFillBounds(selBounds, fillTarget);
-  }, [selBounds, fillTarget]);
+  const fillInfo = useMemo(() => (selBounds && fillTarget ? computeFillBounds(selBounds, fillTarget) : null), [selBounds, fillTarget]);
 
   const executeFill = useCallback(
-    async (bounds: Bounds, axis: "row" | "col") => {
+    async (bounds: GridBounds, axis: "row" | "col") => {
       if (!selBounds || !onEdit) return;
-      const edits: GridEdit[] = [];
-      const srcRows = selBounds.rMax - selBounds.rMin + 1;
-      const srcCols = selBounds.cMax - selBounds.cMin + 1;
-
-      if (axis === "row") {
-        const down = bounds.rMin > selBounds.rMax;
-        for (let r = bounds.rMin; r <= bounds.rMax; r++) {
-          const targetRow = rows[r];
-          if (!targetRow) continue;
-          const dist = down ? r - selBounds.rMax : r - selBounds.rMin;
-          const srcOffset = ((dist % srcRows) + srcRows) % srcRows;
-          const srcR = selBounds.rMin + srcOffset;
-          const step = r - srcR;
-          for (let c = bounds.cMin; c <= bounds.cMax; c++) {
-            const srcVal = cellInputValue(srcR, c);
-            edits.push({ op: "update_cell", row: targetRow.number, col: c, value: generateFillValue(srcVal, step, "row") });
-          }
-        }
-      } else {
-        const right = bounds.cMin > selBounds.cMax;
-        for (let c = bounds.cMin; c <= bounds.cMax; c++) {
-          const dist = right ? c - selBounds.cMax : c - selBounds.cMin;
-          const srcOffset = ((dist % srcCols) + srcCols) % srcCols;
-          const srcC = selBounds.cMin + srcOffset;
-          const step = c - srcC;
-          for (let r = bounds.rMin; r <= bounds.rMax; r++) {
-            const targetRow = rows[r];
-            if (!targetRow) continue;
-            const srcVal = cellInputValue(r, srcC);
-            edits.push({ op: "update_cell", row: targetRow.number, col: c, value: generateFillValue(srcVal, step, "col") });
-          }
-        }
-      }
-      if (edits.length > 0) {
-        setRangeEnd({
-          rIdx: Math.max(selBounds.rMax, bounds.rMax),
-          cIdx: Math.max(selBounds.cMax, bounds.cMax),
-        });
-        await onEdit(edits);
-      }
+      const edits = buildFillEdits(selBounds, bounds, axis, rows, cellInputValue);
+      if (edits.length === 0) return;
+      setRangeEnd({ rIdx: Math.max(selBounds.rMax, bounds.rMax), cIdx: Math.max(selBounds.cMax, bounds.cMax) });
+      await onEdit(edits);
     },
     [selBounds, onEdit, rows, cellInputValue],
   );
@@ -278,15 +185,17 @@ export function DataGrid({
   }, [fillTarget, fillInfo, executeFill]);
 
   const columnNames = useMemo(() => columns.map((c) => c.name), [columns]);
-  const cellSuggestions = useMemo(() => {
-    if (!editing || suggestDismissed) return [];
-    return getFormulaSuggestions(editing.draft, editing.cursor, columnNames, rows.length, rowNumberOffset);
-  }, [editing, suggestDismissed, columnNames, rows.length, rowNumberOffset]);
-
-  const barSuggestions = useMemo(() => {
-    if (!formulaFocused || editing || suggestDismissed) return [];
-    return getFormulaSuggestions(formulaDraft, formulaCursor, columnNames, rows.length, rowNumberOffset);
-  }, [formulaFocused, editing, suggestDismissed, formulaDraft, formulaCursor, columnNames, rows.length, rowNumberOffset]);
+  const cellSuggestions = useMemo(
+    () => (editing && !suggestDismissed ? getFormulaSuggestions(editing.draft, editing.cursor, columnNames, rows.length, rowNumberOffset) : []),
+    [editing, suggestDismissed, columnNames, rows.length, rowNumberOffset],
+  );
+  const barSuggestions = useMemo(
+    () =>
+      formulaFocused && !editing && !suggestDismissed
+        ? getFormulaSuggestions(formulaDraft, formulaCursor, columnNames, rows.length, rowNumberOffset)
+        : [],
+    [formulaFocused, editing, suggestDismissed, formulaDraft, formulaCursor, columnNames, rows.length, rowNumberOffset],
+  );
 
   const acceptCellSuggestion = (s: FormulaSuggestion) => {
     if (!editing) return;
@@ -295,15 +204,6 @@ export function DataGrid({
     setSuggestIdx(0);
     setSuggestDismissed(false);
     requestAnimationFrame(() => cellInputRef.current?.setSelectionRange(applied.cursor, applied.cursor));
-  };
-
-  const acceptBarSuggestion = (s: FormulaSuggestion) => {
-    const applied = applyFormulaSuggestion(formulaDraft, formulaCursor, s);
-    setFormulaDraft(applied.text);
-    setFormulaCursor(applied.cursor);
-    setSuggestIdx(0);
-    setSuggestDismissed(false);
-    requestAnimationFrame(() => formulaInputRef.current?.setSelectionRange(applied.cursor, applied.cursor));
   };
 
   const commitCell = useCallback(async () => {
@@ -321,12 +221,9 @@ export function DataGrid({
   }, [editing, onEdit, rows, cellInputValue]);
 
   const commitFormulaBar = useCallback(async () => {
-    if (!selected || !onEdit) return;
-    const row = rows[selected.rIdx];
-    if (!row) return;
-    const prev = cellInputValue(selected.rIdx, selected.cIdx);
-    if (formulaDraft === prev) return;
-    await onEdit([{ op: "update_cell", row: row.number, col: selected.cIdx, value: formulaDraft }]);
+    if (!selected || !onEdit || !rows[selected.rIdx]) return;
+    if (formulaDraft === cellInputValue(selected.rIdx, selected.cIdx)) return;
+    await onEdit([{ op: "update_cell", row: rows[selected.rIdx].number, col: selected.cIdx, value: formulaDraft }]);
   }, [selected, onEdit, rows, cellInputValue, formulaDraft]);
 
   const applyFormat = useCallback(
@@ -337,9 +234,7 @@ export function DataGrid({
         if (rows[r]) targetRows.push(rows[r].number);
       }
       const targetCols: number[] = [];
-      for (let c = selBounds.cMin; c <= selBounds.cMax; c++) {
-        targetCols.push(c);
-      }
+      for (let c = selBounds.cMin; c <= selBounds.cMax; c++) targetCols.push(c);
       if (targetRows.length === 0 || targetCols.length === 0) return;
       await onEdit([{ op: "format_cells", rows: targetRows, cols: targetCols, value: serializeCellFormat(patch) }]);
     },
@@ -356,13 +251,9 @@ export function DataGrid({
       if (block.length === 1 && block[0].length === 1 && document.activeElement?.tagName === "INPUT") return;
       e.preventDefault();
       const edits: GridEdit[] = [];
-      for (let dr = 0; dr < block.length; dr++) {
-        const targetRow = rows[selected.rIdx + dr];
-        if (!targetRow) break;
-        for (let dc = 0; dc < block[dr].length; dc++) {
-          const targetCol = selected.cIdx + dc;
-          if (targetCol >= columns.length) break;
-          edits.push({ op: "update_cell", row: targetRow.number, col: targetCol, value: block[dr][dc] });
+      for (let dr = 0; dr < block.length && rows[selected.rIdx + dr]; dr++) {
+        for (let dc = 0; dc < block[dr].length && selected.cIdx + dc < columns.length; dc++) {
+          edits.push({ op: "update_cell", row: rows[selected.rIdx + dr].number, col: selected.cIdx + dc, value: block[dr][dc] });
         }
       }
       if (edits.length > 0) await onEdit(edits);
@@ -372,17 +263,9 @@ export function DataGrid({
 
   const handleKeyDown = useCallback(
     async (e: KeyboardEvent<HTMLTableElement>) => {
-      if (editing) return;
-      if (!selected) return;
+      if (editing || !selected) return;
       const cur = e.shiftKey ? rangeEnd ?? selected : selected;
-      const move = (next: Coord) => {
-        if (e.shiftKey) {
-          setRangeEnd(next);
-        } else {
-          setSelected(next);
-          setRangeEnd(null);
-        }
-      };
+      const move = (next: GridCoord) => (e.shiftKey ? setRangeEnd(next) : (setSelected(next), setRangeEnd(null)));
       if (e.key === "ArrowDown") {
         e.preventDefault();
         move({ rIdx: Math.min(rows.length - 1, cur.rIdx + 1), cIdx: cur.cIdx });
@@ -402,8 +285,7 @@ export function DataGrid({
         e.preventDefault();
         move({ rIdx: cur.rIdx, cIdx: Math.max(0, cur.cIdx - 1) });
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
-        const val = cellInputValue(selected.rIdx, selected.cIdx);
-        void navigator.clipboard?.writeText(val).then(() => snack(t("desktop.copied")));
+        void navigator.clipboard?.writeText(cellInputValue(selected.rIdx, selected.cIdx)).then(() => snack(t("desktop.copied")));
       } else if (editable && (e.key === "Enter" || e.key === "F2")) {
         e.preventDefault();
         const val = cellInputValue(selected.rIdx, selected.cIdx);
@@ -415,147 +297,93 @@ export function DataGrid({
     [editing, selected, rangeEnd, rows.length, columns.length, editable, snack, cellInputValue],
   );
 
-  const copyAll = (format: "csv" | "md") => {
-    const headers = columns.map((c) => c.name);
-    const body = rows.map((r) => r.cells);
-    const text = format === "csv" ? serializeDelimited(headers, body, ",") : serializeMarkdownTable(headers, body);
-    void navigator.clipboard?.writeText(text).then(() => snack(t("desktop.copied")));
-  };
-
   const selectedRow = selected ? rows[selected.rIdx] : undefined;
   const currentFormat = useMemo(
     () => (selected && selectedRow ? parseCellFormat(selectedRow.formats?.[selected.cIdx]) : {}),
     [selected, selectedRow],
   );
   const selectedRef = useMemo(() => {
-    if (!selBounds) return "";
-    const rA = rows[selBounds.rMin];
-    const rB = rows[selBounds.rMax];
-    if (!rA || !rB) return "";
-    const a = `${columnLetter(selBounds.cMin)}${rA.number + rowNumberOffset}`;
+    if (!selBounds || !rows[selBounds.rMin] || !rows[selBounds.rMax]) return "";
+    const a = `${columnLetter(selBounds.cMin)}${rows[selBounds.rMin].number + rowNumberOffset}`;
     if (selBounds.rMin === selBounds.rMax && selBounds.cMin === selBounds.cMax) return a;
-    const b = `${columnLetter(selBounds.cMax)}${rB.number + rowNumberOffset}`;
-    return `${a}:${b}`;
+    return `${a}:${columnLetter(selBounds.cMax)}${rows[selBounds.rMax].number + rowNumberOffset}`;
   }, [selBounds, rows, rowNumberOffset]);
 
   return (
     <div className="datagrid-wrap">
       {editable && onEdit && (
-        <div className="datagrid-editbar row">
-          <IconButton
-            icon={mdiPlus}
-            label={t("desktop.table.add_row")}
-            small
-            onClick={() => {
-              pendingSelectEndRef.current = true;
-              void onEdit([{ op: "insert_row", row: 0, values: columns.map(() => "") }]);
-            }}
-          />
-          {selBounds && selectedRow && (
-            <IconButton
-              icon={mdiDeleteOutline}
-              label={t("desktop.table.delete_row")}
-              small
-              onClick={() => {
-                const delRows: number[] = [];
-                for (let r = selBounds.rMin; r <= selBounds.rMax; r++) {
-                  if (rows[r]) delRows.push(rows[r].number);
-                }
-                if (delRows.length > 0) void onEdit([{ op: "delete_rows", rows: delRows }]);
-              }}
-            />
-          )}
-          {!addingCol ? (
-            <IconButton icon={mdiTableColumnPlusAfter} label={t("desktop.table.add_column")} small onClick={() => setAddingCol(true)} />
-          ) : (
-            <span className="row" style={{ gap: 4 }}>
-              <input
-                className="input table-filter"
-                autoFocus
-                value={newColName}
-                placeholder={t("desktop.table.column_name")}
-                aria-label={t("desktop.table.column_name")}
-                onChange={(e) => setNewColName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && newColName.trim()) {
-                    const name = newColName.trim();
-                    setNewColName("");
-                    setAddingCol(false);
-                    void onEdit([{ op: "add_column", name }]);
-                  } else if (e.key === "Escape") {
-                    setAddingCol(false);
-                    setNewColName("");
-                  }
-                }}
-              />
-            </span>
-          )}
-          {supportsFormatting && <FormatToolbar current={currentFormat} disabled={!selBounds} onApply={(p) => void applyFormat(p)} />}
-          {selectedRef && (
-            <span className="datagrid-formulabar row">
-              <span className="cell-ref-badge mono t-body-sm">{selectedRef}</span>
-              <Icon path={mdiFunctionVariant} size="sm" />
-              <div className="formula-input-wrap">
-                <input
-                  ref={formulaInputRef}
-                  className="input formula-input mono"
-                  value={formulaDraft}
-                  placeholder={t("desktop.table.formula_placeholder")}
-                  aria-label={selectedRef}
-                  onFocus={() => {
-                    setFormulaFocused(true);
-                    setSuggestDismissed(false);
-                  }}
-                  onChange={(e) => {
-                    setFormulaDraft(e.target.value);
-                    setFormulaCursor(e.target.selectionStart ?? e.target.value.length);
-                    setSuggestDismissed(false);
-                    setSuggestIdx(0);
-                  }}
-                  onBlur={() => {
-                    setFormulaFocused(false);
-                    void commitFormulaBar();
-                  }}
-                  onKeyDown={(e) => {
-                    if (barSuggestions.length > 0) {
-                      if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        setSuggestIdx((i) => (i + 1) % barSuggestions.length);
-                        return;
-                      }
-                      if (e.key === "ArrowUp") {
-                        e.preventDefault();
-                        setSuggestIdx((i) => (i - 1 + barSuggestions.length) % barSuggestions.length);
-                        return;
-                      }
-                      if (e.key === "Tab" || e.key === "Enter") {
-                        e.preventDefault();
-                        acceptBarSuggestion(barSuggestions[suggestIdx] ?? barSuggestions[0]);
-                        return;
-                      }
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        setSuggestDismissed(true);
-                        return;
-                      }
-                    }
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void commitFormulaBar();
-                    } else if (e.key === "Escape" && selected) {
-                      setFormulaDraft(cellInputValue(selected.rIdx, selected.cIdx));
-                    }
-                  }}
-                />
-                {barSuggestions.length > 0 && (
-                  <FormulaSuggest items={barSuggestions} activeIndex={suggestIdx} onSelect={acceptBarSuggestion} />
-                )}
-              </div>
-            </span>
-          )}
-          <span className="spacer" />
-          <IconButton icon={mdiContentCopy} label={t("desktop.table.copy_csv")} small onClick={() => copyAll("csv")} />
-        </div>
+        <GridEditBar
+          hasSelection={Boolean(selBounds && selectedRow)}
+          selectedRef={selectedRef}
+          supportsFormatting={supportsFormatting}
+          currentFormat={currentFormat}
+          formulaDraft={formulaDraft}
+          formulaSuggestions={barSuggestions}
+          suggestIdx={suggestIdx}
+          onFormulaFocus={() => {
+            setFormulaFocused(true);
+            setSuggestDismissed(false);
+          }}
+          onFormulaChange={(val, cursor) => {
+            setFormulaDraft(val);
+            setFormulaCursor(cursor);
+            setSuggestDismissed(false);
+            setSuggestIdx(0);
+          }}
+          onFormulaBlur={() => {
+            setFormulaFocused(false);
+            void commitFormulaBar();
+          }}
+          onFormulaKey={(key, prevent) => {
+            if (barSuggestions.length > 0) {
+              if (key === "ArrowDown") {
+                prevent();
+                return void setSuggestIdx((i) => (i + 1) % barSuggestions.length);
+              }
+              if (key === "ArrowUp") {
+                prevent();
+                return void setSuggestIdx((i) => (i - 1 + barSuggestions.length) % barSuggestions.length);
+              }
+              if (key === "Escape") {
+                prevent();
+                return void setSuggestDismissed(true);
+              }
+            }
+            if (key === "Enter") {
+              prevent();
+              void commitFormulaBar();
+            } else if (key === "Escape" && selected) {
+              setFormulaDraft(cellInputValue(selected.rIdx, selected.cIdx));
+            }
+          }}
+          onAcceptSuggestion={(item, input) => {
+            const applied = applyFormulaSuggestion(formulaDraft, formulaCursor, item);
+            setFormulaDraft(applied.text);
+            setFormulaCursor(applied.cursor);
+            setSuggestIdx(0);
+            setSuggestDismissed(false);
+            requestAnimationFrame(() => input?.setSelectionRange(applied.cursor, applied.cursor));
+          }}
+          onAddRow={() => {
+            pendingSelectEndRef.current = true;
+            void onEdit([{ op: "insert_row", row: 0, values: columns.map(() => "") }]);
+          }}
+          onDeleteSelected={() => {
+            if (!selBounds) return;
+            const delRows = rows.slice(selBounds.rMin, selBounds.rMax + 1).map((r) => r.number);
+            if (delRows.length > 0) void onEdit([{ op: "delete_rows", rows: delRows }]);
+          }}
+          onAddColumn={(name) => void onEdit([{ op: "add_column", name }])}
+          onApplyFormat={(p) => void applyFormat(p)}
+          onCopyCsv={() => {
+            const text = serializeDelimited(
+              columns.map((c) => c.name),
+              rows.map((r) => r.cells),
+              ",",
+            );
+            void navigator.clipboard?.writeText(text).then(() => snack(t("desktop.copied")));
+          }}
+        />
       )}
       <div className="table-scroll">
         <table className="table-grid" tabIndex={0} onKeyDown={(e) => void handleKeyDown(e)} onPaste={(e) => void handlePaste(e)}>
@@ -568,7 +396,7 @@ export function DataGrid({
                 const stats = columnStatsTitle(c);
                 const sub = c.intent || (c.length !== undefined ? `${c.kind} (${c.length})` : t(`desktop.table.kind.${c.kind || "text"}`));
                 return (
-                  <th key={i} title={stats || undefined} className={isNumericKind(c.kind) ? "num" : ""}>
+                  <th key={`${i}-${c.name}`} title={stats || undefined} className={isNumericKind(c.kind) ? "num" : ""}>
                     {showColumnLetters && <span className="table-col-letter mono muted">{columnLetter(i)}</span>}
                     {renamingCol?.col === i ? (
                       <input
@@ -624,10 +452,9 @@ export function DataGrid({
                   const formula = r.formulas?.[cIdx] ?? "";
                   const fmt = parseCellFormat(r.formats?.[cIdx]);
                   const isAnchor = selected?.rIdx === rIdx && selected?.cIdx === cIdx;
-                  const isInSel = inBounds(selBounds, rIdx, cIdx);
-                  const isFillPreview = inBounds(fillInfo?.bounds ?? null, rIdx, cIdx);
-                  const isHandleHost =
-                    editable && !!onEdit && !editing && !!selBounds && rIdx === selBounds.rMax && cIdx === selBounds.cMax;
+                  const isInSel = inGridBounds(selBounds, rIdx, cIdx);
+                  const isFillPreview = inGridBounds(fillInfo?.bounds ?? null, rIdx, cIdx);
+                  const isHandleHost = editable && !!onEdit && !editing && !!selBounds && rIdx === selBounds.rMax && cIdx === selBounds.cMax;
                   const isEdit = editing?.rIdx === rIdx && editing?.cIdx === cIdx;
                   const cls = [
                     isNumericKind(c.kind) ? "num mono" : "mono",
@@ -640,7 +467,7 @@ export function DataGrid({
 
                   if (isEdit) {
                     return (
-                      <td key={cIdx} className={`${cls} cell-editing`}>
+                      <td key={`${r.number}-${cIdx}`} className={`${cls} cell-editing`}>
                         <div className="formula-input-wrap">
                           <input
                             ref={cellInputRef}
@@ -658,23 +485,19 @@ export function DataGrid({
                               if (cellSuggestions.length > 0) {
                                 if (e.key === "ArrowDown") {
                                   e.preventDefault();
-                                  setSuggestIdx((i) => (i + 1) % cellSuggestions.length);
-                                  return;
+                                  return void setSuggestIdx((i) => (i + 1) % cellSuggestions.length);
                                 }
                                 if (e.key === "ArrowUp") {
                                   e.preventDefault();
-                                  setSuggestIdx((i) => (i - 1 + cellSuggestions.length) % cellSuggestions.length);
-                                  return;
+                                  return void setSuggestIdx((i) => (i - 1 + cellSuggestions.length) % cellSuggestions.length);
                                 }
                                 if (e.key === "Tab" || e.key === "Enter") {
                                   e.preventDefault();
-                                  acceptCellSuggestion(cellSuggestions[suggestIdx] ?? cellSuggestions[0]);
-                                  return;
+                                  return void acceptCellSuggestion(cellSuggestions[suggestIdx] ?? cellSuggestions[0]);
                                 }
                                 if (e.key === "Escape") {
                                   e.preventDefault();
-                                  setSuggestDismissed(true);
-                                  return;
+                                  return void setSuggestDismissed(true);
                                 }
                               }
                               if (e.key === "Enter") {
@@ -694,7 +517,6 @@ export function DataGrid({
                     );
                   }
                   const display = formatCellWithStyle(raw, c.kind, fmt);
-                  const cellTitle = formula ? `${formula} = ${raw}` : raw.length > 48 ? raw : undefined;
                   const cellStyle: CSSProperties | undefined =
                     fmt.bold || fmt.italic || (fmt.align && fmt.align !== "default")
                       ? {
@@ -705,17 +527,14 @@ export function DataGrid({
                       : undefined;
                   return (
                     <td
-                      key={cIdx}
+                      key={`${r.number}-${cIdx}`}
                       className={cls}
                       style={cellStyle}
-                      title={cellTitle}
-                      onMouseEnter={() => {
-                        if (fillTarget) setFillTarget({ rIdx, cIdx });
-                      }}
+                      title={formula ? `${formula} = ${raw}` : raw.length > 48 ? raw : undefined}
+                      onMouseEnter={() => fillTarget && setFillTarget({ rIdx, cIdx })}
                       onClick={(e) => {
-                        if (e.shiftKey && selected) {
-                          setRangeEnd({ rIdx, cIdx });
-                        } else {
+                        if (e.shiftKey && selected) setRangeEnd({ rIdx, cIdx });
+                        else {
                           setSelected({ rIdx, cIdx });
                           setRangeEnd(null);
                         }
@@ -771,3 +590,5 @@ export function DataGrid({
     </div>
   );
 }
+
+export { serializeMarkdownTable };

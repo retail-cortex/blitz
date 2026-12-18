@@ -274,4 +274,75 @@ describe("VisualEditor inline review comments (REV-01)", () => {
       window.removeEventListener("blitz:add-web", listener);
     }
   });
+
+  it("renders inline comment threads under anchored spec blocks and expands/collapses via the comment icon", () => {
+    const specDoc = "# 010. Review\n\n- REV-01: VisualEditor inline comments.\n\n- REV-02: Plan review comments.\n";
+    const resolvedCalls: Array<{ id: string; resolved: boolean }> = [];
+    const specComments = [
+      {
+        $typeName: "blitz.v1.SpecReviewComment" as const,
+        id: "c-open",
+        spec: "010-inline-review-comments.md",
+        requirementId: "REV-01",
+        startLine: 3,
+        endLine: 3,
+        snippet: "REV-01: VisualEditor inline comments.",
+        body: "Anchor inline below requirement",
+        author: "ryan",
+        blocking: true,
+        resolved: false,
+        resolution: "",
+        resolvedBy: "",
+      },
+      {
+        $typeName: "blitz.v1.SpecReviewComment" as const,
+        id: "c-resolved",
+        spec: "010-inline-review-comments.md",
+        requirementId: "REV-02",
+        startLine: 5,
+        endLine: 5,
+        snippet: "REV-02: Plan review comments.",
+        body: "Already handled",
+        author: "ryan",
+        blocking: false,
+        resolved: true,
+        resolution: "Done",
+        resolvedBy: "bob",
+      },
+    ];
+    host ??= document.body.appendChild(document.createElement("div"));
+    root ??= createRoot(host);
+    act(() =>
+      root!.render(
+        <VisualEditor
+          dir="/w"
+          path=".agents/specs/010-inline-review-comments.md"
+          text={specDoc}
+          comments={specComments}
+          onResolveComment={(id, resolved) => void resolvedCalls.push({ id, resolved })}
+          onChange={() => {}}
+          onSave={() => {}}
+        />,
+      ),
+    );
+
+    const toggles = [...host.querySelectorAll<HTMLButtonElement>(".visual-comment-toggle")];
+    expect(toggles).toHaveLength(2);
+    // Open comment is expanded by default; resolved comment is collapsed by default.
+    expect(toggles[0].getAttribute("aria-expanded")).toBe("true");
+    expect(toggles[1].getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).toContain("Anchor inline below requirement");
+    expect(host.textContent).not.toContain("Already handled");
+
+    // Click toggle on resolved comment to expand it inline.
+    act(() => toggles[1].click());
+    expect(host.textContent).toContain("Already handled");
+
+    // Click Resolve on the open inline comment.
+    const resolveBtn = [...host.querySelectorAll<HTMLButtonElement>(".inline-comment-action-btn")].find((b) =>
+      b.textContent?.includes("Resolve"),
+    )!;
+    act(() => resolveBtn.click());
+    expect(resolvedCalls).toEqual([{ id: "c-open", resolved: true }]);
+  });
 });

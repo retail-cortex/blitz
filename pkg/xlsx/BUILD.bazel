@@ -17,6 +17,8 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "xlsx",
     srcs = [
+        "cells.go",
+        "charts.go",
         "convert.go",
         "edit.go",
         "read.go",

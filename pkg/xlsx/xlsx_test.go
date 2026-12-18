@@ -865,9 +865,24 @@ func TestReadAndEditComprehensive(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		// Invalid JSON format returns error.
+		// Invalid JSON format returns error; empty format parses to zero value.
 		_, err = ApplyEdits(base, "Fmt", []Edit{{Op: EditFormatCells, Row: 1, Col: 1, Value: "{bad"}})
 		require.Error(t, err)
+
+		// Single Row/Col fallback + out-of-range skip + style helpers.
+		singleOut, err := ApplyEdits(base, "Fmt", []Edit{
+			{Op: EditFormatCells, Row: 1, Col: 1, Value: `{"bold":true}`},
+			{Op: EditFormatCells, Rows: []int{0, 1}, Columns: []int{-1, 1}, Value: `{"align":"center"}`},
+			{Op: EditFormatCells, Row: 1, Col: 0, Value: ""},
+		})
+		require.NoError(t, err)
+		assert.NotEmpty(t, singleOut)
+		assert.Equal(t, CellFormat{}, formatFromStyle(nil))
+		assert.Equal(t, "currency", classifyNumFmt(5, nil))
+		assert.Equal(t, "percent", classifyNumFmt(9, nil))
+		assert.Equal(t, "date", classifyNumFmt(14, nil))
+		patched := applyFormatPatch(&excelize.Style{Alignment: &excelize.Alignment{Horizontal: "left"}}, CellFormat{Align: "right"})
+		assert.Equal(t, "right", patched.Alignment.Horizontal)
 
 		it, err := OpenSheet(bytes.NewReader(out), "Fmt")
 		require.NoError(t, err)
