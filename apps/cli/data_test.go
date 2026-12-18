@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,6 +30,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine"
 	"github.com/retail-cortex/blitz/pkg/engine/connectors"
 	"github.com/retail-cortex/blitz/pkg/secrets"
+	"github.com/retail-cortex/blitz/pkg/xlsx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -92,6 +94,16 @@ func TestDataCommand(t *testing.T) {
 	out, err = runCLI(t, "-d", dir, "data", "query", "kitchen", "--query", "longer", "--params", `{"m": 60}`, "--csv")
 	require.NoError(t, err, out)
 	assert.Equal(t, "name\nbread\n", out)
+
+	xlsxPath := filepath.Join(t.TempDir(), "recipes.xlsx")
+	_, err = runCLI(t, "-d", dir, "data", "query", "kitchen", "SELECT name, minutes FROM recipes ORDER BY name", "--xlsx", xlsxPath)
+	require.NoError(t, err)
+	rawXlsx, err := os.ReadFile(xlsxPath)
+	require.NoError(t, err)
+	it, err := xlsx.OpenSheet(bytes.NewReader(rawXlsx), "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"name", "minutes"}, it.Columns())
+	_ = it.Close()
 
 	out, err = runCLI(t, "-d", dir, "data", "query", "kitchen", "-q", "count", "--max-rows", "1")
 	require.NoError(t, err, out)

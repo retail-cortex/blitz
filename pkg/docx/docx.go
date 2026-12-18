@@ -175,9 +175,9 @@ func (w *writer) block(n ast.Node, p para) {
 	case *ast.FencedCodeBlock:
 		lang := string(n.Language(w.src))
 		lines := markdown.Lines(n, w.src)
-		if strings.EqualFold(lang, "mermaid") {
+		if strings.EqualFold(lang, "mermaid") || strings.EqualFold(lang, "chart") || strings.EqualFold(lang, "vega-lite") {
 			if w.o.Diagram != nil {
-				// A picture that isn't one keeps the diagram as its code.
+				// A picture that isn't one keeps the diagram/chart as its code.
 				if png, width, ok := w.o.Diagram(strings.ToLower(lang), strings.Join(lines, "\n")); ok {
 					if kind, _, _ := pictureKind(png); kind != "" {
 						w.body.WriteString(`<w:p><w:pPr><w:jc w:val="center"/></w:pPr>`)
@@ -188,7 +188,9 @@ func (w *writer) block(n ast.Node, p para) {
 				}
 			}
 			w.codeBlock(lines, p)
-			w.note(i18n.T("docx.mermaid_note"), p)
+			if strings.EqualFold(lang, "mermaid") {
+				w.note(i18n.T("docx.mermaid_note"), p)
+			}
 			return
 		}
 		w.codeBlock(lines, p)

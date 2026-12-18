@@ -21,6 +21,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/docx"
 	"github.com/retail-cortex/blitz/pkg/engine/mdpdf"
 	"github.com/retail-cortex/blitz/pkg/markdown"
+	"github.com/retail-cortex/blitz/pkg/xlsx"
 )
 
 // maxDocxImage bounds an image a Word document may include.
@@ -72,4 +73,20 @@ func (w *Workspace) RenderDocx(docPath, md string, diagrams map[string]Diagram) 
 			return data, err
 		},
 	})
+}
+
+// RenderXlsx builds an .xlsx workbook either from explicit sheets or by
+// extracting GFM tables from markdown (XLS-03, XLS-04).
+func (w *Workspace) RenderXlsx(sheets []xlsx.Sheet, md string) ([]byte, error) {
+	if len(sheets) > 0 {
+		return xlsx.Render(xlsx.Workbook{Sheets: sheets})
+	}
+	wb, err := xlsx.FromMarkdown([]byte(md))
+	if err != nil {
+		return nil, err
+	}
+	if len(wb.Sheets) == 0 {
+		return nil, fmt.Errorf("%w: no tables found in markdown", ErrNotTable)
+	}
+	return xlsx.Render(wb)
 }

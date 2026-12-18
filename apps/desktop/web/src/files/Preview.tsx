@@ -40,9 +40,9 @@ const PdfView = lazy(() => import("./PdfView").then((m) => ({ default: m.PdfView
  * sound from the file's bytes (ReadPreview), PDFs drawn with pdf.js and
  * sound in the system's player.
  */
-export function Preview({ dir, path, kind, text, line, find, onFound, externalRoots = emptyRoots }: { dir: string; path: string; kind: PreviewKind; text?: string; line?: number; find?: Found; onFound?: () => void; externalRoots?: readonly ExternalRootInfo[] }) {
+export function Preview({ dir, path, kind, text, line, find, onFound, externalRoots = emptyRoots, dirtySource = false, onEdited }: { dir: string; path: string; kind: PreviewKind; text?: string; line?: number; find?: Found; onFound?: () => void; externalRoots?: readonly ExternalRootInfo[]; dirtySource?: boolean; onEdited?: () => void }) {
   if (kind === "markdown") return <MarkdownPreview dir={dir} path={path} text={text ?? ""} find={find} onFound={onFound} externalRoots={externalRoots} />;
-  if (kind === "table") return <TableView dir={dir} path={path} line={line} />;
+  if (kind === "table") return <TableView dir={dir} path={path} line={line} dirtySource={dirtySource} onEdited={onEdited} />;
   if (kind === "svg") return <SvgPreview text={text ?? ""} name={path} />;
   if (kind === "html") return <HtmlPreview dir={dir} path={path} text={text ?? ""} externalRoots={externalRoots} />;
   if (kind === "docx") return <DocxPreview dir={dir} path={path} externalRoots={externalRoots} />;

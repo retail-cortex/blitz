@@ -1,0 +1,740 @@
+{
+  "spec": "015-tabular-data-viz.md",
+  "items": {
+    "TAB-01": {
+      "text": "`pkg/engine/table` MUST generalize reading via a `RowSource` interface supporting `.csv`, `.tsv`, `.tab`, `.xlsx`, `.parquet`, `.jsonl`, and `.ndjson` files.",
+      "fingerprint": "ca6b2c2636fa",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "ca6b2c2636fa",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/files/TableView.tsx",
+          "line": 67,
+          "kind": "code",
+          "text": "* Interactive workspace table viewer \u0026 inline editor (TAB-01..TAB-09, XLS-04, VIZ-04)."
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.1.md",
+          "line": 10,
+          "kind": "doc",
+          "text": "- **Multi-format tabular display \u0026 inline editing (`TAB-01`–`TAB-09`).**"
+        },
+        {
+          "path": "pkg/engine/table/jsonl.go",
+          "line": 32,
+          "kind": "code",
+          "text": "// JSONLSource streams NDJSON / JSONL files as tabular rows (TAB-01)."
+        },
+        {
+          "path": "pkg/engine/table/parquet.go",
+          "line": 32,
+          "kind": "code",
+          "text": "// without loading the entire dataset into memory (TAB-01)."
+        },
+        {
+          "path": "pkg/engine/table/query.go",
+          "line": 168,
+          "kind": "code",
+          "text": "// ReadSource streams src to the end for q's page; ctx stops it between rows (TAB-01)."
+        },
+        {
+          "path": "pkg/engine/table/table.go",
+          "line": 41,
+          "kind": "code",
+          "text": "// IsTable reports whether a file is read as a table, by its name (TAB-01)."
+        },
+        {
+          "path": "pkg/engine/table/table.go",
+          "line": 50,
+          "kind": "code",
+          "text": "// RowSource streams a table's header and rows from any supported format (TAB-01)."
+        },
+        {
+          "path": "pkg/engine/table/table_ext_test.go",
+          "line": 38,
+          "kind": "test",
+          "text": "// Implements: TAB-01"
+        }
+      ]
+    },
+    "TAB-02": {
+      "text": "`pkg/engine/table` MUST compute bounded per-column summary statistics (`Distinct`, `Sum`, `Mean`, `Min`, `Max`, `Empty`) during table reads.",
+      "fingerprint": "9500ecb2fb3d",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "9500ecb2fb3d",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/table/table.go",
+          "line": 173,
+          "kind": "code",
+          "text": "// column, bounded distinct count, and a few distinct values (TAB-02)."
+        },
+        {
+          "path": "pkg/engine/table/table.go",
+          "line": 219,
+          "kind": "code",
+          "text": "// with bounded summary statistics (TAB-02)."
+        },
+        {
+          "path": "pkg/engine/table/table_ext_test.go",
+          "line": 47,
+          "kind": "test",
+          "text": "// Implements: TAB-02"
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 240,
+          "kind": "code",
+          "text": "// the workspace (TAB-01, TAB-02)."
+        }
+      ]
+    },
+    "TAB-03": {
+      "text": "`pkg/engine/table` MUST support server-side `Aggregate` queries (up to 2 `group_by` dimensions with date bucketing or numeric histogram bins, and `count`/`sum`/`avg`/`min`/`max` measures) with bounded group memory.",
+      "fingerprint": "0ca9a348f2c8",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "0ca9a348f2c8",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/table/aggregate.go",
+          "line": 42,
+          "kind": "code",
+          "text": "// AggregateQuery asks for grouped summary rows over a RowSource (TAB-03)."
+        },
+        {
+          "path": "pkg/engine/table/aggregate.go",
+          "line": 71,
+          "kind": "code",
+          "text": "// (TAB-03)."
+        },
+        {
+          "path": "pkg/engine/table/table_ext_test.go",
+          "line": 143,
+          "kind": "test",
+          "text": "// Implements: TAB-03"
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 103,
+          "kind": "code",
+          "text": "// TableAggregateMeasure defines one aggregation measure (TAB-03)."
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 106,
+          "kind": "code",
+          "text": "// TableAggregateResult holds grouped aggregation output (TAB-03)."
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 119,
+          "kind": "code",
+          "text": "// file (TAB-03)."
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 400,
+          "kind": "code",
+          "text": "// (TAB-03)."
+        },
+        {
+          "path": "pkg/engine/tables_test.go",
+          "line": 202,
+          "kind": "test",
+          "text": "// Implements: TAB-01, TAB-03, TAB-07, TAB-08, XLS-03, XLS-04"
+        }
+      ]
+    },
+    "TAB-04": {
+      "text": "Desktop UI MUST provide a shared `DataGrid` component used by `TableView` (workspace files) and `DataTableView` (SQL/data results) with sticky headers, type-aware cell formatting, column stats, keyboard navigation, and copy actions.",
+      "fingerprint": "7d54f6fcd0d7",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "7d54f6fcd0d7",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/DataTableView.tsx",
+          "line": 40,
+          "kind": "code",
+          "text": "* Interactive query result viewer (spec_059_data DAT-01, TAB-04, XLS-04, VIZ-04)."
+        },
+        {
+          "path": "apps/desktop/web/src/tables/DataGrid.tsx",
+          "line": 18,
+          "kind": "code",
+          "text": "// query results (DataTableView), and Markdown tables (TAB-04, TAB-09)."
+        }
+      ]
+    },
+    "TAB-05": {
+      "text": "`Markdown.tsx` MUST render GFM tables with copy (CSV/Markdown), `.xlsx` export, interactive sort/filter, and inline chart toggle.",
+      "fingerprint": "dd35e76c0eba",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "dd35e76c0eba",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/tables/MarkdownTable.tsx",
+          "line": 17,
+          "kind": "code",
+          "text": "// Upgraded GFM \u003ctable\u003e wrapper for Markdown.tsx (TAB-05): adds copy as"
+        }
+      ]
+    },
+    "TAB-06": {
+      "text": "`MessageEntries.tsx` MUST detect structured tabular tool outputs and render a collapsible `DataTableView` preview.",
+      "fingerprint": "d7b08493e36e",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "d7b08493e36e",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/conversation/MessageEntries.test.tsx",
+          "line": 299,
+          "kind": "test",
+          "text": "it(\"renders structured tabular tool outputs inside a collapsible DataGrid preview (TAB-06)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/MessageEntries.tsx",
+          "line": 413,
+          "kind": "code",
+          "text": "/** Detects structured tabular tool outputs and renders a DataGrid preview (TAB-06). */"
+        }
+      ]
+    },
+    "TAB-07": {
+      "text": "`pkg/engine/table` and `pkg/xlsx` MUST support targeted edits (`UpdateCell`, `InsertRow`, `DeleteRows`, `AddColumn`, `RenameColumn`) for CSV/TSV and `.xlsx` files.",
+      "fingerprint": "83741c9bcb95",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "83741c9bcb95",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/table/edit.go",
+          "line": 28,
+          "kind": "code",
+          "text": "// EditOp identifies a targeted table mutation (TAB-07)."
+        },
+        {
+          "path": "pkg/engine/table/edit.go",
+          "line": 57,
+          "kind": "code",
+          "text": "// re-encoded bytes preserving delimiter and Latin-1/UTF-8 encoding (TAB-07)."
+        },
+        {
+          "path": "pkg/engine/table/table_ext_test.go",
+          "line": 126,
+          "kind": "test",
+          "text": "// Implements: TAB-07"
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 84,
+          "kind": "code",
+          "text": "// TableEditOp identifies an inline table mutation (TAB-07)."
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 100,
+          "kind": "code",
+          "text": "// TableEdit is a single inline table mutation (TAB-07)."
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 110,
+          "kind": "code",
+          "text": "// optimistic concurrency (TAB-07, TAB-08)."
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 327,
+          "kind": "code",
+          "text": "// workspace with optimistic version checking and atomic writes (TAB-07, TAB-08)."
+        },
+        {
+          "path": "pkg/engine/tables_test.go",
+          "line": 202,
+          "kind": "test",
+          "text": "// Implements: TAB-01, TAB-03, TAB-07, TAB-08, XLS-03, XLS-04"
+        }
+      ]
+    },
+    "TAB-08": {
+      "text": "`Workspace.EditTable` and `FileService.EditTable` MUST enforce `READ_ONLY` mount checks (`FIL-11`), optimistic-concurrency SHA-256 `version` checks (`FIL-15`), atomic writes, and user-edit notifications (`FIL-20`).",
+      "fingerprint": "04dcd217ff2f",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "04dcd217ff2f",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 110,
+          "kind": "code",
+          "text": "// optimistic concurrency (TAB-07, TAB-08)."
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 327,
+          "kind": "code",
+          "text": "// workspace with optimistic version checking and atomic writes (TAB-07, TAB-08)."
+        },
+        {
+          "path": "pkg/engine/tables_test.go",
+          "line": 202,
+          "kind": "test",
+          "text": "// Implements: TAB-01, TAB-03, TAB-07, TAB-08, XLS-03, XLS-04"
+        },
+        {
+          "path": "pkg/service/server/files_test.go",
+          "line": 315,
+          "kind": "test",
+          "text": "// Implements: TAB-03, TAB-08, XLS-04"
+        }
+      ]
+    },
+    "TAB-09": {
+      "text": "`DataGrid` and `TableView` MUST support inline cell editing, multi-cell TSV/CSV paste, row/column mutations, and local undo/redo, while coordinating with open CodeMirror buffers.",
+      "fingerprint": "60c29c9e0dd1",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "60c29c9e0dd1",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/files/TableView.tsx",
+          "line": 67,
+          "kind": "code",
+          "text": "* Interactive workspace table viewer \u0026 inline editor (TAB-01..TAB-09, XLS-04, VIZ-04)."
+        },
+        {
+          "path": "apps/desktop/web/src/tables/DataGrid.tsx",
+          "line": 18,
+          "kind": "code",
+          "text": "// query results (DataTableView), and Markdown tables (TAB-04, TAB-09)."
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.1.md",
+          "line": 10,
+          "kind": "doc",
+          "text": "- **Multi-format tabular display \u0026 inline editing (`TAB-01`–`TAB-09`).**"
+        }
+      ]
+    },
+    "VIZ-01": {
+      "text": "Desktop UI MUST lazy-load `vega` and `vega-lite` in a separate Vite chunk (`apps/desktop/web/src/charts/`).",
+      "fingerprint": "5b0895c7eb78",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "5b0895c7eb78",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/charts/ChartBlock.tsx",
+          "line": 18,
+          "kind": "code",
+          "text": "// (VIZ-01..VIZ-03). Mirrors MermaidBlock in mermaid.tsx."
+        },
+        {
+          "path": "apps/desktop/web/src/charts/chartEngine.ts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Lazy-loaded Vega + Vega-Lite chart engine (VIZ-01, VIZ-02, VIZ-05)."
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.1.md",
+          "line": 16,
+          "kind": "doc",
+          "text": "- **Vega-Lite data visualization (`VIZ-01`–`VIZ-06`).**"
+        }
+      ]
+    },
+    "VIZ-02": {
+      "text": "The Vega-Lite loader MUST block all remote/network URLs (`DSK-24`) and disable unsafe JS expressions; workspace-local `data.file` references MUST resolve through `FileService.ReadTable` / `AggregateTable`.",
+      "fingerprint": "08e611f5675f",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "08e611f5675f",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/charts/chartEngine.ts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Lazy-loaded Vega + Vega-Lite chart engine (VIZ-01, VIZ-02, VIZ-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/charts/chartEngine.ts",
+          "line": 36,
+          "kind": "code",
+          "text": "/** Blocked Vega loader: refuses any network or filesystem fetch (DSK-24, VIZ-02). */"
+        },
+        {
+          "path": "apps/desktop/web/src/charts/spec.test.ts",
+          "line": 22,
+          "kind": "test",
+          "text": "it(\"blocks remote data.url per DSK-24 and VIZ-02\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/charts/spec.ts",
+          "line": 18,
+          "kind": "code",
+          "text": "// (VIZ-02, VIZ-03). Blocks remote URLs per DSK-24."
+        }
+      ]
+    },
+    "VIZ-03": {
+      "text": "`ChartBlock.tsx` MUST render ```` ```chart ```` and ```` ```vega-lite ```` fenced blocks in chat, Markdown previews, and Visual Editor with M3 light/dark theme sync, pan/zoom, source toggle, and PNG/SVG export.",
+      "fingerprint": "758d977b4456",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "758d977b4456",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/charts/ChartBlock.tsx",
+          "line": 18,
+          "kind": "code",
+          "text": "// (VIZ-01..VIZ-03). Mirrors MermaidBlock in mermaid.tsx."
+        },
+        {
+          "path": "apps/desktop/web/src/charts/spec.ts",
+          "line": 18,
+          "kind": "code",
+          "text": "// (VIZ-02, VIZ-03). Blocks remote URLs per DSK-24."
+        },
+        {
+          "path": "apps/desktop/web/src/charts/theme.ts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Material 3 theme mapping for Vega-Lite charts (VIZ-03)."
+        }
+      ]
+    },
+    "VIZ-04": {
+      "text": "`TableChartPanel.tsx` MUST provide a no-code **Chart** tab inside `TableView` and `DataTableView` backed by `AggregateTable` for large files.",
+      "fingerprint": "6bdf2c1f77bf",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "6bdf2c1f77bf",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/DataTableView.tsx",
+          "line": 40,
+          "kind": "code",
+          "text": "* Interactive query result viewer (spec_059_data DAT-01, TAB-04, XLS-04, VIZ-04)."
+        },
+        {
+          "path": "apps/desktop/web/src/charts/TableChartPanel.tsx",
+          "line": 17,
+          "kind": "code",
+          "text": "// Interactive no-code chart builder for TableView and DataTableView (VIZ-04)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/TableView.tsx",
+          "line": 67,
+          "kind": "code",
+          "text": "* Interactive workspace table viewer \u0026 inline editor (TAB-01..TAB-09, XLS-04, VIZ-04)."
+        }
+      ]
+    },
+    "VIZ-05": {
+      "text": "`printPage.ts` and `EditorPane.tsx` MUST render `.chart-block` elements in light theme for PDF export and rasterize them to 2× PNGs for DOCX export.",
+      "fingerprint": "1eef57b7d740",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "1eef57b7d740",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/charts/chartEngine.ts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Lazy-loaded Vega + Vega-Lite chart engine (VIZ-01, VIZ-02, VIZ-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/charts/chartEngine.ts",
+          "line": 99,
+          "kind": "code",
+          "text": "/** Draws a chart in light print theme for Export as PDF (VIZ-05). */"
+        },
+        {
+          "path": "apps/desktop/web/src/charts/chartEngine.ts",
+          "line": 104,
+          "kind": "code",
+          "text": "/** Rasterizes a chart to a 2x light-theme PNG for DOCX/XLSX export (VIZ-05). */"
+        },
+        {
+          "path": "apps/desktop/web/src/charts/chartEngine.ts",
+          "line": 129,
+          "kind": "code",
+          "text": "/** Extracts ```chart and ```vega-lite block sources from Markdown (VIZ-05). */"
+        }
+      ]
+    },
+    "VIZ-06": {
+      "text": "Agent system prompts MUST document the ```` ```chart ```` fenced JSON schema alongside `## Diagrams`.",
+      "fingerprint": "1ba2618c07ba",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "1ba2618c07ba",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "docs/content/releases/blitz-1.6.1.md",
+          "line": 16,
+          "kind": "doc",
+          "text": "- **Vega-Lite data visualization (`VIZ-01`–`VIZ-06`).**"
+        },
+        {
+          "path": "pkg/engine/runtime/engine_tree.go",
+          "line": 276,
+          "kind": "code",
+          "text": "// chartInstruction documents declarative data visualization blocks (VIZ-06)."
+        }
+      ]
+    },
+    "XLS-01": {
+      "text": "`pkg/xlsx` MUST wrap `github.com/xuri/excelize/v2` for reading, editing, and writing `.xlsx` workbooks with streaming support for large sheets.",
+      "fingerprint": "8e96aba2ad77",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "8e96aba2ad77",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "docs/content/releases/blitz-1.6.1.md",
+          "line": 13,
+          "kind": "doc",
+          "text": "- **Typed Excel (`.xlsx`) export \u0026 reading (`XLS-01`–`XLS-06`).**"
+        },
+        {
+          "path": "pkg/xlsx/read.go",
+          "line": 37,
+          "kind": "code",
+          "text": "// RowIterator streams rows from one worksheet of an .xlsx workbook (XLS-01)."
+        },
+        {
+          "path": "pkg/xlsx/xlsx.go",
+          "line": 16,
+          "kind": "code",
+          "text": "// github.com/xuri/excelize/v2 (XLS-01..XLS-03, TAB-07)."
+        },
+        {
+          "path": "pkg/xlsx/xlsx.go",
+          "line": 100,
+          "kind": "code",
+          "text": "// Render serializes wb into .xlsx bytes (XLS-01)."
+        },
+        {
+          "path": "pkg/xlsx/xlsx.go",
+          "line": 109,
+          "kind": "code",
+          "text": "// Write serializes wb as an .xlsx file to w (XLS-01..XLS-03)."
+        },
+        {
+          "path": "pkg/xlsx/xlsx_test.go",
+          "line": 38,
+          "kind": "test",
+          "text": "// Implements: XLS-01, XLS-02, XLS-03"
+        },
+        {
+          "path": "pkg/xlsx/xlsx_test.go",
+          "line": 117,
+          "kind": "test",
+          "text": "// Implements: XLS-01"
+        }
+      ]
+    },
+    "XLS-02": {
+      "text": "`pkg/xlsx` MUST preserve typed cells (numbers, ISO dates/timestamps, booleans, nulls), neutralize formula injection on untrusted strings (`SetCellStr`), and apply frozen headers, auto-filters, and bounded column widths.",
+      "fingerprint": "0113b415e461",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "0113b415e461",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/xlsx/xlsx.go",
+          "line": 419,
+          "kind": "code",
+          "text": "// formula injection (XLS-02)."
+        },
+        {
+          "path": "pkg/xlsx/xlsx.go",
+          "line": 428,
+          "kind": "code",
+          "text": "// Formula-injection defense (XLS-02): any string starting with =, +, -, @,"
+        },
+        {
+          "path": "pkg/xlsx/xlsx_test.go",
+          "line": 38,
+          "kind": "test",
+          "text": "// Implements: XLS-01, XLS-02, XLS-03"
+        }
+      ]
+    },
+    "XLS-03": {
+      "text": "`pkg/xlsx` MUST support multi-sheet workbooks, `FromDataTable`, `FromRows`, `FromMarkdown`, and optional native Excel charts or embedded PNG charts.",
+      "fingerprint": "35c95dc1fa66",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "35c95dc1fa66",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/export.go",
+          "line": 79,
+          "kind": "code",
+          "text": "// extracting GFM tables from markdown (XLS-03, XLS-04)."
+        },
+        {
+          "path": "pkg/engine/tables_test.go",
+          "line": 202,
+          "kind": "test",
+          "text": "// Implements: TAB-01, TAB-03, TAB-07, TAB-08, XLS-03, XLS-04"
+        },
+        {
+          "path": "pkg/xlsx/convert.go",
+          "line": 27,
+          "kind": "code",
+          "text": "// column types, and string rows (XLS-03)."
+        },
+        {
+          "path": "pkg/xlsx/convert.go",
+          "line": 57,
+          "kind": "code",
+          "text": "// naming each sheet after the nearest preceding heading when available (XLS-03)."
+        },
+        {
+          "path": "pkg/xlsx/xlsx.go",
+          "line": 16,
+          "kind": "code",
+          "text": "// github.com/xuri/excelize/v2 (XLS-01..XLS-03, TAB-07)."
+        },
+        {
+          "path": "pkg/xlsx/xlsx.go",
+          "line": 68,
+          "kind": "code",
+          "text": "// attached to a Sheet (XLS-03)."
+        },
+        {
+          "path": "pkg/xlsx/xlsx.go",
+          "line": 109,
+          "kind": "code",
+          "text": "// Write serializes wb as an .xlsx file to w (XLS-01..XLS-03)."
+        },
+        {
+          "path": "pkg/xlsx/xlsx_test.go",
+          "line": 38,
+          "kind": "test",
+          "text": "// Implements: XLS-01, XLS-02, XLS-03"
+        }
+      ]
+    },
+    "XLS-04": {
+      "text": "`FileService` MUST expose `ExportTable` (exporting filtered/sorted workspace tables to `.xlsx` or `.csv`) and `RenderXlsx` (rendering structured sheets or Markdown tables to `.xlsx` bytes).",
+      "fingerprint": "469f22a48a2f",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "469f22a48a2f",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/DataTableView.tsx",
+          "line": 40,
+          "kind": "code",
+          "text": "* Interactive query result viewer (spec_059_data DAT-01, TAB-04, XLS-04, VIZ-04)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/TableView.tsx",
+          "line": 67,
+          "kind": "code",
+          "text": "* Interactive workspace table viewer \u0026 inline editor (TAB-01..TAB-09, XLS-04, VIZ-04)."
+        },
+        {
+          "path": "pkg/engine/export.go",
+          "line": 79,
+          "kind": "code",
+          "text": "// extracting GFM tables from markdown (XLS-03, XLS-04)."
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 132,
+          "kind": "code",
+          "text": "// .csv (XLS-04)."
+        },
+        {
+          "path": "pkg/engine/tables.go",
+          "line": 435,
+          "kind": "code",
+          "text": "// (XLS-04)."
+        },
+        {
+          "path": "pkg/engine/tables_test.go",
+          "line": 202,
+          "kind": "test",
+          "text": "// Implements: TAB-01, TAB-03, TAB-07, TAB-08, XLS-03, XLS-04"
+        },
+        {
+          "path": "pkg/service/server/files_test.go",
+          "line": 315,
+          "kind": "test",
+          "text": "// Implements: TAB-03, TAB-08, XLS-04"
+        }
+      ]
+    },
+    "XLS-05": {
+      "text": "`pkg/engine/tools/export_xlsx.go` MUST provide an approval-gated `export_xlsx` agent tool with `/undo` checkpointing, and `inspect_table.go` MUST provide bounded schema/stats/sample inspection for tabular files.",
+      "fingerprint": "cc1b2d6dc1b3",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "cc1b2d6dc1b3",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/tools/export_xlsx.go",
+          "line": 57,
+          "kind": "code",
+          "text": "// ExportXlsxInput defines arguments for export_xlsx (XLS-05)."
+        },
+        {
+          "path": "pkg/engine/tools/export_xlsx.go",
+          "line": 73,
+          "kind": "code",
+          "text": "// or structured sheet data (XLS-05)."
+        },
+        {
+          "path": "pkg/engine/tools/export_xlsx_test.go",
+          "line": 37,
+          "kind": "test",
+          "text": "// Implements: XLS-05"
+        },
+        {
+          "path": "pkg/engine/tools/inspect_table.go",
+          "line": 33,
+          "kind": "code",
+          "text": "// InspectTableInput defines arguments for inspect_table (XLS-05)."
+        },
+        {
+          "path": "pkg/engine/tools/inspect_table.go",
+          "line": 66,
+          "kind": "code",
+          "text": "// datasets into the model context (XLS-05)."
+        }
+      ]
+    },
+    "XLS-06": {
+      "text": "`blitz data query` CLI MUST support `--xlsx \u003cpath\u003e` to export query results directly to `.xlsx`.",
+      "fingerprint": "e042e2791cf7",
+      "verified_at": "2026-12-16T23:04:37.647566-06:00",
+      "verified_fingerprint": "e042e2791cf7",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/data.go",
+          "line": 275,
+          "kind": "code",
+          "text": "// writeXlsxFile writes t as a typed Excel (.xlsx) workbook at filePath (XLS-06)."
+        },
+        {
+          "path": "docs/content/releases/blitz-1.6.1.md",
+          "line": 13,
+          "kind": "doc",
+          "text": "- **Typed Excel (`.xlsx`) export \u0026 reading (`XLS-01`–`XLS-06`).**"
+        }
+      ]
+    }
+  }
+}

@@ -16,7 +16,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { openSearchPanel } from "@codemirror/search";
-import { mdiAlertCircleOutline, mdiArrowExpandHorizontal, mdiAt, mdiChevronRight, mdiClose, mdiCommentPlusOutline, mdiContentSave, mdiExport, mdiFilePdfBox, mdiFileTreeOutline, mdiFileWordBoxOutline, mdiHistory, mdiLockOutline, mdiMagnify, mdiMessagePlusOutline, mdiWeb, mdiWebPlus, mdiWrap, mdiArrowCollapse, mdiArrowExpand } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiArrowExpandHorizontal, mdiAt, mdiChevronRight, mdiClose, mdiCommentPlusOutline, mdiContentSave, mdiExport, mdiFileExcelBoxOutline, mdiFilePdfBox, mdiFileTreeOutline, mdiFileWordBoxOutline, mdiHistory, mdiLockOutline, mdiMagnify, mdiMessagePlusOutline, mdiWeb, mdiWebPlus, mdiWrap, mdiArrowCollapse, mdiArrowExpand } from "@mdi/js";
 import { files } from "../api";
 import { formatLineRange } from "../attachments";
 import { canCall, canPreview, printPDF } from "../desktop";
@@ -47,6 +47,7 @@ import { tabsToClose, type CloseWhich } from "./tabMenu";
 import { useEditorZoom } from "./zoom";
 import { useAdvanced, useApp } from "../state";
 import { exportPath, paperFor, printablePage } from "./printPage";
+import { chartSources, drawChartAsPicture, drawChartForPrint, resolveChartRows } from "../charts/chartEngine";
 import { drawAsPicture, drawForPrint, mermaidSources } from "../mermaid";
 
 const emptyRoots: readonly ExternalRootInfo[] = [];
@@ -97,13 +98,13 @@ export function EditorPane({
   const shownAs = tab && (found ? "preview" : atLine && kind !== "table" ? "source" : (views.get(tab.path) ?? defaultView(kind, { atLine, empty: tab.size === 0 })));
   // A table too large for the editor, or not UTF-8, still shows as a table.
   const tableOnly = !!tab && kind === "table" && (tab.tooLarge || tab.binary);
-  const showPreview = !!tab && !tab.loading && !tab.error && !!kind && (previewOnly(kind) || tableOnly || (ready && shownAs === "preview"));
+  const showPreview = !!tab && !tab.loading && !tab.error && !!kind && (previewOnly(kind, tab.path) || tableOnly || (ready && shownAs === "preview"));
   const setView = (path: string, v: View) => setViews((m) => (m.get(path) === v ? m : new Map(m).set(path, v)));
 
   // Keep the view a tab opened in (a jump to a line shows its source), and
   // forget closed tabs'.
   useEffect(() => {
-    if (tab && ready && kind && !previewOnly(kind) && shownAs && views.get(tab.path) !== shownAs) setView(tab.path, shownAs);
+    if (tab && ready && kind && !previewOnly(kind, tab.path) && shownAs && views.get(tab.path) !== shownAs) setView(tab.path, shownAs);
   }, [tab, ready, kind, shownAs, views]);
   useEffect(() => {
     if ([...views.keys()].some((p) => !model.tabs.some((x) => x.path === p))) setViews((m) => new Map([...m].filter(([p]) => model.tabs.some((x) => x.path === p))));
@@ -118,7 +119,7 @@ export function EditorPane({
   // the pane is shown and has the focus (or nothing has: a click in the
   // preview); elsewhere, such as the composer, it still pastes plain text.
   const pane = useRef<HTMLElement>(null);
-  const canToggle = !!tab && !!kind && !previewOnly(kind) && ready;
+  const canToggle = !!tab && !!kind && !previewOnly(kind, tab.path) && ready;
 
   // Export as PDF: the preview, printed by the app's web engine, written
   // beside the file; an existing PDF is replaced only when the user says.
@@ -131,24 +132,45 @@ export function EditorPane({
   const visual = advanced && kind === "markdown" && !!tab && !/\.mdx$/i.test(tab.path);
   const showVisual = visual && !!ready && showPreview && !found && !exporting;
   // An export that would replace a file waits for the user to say so.
-  type Export = { kind: "pdf" | "docx"; path: string; out: string; version: string };
+  type Export = { kind: "pdf" | "docx" | "xlsx"; path: string; out: string; version: string };
   const [replacing, setReplacing] = useState<Export | null>(null);
-  const runExport = (e: Export) => void (e.kind === "pdf" ? exportPdf(e.path, e.out, e.version) : exportDocx(e.path, e.out, e.version));
+  const runExport = (e: Export) => void (e.kind === "pdf" ? exportPdf(e.path, e.out, e.version) : e.kind === "docx" ? exportDocx(e.path, e.out, e.version) : exportXlsx(e.path, e.out, e.version));
   const exported = (out: string) =>
     snack(t("desktop.files.exported", { name: out.slice(out.lastIndexOf("/") + 1) }), {
       action: { label: t("desktop.files.open_pdf"), run: () => openFile({ dir: model.dir, path: out }) },
     });
+  // Export Markdown tables as Excel (.xlsx).
+  const exportXlsx = async (path: string, out: string, version: string) => {
+    setExporting(true);
+    try {
+      const markdown = model.state(path)?.doc.toString() ?? "";
+      const { data } = await files.renderXlsx({ workspace: model.dir, markdown });
+      await files.writeBinaryFile({ workspace: model.dir, path: out, data, version });
+      exported(out);
+    } catch (e) {
+      snack(t("desktop.files.export_xlsx_failed", { error: message(e) }), { error: true });
+    } finally {
+      setExporting(false);
+    }
+  };
   // Export as Word (FS-75): the editor's text, written by the service.
   const exportDocx = async (path: string, out: string, version: string) => {
     setExporting(true);
     try {
       const markdown = model.state(path)?.doc.toString() ?? "";
-      // Its diagrams drawn here, where Mermaid runs; one that won't draw
-      // stays as its code.
+      // Its diagrams & charts drawn here; any that won't draw stays as code.
       const diagrams = [];
       for (const source of new Set(mermaidSources(markdown))) {
         try {
           diagrams.push({ source, ...(await drawAsPicture(source)) });
+        } catch {
+          // kept as code
+        }
+      }
+      for (const source of new Set(chartSources(markdown))) {
+        try {
+          const rows = await resolveChartRows(source, model.dir, path, externalRoots);
+          diagrams.push({ source, ...(await drawChartAsPicture(source, rows)) });
         } catch {
           // kept as code
         }
@@ -175,6 +197,10 @@ export function EditorPane({
         externalRoots: externalRootsRef.current,
         workspaceDir: model.dir,
         redraw: theme === "dark" ? drawForPrint : undefined,
+        redrawChart:
+          theme === "dark"
+            ? async (source) => drawChartForPrint(source, await resolveChartRows(source, model.dir, path, externalRootsRef.current))
+            : undefined,
       });
       const data = await printPDF(html, paperFor(navigator.language));
       await files.writeBinaryFile({ workspace: model.dir, path: pdf, data, version });
@@ -189,14 +215,16 @@ export function EditorPane({
     if (!tab || tab.readOnly) return;
     // A PDF prints the preview.
     if (kind === "pdf" && shownAs !== "preview") setView(tab.path, "preview");
-    const out = exportPath(tab.path, kind === "pdf" ? ".pdf" : ".docx");
+    const ext = kind === "pdf" ? ".pdf" : kind === "docx" ? ".docx" : ".xlsx";
+    const out = exportPath(tab.path, ext);
     try {
       const { versions } = await files.statFiles({ workspace: model.dir, paths: [out] });
       const e = { kind, path: tab.path, out, version: versions[out] ?? "" };
       if (e.version) setReplacing(e);
       else runExport(e);
     } catch (e) {
-      snack(t(kind === "pdf" ? "desktop.files.export_failed" : "desktop.files.export_docx_failed", { error: message(e) }), { error: true });
+      const errKey = kind === "pdf" ? "desktop.files.export_failed" : kind === "docx" ? "desktop.files.export_docx_failed" : "desktop.files.export_xlsx_failed";
+      snack(t(errKey, { error: message(e) }), { error: true });
     }
   };
   // Find in file (FIL-72): Cmd/Ctrl+F, the toolbar, or the palette; the
@@ -563,6 +591,7 @@ export function EditorPane({
                 // Printing a PDF needs the app's web engine.
                 ...(canCall("PrintPDF") ? [{ label: t("desktop.files.export_pdf"), icon: mdiFilePdfBox, onSelect: () => void startExport("pdf") }] : []),
                 { label: t("desktop.files.export_docx"), icon: mdiFileWordBoxOutline, onSelect: () => void startExport("docx") },
+                { label: t("desktop.files.export_xlsx"), icon: mdiFileExcelBoxOutline, onSelect: () => void startExport("xlsx") },
               ]}
             />
           )}
@@ -659,7 +688,7 @@ export function EditorPane({
             </Suspense>
           </div>
         )}
-        {showPreview && !showVisual && tab && <Preview dir={model.dir} path={tab.path} kind={kind} text={previewText} line={atLine ? model.target?.line : undefined} find={found} onFound={model.clearTarget} externalRoots={externalRoots} />}
+        {showPreview && !showVisual && tab && <Preview dir={model.dir} path={tab.path} kind={kind} text={previewText} line={atLine ? model.target?.line : undefined} find={found} onFound={model.clearTarget} externalRoots={externalRoots} dirtySource={tab.dirty} onEdited={() => void model.reload(tab.path)} />}
         {!showPreview && tab?.binary && <p className="editor-note muted">{t("desktop.files.binary", { size: formatBytes(tab.size) })}</p>}
         {!showPreview && tab?.tooLarge && <p className="editor-note muted">{t("desktop.files.too_large", { size: formatBytes(tab.size) })}</p>}
       </div>
@@ -684,7 +713,7 @@ export function EditorPane({
       {replacing && (
         <Dialog
           title={t("desktop.files.replace_pdf", { name: replacing.out.slice(replacing.out.lastIndexOf("/") + 1) })}
-          icon={replacing.kind === "pdf" ? mdiFilePdfBox : mdiFileWordBoxOutline}
+          icon={replacing.kind === "pdf" ? mdiFilePdfBox : replacing.kind === "docx" ? mdiFileWordBoxOutline : mdiFileExcelBoxOutline}
           onClose={() => setReplacing(null)}
           footer={
             <>
@@ -702,7 +731,7 @@ export function EditorPane({
             </>
           }
         >
-          <p>{t(replacing.kind === "pdf" ? "desktop.files.replace_pdf_body" : "desktop.files.replace_docx_body")}</p>
+          <p>{t(replacing.kind === "pdf" ? "desktop.files.replace_pdf_body" : replacing.kind === "docx" ? "desktop.files.replace_docx_body" : "desktop.files.replace_xlsx_body")}</p>
         </Dialog>
       )}
     </section>

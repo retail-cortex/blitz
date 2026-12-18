@@ -15,7 +15,7 @@
  */
 
 import { Code, ConnectError, type ServiceImpl } from "@connectrpc/connect";
-import { FileKind, FileService, GitAction, RevisionDiff } from "../gen/blitz/v1/file_pb";
+import { FileKind, FileService, GitAction, RevisionDiff, TableEditOp } from "../gen/blitz/v1/file_pb";
 import { ErrorInfoSchema } from "../gen/blitz/v1/turn_pb";
 import { isAbsPath, isReadOnlyRoot, isWithinRoot, normalizeSlash, relInRoot, rootOf, sameRoot, type ExternalRootInfo } from "../files/roots";
 import { parentOf } from "../files/tree";
@@ -358,14 +358,79 @@ export function fakeFileService(options: FakeFileServiceOptions = {}): ServiceIm
       }
       const numeric = (i: number) => lines.every((l) => !Number.isNaN(Number(l.split(",")[i])));
       return {
-        columns: names.map((n, i) => ({ name: n, kind: n === "date" ? "date" : numeric(i) ? "number" : "text", empty: 0, min: 0, max: 0, intent: intents[n] ?? "" })),
+        columns: names.map((n, i) => ({
+          name: n,
+          kind: n === "date" ? "date" : numeric(i) ? "number" : "text",
+          empty: 0,
+          distinct: lines.length,
+          min: 0,
+          max: 0,
+          sum: 0,
+          mean: 0,
+          intent: intents[n] ?? "",
+        })),
         rows: rows.slice(offset, offset + (limit || 100)),
         matched: rows.length,
         total: lines.length,
         sorted: sortColumn > 0,
         latin1: false,
+        sheets: [],
+        activeSheet: "",
+        version: fakeVersion(getFile(path) ?? ""),
+        editable: true,
       };
     },
+    editTable: ({ workspace, path, edits }) => {
+      checkWritable(workspace, normKey(path));
+      const raw = getFile(path);
+      if (raw === undefined) notFound(path);
+      const all = raw.trimEnd().split("\n");
+      const header = (all[0] ?? "").split(",");
+      const data = all.slice(1).map((l) => l.split(","));
+      for (const e of edits) {
+        if (e.op === TableEditOp.UPDATE_CELL && e.row >= 1 && e.row <= data.length) {
+          data[e.row - 1][e.column] = e.value;
+        } else if (e.op === TableEditOp.INSERT_ROW) {
+          data.push([...e.values]);
+        } else if (e.op === TableEditOp.DELETE_ROWS) {
+          const del = new Set(e.rows);
+          for (let i = data.length - 1; i >= 0; i--) if (del.has(i + 1)) data.splice(i, 1);
+        } else if (e.op === TableEditOp.ADD_COLUMN && e.name) {
+          header.push(e.name);
+        } else if (e.op === TableEditOp.RENAME_COLUMN && e.name) {
+          header[e.column] = e.name;
+        }
+      }
+      const next = [header.join(","), ...data.map((r) => r.join(","))].join("\n") + "\n";
+      setFile(path, next);
+      return { version: fakeVersion(next) };
+    },
+    aggregateTable: ({ path, groupBy }) => {
+      const [head, ...lines] = (getFile(path) ?? "").trim().split("\n");
+      if (!head) notFound(path);
+      const names = head.split(",");
+      const g = groupBy[0] ?? 0;
+      const counts = new Map<string, number>();
+      for (const l of lines) {
+        const key = l.split(",")[g] ?? "(empty)";
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      return {
+        columns: [names[g] ?? "group", "count"],
+        rows: [...counts.entries()].map(([k, v]) => ({ cells: [k, String(v)] })),
+        total: lines.length,
+        matched: lines.length,
+        truncated: false,
+      };
+    },
+    exportTable: ({ path, format }) => {
+      const raw = getFile(path) ?? "";
+      const prefix = format === "csv" ? "" : "PK fake xlsx\n";
+      return { data: new TextEncoder().encode(prefix + raw), path: "", version: "" };
+    },
+    renderXlsx: ({ markdown }) => ({
+      data: new TextEncoder().encode("PK fake xlsx\n" + markdown),
+    }),
     renderDocx: ({ markdown, diagrams }) => {
       ((window as unknown as { __diagrams?: unknown[] }).__diagrams ??= []).push(...diagrams.map((d) => ({ source: d.source, bytes: d.png.length, width: d.width, height: d.height })));
       return { data: new TextEncoder().encode("PK fake docx\n" + markdown) };

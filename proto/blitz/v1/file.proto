@@ -91,10 +91,19 @@ service FileService {
   // The shelf calls again when its open folders change or the service
   // restarts.
   rpc WatchFiles(WatchFilesRequest) returns (stream WatchFilesResponse);
-  // A page of a CSV or TSV file's rows, searched, filtered by column and
-  // sorted, streamed so a file of any size can be read (NOT_A_TABLE,
-  // BAD_FILTER, BAD_PATH, FILE_NOT_FOUND).
+  // A page of a table file's rows (CSV, TSV, XLSX, Parquet, JSONL),
+  // searched, filtered by column and sorted, streamed so a file of any
+  // size can be read (NOT_A_TABLE, BAD_FILTER, BAD_PATH, FILE_NOT_FOUND).
   rpc ReadTable(ReadTableRequest) returns (ReadTableResponse);
+  // Applies inline cell, row, or column edits to a CSV/TSV or XLSX file
+  // if it still has the version read (FILE_CHANGED, READ_ONLY, NOT_A_TABLE).
+  rpc EditTable(EditTableRequest) returns (EditTableResponse);
+  // Computes grouped aggregations over a table file for charting.
+  rpc AggregateTable(AggregateTableRequest) returns (AggregateTableResponse);
+  // Exports a filtered/sorted table view to Excel (.xlsx) or CSV.
+  rpc ExportTable(ExportTableRequest) returns (ExportTableResponse);
+  // Renders structured sheets or Markdown tables as an Excel (.xlsx) workbook.
+  rpc RenderXlsx(RenderXlsxRequest) returns (RenderXlsxResponse);
 }
 
 // What a folder entry is.
@@ -522,6 +531,8 @@ message ReadTableRequest {
   int32 offset = 7;
   // 0: 100.
   int32 limit = 8;
+  // Sheet name for multi-sheet workbooks (.xlsx); empty: first sheet.
+  string sheet = 9;
 }
 
 // ColumnFilter is a filter on one column (0-based).
@@ -542,12 +553,21 @@ message TableColumn {
   double max = 5;
   // What it holds, as a model described it (search.enrich), if it has.
   string intent = 6;
+  // Bounded distinct count in the rows profiled.
+  int32 distinct = 7;
+  // Sum and mean of numeric values in the rows profiled.
+  double sum = 8;
+  double mean = 9;
 }
 
 // TableRow is a row of a table, numbered from 1 (the header not counted).
 message TableRow {
   int32 number = 1;
   repeated string cells = 2;
+  // Raw "=" prefixed formulas for spreadsheet cells (empty when literal).
+  repeated string formulas = 3;
+  // JSON-encoded CellFormat per cell for spreadsheet styling (empty when default).
+  repeated string formats = 4;
 }
 
 // Response message for FileService.ReadTable.
@@ -562,4 +582,156 @@ message ReadTableResponse {
   bool sorted = 5;
   // The file is Latin-1 (Windows-1252), decoded.
   bool latin1 = 6;
+  // Sheet names for .xlsx workbooks.
+  repeated string sheets = 7;
+  // Currently active sheet name for .xlsx workbooks.
+  string active_sheet = 8;
+  // SHA-256 version when the file is editable.
+  string version = 9;
+  // True when inline editing is allowed for this file and mount.
+  bool editable = 10;
+}
+
+// Operation type for an inline table edit.
+enum TableEditOp {
+  TABLE_EDIT_OP_UNSPECIFIED = 0;
+  TABLE_EDIT_OP_UPDATE_CELL = 1;
+  TABLE_EDIT_OP_INSERT_ROW = 2;
+  TABLE_EDIT_OP_DELETE_ROWS = 3;
+  TABLE_EDIT_OP_ADD_COLUMN = 4;
+  TABLE_EDIT_OP_RENAME_COLUMN = 5;
+  TABLE_EDIT_OP_FORMAT_CELLS = 6;
+}
+
+// One targeted mutation to apply to a table.
+message TableEdit {
+  TableEditOp op = 1;
+  // 1-based data row number (excluding header).
+  int32 row = 2;
+  // 0-based column index.
+  int32 column = 3;
+  string value = 4;
+  repeated string values = 5;
+  repeated int32 rows = 6;
+  string name = 7;
+  // 0-based column indices for multi-column operations such as FORMAT_CELLS.
+  repeated int32 columns = 8;
+}
+
+// Request message for FileService.EditTable.
+message EditTableRequest {
+  string workspace = 1;
+  string path = 2;
+  string sheet = 3;
+  string version = 4;
+  repeated TableEdit edits = 5;
+}
+
+// Response message for FileService.EditTable.
+message EditTableResponse {
+  string version = 1;
+}
+
+// One measure to compute in FileService.AggregateTable.
+message AggregateMeasure {
+  // 0-based column index (-1 for row count).
+  int32 column = 1;
+  // count, sum, avg, min, or max.
+  string op = 2;
+}
+
+// Request message for FileService.AggregateTable.
+message AggregateTableRequest {
+  string workspace = 1;
+  string path = 2;
+  string sheet = 3;
+  string search = 4;
+  repeated ColumnFilter filters = 5;
+  repeated int32 group_by = 6;
+  // "", "day", "week", "month", or "year".
+  string time_bucket = 7;
+  repeated AggregateMeasure measures = 8;
+  int32 limit = 9;
+}
+
+// One row of an aggregated result.
+message AggregateRow {
+  repeated string cells = 1;
+}
+
+// Response message for FileService.AggregateTable.
+message AggregateTableResponse {
+  repeated string columns = 1;
+  repeated AggregateRow rows = 2;
+  int32 total = 3;
+  int32 matched = 4;
+  bool truncated = 5;
+}
+
+// Optional chart specification embedded in an exported Excel sheet.
+message XlsxChart {
+  // "bar", "col", "line", "area", "pie", or "scatter".
+  string type = 1;
+  string title = 2;
+  int32 categories_column = 3;
+  repeated int32 series_columns = 4;
+  bytes png = 5;
+}
+
+// Request message for FileService.ExportTable.
+message ExportTableRequest {
+  string workspace = 1;
+  string path = 2;
+  string sheet = 3;
+  string search = 4;
+  repeated ColumnFilter filters = 5;
+  int32 sort_column = 6;
+  bool descending = 7;
+  // "xlsx" (default) or "csv".
+  string format = 8;
+  // Optional output path; when empty, bytes are returned in data.
+  string output = 9;
+  bool overwrite = 10;
+  XlsxChart chart = 11;
+}
+
+// Response message for FileService.ExportTable.
+message ExportTableResponse {
+  bytes data = 1;
+  string path = 2;
+  string version = 3;
+}
+
+// Column definition for FileService.RenderXlsx.
+message XlsxColumn {
+  string name = 1;
+  string type = 2;
+}
+
+// Row values for FileService.RenderXlsx.
+message XlsxRow {
+  repeated string cells = 1;
+}
+
+// One worksheet for FileService.RenderXlsx.
+message XlsxSheet {
+  string name = 1;
+  repeated XlsxColumn columns = 2;
+  repeated XlsxRow rows = 3;
+  bool freeze_header = 4;
+  bool auto_filter = 5;
+  repeated XlsxChart charts = 6;
+}
+
+// Request message for FileService.RenderXlsx.
+message RenderXlsxRequest {
+  string workspace = 1;
+  repeated XlsxSheet sheets = 2;
+  // Optional Markdown whose GFM tables are extracted into sheets when sheets is empty.
+  string markdown = 3;
+}
+
+// Response message for FileService.RenderXlsx.
+message RenderXlsxResponse {
+  bytes data = 1;
 }

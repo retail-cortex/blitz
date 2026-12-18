@@ -232,7 +232,7 @@ func (e *Engine) agentConfig(reg *tools.Registry, spec *agents.AgentSpec, llm mo
 	// InstructionProvider returns the text verbatim: Config.Instruction
 	// treats every {ident} in prompts, AGENTS.md or notes as an ADK
 	// session-state template key and fails the turn when it is unset.
-	fullInstruction := instruction + e.imageInstruction(spec) + diagramInstruction + e.extraInstructions
+	fullInstruction := instruction + e.imageInstruction(spec) + diagramInstruction + chartInstruction + e.extraInstructions
 	return llmagent.Config{
 		Name:                  spec.Name,
 		Description:           spec.Description,
@@ -272,6 +272,9 @@ func (e *Engine) imageInstruction(spec *agents.AgentSpec) string {
 // diagramInstruction asks for diagrams as Mermaid, which the desktop app
 // and the docs render, instead of ASCII boxes and arrows, which they can't.
 const diagramInstruction = "\n\n## Diagrams\nWhen Markdown you write (files, plans, docs, replies) needs a diagram, draw it as a fenced ```mermaid block in valid Mermaid syntax (flowchart, sequenceDiagram, classDiagram, stateDiagram-v2, erDiagram, gantt). Never draw boxes and arrows in ASCII. Quote node labels that hold punctuation, such as A[\"parse (v2)\"]. Directory trees and tables stay as plain text and Markdown tables."
+
+// chartInstruction documents declarative data visualization blocks (VIZ-06).
+const chartInstruction = "\n\n## Charts\nWhen data analysis needs a chart (bar, line, area, scatter, pie, histogram), emit a fenced ```chart (or ```vega-lite) block containing strict JSON with inline `data.values` (or workspace-relative `data.file`), never external URLs or JavaScript expressions. A compact shorthand `{ \"type\": \"bar\"|\"line\"|\"area\"|\"scatter\"|\"pie\"|\"histogram\", \"title\": \"...\", \"data\": [...], \"x\": \"col\", \"y\": \"col\", \"series\": \"col\" }` or full Vega-Lite v5 JSON is supported."
 
 // subagentSummaryInstruction asks delegated sub-agents to end with a concise
 // summary so the calling agent's context stays lean (Implements: AG-31b).

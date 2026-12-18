@@ -262,6 +262,7 @@ go_library(
         "content/releases/blitz-1.5.2.md",
         "content/releases/blitz-1.5.3.md",
         "content/releases/blitz-1.5.4.md",
+        "content/releases/blitz-1.6.1.md",
     ],
     importpath = "github.com/retail-cortex/blitz/docs",
     visibility = ["//visibility:public"],

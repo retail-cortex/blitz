@@ -295,4 +295,38 @@ describe("ToolGroup", () => {
     expect(host.querySelector(".tool-group.single")).not.toBeNull();
     expect(host.querySelector(".tool-group-body")).not.toBeNull();
   });
+
+  it("renders structured tabular tool outputs inside a collapsible DataGrid preview (TAB-06)", () => {
+    advancedMode = true;
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    const tabularTool: ToolEntry = {
+      kind: "tool",
+      id: "tab1",
+      name: "inspect_table",
+      args: { path: "sales.csv" },
+      result: {
+        columns: [
+          { name: "Region", kind: "text" },
+          { name: "Revenue", kind: "number" },
+        ],
+        rows: [
+          ["North", 1200],
+          ["South", 850],
+        ],
+      },
+    };
+    act(() => root!.render(<ToolGroup tools={[tabularTool]} live={false} />));
+
+    const toolHead = host.querySelector<HTMLButtonElement>(".tool-head")!;
+    expect(toolHead).not.toBeNull();
+    expect(host.querySelector(".tool-table-preview")).toBeNull();
+
+    act(() => toolHead.click());
+    const preview = host.querySelector(".tool-table-preview");
+    expect(preview).not.toBeNull();
+    expect(preview!.textContent).toContain("Region");
+    expect(preview!.textContent).toContain("North");
+    expect(preview!.textContent).toContain("1,200");
+  });
 });
