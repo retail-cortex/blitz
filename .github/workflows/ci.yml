@@ -192,7 +192,7 @@ jobs:
       # builds them as the release does.
       - name: Tests
         if: runner.os != 'Linux' && steps.tested.outputs.skip != 'true'
-        run: bazel test --test_tag_filters=-packaging //...
+        run: bazel test --build_tests_only --test_tag_filters=-packaging //...
       # On Linux, where the sandbox and gVisor tests also run, the same
       # tests run instrumented: the coverage of apps/ and pkg/ goes into the
       # job summary, and the job fails below tools/coverage/floor.txt.
