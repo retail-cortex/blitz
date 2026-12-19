@@ -236,6 +236,12 @@ var BlitzCommands = []BlitzCommand{
 		Args: []CommandArg{argName, argDesc, {Name: "prompt", Type: "string", Description: "The prompt it runs ($ARGUMENTS for what's typed after it)", Required: true}}},
 	{Name: "hook list", Summary: "The hooks", Effect: EffectReads, Phase: 4},
 	{Name: "plugin list", Summary: "The plugins loaded here", Effect: EffectReads, Phase: 4},
+	{Name: "si recommend", Summary: "Recommend models and USD budget estimates for a SIFT self-improvement run (free)", Effect: EffectReads, Phase: 5,
+		Args: []CommandArg{
+			{Name: "target", Type: "string", Description: "Target: habits, prompts, <eval>, skill:<name>, or target:<name>"},
+			{Name: "budget", Type: "number", Description: "Optional USD budget cap override"},
+		}},
+	{Name: "si status", Summary: "Show current SIFT self-improvement settings and recent runs (free)", Effect: EffectReads, Phase: 5},
 }
 
 // FindBlitzCommand is the catalog's command named name (its words, any

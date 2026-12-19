@@ -35,6 +35,7 @@ go_library(
         "search_evals.go",
         "sessions.go",
         "settings.go",
+        "sift.go",
         "turn.go",
         "usage_history.go",
         "workers.go",
@@ -72,6 +73,7 @@ go_test(
         "remote_test.go",
         "sessionmodel_test.go",
         "settings_test.go",
+        "sift_test.go",
         "workers_test.go",
     ],
     # Go's own timeout, under Bazel's: a hang dumps every goroutine.

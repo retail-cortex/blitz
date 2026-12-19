@@ -33,6 +33,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine/flows"
 	"github.com/retail-cortex/blitz/pkg/engine/gates"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
+	"github.com/retail-cortex/blitz/pkg/engine/sift"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 )
 
@@ -121,6 +122,8 @@ func init() {
 		"command save":       (*Workspace).cmdCommandSave,
 		"hook list":          (*Workspace).cmdHookList,
 		"plugin list":        (*Workspace).cmdPluginList,
+		"si recommend":       (*Workspace).cmdSIRecommend,
+		"si status":          (*Workspace).cmdSIStatus,
 	}
 }
 
@@ -1133,4 +1136,29 @@ func (w *Workspace) RunBlitzCommand(ctx context.Context, name string, args map[s
 		return api.BlitzRun{}, err
 	}
 	return api.BlitzRun{Result: out}, nil
+}
+
+func (w *Workspace) cmdSIRecommend(ctx context.Context, _ api.BlitzCommand, args map[string]any) (any, error) {
+	req := api.SelfImproveRecommendRequest{Target: str(args, "target")}
+	if a := w.storage.Active(); a != nil {
+		req.SessionID = a.ID
+	}
+	if b, ok := args["budget"].(float64); ok && b > 0 {
+		req.Overrides.MaxCostUSD = b
+	}
+	return w.RecommendSelfImprove(ctx, req)
+}
+
+func (w *Workspace) cmdSIStatus(ctx context.Context, _ api.BlitzCommand, _ map[string]any) (any, error) {
+	var sess api.SelfImproveSettings
+	if a := w.storage.Active(); a != nil {
+		sess, _ = w.SessionSelfImprove(ctx, a.ID)
+	} else {
+		sess = siftAPI(sift.Settings{}, w.siftBase())
+	}
+	runs, err := w.ListSelfImproveRuns(ctx, 5)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"settings": sess, "runs": runs}, nil
 }

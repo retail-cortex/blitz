@@ -320,6 +320,66 @@ func tiersFromMsg(m *pb.TierSettings) api.TierSettings {
 	}
 }
 
+func (h sessionService) GetSessionSelfImprove(ctx context.Context, r req[pb.GetSessionSelfImproveRequest]) (*connect.Response[pb.GetSessionSelfImproveResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	si, err := w.SessionSelfImprove(ctx, r.Msg.SessionId)
+	if err != nil {
+		return nil, toAPI(err)
+	}
+	return ok(&pb.GetSessionSelfImproveResponse{Settings: siftSettingsMsg(si)})
+}
+
+func (h sessionService) SetSessionSelfImprove(ctx context.Context, r req[pb.SetSessionSelfImproveRequest]) (*connect.Response[pb.SetSessionSelfImproveResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	si, err := w.SetSessionSelfImprove(ctx, r.Msg.SessionId, siftSettingsFromMsg(r.Msg.Settings))
+	if err != nil {
+		return nil, toAPI(err)
+	}
+	return ok(&pb.SetSessionSelfImproveResponse{Settings: siftSettingsMsg(si)})
+}
+
+func siftSettingsMsg(s api.SelfImproveSettings) *pb.SelfImproveSettings {
+	return &pb.SelfImproveSettings{
+		Enabled:            s.Enabled,
+		Nudge:              s.Nudge,
+		UseSkillRubrics:    s.UseSkillRubrics,
+		CodingModel:        s.CodingModel,
+		ExpandModel:        s.ExpandModel,
+		JudgeModel:         s.JudgeModel,
+		FrontierJudgeModel: s.FrontierJudgeModel,
+		MaxCostUsd:         s.MaxCostUSD,
+		AllowUnpriced:      s.AllowUnpriced,
+		MaxNodes:           int32(s.MaxNodes),
+		MaxComparisons:     int32(s.MaxComparisons),
+		ConsistencyTrials:  int32(s.ConsistencyTrials),
+		MaxWallTime:        s.MaxWallTime,
+	}
+}
+
+func siftSettingsFromMsg(m *pb.SelfImproveSettings) api.SelfImproveSettings {
+	return api.SelfImproveSettings{
+		Enabled:            m.GetEnabled(),
+		Nudge:              m.GetNudge(),
+		UseSkillRubrics:    m.GetUseSkillRubrics(),
+		CodingModel:        m.GetCodingModel(),
+		ExpandModel:        m.GetExpandModel(),
+		JudgeModel:         m.GetJudgeModel(),
+		FrontierJudgeModel: m.GetFrontierJudgeModel(),
+		MaxCostUSD:         m.GetMaxCostUsd(),
+		AllowUnpriced:      m.GetAllowUnpriced(),
+		MaxNodes:           int(m.GetMaxNodes()),
+		MaxComparisons:     int(m.GetMaxComparisons()),
+		ConsistencyTrials:  int(m.GetConsistencyTrials()),
+		MaxWallTime:        m.GetMaxWallTime(),
+	}
+}
+
 func (h sessionService) DeleteSession(ctx context.Context, r req[pb.DeleteSessionRequest]) (*connect.Response[pb.DeleteSessionResponse], error) {
 	w, err := h.s.workspace(ctx, r.Msg.Workspace)
 	if err != nil {

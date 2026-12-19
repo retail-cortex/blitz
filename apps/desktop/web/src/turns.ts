@@ -245,6 +245,22 @@ export function applyEvent(entries: Entry[], ev: TurnEvent): Entry[] {
       return [...close(entries), { kind: "notice", text: k.value.text, tone: k.value.error ? "error" : "info" }];
     case "reflectDue":
       return [...close(entries), { kind: "reflect", patterns: k.value.patterns }];
+    case "selfImproveDue": {
+      const si = k.value;
+      return [
+        ...close(entries),
+        {
+          kind: "notice",
+          text: t("repl.si_hint", {
+            reason: si.reason,
+            command: si.command,
+            est: si.estCostUsd.toFixed(2),
+            budget: si.maxCostUsd.toFixed(2),
+          }),
+          tone: "info",
+        },
+      ];
+    }
     case "modelFile": {
       const f = k.value;
       return [...close(entries), { kind: "file", uri: f.uri, name: f.name, mime: f.mimeType, size: Number(f.size) }];

@@ -126,6 +126,9 @@ func HandleCommand(ctx context.Context, input string, app *App) (bool, error) {
 	case "optimize":
 		cmdOptimize(ctx, args, app)
 
+	case "si":
+		cmdSI(ctx, args, app)
+
 	case "tiers":
 		cmdTiers(ctx, args, app)
 

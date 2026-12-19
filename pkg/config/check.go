@@ -161,6 +161,7 @@ func CheckSettings(text string) []Problem {
 	out = append(out, checkBackgroundToolLimits(text, md, &cfg)...)
 	out = append(out, checkPolicyAndChoiceSettings(text, &cfg)...)
 	out = append(out, checkTierSettings(text, md, &cfg)...)
+	out = append(out, checkSelfImproveSettings(text, &cfg)...)
 	// By line, errors first on a line.
 	slices.SortStableFunc(out, func(a, b Problem) int {
 		if c := cmp.Compare(a.Line, b.Line); c != 0 {
@@ -281,6 +282,19 @@ func checkTierSettings(text string, md toml.MetaData, cfg *Config) []Problem {
 			Line:    keyLine(text, toml.Key{"tiers", "edge_compress_bytes"}),
 			Error:   true,
 			Message: fmt.Sprintf("tiers.edge_compress_bytes must not be negative (got %d)", cfg.Tiers.EdgeCompressBytes),
+		})
+	}
+	return out
+}
+
+// checkSelfImproveSettings validates [self_improve] constraints (Implements: SIFT-09).
+func checkSelfImproveSettings(text string, cfg *Config) []Problem {
+	var out []Problem
+	for _, msg := range cfg.SelfImprove.Problems() {
+		out = append(out, Problem{
+			Line:    keyLine(text, toml.Key{"self_improve"}),
+			Error:   true,
+			Message: msg,
 		})
 	}
 	return out

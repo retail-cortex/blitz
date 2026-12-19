@@ -174,6 +174,10 @@ type SessionBackend interface {
 	// (.agents/specs/009 TIER-10; /tiers).
 	SessionTiers(ctx context.Context, id string) (TierSettings, error)
 	SetSessionTiers(ctx context.Context, id string, s TierSettings) (TierSettings, error)
+	// SessionSelfImprove and SetSessionSelfImprove manage per-session /si
+	// SIFT overrides (.agents/specs/016 SIFT-13).
+	SessionSelfImprove(ctx context.Context, id string) (SelfImproveSettings, error)
+	SetSessionSelfImprove(ctx context.Context, id string, s SelfImproveSettings) (SelfImproveSettings, error)
 }
 
 // AgentModelBackend manages agent definitions, models, model settings, and permission rules.
@@ -305,6 +309,17 @@ type ImageBackend interface {
 	LoadAttachments(paths []string, prompt string, warn func(string)) ([]*images.Image, error)
 }
 
+// SelfImproveBackend manages SIFT self-improvement recommendations, runs, and
+// human-gated patch application (.agents/specs/016 SIFT-16).
+type SelfImproveBackend interface {
+	RecommendSelfImprove(ctx context.Context, req SelfImproveRecommendRequest) (SelfImproveRecommendation, error)
+	StartSelfImprove(ctx context.Context, req SelfImproveStartRequest, on func(SelfImproveRun)) (SelfImproveRun, error)
+	StopSelfImprove(ctx context.Context, runID string) (SelfImproveRun, error)
+	ListSelfImproveRuns(ctx context.Context, limit int) ([]SelfImproveRun, error)
+	GetSelfImproveDiff(ctx context.Context, runID string, nodeID int) (SelfImproveDiff, error)
+	ApplySelfImproveNode(ctx context.Context, runID string, nodeID int) (SelfImproveDiff, error)
+}
+
 // Backend is what a front end drives: a *Workspace in this process, or a
 // workspace held by the Blitz service (through the client). Front ends
 // use nothing else, so they work the same either way. Composed of domain sub-interfaces (ISP).
@@ -323,6 +338,7 @@ type Backend interface {
 	SearchBackend
 	DataBackend
 	ImageBackend
+	SelfImproveBackend
 }
 
 // Processes are a workspace's background processes, as a front end sees

@@ -235,6 +235,10 @@ func (s *Storage) copyLocked(src, rec *SessionRecord) (err error) {
 		cp := src.Tiers.Clone()
 		rec.Tiers = &cp
 	}
+	if src.SelfImproveSettings != nil {
+		cp := src.SelfImproveSettings.Clone()
+		rec.SelfImproveSettings = &cp
+	}
 	// The copy holds the same conversation, so the same context size; what
 	// was spent getting there is the source's.
 	if src.Usage != nil {

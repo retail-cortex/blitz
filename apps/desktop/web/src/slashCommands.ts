@@ -230,6 +230,177 @@ export const tiersStatus = (s: Tiers) =>
     effort: t(s.dynamicEffort ? "tiers.on" : "tiers.off"),
   });
 
+/** A conversation's resolved SIFT self-improvement settings (.agents/specs/016 SIFT-13). */
+export interface SelfImprove {
+  enabled: boolean;
+  nudge: boolean;
+  useSkillRubrics: boolean;
+  codingModel: string;
+  expandModel: string;
+  judgeModel: string;
+  frontierJudgeModel: string;
+  maxCostUsd: number;
+  allowUnpriced: boolean;
+  maxNodes: number;
+  maxComparisons: number;
+  consistencyTrials: number;
+  maxWallTime: string;
+}
+
+/** Normalizes partial SIFT self-improvement settings from the daemon (.agents/specs/016 SIFT-13). */
+export const siOf = (s?: Partial<SelfImprove>): SelfImprove => ({
+  enabled: s?.enabled ?? false,
+  nudge: s?.nudge ?? true,
+  useSkillRubrics: s?.useSkillRubrics ?? true,
+  codingModel: s?.codingModel ?? "",
+  expandModel: s?.expandModel ?? "",
+  judgeModel: s?.judgeModel ?? "",
+  frontierJudgeModel: s?.frontierJudgeModel ?? "",
+  maxCostUsd: s?.maxCostUsd || 5.0,
+  allowUnpriced: s?.allowUnpriced ?? false,
+  maxNodes: s?.maxNodes || 12,
+  maxComparisons: s?.maxComparisons || 6,
+  consistencyTrials: s?.consistencyTrials || 1,
+  maxWallTime: s?.maxWallTime || "30m",
+});
+
+const sameSI = (a: SelfImprove, b: SelfImprove) =>
+  a.enabled === b.enabled &&
+  a.nudge === b.nudge &&
+  a.useSkillRubrics === b.useSkillRubrics &&
+  a.codingModel === b.codingModel &&
+  a.expandModel === b.expandModel &&
+  a.judgeModel === b.judgeModel &&
+  a.frontierJudgeModel === b.frontierJudgeModel &&
+  a.maxCostUsd === b.maxCostUsd &&
+  a.allowUnpriced === b.allowUnpriced &&
+  a.maxNodes === b.maxNodes &&
+  a.maxComparisons === b.maxComparisons &&
+  a.consistencyTrials === b.consistencyTrials &&
+  a.maxWallTime === b.maxWallTime;
+
+/** Parses /si settings subcommands, matching apps/cli/internal/tui/sift.go (Implements: SIFT-16). */
+export function parseSISettings(args: string[], cur: SelfImprove): SelfImprove | undefined {
+  const next = { ...cur };
+  const clearOrValue = (v: string) => {
+    const low = v.toLowerCase();
+    return low === "auto" || low === "default" || low === "clear" ? "" : v;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i].toLowerCase();
+    if (a === "status") continue;
+    else if (a === "on" || a === "off") next.enabled = a === "on";
+    else if (a === "nudge" || a === "skills") {
+      const v = args[++i];
+      if (v !== "on" && v !== "off") return undefined;
+      if (a === "nudge") next.nudge = v === "on";
+      else next.useSkillRubrics = v === "on";
+    } else if (a === "budget") {
+      const v = Number(args[++i]);
+      if (!Number.isFinite(v) || v <= 0) return undefined;
+      next.maxCostUsd = v;
+    } else if (a === "coding" || a === "expand" || a === "judge" || a === "frontier-judge") {
+      const v = args[++i];
+      if (!v) return undefined;
+      if (a === "coding") next.codingModel = clearOrValue(v);
+      else if (a === "expand") next.expandModel = clearOrValue(v);
+      else if (a === "judge") next.judgeModel = clearOrValue(v);
+      else next.frontierJudgeModel = clearOrValue(v);
+    } else if (a === "nodes" || a === "targets" || a === "trials") {
+      const n = Number(args[++i]);
+      if (!Number.isInteger(n)) return undefined;
+      if (a === "nodes") {
+        if (n <= 0) return undefined;
+        next.maxNodes = n;
+      } else if (a === "targets") {
+        if (n < 0 || n > 10) return undefined;
+        next.maxComparisons = n;
+      } else {
+        if (n <= 0) return undefined;
+        next.consistencyTrials = n;
+      }
+    } else if (a === "timeout") {
+      const v = args[++i];
+      if (!v) return undefined;
+      next.maxWallTime = v;
+    } else return undefined;
+  }
+  return next;
+}
+
+/** Formats s in one line, as the terminal says it (.agents/specs/016 SIFT-13). */
+export const siStatus = (s: SelfImprove) =>
+  t("si.status", {
+    state: t(s.enabled ? "si.on" : "si.off"),
+    nudge: t(s.nudge ? "si.on" : "si.off"),
+    skills: t(s.useSkillRubrics ? "si.on" : "si.off"),
+    budget: s.maxCostUsd.toFixed(2),
+    nodes: String(s.maxNodes),
+    comparisons: String(s.maxComparisons),
+    trials: String(s.consistencyTrials),
+    coding: s.codingModel || t("si.auto"),
+    expand: s.expandModel || t("si.auto"),
+    judge: s.judgeModel || t("si.auto"),
+    frontier: s.frontierJudgeModel || t("si.auto"),
+  });
+
+function parseSIRunArgs(args: string[]) {
+  const settings: Partial<SelfImprove> = {};
+  const allowPaths: string[] = [];
+  let target = "";
+  let mode = "";
+  let easyCmd = "";
+  let evalCmd = "";
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const low = a.toLowerCase();
+    if (low === "budget") {
+      const v = Number(args[++i]);
+      if (!Number.isFinite(v) || v <= 0) return undefined;
+      settings.maxCostUsd = v;
+    } else if (low === "nodes") {
+      const n = Number(args[++i]);
+      if (!Number.isInteger(n) || n <= 0) return undefined;
+      settings.maxNodes = n;
+    } else if (low === "targets") {
+      const n = Number(args[++i]);
+      if (!Number.isInteger(n) || n < 0 || n > 10) return undefined;
+      settings.maxComparisons = n;
+    } else if (low === "trials") {
+      const n = Number(args[++i]);
+      if (!Number.isInteger(n) || n <= 0) return undefined;
+      settings.consistencyTrials = n;
+    } else if (low === "coding" || low === "expand" || low === "judge" || low === "frontier-judge") {
+      const v = args[++i];
+      if (!v) return undefined;
+      if (low === "coding") settings.codingModel = v;
+      else if (low === "expand") settings.expandModel = v;
+      else if (low === "judge") settings.judgeModel = v;
+      else settings.frontierJudgeModel = v;
+    } else if (low === "allow") {
+      const v = args[++i];
+      if (!v) return undefined;
+      for (const p of v.split(",")) if (p.trim()) allowPaths.push(p.trim());
+    } else if (low === "easy") {
+      const v = args[++i];
+      if (!v) return undefined;
+      easyCmd = v;
+    } else if (low === "eval") {
+      const v = args[++i];
+      if (!v) return undefined;
+      evalCmd = v;
+      if (!mode) mode = "code";
+    } else if (low === "mode") {
+      const v = args[++i];
+      if (!v) return undefined;
+      mode = v.toLowerCase();
+    } else if (!target) {
+      target = a;
+    } else return undefined;
+  }
+  return { target, mode, settings, allowPaths, easyCmd, evalCmd };
+}
+
 /**
  * What moving a conversation to a model means, in words: what its next
  * turn reads again and costs, and what the model can't do (CA-101).
@@ -248,6 +419,7 @@ const k = (n: number | bigint) => Number(n).toLocaleString(language());
 // A titled list; the title is text (a "<name>" in it is shown, not taken for HTML).
 const bullets = (title: string, lines: string[]) => `**${md(title)}**\n\n${lines.map((l) => `- ${l}`).join("\n")}`;
 const code = (s: string) => "`" + s.replace(/`/g, "'") + "`";
+const diffFence = (body: string) => ["```diff", body, "```"].join("\n");
 const md = (s: string) => s.replace(/([\\*_[\]|<>])/g, "\\$1");
 
 // /search's words for what to search, as the terminal's (searchws.go).
@@ -573,6 +745,108 @@ export const builtinCommands: Builtin[] = [
       if (!sameTiers(next, was)) now = tiersOf((await sessions.setSessionTiers({ workspace: c.dir, sessionId: c.sessionId, settings: next })).settings);
       publishStatus(c.dir, { tiers: now });
       c.say(tiersStatus(now));
+    },
+  },
+  {
+    name: "si",
+    args: "[status|on|off|nudge on|off|skills on|off|budget <usd>|coding <model>|expand <model>|judge <model>|recommend [target]|run <target>|stop|results|diff|apply <node>]",
+    group: "agents",
+    describe: "help.si",
+    async run(c) {
+      const w = words(c.args);
+      const sub = w[0]?.toLowerCase();
+      if (sub === "recommend") {
+        const parsed = parseSIRunArgs(w.slice(1));
+        if (!parsed) return c.say(t("si.usage"), "error");
+        const rec = await workspaces.recommendSelfImprove({
+          workspace: c.dir,
+          sessionId: c.sessionId ?? "",
+          target: parsed.target,
+          mode: parsed.mode,
+          overrides: siOf(parsed.settings),
+        });
+        const lines = [
+          t("si.recommend_header", { target: rec.target, mode: rec.mode, coding: rec.codingModel, expand: rec.expandModel, judge: rec.judgeModel }),
+          t("si.recommend_cost", {
+            total: rec.estTotalUsd.toFixed(2),
+            expand: rec.estExpandUsd.toFixed(2),
+            judge: rec.estJudgeUsd.toFixed(2),
+            eval: rec.estEvalUsd.toFixed(2),
+            budget: rec.maxCostUsd.toFixed(2),
+            nodes: rec.maxNodes,
+            comparisons: rec.maxComparisons,
+            trials: rec.consistencyTrials,
+          }),
+          ...rec.presets.map((p) => t("si.recommend_preset", { name: p.name, nodes: p.maxNodes, comparisons: p.maxComparisons, trials: p.consistencyTrials, est: p.estCostUsd.toFixed(2), budget: p.maxCostUsd.toFixed(2) })),
+          ...rec.warnings.map((warn) => t("si.warning", { warning: warn })),
+          t("si.recommend_cmd", { command: rec.command }),
+        ];
+        return c.say(lines.join("\n"), "info", true);
+      }
+      if (sub === "run") {
+        const parsed = parseSIRunArgs(w.slice(1));
+        if (!parsed) return c.say(t("si.usage"), "error");
+        let last: Awaited<ReturnType<typeof workspaces.listSelfImproveRuns>>["runs"][number] | undefined;
+        for await (const ev of workspaces.startSelfImprove({
+          workspace: c.dir,
+          sessionId: c.sessionId ?? "",
+          target: parsed.target,
+          mode: parsed.mode,
+          settings: siOf(parsed.settings),
+          allowPaths: parsed.allowPaths,
+          easyCmd: parsed.easyCmd,
+          evalCmd: parsed.evalCmd,
+        })) {
+          if (ev.run) last = ev.run;
+        }
+        if (!last) return;
+        return c.say(
+          t("si.done", {
+            run: last.runId,
+            status: last.status,
+            best: last.bestNodeId,
+            judge_best: last.judgeBestId,
+            spent: (last.cost?.totalUsd ?? 0).toFixed(2),
+            budget: (last.cost?.maxCostUsd ?? 5).toFixed(2),
+          }),
+        );
+      }
+      if (sub === "stop") {
+        const r = await workspaces.stopSelfImprove({ workspace: c.dir, runId: w[1] ?? "" });
+        return c.say(t("si.stopped", { run: r.run?.runId ?? "", status: r.run?.status ?? "" }));
+      }
+      if (sub === "results") {
+        const r = await workspaces.listSelfImproveRuns({ workspace: c.dir, limit: 10 });
+        if (r.runs.length === 0) return c.say(t("si.no_runs"));
+        const lines: string[] = [];
+        for (const run of r.runs) {
+          lines.push(t("si.run_row", { run: run.runId, target: run.target, mode: run.mode, status: run.status, nodes: run.nodes.length, best: run.bestNodeId, spent: (run.cost?.totalUsd ?? 0).toFixed(2), budget: (run.cost?.maxCostUsd ?? 5).toFixed(2) }));
+          for (const n of run.nodes) {
+            lines.push(t("si.node_row", { id: n.id, parent: n.parentId, acc: `${(n.accuracy * 100).toFixed(1)}%`, bt: n.btScore.toFixed(2), visits: n.visits, summary: n.summary }));
+          }
+        }
+        return c.say(lines.join("\n"), "info", true);
+      }
+      if (sub === "diff") {
+        const arg1 = w[1];
+        const n = arg1 && /^\d+$/.test(arg1.replace(/^#/, "")) ? Number(arg1.replace(/^#/, "")) : -1;
+        const d = await workspaces.getSelfImproveDiff({ workspace: c.dir, runId: n < 0 ? (arg1 ?? "") : "", nodeId: n });
+        return c.say([t("si.diff_header", { run: d.runId, node: d.nodeId, branch: d.branch, summary: d.summary }), "", diffFence(d.diff || t("si.diff_empty", { node: d.nodeId }))].join("\n"), "info", true);
+      }
+      if (sub === "apply") {
+        const n = w[1] ? Number(w[1].replace(/^#/, "")) : NaN;
+        if (!Number.isInteger(n) || n < 0) return c.say(t("si.apply_usage"), "error");
+        const d = await workspaces.applySelfImproveNode({ workspace: c.dir, runId: w[2] ?? "", nodeId: n });
+        c.settingsChanged();
+        return c.say(t("si.applied", { node: d.nodeId, files: d.changedFiles.join(", ") }));
+      }
+      if (!c.sessionId) return c.say(t("si.no_session"));
+      const was = siOf((await sessions.getSessionSelfImprove({ workspace: c.dir, sessionId: c.sessionId })).settings);
+      const next = parseSISettings(w, was);
+      if (!next) return c.say(t("si.usage"), "error");
+      let now = was;
+      if (!sameSI(next, was)) now = siOf((await sessions.setSessionSelfImprove({ workspace: c.dir, sessionId: c.sessionId, settings: next })).settings);
+      c.say(siStatus(now));
     },
   },
   {

@@ -40,6 +40,7 @@ import (
 
 	"github.com/retail-cortex/blitz/pkg/engine/jsonl"
 	"github.com/retail-cortex/blitz/pkg/engine/optimizer"
+	"github.com/retail-cortex/blitz/pkg/engine/sift"
 	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 
 	"github.com/retail-cortex/blitz/pkg/atomicfile"
@@ -133,6 +134,9 @@ type SessionRecord struct {
 	// Tiers is the conversation's model tiering overrides, set by /tiers;
 	// nil defers to global [tiers] settings (.agents/specs/009 TIER-01).
 	Tiers *tiers.Settings `json:"tiers,omitempty"`
+	// SelfImprove is the conversation's /si SIFT overrides; nil defers
+	// to global [self_improve] settings (.agents/specs/016 SIFT-13).
+	SelfImproveSettings *sift.Settings `json:"self_improve,omitempty"`
 	// Name labels a snapshot saved with /session save; "" otherwise.
 	Name string `json:"name,omitempty"`
 	// From is the session this one was copied from: the saved session for
@@ -1073,6 +1077,54 @@ func (s *Storage) SetTiers(id string, t tiers.Settings) error {
 	}
 	cp := t.Clone()
 	rec.Tiers = &cp
+	return s.writeMeta(rec)
+}
+
+// SelfImprove returns session id's SIFT self-improvement overrides (the zero
+// value when none are set); fs.ErrNotExist when there is no such session
+// (Implements: SIFT-13).
+func (s *Storage) SelfImprove(id string) (sift.Settings, error) {
+	if err := ValidateID(id); err != nil {
+		return sift.Settings{}, err
+	}
+	if o := s.ownerOf(id); o != nil {
+		return o.SelfImprove(id)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec := s.active
+	if rec == nil || rec.ID != id {
+		var err error
+		if rec, err = s.readMeta(id); err != nil {
+			return sift.Settings{}, err
+		}
+	}
+	if rec.SelfImproveSettings == nil {
+		return sift.Settings{}, nil
+	}
+	return rec.SelfImproveSettings.Clone(), nil
+}
+
+// SetSelfImprove saves session id's SIFT self-improvement overrides in its
+// metadata (Implements: SIFT-13).
+func (s *Storage) SetSelfImprove(id string, si sift.Settings) error {
+	if err := ValidateID(id); err != nil {
+		return err
+	}
+	if other := s.ownerOf(id); other != nil {
+		return other.SetSelfImprove(id, si)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.active
+	if rec == nil || rec.ID != id {
+		var err error
+		if rec, err = s.readMeta(id); err != nil {
+			return err
+		}
+	}
+	cp := si.Clone()
+	rec.SelfImproveSettings = &cp
 	return s.writeMeta(rec)
 }
 

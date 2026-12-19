@@ -35,6 +35,7 @@ go_library(
         "reasoning.go",
         "search.go",
         "sessions.go",
+        "sift.go",
         "specs.go",
         "suggestions.go",
         "tasks.go",

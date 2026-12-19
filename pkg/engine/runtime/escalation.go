@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/retail-cortex/blitz/pkg/engine/audit"
 	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/retail-cortex/blitz/pkg/observability"
 	"github.com/retail-cortex/blitz/pkg/textutil"
@@ -47,8 +48,8 @@ const (
 	escalationInstruction = `You are a Frontier engineering advisor assisting a lower-tier agent that hit repeated failures.
 Review the compact Failure Dossier, diagnose the root cause concisely, and give a concrete, minimal fix or next step. Be direct and avoid fluff.`
 
-	verifyDiffInstruction = `You are a Frontier code reviewer performing an asymmetric diff check after a Mid-Tier coding agent modified files.
-Compare the git diff against the task prompt. Report only concrete bugs, logic flaws, race conditions, security issues, or missed requirements in concise bullet points. If no critical flaws are found, reply "No critical issues found."`
+	verifyDiffInstruction = `You are a Frontier code reviewer performing an asymmetric diff check after a Mid-Tier coding agent modified files, aligned with the code-review skill pillars (correctness, concurrency/race safety, error handling, modularity/DRY, resource hygiene, security, and test quality).
+Compare the git diff against the task prompt. Report only concrete bugs, logic flaws, race conditions, security/resource leaks, or missed requirements in concise bullet points. If no critical flaws are found, reply "No critical issues found."`
 )
 
 var (
@@ -445,7 +446,21 @@ func (e *Engine) verifyDiff(ctx context.Context, resolved tiers.Settings, agentN
 		attribute.String("model", llm.Name()),
 		attribute.Bool("one_shot", true),
 	))
+	if e.toolReg != nil && !isCleanVerifyDiff(text) {
+		e.toolReg.Hooks().Audit().LogContext(ctx, audit.Entry{
+			Kind:     audit.KindReview,
+			Tool:     "verify_diff",
+			Agent:    agentName,
+			Decision: "issues",
+			Detail:   textutil.Ellipsize(text, 400),
+		})
+	}
 	return text
+}
+
+func isCleanVerifyDiff(text string) bool {
+	low := strings.ToLower(strings.TrimSpace(text))
+	return low == "" || strings.HasPrefix(low, "no critical issues found")
 }
 
 // runGitDiff gathers the working tree diff in dir bounded to maxBytes, scoped

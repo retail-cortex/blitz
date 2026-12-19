@@ -16,6 +16,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -317,6 +318,47 @@ func (g *guardedCmd) abandon() {
 
 // Release closes the guard pipe; safe to call more than once.
 func (g *guardedCmd) Release() { g.once.Do(g.release) }
+
+// RunSandboxed executes command inside dir under e's OS sandbox and process
+// group guard with a strict timeout, returning capped redacted output and the
+// exit code (Implements: SIFT-05).
+func (e *ExecEnv) RunSandboxed(ctx context.Context, dir, command string, timeout time.Duration) (string, int, error) {
+	if strings.TrimSpace(command) == "" {
+		return "", 1, errors.New("empty command")
+	}
+	if timeout <= 0 {
+		timeout = defaultShellTimeout
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd, err := e.shellCommand(cmdCtx, command)
+	if err != nil {
+		return "", -1, err
+	}
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	out := newCappedBuffer(shellOutputLimit)
+	cmd.Stdout = out
+	cmd.Stderr = out
+
+	runErr := cmd.Run()
+	text := hideKeys(out.String())
+	switch {
+	case errors.Is(cmdCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
+		return text, -1, fmt.Errorf("command timed out after %s", timeout)
+	case ctx.Err() != nil:
+		return text, -1, ctx.Err()
+	case runErr != nil:
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) {
+			return text, exitErr.ExitCode(), nil
+		}
+		return text, 1, runErr
+	}
+	return text, 0, nil
+}
 
 // checkScrubEnv refuses a sandbox.scrub_env pattern that isn't a glob,
 // which would match nothing and let the variable it means through.

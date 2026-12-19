@@ -22,7 +22,7 @@ import { FileService } from "./gen/blitz/v1/file_pb";
 import { SessionService } from "./gen/blitz/v1/session_pb";
 import { WorkspaceService } from "./gen/blitz/v1/workspace_pb";
 import { stopAllLoops } from "./loops";
-import { builtin, builtinCommands, builtinsInOrder, commandGroups, exportName, goalPrompt, parseOptimize, parseTiers, searchStatusText, type CommandContext } from "./slashCommands";
+import { builtin, builtinCommands, builtinsInOrder, commandGroups, exportName, goalPrompt, parseOptimize, parseSISettings, parseTiers, searchStatusText, type CommandContext } from "./slashCommands";
 import { forgetStatus, statusOf } from "./status";
 
 vi.mock("./clipboard", () => ({ copyText: vi.fn(async () => {}) }));
@@ -46,6 +46,21 @@ let tiersState = {
   edgeCompressBytes: 16384,
   verifyDiff: false,
   dynamicEffort: true,
+};
+let siState = {
+  enabled: false,
+  nudge: true,
+  useSkillRubrics: true,
+  codingModel: "",
+  expandModel: "",
+  judgeModel: "",
+  frontierJudgeModel: "",
+  maxCostUsd: 5.0,
+  allowUnpriced: false,
+  maxNodes: 12,
+  maxComparisons: 6,
+  consistencyTrials: 1,
+  maxWallTime: "30m",
 };
 
 beforeEach(() => {
@@ -103,6 +118,27 @@ beforeEach(() => {
           };
           return { settings: tiersState };
         },
+        getSessionSelfImprove: () => ({ settings: siState }),
+        setSessionSelfImprove: (r) => {
+          const s = r.settings;
+          rec(`setSI ${r.sessionId} ${!!s?.enabled} ${s?.maxCostUsd ?? 5} ${s?.codingModel ?? ""} ${s?.expandModel ?? ""} ${s?.judgeModel ?? ""}`);
+          siState = {
+            enabled: !!s?.enabled,
+            nudge: s?.nudge ?? true,
+            useSkillRubrics: s?.useSkillRubrics ?? true,
+            codingModel: s?.codingModel ?? "",
+            expandModel: s?.expandModel ?? "",
+            judgeModel: s?.judgeModel ?? "",
+            frontierJudgeModel: s?.frontierJudgeModel ?? "",
+            maxCostUsd: s?.maxCostUsd || 5.0,
+            allowUnpriced: !!s?.allowUnpriced,
+            maxNodes: s?.maxNodes || 12,
+            maxComparisons: s?.maxComparisons || 6,
+            consistencyTrials: s?.consistencyTrials || 1,
+            maxWallTime: s?.maxWallTime || "30m",
+          };
+          return { settings: siState };
+        },
         setSessionModel: (r) => (rec(`setSessionModel ${r.sessionId} ${r.model}`), { preview: { model: r.model, tokens: 12_300n, costUsd: 0.04, priced: true, compacts: false, unseen: [], noTools: false, activePin: "" } }),
       });
       service(WorkspaceService, {
@@ -110,6 +146,9 @@ beforeEach(() => {
         getGitStatus: () => ({ repo: true, branch: "main", changed: 2 }),
         getSandbox: () => ({ summary: ["Shell: sandboxed", "Network: off"] }),
         listMCPServers: () => ({ servers: [{ name: "github", target: "npx gh", autoApprove: true }] }),
+        recommendSelfImprove: (r) => (rec(`recommendSI ${r.target}`), { target: r.target || "habits", mode: "harness", codingModel: "gpt-5-mini", expandModel: "gpt-5", judgeModel: "gpt-5.4", estExpandUsd: 0.4, estJudgeUsd: 0.2, estEvalUsd: 0.6, estTotalUsd: 1.2, maxCostUsd: 5.0, maxNodes: 12, maxComparisons: 6, consistencyTrials: 1, warnings: [], presets: [], command: "/si run habits" }),
+        listSelfImproveRuns: () => ({ runs: [] }),
+        applySelfImproveNode: (r) => (rec(`applySI ${r.nodeId}`), { runId: "si-1", nodeId: r.nodeId, branch: "blitz/si-1", summary: "refined rule", changedFiles: [".agents/AGENTS.md"], diff: "+rule" }),
         getServiceInfo: () => ({ version: "0.5.3" }),
         listAgents: () => ({ agents: [{ name: "blitz", displayName: "Blitz", description: "main", active: true, pinnedModel: "" }, { name: "qa", displayName: "QA", description: "tests", pinnedModel: "anthropic/claude-haiku-4-5" }] }),
         setAgent: (r) => (rec(`setAgent ${r.name}`), { agent: { displayName: "QA" } }),
@@ -564,6 +603,26 @@ describe("/plugin", () => {
     expect(ok.said).toContain("all checks passed");
     expect(ok.said).toContain("Workspace reloaded: 1 skill");
     expect(ok.did).toContain("settingsChanged");
+  });
+});
+
+describe("/si", () => {
+  it("parses settings, updates session overrides, recommends budgets, and applies candidates", async () => {
+    const base = { enabled: false, nudge: true, useSkillRubrics: true, codingModel: "", expandModel: "", judgeModel: "", frontierJudgeModel: "", maxCostUsd: 5, allowUnpriced: false, maxNodes: 12, maxComparisons: 6, consistencyTrials: 1, maxWallTime: "30m" };
+    const parsed = parseSISettings(["on", "budget", "3.5", "coding", "gpt-5-mini", "judge", "gpt-5.4", "nodes", "8", "trials", "2"], base);
+    expect(parsed).toMatchObject({ enabled: true, maxCostUsd: 3.5, codingModel: "gpt-5-mini", judgeModel: "gpt-5.4", maxNodes: 8, consistencyTrials: 2 });
+    expect(parseSISettings(["bogus"], base)).toBeUndefined();
+
+    const r1 = await exec("/si on budget 4.50 coding gpt-5-mini");
+    expect(r1.calls.some((c) => c.startsWith("setSI s1 true 4.5 gpt-5-mini"))).toBe(true);
+
+    const recRes = await exec("/si recommend habits");
+    expect(recRes.calls).toContain("recommendSI habits");
+    expect(recRes.said).toContain("$1.20");
+
+    const applyRes = await exec("/si apply 2");
+    expect(applyRes.calls).toContain("applySI 2");
+    expect(applyRes.did).toContain("settingsChanged");
   });
 });
 

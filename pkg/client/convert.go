@@ -326,6 +326,19 @@ func event(ev *pb.TurnEvent) (api.Event, bool) {
 		}
 	case *pb.TurnEvent_ReflectDue:
 		out.Reflect = &api.ReflectDue{Patterns: int(k.ReflectDue.Patterns), Score: int(k.ReflectDue.Score)}
+	case *pb.TurnEvent_SelfImproveDue:
+		si := k.SelfImproveDue
+		out.SelfImprove = &api.SelfImproveDue{
+			Target:      si.Target,
+			Reason:      si.Reason,
+			Patterns:    int(si.Patterns),
+			CodingModel: si.CodingModel,
+			ExpandModel: si.ExpandModel,
+			JudgeModel:  si.JudgeModel,
+			EstCostUSD:  si.EstCostUsd,
+			MaxCostUSD:  si.MaxCostUsd,
+			Command:     si.Command,
+		}
 	case *pb.TurnEvent_Citations:
 		for _, c := range k.Citations.Items {
 			out.Citations = append(out.Citations, api.Citation{Title: c.Title, URL: c.Url, Text: c.Text})
