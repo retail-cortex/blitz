@@ -18,6 +18,7 @@ import { lazy, Suspense, useId, useState, type ReactNode } from "react";
 import { Segmented } from "@blitz/webui";
 import { t } from "../i18n";
 import type { VisualReviewComment } from "../files/visual/reviewComment";
+import type { SpecReviewComment } from "../gen/blitz/v1/workspace_pb";
 import { SuggestTextarea } from "../SecretSuggest";
 
 const VisualEditor = lazy(() => import("../files/visual/VisualEditor").then((m) => ({ default: m.VisualEditor })));
@@ -55,6 +56,9 @@ export function MarkdownField({
   onSave,
   onComment,
   allowBlocking,
+  comments,
+  onResolveComment,
+  onAttachComment,
 }: {
   label: string;
   supporting?: ReactNode;
@@ -79,6 +83,12 @@ export function MarkdownField({
   onComment?: (c: VisualReviewComment) => void;
   /** Offers a "Blocking" checkbox in VisualEditor's comment popover (Implements: REV-04). */
   allowBlocking?: boolean;
+  /** Existing spec review comments rendered inline inside VisualEditor. */
+  comments?: readonly SpecReviewComment[];
+  /** Resolves or reopens an inline spec review comment. */
+  onResolveComment?: (id: string, resolved: boolean, resolution: string) => Promise<void> | void;
+  /** Attaches an inline spec review comment to the chat composer. */
+  onAttachComment?: (c: SpecReviewComment) => void;
 }) {
   const id = useId();
   const [view, setView] = useState<MarkdownView>(lastView);
@@ -108,7 +118,19 @@ export function MarkdownField({
       {visual ? (
         <div id={id} className="preview preview-markdown visual-host markdown-field-visual" style={{ height: height ?? Math.max(200, rows * 26 + 64), ["--placeholder" as string]: JSON.stringify(placeholder ?? "") }}>
           <Suspense fallback={null}>
-            <VisualEditor dir={dir} path={path} text={value} onChange={onValue} onSave={onSave ?? noop} autoFocus={false} onComment={onComment} allowBlocking={allowBlocking} />
+            <VisualEditor
+              dir={dir}
+              path={path}
+              text={value}
+              onChange={onValue}
+              onSave={onSave ?? noop}
+              autoFocus={false}
+              onComment={onComment}
+              allowBlocking={allowBlocking}
+              comments={comments}
+              onResolveComment={onResolveComment}
+              onAttachComment={onAttachComment}
+            />
           </Suspense>
         </div>
       ) : (

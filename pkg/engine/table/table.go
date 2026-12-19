@@ -38,14 +38,72 @@ import (
 	"golang.org/x/text/encoding/charmap"
 )
 
-// IsTable reports whether a file is read as a table, by its name.
+// IsTable reports whether a file is read as a table, by its name (TAB-01).
 func IsTable(p string) bool {
 	switch strings.ToLower(path.Ext(p)) {
-	case ".csv", ".tsv", ".tab":
+	case ".csv", ".tsv", ".tab", ".xlsx", ".parquet", ".jsonl", ".ndjson":
 		return true
 	}
 	return false
 }
+
+// RowSource streams a table's header and rows from any supported format (TAB-01).
+type RowSource interface {
+	Columns() []string
+	Next() ([]string, error)
+	Close() error
+}
+
+// FormulaSource is an optional RowSource extension that exposes "=" prefixed
+// formulas for the row most recently returned by Next.
+type FormulaSource interface {
+	RowFormulas() []string
+}
+
+// FormatSource is an optional RowSource extension that exposes JSON-encoded
+// CellFormat values for the row most recently returned by Next.
+type FormatSource interface {
+	RowFormats() []string
+}
+
+// CSVSource adapts a *csv.Reader to RowSource.
+type CSVSource struct {
+	r    *csv.Reader
+	cols []string
+}
+
+// NewCSVSource reads the header row from r and returns a streaming RowSource.
+func NewCSVSource(r *csv.Reader) (*CSVSource, error) {
+	header, err := r.Read()
+	if err != nil {
+		return nil, err
+	}
+	for i, h := range header {
+		header[i] = strings.TrimSpace(strings.TrimPrefix(h, "\uFEFF"))
+	}
+	return &CSVSource{r: r, cols: header}, nil
+}
+
+// Columns returns the CSV header columns.
+func (s *CSVSource) Columns() []string { return s.cols }
+
+// Next returns the next CSV record, skipping malformed rows.
+func (s *CSVSource) Next() ([]string, error) {
+	for {
+		rec, err := s.r.Read()
+		if err != nil {
+			var pe *csv.ParseError
+			if errors.As(err, &pe) {
+				continue
+			}
+			return nil, err
+		}
+		return rec, nil
+	}
+}
+
+// Close is a no-op for CSVSource.
+func (s *CSVSource) Close() error { return nil }
 
 // Format is how a table's bytes are read: its delimiter, and whether it's
 // Latin-1 (Windows-1252) rather than UTF-8.
@@ -123,15 +181,20 @@ const (
 )
 
 // Column is a column's name and what its values look like in the rows
-// profiled: its kind, how many were empty, the range of a number column,
-// and a few distinct values.
+// profiled: its kind, how many were empty, the range and stats of a number
+// column, bounded distinct count, and a few distinct values (TAB-02).
 type Column struct {
 	Name     string
 	Kind     string
 	Empty    int
+	Distinct int
 	Min, Max float64
+	Sum      float64
+	Mean     float64
 	Samples  []string
 }
+
+const maxDistinctTrack = 10_000
 
 // maxSamples is how many distinct values a profile keeps per column.
 const maxSamples = 5
@@ -157,18 +220,27 @@ func number(s string) (float64, bool) {
 // Profile reads the header and up to rows records of r and describes
 // each column, and how many records it read.
 func Profile(r *csv.Reader, rows int) ([]Column, int, error) {
-	header, err := r.Read()
+	src, err := NewCSVSource(r)
 	if err != nil {
 		return nil, 0, err
 	}
+	return ProfileSource(src, rows)
+}
+
+// ProfileSource reads up to rows records from src and describes each column
+// with bounded summary statistics (TAB-02).
+func ProfileSource(src RowSource, rows int) ([]Column, int, error) {
+	header := src.Columns()
 	cols := make([]Column, len(header))
 	nums, dates, texts := make([]int, len(header)), make([]int, len(header)), make([]int, len(header))
+	distinct := make([]map[string]struct{}, len(header))
 	for i, h := range header {
 		cols[i] = Column{Name: strings.TrimSpace(strings.TrimPrefix(h, "\uFEFF")), Min: math.Inf(1), Max: math.Inf(-1)}
+		distinct[i] = make(map[string]struct{})
 	}
 	n := 0
 	for ; n < rows; n++ {
-		rec, err := r.Read()
+		rec, err := src.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -188,10 +260,14 @@ func Profile(r *csv.Reader, rows int) ([]Column, int, error) {
 			case ok:
 				nums[i]++
 				c.Min, c.Max = min(c.Min, f), max(c.Max, f)
+				c.Sum += f
 			case isDate(v):
 				dates[i]++
 			default:
 				texts[i]++
+			}
+			if len(distinct[i]) < maxDistinctTrack {
+				distinct[i][v] = struct{}{}
 			}
 			if len(c.Samples) < maxSamples && !slices.Contains(c.Samples, v) {
 				c.Samples = append(c.Samples, v)
@@ -200,18 +276,22 @@ func Profile(r *csv.Reader, rows int) ([]Column, int, error) {
 	}
 	for i := range cols {
 		c := &cols[i]
+		c.Distinct = len(distinct[i])
 		switch {
 		case nums[i]+dates[i]+texts[i] == 0:
 			c.Kind = KindEmpty
 		case texts[i] == 0 && dates[i] == 0:
 			c.Kind = KindNumber
+			if nums[i] > 0 {
+				c.Mean = c.Sum / float64(nums[i])
+			}
 		case texts[i] == 0 && nums[i] == 0:
 			c.Kind = KindDate
 		default:
 			c.Kind = KindText
 		}
 		if c.Kind != KindNumber {
-			c.Min, c.Max = 0, 0
+			c.Min, c.Max, c.Sum, c.Mean = 0, 0, 0, 0
 		}
 	}
 	return cols, n, nil

@@ -43,6 +43,7 @@ import { copyRendered, copyText } from "../clipboard";
 import { message } from "../errors";
 import { addCitation } from "../events";
 import { useOpenPath } from "../files/links";
+import { DataGrid, type GridColumn, type GridRow } from "../tables/DataGrid";
 import { t, tn, useLanguage } from "../i18n";
 import { Markdown } from "../Markdown";
 import { effortIcon } from "../options";
@@ -401,9 +402,37 @@ function ToolRow({ name, args, result }: { name: string; args?: JsonObject; resu
       {open && (
         <div className="tool-body">
           {args && <JsonBlock label={t("desktop.tool.args")} value={args} />}
+          {result && <TabularToolPreview value={result} />}
           {result && <JsonBlock label={t("desktop.tool.result")} value={result} />}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Detects structured tabular tool outputs and renders a DataGrid preview (TAB-06). */
+function TabularToolPreview({ value }: { value: JsonObject }) {
+  const colsRaw = value.columns;
+  const rowsRaw = value.rows;
+  if (!Array.isArray(colsRaw) || !Array.isArray(rowsRaw) || colsRaw.length === 0) return null;
+  const columns: GridColumn[] = colsRaw.map((c) => {
+    if (c && typeof c === "object" && !Array.isArray(c)) {
+      const obj = c as Record<string, unknown>;
+      return {
+        name: String(obj.Name ?? obj.name ?? ""),
+        kind: String(obj.Kind ?? obj.kind ?? obj.type ?? "text"),
+      };
+    }
+    return { name: String(c), kind: "text" };
+  });
+  const rows: GridRow[] = rowsRaw.slice(0, 50).map((r, i) => ({
+    number: i + 1,
+    cells: Array.isArray(r) ? r.map((v) => (v === null || v === undefined ? "" : String(v))) : [],
+  }));
+  if (columns.every((c) => !c.name)) return null;
+  return (
+    <div className="tool-table-preview">
+      <DataGrid columns={columns} rows={rows} sort={null} showFilters={false} />
     </div>
   );
 }

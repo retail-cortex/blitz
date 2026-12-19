@@ -98,9 +98,24 @@ describe("PlanReviewBox (REV-02)", () => {
     const addBtn = Array.from(host.querySelectorAll<HTMLButtonElement>(".diff-comment-box button")).find((b) => b.textContent?.includes("Add comment"))!;
     act(() => addBtn.click());
 
-    // Raw execute button should be replaced by Revise/Keep with comments actions.
+    // Raw execute button should be replaced by Revise/Keep with comments actions,
+    // and the comment renders inline beneath line 2 (not in a separate bottom list).
     expect(host.textContent).not.toContain("Yes, carry it out");
-    expect(host.textContent).toContain("Include race detector");
+    const inlineThread = host.querySelector(".plan-review-lines .inline-comment-thread");
+    expect(inlineThread).not.toBeNull();
+    expect(inlineThread!.textContent).toContain("Include race detector");
+    expect(host.querySelector(".plan-review-comments")).toBeNull();
+
+    // Gutter button switched from "+" to expandable/collapsible comment icon.
+    const toggleBtn = host.querySelector<HTMLButtonElement>('button.dl-comment-btn.has-comments')!;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+    act(() => toggleBtn.click());
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector(".plan-review-lines .inline-comment-thread")).toBeNull();
+    act(() => toggleBtn.click());
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".plan-review-lines .inline-comment-thread")).not.toBeNull();
 
     const reviseBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.includes("Revise with comments"))!;
     act(() => reviseBtn.click());

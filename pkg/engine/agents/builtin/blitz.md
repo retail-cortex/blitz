@@ -20,6 +20,8 @@ tools:
   - create_file
   - export_pdf
   - export_docx
+  - export_xlsx
+  - inspect_table
   - generate_audio
   - generate_image
   - edit

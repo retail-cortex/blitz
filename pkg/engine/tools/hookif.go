@@ -43,7 +43,7 @@ func CallTargets(tool string, args map[string]any) map[string][]string {
 	switch tool {
 	case "run_shell_command":
 		add(RuleShell, str("command"))
-	case "read_file", "list_files", "glob", "grep", "view_image", "view_document", "view_media", "lsp":
+	case "read_file", "list_files", "glob", "grep", "view_image", "view_document", "view_media", "lsp", "inspect_table":
 		add(RuleRead, str("path"))
 	case "create_file", "replace_in_file", "edit", "delete_snippet", "notebook_edit":
 		add(RuleWrite, str("path"))
@@ -73,6 +73,9 @@ func CallTargets(tool string, args map[string]any) map[string][]string {
 	case "export_docx":
 		add(RuleRead, str("path"))
 		add(RuleWrite, ExportDocxOutputPath(str("path"), str("output")))
+	case "export_xlsx":
+		add(RuleRead, str("path"))
+		add(RuleWrite, ExportXlsxOutputPath(str("path"), str("output")))
 	case "delete_file":
 		add(RuleDelete, str("path"))
 	case "web_fetch", "browser", "open_page":

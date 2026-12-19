@@ -31,7 +31,7 @@ export function previewKind(path: string): PreviewKind {
   if (["md", "markdown", "mdx"].includes(ext)) return "markdown";
   if (["html", "htm", "xhtml"].includes(ext)) return "html";
   if (ext === "svg") return "svg";
-  if (["csv", "tsv", "tab"].includes(ext)) return "table";
+  if (["csv", "tsv", "tab", "xlsx", "parquet", "jsonl", "ndjson"].includes(ext)) return "table";
   if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"].includes(ext)) return "image";
   if (ext === "pdf") return "pdf";
   if (ext === "docx") return "docx";
@@ -41,7 +41,8 @@ export function previewKind(path: string): PreviewKind {
 }
 
 /** Whether a kind shows only as a preview (it has no text to edit). */
-export const previewOnly = (k: PreviewKind) => k === "image" || k === "pdf" || k === "docx" || k === "audio" || k === "video";
+export const previewOnly = (k: PreviewKind, path?: string) =>
+  k === "image" || k === "pdf" || k === "docx" || k === "audio" || k === "video" || (k === "table" && !!path && /\.(xlsx|parquet)$/i.test(path));
 
 /** Whether the window's web view plays a video file (MP4, QuickTime, WebM); others open in the system's player. */
 export const playsVideo = (path: string) => /\.(mp4|m4v|mov|webm)$/i.test(path);

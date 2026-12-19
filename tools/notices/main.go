@@ -186,7 +186,7 @@ func goModules(reposFile string, versions map[string]string, licenses string) ([
 			repo := filepath.Base(dir)
 			repo = repo[strings.LastIndex(repo, "+")+1:]
 			for path := range versions {
-				if repoName(path) == repo {
+				if strings.EqualFold(repoName(path), repo) {
 					name = path
 				}
 			}

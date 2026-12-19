@@ -20,12 +20,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/retail-cortex/blitz/apps/cli/internal/tui"
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/i18n"
+	"github.com/retail-cortex/blitz/pkg/xlsx"
 	"github.com/spf13/cobra"
 )
 
@@ -36,13 +38,15 @@ type dataOptions struct {
 	maxRows int
 	json    bool
 	csv     bool
+	xlsx    string
 }
 
 // Errors of blitz data.
 var (
-	errDataFormats   = errors.New("choose one of --json and --csv")
-	errDataStatement = errors.New("give the SQL, or a saved query with --query, not both")
-	errDataNothing   = errors.New("give the SQL to run, or a saved query with --query")
+	errDataFormats     = errors.New("choose one of --json and --csv")
+	errDataXlsxFormats = errors.New("choose one of --json, --csv, and --xlsx")
+	errDataStatement   = errors.New("give the SQL, or a saved query with --query, not both")
+	errDataNothing     = errors.New("give the SQL to run, or a saved query with --query")
 )
 
 // newDataCommand is `blitz data list|query`: the workspace's databases
@@ -123,6 +127,8 @@ takes them), an object by name for a saved query. --max-rows is the most rows
 				return writeJSON(out, t)
 			case o.csv:
 				return writeCSV(out, t)
+			case o.xlsx != "":
+				return writeXlsxFile(o.xlsx, t)
 			}
 			return writePlain(out, dataText(t))
 		},
@@ -133,6 +139,7 @@ takes them), an object by name for a saved query. --max-rows is the most rows
 	f.IntVar(&o.maxRows, "max-rows", 0, "The most rows (default 1,000)")
 	f.BoolVar(&o.json, "json", false, "Print the table as JSON: its columns described, its rows")
 	f.BoolVar(&o.csv, "csv", false, "Print the table as CSV, a header row first")
+	f.StringVar(&o.xlsx, "xlsx", "", "Write the table as an Excel (.xlsx) workbook at this path")
 	return cmd
 }
 
@@ -146,6 +153,8 @@ func dataQueryOf(args []string, o dataOptions) (api.DataQuery, error) {
 	switch {
 	case o.json && o.csv:
 		return q, errDataFormats
+	case o.xlsx != "" && (o.json || o.csv):
+		return q, errDataXlsxFormats
 	case q.Query != "" && q.Statement != "":
 		return q, errDataStatement
 	case q.Query == "" && strings.TrimSpace(q.Statement) == "":
@@ -261,6 +270,28 @@ func writeCSV(out io.Writer, t api.DataTable) error {
 	}
 	w.Flush()
 	return w.Error()
+}
+
+// writeXlsxFile writes t as a typed Excel (.xlsx) workbook at filePath (XLS-06).
+func writeXlsxFile(filePath string, t api.DataTable) error {
+	cols := make([]xlsx.Column, len(t.Columns))
+	for i, c := range t.Columns {
+		cols[i] = xlsx.Column{Name: c.Name, Type: xlsx.ColumnType(c.Type)}
+	}
+	wb := xlsx.Workbook{
+		Sheets: []xlsx.Sheet{{
+			Name:         "Query",
+			Columns:      cols,
+			Rows:         t.Rows,
+			FreezeHeader: true,
+			AutoFilter:   true,
+		}},
+	}
+	data, err := xlsx.Render(wb)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filePath, data, 0o644)
 }
 
 // cellText is a value as a cell shows it: NULL empty, text as it is,

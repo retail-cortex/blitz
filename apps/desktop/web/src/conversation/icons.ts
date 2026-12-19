@@ -23,6 +23,7 @@ import {
   mdiDatabaseOutline,
   mdiFileDocumentOutline,
   mdiFileEditOutline,
+  mdiFileExcelBoxOutline,
   mdiFileMusicOutline,
   mdiFilePdfBox,
   mdiFileVideoOutline,
@@ -79,6 +80,8 @@ export function kindOfName(name: string): string {
 export function toolIcon(name: string): string {
   if (name === "export_pdf") return mdiFilePdfBox;
   if (name === "export_docx") return mdiFileWordBoxOutline;
+  if (name === "export_xlsx") return mdiFileExcelBoxOutline;
+  if (name === "inspect_table") return mdiTableSearch;
   if (name === "generate_audio") return mdiVolumeHigh;
   if (name === "generate_image") return mdiImageOutline;
   if (name === "view_media") return mdiFileVideoOutline;

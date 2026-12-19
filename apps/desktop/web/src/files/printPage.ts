@@ -161,17 +161,29 @@ export async function printablePage(o: {
   externalRoots?: readonly (string | ExternalRootInfo)[];
   workspaceDir?: string;
   redraw?: (source: string) => Promise<string>;
+  redrawChart?: (source: string) => Promise<string>;
   fetchFont?: FetchFont;
 }): Promise<string> {
   const copy = o.markdown.cloneNode(true) as HTMLElement;
   // Diagrams print as drawn, not as zoomed in the window (panzoom.ts).
   for (const svg of Array.from(copy.querySelectorAll<SVGElement>(".mermaid-diagram > svg"))) svg.style.transform = "";
   if (o.redraw) {
-    for (const block of Array.from(copy.querySelectorAll<HTMLElement>(".mermaid-block[data-source]"))) {
+    for (const block of Array.from(copy.querySelectorAll<HTMLElement>(".mermaid-block[data-source]:not(.chart-block)"))) {
       const diagram = block.querySelector(".mermaid-diagram");
       if (!diagram) continue; // showing its source
       try {
         diagram.innerHTML = await o.redraw(block.dataset.source ?? ""); // Mermaid's strict, sanitised SVG
+      } catch {
+        // keep the window's drawing
+      }
+    }
+  }
+  if (o.redrawChart) {
+    for (const block of Array.from(copy.querySelectorAll<HTMLElement>(".chart-block[data-source]"))) {
+      const diagram = block.querySelector(".chart-canvas");
+      if (!diagram) continue;
+      try {
+        diagram.innerHTML = await o.redrawChart(block.dataset.source ?? "");
       } catch {
         // keep the window's drawing
       }

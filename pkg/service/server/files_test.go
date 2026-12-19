@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/retail-cortex/blitz/pkg/engine"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"github.com/stretchr/testify/assert"
@@ -308,4 +309,244 @@ func TestRenderDocxOverTheAPI(t *testing.T) {
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 	_, err = files.RenderDocx(ctx, connect.NewRequest(&pb.RenderDocxRequest{Workspace: dir, Path: "../x.md", Markdown: "# X"}))
 	assert.Equal(t, "BAD_PATH", reasonOf(err))
+}
+
+func TestTableEditAggregateExportRenderXlsx(t *testing.T) {
+	// Implements: TAB-03, TAB-08, XLS-04
+	_, s := serve(t, nil)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	files := pb.NewFileServiceClient(http.DefaultClient, srv.URL)
+	ctx := context.Background()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("region,amount\nNorth,10\nNorth,20\nSouth,30\n"), 0o644))
+
+	page, err := files.ReadTable(ctx, connect.NewRequest(&pb.ReadTableRequest{Workspace: dir, Path: "sales.csv"}))
+	require.NoError(t, err)
+	assert.True(t, page.Msg.Editable)
+	require.NotEmpty(t, page.Msg.Version)
+
+	ed, err := files.EditTable(ctx, connect.NewRequest(&pb.EditTableRequest{
+		Workspace: dir,
+		Path:      "sales.csv",
+		Version:   page.Msg.Version,
+		Edits: []*pb.TableEdit{{
+			Op:     pb.TableEditOp_TABLE_EDIT_OP_UPDATE_CELL,
+			Row:    1,
+			Column: 1,
+			Value:  "15",
+		}},
+	}))
+	require.NoError(t, err)
+	assert.NotEqual(t, page.Msg.Version, ed.Msg.Version)
+
+	agg, err := files.AggregateTable(ctx, connect.NewRequest(&pb.AggregateTableRequest{
+		Workspace: dir,
+		Path:      "sales.csv",
+		GroupBy:   []int32{0},
+		Measures:  []*pb.AggregateMeasure{{Column: 1, Op: "sum"}},
+	}))
+	require.NoError(t, err)
+	require.Len(t, agg.Msg.Rows, 2)
+	assert.Equal(t, []string{"North", "35"}, agg.Msg.Rows[0].Cells)
+
+	exp, err := files.ExportTable(ctx, connect.NewRequest(&pb.ExportTableRequest{
+		Workspace: dir,
+		Path:      "sales.csv",
+		Search:    "North",
+		Format:    "xlsx",
+		Output:    "north.xlsx",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "north.xlsx", exp.Msg.Path)
+
+	rx, err := files.RenderXlsx(ctx, connect.NewRequest(&pb.RenderXlsxRequest{
+		Workspace: dir,
+		Markdown:  "| Region | Total |\n| --- | --- |\n| North | 35 |\n",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "PK", string(rx.Msg.Data[:2]))
+}
+
+func TestFileTableHandlers(t *testing.T) {
+	_, s := serve(t, nil)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	files := pb.NewFileServiceClient(http.DefaultClient, srv.URL)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("region,amount\nNorth,10\nNorth,20\nSouth,30\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.md"), []byte("# Notes\n"), 0o644))
+
+	// Invalid workspace rejection across all table/XLSX RPCs.
+	badWS := []struct {
+		name string
+		call func() error
+	}{
+		{"EditTable", func() error {
+			return unary(files.EditTable, &pb.EditTableRequest{Workspace: "relative", Path: "sales.csv"})
+		}},
+		{"AggregateTable", func() error {
+			return unary(files.AggregateTable, &pb.AggregateTableRequest{Workspace: "relative", Path: "sales.csv"})
+		}},
+		{"ExportTable", func() error {
+			return unary(files.ExportTable, &pb.ExportTableRequest{Workspace: "relative", Path: "sales.csv"})
+		}},
+		{"RenderXlsx", func() error {
+			return unary(files.RenderXlsx, &pb.RenderXlsxRequest{Workspace: "relative", Markdown: "| a |\n| - |\n| 1 |"})
+		}},
+	}
+	for _, tc := range badWS {
+		t.Run("bad_workspace/"+tc.name, func(t *testing.T) {
+			code, info := errorReason(t, tc.call())
+			assert.Equal(t, connect.CodeInvalidArgument, code)
+			assert.Equal(t, "INVALID_WORKSPACE", info.Reason)
+		})
+	}
+
+	// EditTable: unspecified op -> InvalidArgument; delete rows + insert + add/rename column; stale version & non-table errors.
+	t.Run("EditTable", func(t *testing.T) {
+		_, err := files.EditTable(ctx, connect.NewRequest(&pb.EditTableRequest{
+			Workspace: dir,
+			Path:      "sales.csv",
+			Edits:     []*pb.TableEdit{{Op: pb.TableEditOp_TABLE_EDIT_OP_UNSPECIFIED}},
+		}))
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+
+		page, err := files.ReadTable(ctx, connect.NewRequest(&pb.ReadTableRequest{Workspace: dir, Path: "sales.csv"}))
+		require.NoError(t, err)
+
+		ed, err := files.EditTable(ctx, connect.NewRequest(&pb.EditTableRequest{
+			Workspace: dir,
+			Path:      "sales.csv",
+			Version:   page.Msg.Version,
+			Edits: []*pb.TableEdit{
+				{Op: pb.TableEditOp_TABLE_EDIT_OP_UPDATE_CELL, Row: 1, Column: 1, Value: "15"},
+				{Op: pb.TableEditOp_TABLE_EDIT_OP_INSERT_ROW, Row: 2, Values: []string{"West", "25"}},
+				{Op: pb.TableEditOp_TABLE_EDIT_OP_DELETE_ROWS, Rows: []int32{4}},
+				{Op: pb.TableEditOp_TABLE_EDIT_OP_ADD_COLUMN, Name: "note"},
+				{Op: pb.TableEditOp_TABLE_EDIT_OP_RENAME_COLUMN, Column: 0, Name: "area"},
+			},
+		}))
+		require.NoError(t, err)
+		assert.NotEqual(t, page.Msg.Version, ed.Msg.Version)
+
+		// Stale version fails with FILE_CHANGED.
+		_, err = files.EditTable(ctx, connect.NewRequest(&pb.EditTableRequest{
+			Workspace: dir,
+			Path:      "sales.csv",
+			Version:   page.Msg.Version,
+			Edits:     []*pb.TableEdit{{Op: pb.TableEditOp_TABLE_EDIT_OP_UPDATE_CELL, Row: 1, Column: 1, Value: "99"}},
+		}))
+		assert.Equal(t, "FILE_CHANGED", reasonOf(err))
+
+		// Non-table fails with NOT_A_TABLE.
+		_, err = files.EditTable(ctx, connect.NewRequest(&pb.EditTableRequest{
+			Workspace: dir,
+			Path:      "notes.md",
+			Edits:     []*pb.TableEdit{{Op: pb.TableEditOp_TABLE_EDIT_OP_ADD_COLUMN, Name: "x"}},
+		}))
+		assert.Equal(t, "NOT_A_TABLE", reasonOf(err))
+	})
+
+	// AggregateTable: with filters and error mappings.
+	t.Run("AggregateTable", func(t *testing.T) {
+		agg, err := files.AggregateTable(ctx, connect.NewRequest(&pb.AggregateTableRequest{
+			Workspace: dir,
+			Path:      "sales.csv",
+			Filters:   []*pb.ColumnFilter{{Column: 1, Expr: ">=15"}},
+			GroupBy:   []int32{0},
+			Measures:  []*pb.AggregateMeasure{{Column: 1, Op: "sum"}},
+			Limit:     10,
+		}))
+		require.NoError(t, err)
+		assert.NotEmpty(t, agg.Msg.Rows)
+
+		_, err = files.AggregateTable(ctx, connect.NewRequest(&pb.AggregateTableRequest{
+			Workspace: dir,
+			Path:      "notes.md",
+		}))
+		assert.Equal(t, "NOT_A_TABLE", reasonOf(err))
+
+		_, err = files.AggregateTable(ctx, connect.NewRequest(&pb.AggregateTableRequest{
+			Workspace: dir,
+			Path:      "sales.csv",
+			Filters:   []*pb.ColumnFilter{{Column: 1, Expr: ">notnum"}},
+		}))
+		assert.Equal(t, "BAD_FILTER", reasonOf(err))
+	})
+
+	// ExportTable: filters + native chart returning bytes, CSV format, and error mappings.
+	t.Run("ExportTable", func(t *testing.T) {
+		exp, err := files.ExportTable(ctx, connect.NewRequest(&pb.ExportTableRequest{
+			Workspace: dir,
+			Path:      "sales.csv",
+			Filters:   []*pb.ColumnFilter{{Column: 1, Expr: ">0"}},
+			Format:    "xlsx",
+			Chart: &pb.XlsxChart{
+				Type:             "col",
+				Title:            "Sales by Area",
+				CategoriesColumn: 0,
+				SeriesColumns:    []int32{1},
+			},
+		}))
+		require.NoError(t, err)
+		require.Greater(t, len(exp.Msg.Data), 2)
+		assert.Equal(t, "PK", string(exp.Msg.Data[:2]))
+
+		csvExp, err := files.ExportTable(ctx, connect.NewRequest(&pb.ExportTableRequest{
+			Workspace: dir,
+			Path:      "sales.csv",
+			Format:    "csv",
+		}))
+		require.NoError(t, err)
+		assert.Contains(t, string(csvExp.Msg.Data), "area,amount,note")
+
+		_, err = files.ExportTable(ctx, connect.NewRequest(&pb.ExportTableRequest{
+			Workspace: dir,
+			Path:      "notes.md",
+		}))
+		assert.Equal(t, "NOT_A_TABLE", reasonOf(err))
+	})
+
+	// RenderXlsx: explicit sheets with columns, rows, native & PNG charts, and error mapping.
+	t.Run("RenderXlsx", func(t *testing.T) {
+		var pngBuf bytes.Buffer
+		require.NoError(t, png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+
+		rx, err := files.RenderXlsx(ctx, connect.NewRequest(&pb.RenderXlsxRequest{
+			Workspace: dir,
+			Sheets: []*pb.XlsxSheet{{
+				Name: "Summary",
+				Columns: []*pb.XlsxColumn{
+					{Name: "Region", Type: "string"},
+					{Name: "Total", Type: "integer"},
+				},
+				Rows: []*pb.XlsxRow{
+					{Cells: []string{"North", "35"}},
+					{Cells: []string{"West", "25"}},
+				},
+				FreezeHeader: true,
+				AutoFilter:   true,
+				Charts: []*pb.XlsxChart{
+					{Type: "bar", Title: "Totals", CategoriesColumn: 0, SeriesColumns: []int32{1}},
+					{Type: "line", Title: "Snapshot", Png: pngBuf.Bytes()},
+				},
+			}},
+		}))
+		require.NoError(t, err)
+		require.Greater(t, len(rx.Msg.Data), 2)
+		assert.Equal(t, "PK", string(rx.Msg.Data[:2]))
+
+		_, err = files.RenderXlsx(ctx, connect.NewRequest(&pb.RenderXlsxRequest{
+			Workspace: dir,
+			Markdown:  "# No tables\n",
+		}))
+		assert.Equal(t, "NOT_A_TABLE", reasonOf(err))
+	})
+
+	// Extra fileError mappings.
+	assert.Equal(t, "UPLOAD_TOO_LARGE", reasonOf(fileError(engine.ErrUploadTooLarge)))
+	assert.Equal(t, "NOT_A_REPOSITORY", reasonOf(fileError(engine.ErrNotARepository)))
 }

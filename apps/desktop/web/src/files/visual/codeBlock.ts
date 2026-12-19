@@ -31,6 +31,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView, NodeView } from "@tiptap/pm/view";
 import { t } from "../../i18n";
+import { renderChartSVG, resolveChartRows } from "../../charts/chartEngine";
 import { drawDiagram } from "../../mermaid";
 import { diagramControls, panZoom, type PanZoom } from "../../panzoom";
 import { indentUnit } from "@codemirror/language";
@@ -99,6 +100,8 @@ function languages(): [string, string][] {
     ["diff", "Diff"],
     ["md", "Markdown"],
     ["mermaid", t("desktop.visual.language_mermaid")],
+    ["chart", t("desktop.visual.language_chart")],
+    ["vega-lite", "Vega-Lite"],
   ];
 }
 
@@ -110,6 +113,12 @@ function languageName(lang: string | null | undefined): string {
 
 function isMermaidLang(lang: unknown): boolean {
   return typeof lang === "string" && lang.trim().toLowerCase() === "mermaid";
+}
+
+function isChartLang(lang: unknown): boolean {
+  if (typeof lang !== "string") return false;
+  const l = lang.trim().toLowerCase();
+  return l === "chart" || l === "vega-lite";
 }
 
 /** Keeps one floating picker open at a time, and which view's it is. */
@@ -199,7 +208,7 @@ export class CodeBlockView implements NodeView {
     this.dom.append(this.cm.dom);
     this.showLanguage();
     this.setLanguage();
-    if (this.isMermaid()) this.addDiagram();
+    if (this.isMermaid() || this.isChart()) this.addDiagram();
     else if (this.isPicture()) this.addPicture();
     else if (this.isHTML()) this.addHTML();
     else if (kind === "math") this.addMath();
@@ -292,7 +301,11 @@ export class CodeBlockView implements NodeView {
   }
 
   private isMermaid() {
-    return this.kind === "code" && ((this.node.attrs.language as string | null) ?? "").trim().toLowerCase() === "mermaid";
+    return this.kind === "code" && isMermaidLang(this.node.attrs.language);
+  }
+
+  private isChart() {
+    return this.kind === "code" && isChartLang(this.node.attrs.language);
   }
 
   private extensions(): Extension {
@@ -375,7 +388,15 @@ export class CodeBlockView implements NodeView {
       if (!this.diagram) return;
       const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
       try {
-        this.diagram.innerHTML = await drawDiagram(this.text(), theme); // sanitised by Mermaid (FIL-55)
+        if (this.isChart()) {
+          const text = this.text();
+          const dir = this.doc?.dir ?? this.context?.dir ?? "";
+          const docPath = this.doc?.path ?? this.context?.path ?? null;
+          const rows = await resolveChartRows(text, dir, docPath, this.doc?.externalRoots);
+          this.diagram.innerHTML = await renderChartSVG(text, theme, rows);
+        } else {
+          this.diagram.innerHTML = await drawDiagram(this.text(), theme); // sanitised by Mermaid (FIL-55)
+        }
         this.diagram.classList.remove("error-text");
       } catch (e) {
         this.diagram.textContent = String((e as Error).message ?? e);
@@ -411,7 +432,7 @@ export class CodeBlockView implements NodeView {
     });
     tr.setSelection(TextSelection.create(tr.doc, selFrom, selTo));
     this.view.dispatch(tr);
-    if (update.docChanged && this.isMermaid()) this.draw();
+    if (update.docChanged && (this.isMermaid() || this.isChart())) this.draw();
   }
 
   // The cursor leaves the block at its edge, for the block beside it.
@@ -554,8 +575,8 @@ export class CodeBlockView implements NodeView {
       this.cm.dispatch({ effects: this.ro.reconfigure(CMState.readOnly.of(!this.view.editable)) });
     }
     if (this.label instanceof HTMLButtonElement) this.label.disabled = !this.view.editable;
-    // A diagram and a code block are drawn differently: made again.
-    if (this.kind === "code" && isMermaidLang(node.attrs.language) !== this.isMermaid()) return false;
+    // A diagram/chart and a code block are drawn differently: made again.
+    if (this.kind === "code" && (isMermaidLang(node.attrs.language) !== this.isMermaid() || isChartLang(node.attrs.language) !== this.isChart())) return false;
     if (this.kind === "raw" && (node.attrs.kind === "html" && !!htmlPicture((node.attrs.text as string) ?? "")) !== this.isPicture()) return false;
     const languageChanged = node.attrs.language !== this.node.attrs.language || node.attrs.kind !== this.node.attrs.kind;
     this.node = node;
@@ -579,7 +600,7 @@ export class CodeBlockView implements NodeView {
       this.updating = true;
       this.cm.dispatch({ changes: { from: start, to: curEnd, insert: next.slice(start, nextEnd) } });
       this.updating = false;
-      if (this.isMermaid()) this.draw();
+      if (this.isMermaid() || this.isChart()) this.draw();
       if (this.isPicture()) this.showPicture();
       this.showHTML();
       if (this.kind === "math") this.showMath();

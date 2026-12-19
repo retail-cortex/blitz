@@ -46,7 +46,9 @@ import { isLocalLink } from "./files/webTabs";
 import { htmlPicture, isDataImage, pictureURL } from "./files/pictures";
 import { closingIndex, safeHTML, type SafeNode } from "./files/safeHtml";
 import { t, useLanguage } from "./i18n";
+import { ChartBlock } from "./charts/ChartBlock";
 import { MermaidBlock } from "./mermaid";
+import { MarkdownTable } from "./tables/MarkdownTable";
 import type { DocTarget } from "./docs/index";
 import { Icon, useSnackbar } from "@blitz/webui";
 
@@ -57,7 +59,8 @@ interface MarkdownDoc {
   externalRoots?: readonly ExternalRootInfo[];
 }
 
-const DocContext = createContext<MarkdownDoc | null>(null);
+/** React context providing the current Markdown document workspace and path. */
+export const DocContext = createContext<MarkdownDoc | null>(null);
 
 /** Says which file the Markdown inside is (a preview), so relative links start at its folder. */
 export const MarkdownDocProvider = DocContext.Provider;
@@ -308,6 +311,7 @@ const components = {
     const text = String(children ?? "");
     const lang = /language-([\w+-]+)/.exec(className ?? "")?.[1];
     if (lang === "mermaid") return <MermaidBlock source={text.replace(/\n$/, "")} />;
+    if (lang === "chart" || lang === "vega-lite") return <ChartBlock source={text.replace(/\n$/, "")} lang={lang} />;
     // Fenced blocks have a language or span lines; the rest is inline code.
     if (lang || text.includes("\n")) return <CodeBlock lang={lang ?? ""}>{text.replace(/\n$/, "")}</CodeBlock>;
     return <InlineCode text={text} />;
@@ -316,11 +320,7 @@ const components = {
     const nodes = safeHTML(String(node?.properties?.dataSource ?? ""));
     return nodes ? <SafeHtml nodes={nodes} /> : null;
   },
-  table: ({ children }) => (
-    <div className="table-wrap">
-      <table>{children}</table>
-    </div>
-  ),
+  table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
 } as Components;
 
 // A document's headings get ids (as GitHub's), for #anchor links, and a

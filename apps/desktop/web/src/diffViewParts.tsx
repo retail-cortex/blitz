@@ -17,13 +17,22 @@
 // Implements: DESK-03, DSK-119, DSK-120
 
 import { Fragment, type MouseEvent } from "react";
-import { mdiCommentPlusOutline, mdiPlus } from "@mdi/js";
+import { mdiCommentPlusOutline, mdiCommentTextOutline, mdiPlus } from "@mdi/js";
 import { Button, Icon } from "@blitz/webui";
 import { formatLineRange } from "./attachments";
 import { diffLineNumber, extractDiffRange, isCodeDiffLine, splitMatchSegments, type FilteredFileDiff } from "./diffSearch";
 import { highlight, languageFor } from "./highlight";
 import { t } from "./i18n";
+import { InlineCommentThread } from "./InlineCommentThread";
 import type { DiffLine, FileDiff } from "./turns";
+
+/** Inline diff comment remembered for a line range within DiffView. */
+export interface SubmittedDiffComment {
+  id: string;
+  startLine: number;
+  endLine: number;
+  comment: string;
+}
 
 /** Active click/drag line selection state within a single diff file. */
 export interface LineSelection {
@@ -130,6 +139,9 @@ export function DiffLineRow({
   matchOffset,
   activeMatch,
   canComment,
+  commentCount = 0,
+  expanded = false,
+  onToggleComments,
   onOpenRange,
   onStartDrag,
   onExtendDrag,
@@ -142,6 +154,9 @@ export function DiffLineRow({
   matchOffset: number;
   activeMatch: number;
   canComment: boolean;
+  commentCount?: number;
+  expanded?: boolean;
+  onToggleComments?: () => void;
   onOpenRange: (shiftKey: boolean) => void;
   onStartDrag: (shiftKey: boolean) => void;
   onExtendDrag: () => void;
@@ -157,22 +172,36 @@ export function DiffLineRow({
     : undefined;
   const handleCommentClick = (e: MouseEvent) => {
     e.stopPropagation();
+    if (commentCount > 0 && onToggleComments) {
+      onToggleComments();
+      return;
+    }
     onOpenRange(e.shiftKey);
   };
 
   return (
-    <div className={`dl ${line.kind} ${selected ? "selected" : ""}`} onMouseEnter={isCode && canComment ? onExtendDrag : undefined}>
+    <div className={`dl ${line.kind} ${selected ? "selected" : ""} ${commentCount > 0 ? "has-comment" : ""}`} onMouseEnter={isCode && canComment ? onExtendDrag : undefined}>
       {isCode ? (
         <>
           {canComment && (
             <button
               type="button"
-              className="dl-comment-btn"
-              aria-label={t("desktop.review.add_comment_line", { line: lineNum })}
-              title={t("desktop.review.add_comment")}
+              className={`dl-comment-btn ${commentCount > 0 ? "has-comments" : ""}`}
+              aria-expanded={commentCount > 0 ? expanded : undefined}
+              aria-label={
+                commentCount > 0
+                  ? t("desktop.review.toggle_comments", { count: commentCount })
+                  : t("desktop.review.add_comment_line", { line: lineNum })
+              }
+              title={
+                commentCount > 0
+                  ? t("desktop.review.toggle_comments", { count: commentCount })
+                  : t("desktop.review.add_comment")
+              }
               onClick={handleCommentClick}
             >
-              <Icon path={mdiPlus} size="sm" />
+              <Icon path={commentCount > 0 ? mdiCommentTextOutline : mdiPlus} size="sm" />
+              {commentCount > 1 && <span className="dl-comment-count">{commentCount}</span>}
             </button>
           )}
           <span className={`dl-ln ${canComment ? "selectable" : ""}`} onMouseDown={handleLineDown}>
@@ -204,6 +233,9 @@ export interface DiffFileBlockProps {
   selection: LineSelection | null;
   note: string;
   canComment: boolean;
+  comments?: readonly SubmittedDiffComment[];
+  expandedLines?: ReadonlySet<number>;
+  onToggleLineComments?: (path: string, lineNum: number) => void;
   onNote: (v: string) => void;
   onCancelComment: () => void;
   onSubmitComment: (file: FileDiff, sel: LineSelection) => void;
@@ -214,7 +246,7 @@ export interface DiffFileBlockProps {
 
 /** One file's diff header and rendered lines with optional inline review comment box. */
 export function DiffFileBlock(props: DiffFileBlockProps) {
-  const { entry, startOffset, query, activeMatch, selection, note, canComment } = props;
+  const { entry, startOffset, query, activeMatch, selection, note, canComment, comments = [], expandedLines } = props;
   const { file: f, lines } = entry;
   const sel = selection?.path === f.path ? selection : null;
   const selLo = sel ? Math.min(sel.anchorIdx, sel.endIdx) : -1;
@@ -237,6 +269,9 @@ export function DiffFileBlock(props: DiffFileBlockProps) {
           const offset = lineOffset;
           lineOffset += item.matches;
           const origIdx = item.index;
+          const lineNum = diffLineNumber(item.line, origIdx + 1);
+          const anchored = isCodeDiffLine(item.line) ? comments.filter((c) => c.endLine === lineNum) : [];
+          const isExpanded = Boolean(expandedLines?.has(lineNum));
           const showBox = Boolean(sel?.open && activeRange && origIdx === selHi);
           return (
             <Fragment key={origIdx}>
@@ -249,10 +284,25 @@ export function DiffFileBlock(props: DiffFileBlockProps) {
                 matchOffset={offset}
                 activeMatch={activeMatch}
                 canComment={canComment}
+                commentCount={anchored.length}
+                expanded={isExpanded}
+                onToggleComments={() => props.onToggleLineComments?.(f.path, lineNum)}
                 onOpenRange={(shiftKey) => props.onOpenRange(f.path, origIdx, shiftKey)}
                 onStartDrag={(shiftKey) => props.onStartDrag(f.path, origIdx, shiftKey)}
                 onExtendDrag={() => props.onExtendDrag(f.path, origIdx)}
               />
+              {anchored.length > 0 && isExpanded && (
+                <InlineCommentThread
+                  items={anchored.map((c) => ({
+                    key: c.id,
+                    startLine: c.startLine,
+                    endLine: c.endLine,
+                    comment: c.comment,
+                  }))}
+                  onReply={() => props.onOpenRange(f.path, origIdx, false)}
+                  onCollapse={() => props.onToggleLineComments?.(f.path, lineNum)}
+                />
+              )}
               {showBox && sel && activeRange && (
                 <DiffCommentBox
                   path={f.path}

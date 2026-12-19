@@ -18,12 +18,13 @@
 // encoding structured JSON PlanReviewResponse alongside keep/revise actions
 // so the agent revises the plan before CarryOutPrompt execution.
 
-import { Fragment, useState } from "react";
-import { mdiClose, mdiCommentPlusOutline, mdiPlus } from "@mdi/js";
-import { Button, Icon, IconButton } from "@blitz/webui";
+import { Fragment, useMemo, useState } from "react";
+import { mdiCommentPlusOutline, mdiCommentTextOutline, mdiPlus } from "@mdi/js";
+import { Button, Icon } from "@blitz/webui";
 import { formatLineRange } from "../attachments";
 import type { Question } from "../gen/blitz/v1/turn_pb";
 import { t, tn } from "../i18n";
+import { InlineCommentThread } from "../InlineCommentThread";
 
 /** Structured inline comment attached to a /plan proposal (matches tools.PlanInlineComment). */
 export interface PlanInlineComment {
@@ -71,8 +72,9 @@ export function encodePlanReview(payload: PlanReviewPayload): string {
 
 /**
  * Renders a /plan proposal with clickable line gutters for inline review
- * comments and sends structured keep/revise payloads back to exit_plan_mode
- * (Implements: REV-02).
+ * comments directly beneath commented lines, expandable/collapsible via the
+ * gutter comment icon, and sends structured keep/revise payloads back to
+ * exit_plan_mode (Implements: REV-02).
  */
 export function PlanReviewBox({
   review,
@@ -84,20 +86,51 @@ export function PlanReviewBox({
   onAnswer: (answer: string) => void;
 }) {
   const lines = review.planText.split("\n");
-  const [activeLine, setActiveLine] = useState<number | null>(null);
+  const [composerRange, setComposerRange] = useState<{ start: number; end: number } | null>(null);
   const [note, setNote] = useState("");
   const [comments, setComments] = useState<PlanInlineComment[]>([]);
+  const [expandedLines, setExpandedLines] = useState<Set<number>>(() => new Set());
 
-  const addComment = () => {
-    const trimmed = note.trim();
-    if (activeLine === null || !trimmed) return;
-    const snippet = lines[activeLine - 1] ?? "";
-    setComments((cur) => [...cur, { start_line: activeLine, end_line: activeLine, snippet, comment: trimmed }]);
-    setActiveLine(null);
+  const commentsByAnchor = useMemo(() => {
+    const map = new Map<number, Array<{ item: PlanInlineComment; idx: number }>>();
+    comments.forEach((item, idx) => {
+      const anchor = item.end_line ?? item.start_line ?? 1;
+      const list = map.get(anchor) ?? [];
+      list.push({ item, idx });
+      map.set(anchor, list);
+    });
+    return map;
+  }, [comments]);
+
+  const openComposer = (lineNum: number, shiftKey = false) => {
+    setComposerRange((cur) => {
+      if (shiftKey && cur) {
+        return { start: Math.min(cur.start, lineNum), end: Math.max(cur.start, lineNum) };
+      }
+      return { start: lineNum, end: lineNum };
+    });
     setNote("");
   };
 
-  const removeComment = (idx: number) => setComments((cur) => cur.filter((_, i) => i !== idx));
+  const toggleExpanded = (lineNum: number) => {
+    setExpandedLines((cur) => {
+      const next = new Set(cur);
+      if (next.has(lineNum)) next.delete(lineNum);
+      else next.add(lineNum);
+      return next;
+    });
+  };
+
+  const addComment = () => {
+    const trimmed = note.trim();
+    if (!composerRange || !trimmed) return;
+    const { start, end } = composerRange;
+    const snippet = lines.slice(start - 1, end).join("\n");
+    setComments((cur) => [...cur, { start_line: start, end_line: end, snippet, comment: trimmed }]);
+    setExpandedLines((cur) => new Set(cur).add(end));
+    setComposerRange(null);
+    setNote("");
+  };
 
   const sendStructured = (action: "revise" | "keep") => {
     const trimmedFeedback = feedback.trim();
@@ -116,33 +149,65 @@ export function PlanReviewBox({
       <pre className="diff-lines plan-review-lines">
         {lines.map((line, idx) => {
           const lineNum = idx + 1;
-          const isOpen = activeLine === lineNum;
-          const hasComment = comments.some((c) => c.start_line === lineNum);
+          const isComposingHere = composerRange?.end === lineNum;
+          const inComposerRange = Boolean(composerRange && lineNum >= composerRange.start && lineNum <= composerRange.end);
+          const anchored = commentsByAnchor.get(lineNum) ?? [];
+          const hasAnchored = anchored.length > 0;
+          const inCommentRange = comments.some(
+            (c) => lineNum >= (c.start_line ?? 0) && lineNum <= (c.end_line ?? c.start_line ?? 0),
+          );
+          const isExpanded = expandedLines.has(lineNum);
+
           return (
             <Fragment key={lineNum}>
-              <div className={`dl ctx ${isOpen || hasComment ? "selected" : ""}`}>
+              <div className={`dl ctx ${inComposerRange ? "selected" : ""} ${inCommentRange ? "has-comment" : ""}`}>
                 <button
                   type="button"
-                  className="dl-comment-btn"
-                  aria-label={t("desktop.review.add_comment_line", { line: lineNum })}
-                  title={t("desktop.review.add_comment")}
-                  onClick={() => {
-                    setActiveLine(lineNum);
-                    setNote("");
-                  }}
+                  className={`dl-comment-btn${hasAnchored ? " has-comments" : ""}`}
+                  aria-expanded={hasAnchored ? isExpanded : undefined}
+                  aria-label={
+                    hasAnchored
+                      ? t("desktop.review.toggle_comments", { count: anchored.length })
+                      : t("desktop.review.add_comment_line", { line: lineNum })
+                  }
+                  title={
+                    hasAnchored
+                      ? t("desktop.review.toggle_comments", { count: anchored.length })
+                      : t("desktop.review.add_comment")
+                  }
+                  onClick={(e) => (hasAnchored ? toggleExpanded(lineNum) : openComposer(lineNum, e.shiftKey))}
                 >
-                  <Icon path={mdiPlus} size="sm" />
+                  <Icon path={hasAnchored ? mdiCommentTextOutline : mdiPlus} size="sm" />
+                  {anchored.length > 1 && <span className="dl-comment-count">{anchored.length}</span>}
                 </button>
-                <span className="dl-ln selectable" onClick={() => setActiveLine(lineNum)}>
+                <span className="dl-ln selectable" onClick={(e) => openComposer(lineNum, e.shiftKey)}>
                   {lineNum}
                 </span>
                 <span className="dl-code">{line || " "}</span>
               </div>
-              {isOpen && (
+
+              {hasAnchored && isExpanded && (
+                <InlineCommentThread
+                  items={anchored.map(({ item, idx: cIdx }) => ({
+                    key: cIdx,
+                    startLine: item.start_line ?? lineNum,
+                    endLine: item.end_line ?? item.start_line ?? lineNum,
+                    comment: item.comment,
+                  }))}
+                  onReply={() => openComposer(lineNum)}
+                  onCollapse={() => toggleExpanded(lineNum)}
+                  onEdit={(item, nextText) =>
+                    setComments((cur) => cur.map((c, i) => (i === item.key ? { ...c, comment: nextText } : c)))
+                  }
+                  onRemove={(item) => setComments((cur) => cur.filter((_, i) => i !== item.key))}
+                />
+              )}
+
+              {isComposingHere && composerRange && (
                 <div className="diff-comment-box">
                   <div className="diff-comment-head">
                     <Icon path={mdiCommentPlusOutline} size="sm" />
-                    <code className="mono">{formatLineRange(lineNum, lineNum)}</code>
+                    <code className="mono">{formatLineRange(composerRange.start, composerRange.end)}</code>
                   </div>
                   <textarea
                     className="input diff-comment-input"
@@ -155,7 +220,7 @@ export function PlanReviewBox({
                     onKeyDown={(e) => {
                       if (e.key === "Escape") {
                         e.preventDefault();
-                        setActiveLine(null);
+                        setComposerRange(null);
                         setNote("");
                       } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                         e.preventDefault();
@@ -164,7 +229,7 @@ export function PlanReviewBox({
                     }}
                   />
                   <div className="diff-comment-actions">
-                    <Button small onClick={() => setActiveLine(null)}>
+                    <Button small onClick={() => setComposerRange(null)}>
                       {t("desktop.cancel")}
                     </Button>
                     <Button small variant="filled" disabled={!note.trim()} onClick={addComment}>
@@ -178,28 +243,17 @@ export function PlanReviewBox({
         })}
       </pre>
 
-      {comments.length > 0 && (
-        <div className="stack plan-review-comments" style={{ gap: 6 }}>
-          <span className="t-label muted">{tn("desktop.review.plan_comments_count", comments.length)}</span>
-          {comments.map((c, idx) => (
-            <div key={`${c.start_line ?? 0}-${idx}`} className="row spec-comment-item" style={{ gap: 8 }}>
-              {c.start_line && <code className="mono">{formatLineRange(c.start_line, c.end_line ?? c.start_line)}</code>}
-              <span className="t-body-sm spacer">{c.comment}</span>
-              <IconButton small icon={mdiClose} label={t("desktop.review.plan_remove")} onClick={() => removeComment(idx)} />
-            </div>
-          ))}
-          <div className="row wrap" style={{ gap: 8 }}>
-            <Button variant="filled" onClick={() => sendStructured("revise")}>
-              {t("desktop.review.plan_revise")}
-            </Button>
-            <Button variant="tonal" onClick={() => sendStructured("keep")}>
-              {t("desktop.review.plan_keep_comments")}
-            </Button>
-          </div>
+      {comments.length > 0 ? (
+        <div className="row wrap plan-review-footer" style={{ gap: 8 }}>
+          <span className="t-label muted spacer">{tn("desktop.review.plan_comments_count", comments.length)}</span>
+          <Button variant="filled" onClick={() => sendStructured("revise")}>
+            {t("desktop.review.plan_revise")}
+          </Button>
+          <Button variant="tonal" onClick={() => sendStructured("keep")}>
+            {t("desktop.review.plan_keep_comments")}
+          </Button>
         </div>
-      )}
-
-      {comments.length === 0 && (
+      ) : (
         <div className="row wrap answer-options">
           <Button variant="filled" onClick={() => onAnswer(review.executeOption)}>
             {review.executeOption}

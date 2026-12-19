@@ -118,13 +118,16 @@ type Query struct {
 	Desc    bool
 	Offset  int
 	Limit   int
+	Export  bool
 }
 
 // Row is a row of a table: its number (1-based, the header not counted)
-// and its cells.
+// and its cells (plus optional Formulas and Formats for spreadsheet sources).
 type Row struct {
-	Number int
-	Cells  []string
+	Number   int
+	Cells    []string
+	Formulas []string
+	Formats  []string
 }
 
 // Page is a page of a table: its columns, the rows asked for, how many
@@ -142,6 +145,9 @@ type Page struct {
 // client asking for millions doesn't hold them all in memory.
 const MaxPage = 10_000
 
+// MaxExportRows is the row cap when streaming a table export.
+const MaxExportRows = 250_000
+
 // SortLimit is the most matching rows a page sorts: past it, the rows come
 // in file order (filter first).
 var SortLimit = 200_000
@@ -154,10 +160,19 @@ func Read(ctx context.Context, r *csv.Reader, q Query) (Page, error) {
 	if err := ctx.Err(); err != nil {
 		return Page{}, err
 	}
-	header, err := r.Read()
+	src, err := NewCSVSource(r)
 	if err != nil {
 		return Page{}, err
 	}
+	return ReadSource(ctx, src, q)
+}
+
+// ReadSource streams src to the end for q's page; ctx stops it between rows (TAB-01).
+func ReadSource(ctx context.Context, src RowSource, q Query) (Page, error) {
+	if err := ctx.Err(); err != nil {
+		return Page{}, err
+	}
+	header := src.Columns()
 	p := Page{Columns: header, Sorted: q.Sort >= 0}
 	filters := map[int]Filter{}
 	for col, expr := range q.Filters {
@@ -174,22 +189,36 @@ func Read(ctx context.Context, r *csv.Reader, q Query) (Page, error) {
 	}
 	// What a client sends is checked here (N26 engine-sub-2#23): a
 	// negative offset would slice a sorted page out of range (a panic).
-	limit, q.Offset = min(limit, MaxPage), max(q.Offset, 0)
+	maxRows := MaxPage
+	if q.Export {
+		maxRows = MaxExportRows
+	}
+	limit, q.Offset = min(limit, maxRows), max(q.Offset, 0)
 	var sorting []Row
+	fs, _ := src.(FormulaSource)
+	fmts, _ := src.(FormatSource)
 	for n := 1; ; n++ {
 		if n%4096 == 0 && ctx.Err() != nil {
 			return Page{}, ctx.Err()
 		}
-		rec, err := r.Read()
+		rec, err := src.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			var pe *csv.ParseError
-			if errors.As(err, &pe) {
-				continue // a malformed row is skipped, not the table
-			}
 			return Page{}, err
+		}
+		var formulas []string
+		if fs != nil {
+			if rf := fs.RowFormulas(); len(rf) > 0 {
+				formulas = append([]string(nil), rf...)
+			}
+		}
+		var formats []string
+		if fmts != nil {
+			if rf := fmts.RowFormats(); len(rf) > 0 {
+				formats = append([]string(nil), rf...)
+			}
 		}
 		p.Total++
 		if !matches(rec, search, filters) {
@@ -198,7 +227,7 @@ func Read(ctx context.Context, r *csv.Reader, q Query) (Page, error) {
 		p.Matched++
 		switch {
 		case p.Sorted && p.Matched <= SortLimit:
-			sorting = append(sorting, Row{Number: n, Cells: rec})
+			sorting = append(sorting, Row{Number: n, Cells: rec, Formulas: formulas, Formats: formats})
 		case p.Sorted: // too many to sort: file order, from the first match
 			p.Sorted = false
 			from := min(q.Offset, len(sorting))
@@ -206,7 +235,7 @@ func Read(ctx context.Context, r *csv.Reader, q Query) (Page, error) {
 			sorting = nil
 		}
 		if !p.Sorted && p.Matched > q.Offset && len(p.Rows) < limit {
-			p.Rows = append(p.Rows, Row{Number: n, Cells: rec})
+			p.Rows = append(p.Rows, Row{Number: n, Cells: rec, Formulas: formulas, Formats: formats})
 		}
 	}
 	if p.Sorted {
