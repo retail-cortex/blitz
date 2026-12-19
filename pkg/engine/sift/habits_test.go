@@ -16,6 +16,8 @@ package sift
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -138,4 +140,207 @@ func TestSynthesizeHabitCases(t *testing.T) {
 
 	_, _, err = SynthesizeHabitCases(context.Background(), nil, "gpt-5", prof, nil, 2)
 	require.Error(t, err)
+}
+
+func TestBuildHabitProfileAndConsistencyEdgeCases(t *testing.T) {
+	items := []harness.Item{
+		// Non-patterned item (Count == 1, not costly) must be skipped.
+		{Kind: harness.Review, Subject: "one-off", Count: 1, Seen: []harness.Seen{{Excerpt: "skip me"}}},
+	}
+	for i := range 20 {
+		excerpt := "short"
+		if i == 0 {
+			excerpt = strings.Repeat("e", 220)
+		}
+		items = append(items, harness.Item{
+			Kind:    harness.Review,
+			Subject: fmt.Sprintf("finding-%02d", i),
+			Target:  "pkg/foo",
+			Count:   2,
+			Seen:    []harness.Seen{{Excerpt: excerpt}},
+		})
+	}
+
+	prof := BuildHabitProfile(HabitInputs{
+		Stack:       []string{" go ", "", "go"},
+		Preferences: []string{" pref ", ""},
+		Experience:  strings.Repeat("a", 2600),
+		Evidence:    harness.Evidence{Items: items},
+	})
+	assert.Equal(t, []string{"go"}, prof.Stack)
+	assert.Equal(t, []string{"pref"}, prof.Preferences)
+	assert.Contains(t, prof.Experience, "...[truncated]")
+	require.Len(t, prof.Findings, 15, "findings must cap at 15 patterned items")
+	assert.Equal(t, "finding-00", prof.Findings[0].Subject)
+	assert.True(t, strings.HasSuffix(prof.Findings[0].Excerpt, "..."))
+	assert.LessOrEqual(t, len(prof.Findings[0].Excerpt), 183)
+
+	assert.True(t, (HabitProfile{}).IsEmpty())
+
+	// ConsistencyScore edge cases: empty, single, out-of-range clamping.
+	assert.Zero(t, ConsistencyScore(nil))
+	assert.Zero(t, ConsistencyScore([]float64{}))
+	assert.InDelta(t, 0.75, ConsistencyScore([]float64{0.75}), 1e-6)
+	assert.InDelta(t, 1.0, ConsistencyScore([]float64{1.5}), 1e-6)
+	assert.InDelta(t, 0.0, ConsistencyScore([]float64{-0.5}), 1e-6)
+}
+
+func TestSynthesizeHabitCasesTruncationAndDefaults(t *testing.T) {
+	prof := HabitProfile{Stack: []string{"go"}}
+	bigFiles := map[string]string{}
+	for i := range 8 {
+		bigFiles[fmt.Sprintf("file-%02d.md", i)] = strings.Repeat("z", 2200)
+	}
+
+	var capturedUser string
+	cases, _, err := SynthesizeHabitCases(
+		context.Background(),
+		func(_ context.Context, _ string, _, user string) (string, api.Usage, error) {
+			capturedUser = user
+			return `prefix {"cases":[
+				{"id":"","name":"skip blank","prompt":"","output":"x","threshold":0.5},
+				{"id":"","name":"auto id","prompt":"p1","output":"o1","threshold":0},
+				{"id":"C2","name":"over thresh","prompt":"p2","output":"o2","threshold":1.5},
+				{"id":"C3","name":"ok3","prompt":"p3","output":"o3","threshold":0.7},
+				{"id":"C4","name":"ok4","prompt":"p4","output":"o4","threshold":0.7},
+				{"id":"C5","name":"ok5","prompt":"p5","output":"o5","threshold":0.7},
+				{"id":"C6","name":"ok6","prompt":"p6","output":"o6","threshold":0.7},
+				{"id":"C7","name":"extra","prompt":"p7","output":"o7","threshold":0.7}
+			]} suffix`, api.Usage{Calls: 1}, nil
+		},
+		"gpt-5", prof, bigFiles, 0,
+	)
+	require.NoError(t, err)
+	assert.Contains(t, capturedUser, "...[truncated]")
+	assert.NotContains(t, capturedUser, "file-07.md", "files buffer must stop after 10000 bytes")
+	require.Len(t, cases, 6)
+	assert.Equal(t, "H-02", cases[0].ID)
+	assert.InDelta(t, 0.8, cases[0].Threshold, 1e-6)
+	assert.InDelta(t, 0.8, cases[1].Threshold, 1e-6)
+}
+
+func TestSynthesizeHabitCasesErrors(t *testing.T) {
+	prof := HabitProfile{Stack: []string{"go"}}
+	errCases := []struct {
+		name    string
+		ask     AskFunc
+		wantErr string
+	}{
+		{
+			name: "ask error propagated",
+			ask: func(_ context.Context, _, _, _ string) (string, api.Usage, error) {
+				return "", api.Usage{Calls: 1}, errors.New("boom")
+			},
+			wantErr: "boom",
+		},
+		{
+			name: "no JSON in response",
+			ask: func(_ context.Context, _, _, _ string) (string, api.Usage, error) {
+				return "plain text without braces", api.Usage{}, nil
+			},
+			wantErr: "did not return JSON",
+		},
+		{
+			name: "malformed JSON",
+			ask: func(_ context.Context, _, _, _ string) (string, api.Usage, error) {
+				return `{not valid json}`, api.Usage{}, nil
+			},
+			wantErr: "parse synthesized cases",
+		},
+		{
+			name: "no valid cases",
+			ask: func(_ context.Context, _, _, _ string) (string, api.Usage, error) {
+				return `{"cases":[{"prompt":"","output":""}]}`, api.Usage{}, nil
+			},
+			wantErr: "no valid cases synthesized",
+		},
+	}
+
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := SynthesizeHabitCases(context.Background(), tc.ask, "gpt-5", prof, nil, 3)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}
+
+func TestJudgeRenderAndAskErrors(t *testing.T) {
+	defaultRendered := RenderDiffFiles(map[string]string{"a.go": "1"}, map[string]string{"a.go": "2"}, 0)
+	assert.Contains(t, defaultRendered, "### File: a.go")
+
+	omitted := RenderDiffFiles(
+		map[string]string{"a.go": strings.Repeat("a", 50), "b.go": strings.Repeat("b", 50)},
+		map[string]string{"a.go": strings.Repeat("x", 50), "b.go": strings.Repeat("y", 50)},
+		40,
+	)
+	assert.Contains(t, omitted, "[OMITTED: SIZE CAP]")
+
+	_, _, _, err := PairwiseJudge(context.Background(), nil, "gpt-5", ModeCode, HabitProfile{}, SkillRubric{}, nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "judge ask callback is nil")
+
+	_, _, u, err := PairwiseJudge(
+		context.Background(),
+		func(_ context.Context, _, _, _ string) (string, api.Usage, error) {
+			return "", api.Usage{Calls: 1}, errors.New("api timeout")
+		},
+		"gpt-5", ModeCode, HabitProfile{}, SkillRubric{},
+		map[string]string{"a.go": "1"}, map[string]string{"a.go": "2"},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "api timeout")
+	assert.Equal(t, 1, u.Calls)
+}
+
+func TestJudgeVerdictParsing(t *testing.T) {
+	const fallbackVerdictB = "Candidate B is more idiomatic than Candidate A."
+	okCases := []struct {
+		name       string
+		raw        string
+		wantWinner int
+		wantReason string
+	}{
+		{name: "json winner A", raw: `{"winner": "A", "reason": "better error handling"}`, wantWinner: 1, wantReason: "better error handling"},
+		{name: "json winner Candidate B", raw: `{"winner": "Candidate B", "reason": "cleaner"}`, wantWinner: 2, wantReason: "cleaner"},
+		{name: "fallback text prefers Candidate B", raw: fallbackVerdictB, wantWinner: 2, wantReason: fallbackVerdictB},
+	}
+	for _, tc := range okCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, r, _, err := PairwiseJudge(
+				context.Background(),
+				func(_ context.Context, _, _, _ string) (string, api.Usage, error) {
+					return tc.raw, api.Usage{Calls: 1}, nil
+				},
+				"gpt-5", ModeCode, HabitProfile{}, SkillRubric{},
+				map[string]string{"a.go": "1"}, map[string]string{"a.go": "2"},
+			)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantWinner, w)
+			assert.Equal(t, tc.wantReason, r)
+		})
+	}
+
+	errCases := []struct {
+		name    string
+		raw     string
+		wantErr string
+	}{
+		{name: "unparseable short verdict", raw: "neither looks great", wantErr: "could not parse pairwise judge verdict"},
+		{name: "unparseable long verdict truncates", raw: strings.Repeat("x", 200), wantErr: "..."},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, _, err := PairwiseJudge(
+				context.Background(),
+				func(_ context.Context, _, _, _ string) (string, api.Usage, error) {
+					return tc.raw, api.Usage{Calls: 1}, nil
+				},
+				"gpt-5", ModeCode, HabitProfile{}, SkillRubric{},
+				map[string]string{"a.go": "1"}, map[string]string{"a.go": "2"},
+			)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
 }

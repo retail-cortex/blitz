@@ -25,29 +25,22 @@ import (
 	"github.com/retail-cortex/blitz/pkg/i18n"
 )
 
+var siSubcommands = map[string]func(context.Context, []string, *App){
+	"recommend": siRecommend,
+	"run":       siRun,
+	"stop":      siStop,
+	"results":   siResults,
+	"diff":      siDiff,
+	"apply":     siApply,
+}
+
 // cmdSI handles /si for SIFT recursive self-improvement configuration,
 // cost/model recommendations, execution, diff review, and human-gated apply
 // (.agents/specs/016 SIFT-12..SIFT-16).
 func cmdSI(ctx context.Context, args []string, app *App) {
 	if len(args) > 0 {
-		switch strings.ToLower(args[0]) {
-		case "recommend":
-			siRecommend(ctx, args[1:], app)
-			return
-		case "run":
-			siRun(ctx, args[1:], app)
-			return
-		case "stop":
-			siStop(ctx, args[1:], app)
-			return
-		case "results":
-			siResults(ctx, args[1:], app)
-			return
-		case "diff":
-			siDiff(ctx, args[1:], app)
-			return
-		case "apply":
-			siApply(ctx, args[1:], app)
+		if fn, ok := siSubcommands[strings.ToLower(args[0])]; ok {
+			fn(ctx, args[1:], app)
 			return
 		}
 	}
@@ -78,111 +71,129 @@ func cmdSI(ctx context.Context, args []string, app *App) {
 	fmt.Printf("%s%s%s\n", color, siStatus(s), Reset)
 }
 
+func parseIntRange(val string, minVal, maxVal int, dst *int) bool {
+	n, err := strconv.Atoi(val)
+	if err != nil || n < minVal || (maxVal > 0 && n > maxVal) {
+		return false
+	}
+	*dst = n
+	return true
+}
+
+func parseSINumericFlag(flag, val string, s *api.SelfImproveSettings) bool {
+	switch flag {
+	case "budget":
+		v, err := strconv.ParseFloat(val, 64)
+		if err != nil || v <= 0 {
+			return false
+		}
+		s.MaxCostUSD = v
+		return true
+	case "nodes":
+		return parseIntRange(val, 1, 0, &s.MaxNodes)
+	case "targets":
+		return parseIntRange(val, 0, 10, &s.MaxComparisons)
+	default: // "trials"
+		return parseIntRange(val, 1, 0, &s.ConsistencyTrials)
+	}
+}
+
+func clearSIModelValue(v string) string {
+	switch strings.ToLower(v) {
+	case "auto", "default", "clear":
+		return ""
+	default:
+		return v
+	}
+}
+
+func parseSIModelFlag(flag, val string, allowClear bool, s *api.SelfImproveSettings) {
+	if allowClear {
+		val = clearSIModelValue(val)
+	}
+	switch flag {
+	case "coding":
+		s.CodingModel = val
+	case "expand":
+		s.ExpandModel = val
+	case "judge":
+		s.JudgeModel = val
+	case "frontier-judge":
+		s.FrontierJudgeModel = val
+	}
+}
+
+// parseSISharedFlag parses numeric and model flags shared by /si settings and /si run.
+func parseSISharedFlag(args []string, i int, allowClear bool, s *api.SelfImproveSettings) (matched, ok bool) {
+	flag := strings.ToLower(args[i])
+	switch flag {
+	case "budget", "nodes", "targets", "trials":
+		if i+1 >= len(args) {
+			return true, false
+		}
+		return true, parseSINumericFlag(flag, args[i+1], s)
+	case "coding", "expand", "judge", "frontier-judge":
+		if i+1 >= len(args) {
+			return true, false
+		}
+		parseSIModelFlag(flag, args[i+1], allowClear, s)
+		return true, true
+	default:
+		return false, false
+	}
+}
+
+func parseOnOff(args []string, i int, dst *bool) (int, bool) {
+	if i+1 >= len(args) || (args[i+1] != "on" && args[i+1] != "off") {
+		return i, false
+	}
+	*dst = args[i+1] == "on"
+	return i + 1, true
+}
+
+func parseSISettingsOnlyFlag(args []string, i int, s *api.SelfImproveSettings) (int, bool) {
+	switch strings.ToLower(args[i]) {
+	case "status":
+		return i, true
+	case "on":
+		s.Enabled = true
+		return i, true
+	case "off":
+		s.Enabled = false
+		return i, true
+	case "nudge":
+		return parseOnOff(args, i, &s.Nudge)
+	case "skills":
+		return parseOnOff(args, i, &s.UseSkillRubrics)
+	case "timeout":
+		if i+1 >= len(args) {
+			return i, false
+		}
+		if d, err := time.ParseDuration(args[i+1]); err != nil || d <= 0 {
+			return i, false
+		}
+		s.MaxWallTime = args[i+1]
+		return i + 1, true
+	default:
+		return i, false
+	}
+}
+
 func parseSISettings(args []string, cur api.SelfImproveSettings) (api.SelfImproveSettings, bool, bool) {
 	next := cur
-	clearOrValue := func(v string) string {
-		switch strings.ToLower(v) {
-		case "auto", "default", "clear":
-			return ""
-		default:
-			return v
-		}
-	}
 	for i := 0; i < len(args); i++ {
-		switch strings.ToLower(args[i]) {
-		case "status":
-		case "on":
-			next.Enabled = true
-		case "off":
-			next.Enabled = false
-		case "nudge":
-			if i+1 >= len(args) || (args[i+1] != "on" && args[i+1] != "off") {
+		if matched, ok := parseSISharedFlag(args, i, true, &next); matched {
+			if !ok {
 				return cur, false, false
 			}
 			i++
-			next.Nudge = args[i] == "on"
-		case "skills":
-			if i+1 >= len(args) || (args[i+1] != "on" && args[i+1] != "off") {
-				return cur, false, false
-			}
-			i++
-			next.UseSkillRubrics = args[i] == "on"
-		case "budget":
-			if i+1 >= len(args) {
-				return cur, false, false
-			}
-			i++
-			v, err := strconv.ParseFloat(args[i], 64)
-			if err != nil || v <= 0 {
-				return cur, false, false
-			}
-			next.MaxCostUSD = v
-		case "coding":
-			if i+1 >= len(args) {
-				return cur, false, false
-			}
-			i++
-			next.CodingModel = clearOrValue(args[i])
-		case "expand":
-			if i+1 >= len(args) {
-				return cur, false, false
-			}
-			i++
-			next.ExpandModel = clearOrValue(args[i])
-		case "judge":
-			if i+1 >= len(args) {
-				return cur, false, false
-			}
-			i++
-			next.JudgeModel = clearOrValue(args[i])
-		case "frontier-judge":
-			if i+1 >= len(args) {
-				return cur, false, false
-			}
-			i++
-			next.FrontierJudgeModel = clearOrValue(args[i])
-		case "nodes":
-			if i+1 >= len(args) {
-				return cur, false, false
-			}
-			i++
-			n, err := strconv.Atoi(args[i])
-			if err != nil || n <= 0 {
-				return cur, false, false
-			}
-			next.MaxNodes = n
-		case "targets":
-			if i+1 >= len(args) {
-				return cur, false, false
-			}
-			i++
-			n, err := strconv.Atoi(args[i])
-			if err != nil || n < 0 || n > 10 {
-				return cur, false, false
-			}
-			next.MaxComparisons = n
-		case "trials":
-			if i+1 >= len(args) {
-				return cur, false, false
-			}
-			i++
-			n, err := strconv.Atoi(args[i])
-			if err != nil || n <= 0 {
-				return cur, false, false
-			}
-			next.ConsistencyTrials = n
-		case "timeout":
-			if i+1 >= len(args) {
-				return cur, false, false
-			}
-			i++
-			if d, err := time.ParseDuration(args[i]); err != nil || d <= 0 {
-				return cur, false, false
-			}
-			next.MaxWallTime = args[i]
-		default:
+			continue
+		}
+		nextI, ok := parseSISettingsOnlyFlag(args, i, &next)
+		if !ok {
 			return cur, false, false
 		}
+		i = nextI
 	}
 	return next, next != cur, true
 }
@@ -215,114 +226,59 @@ func siStatus(s api.SelfImproveSettings) string {
 	)
 }
 
+func applySIRunOption(flag, val string, req *api.SelfImproveStartRequest) {
+	switch flag {
+	case "allow":
+		for _, p := range strings.Split(val, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				req.AllowPaths = append(req.AllowPaths, p)
+			}
+		}
+	case "easy":
+		req.EasyCmd = val
+	case "eval":
+		req.EvalCmd = val
+		if req.Mode == "" {
+			req.Mode = "code"
+		}
+	case "mode":
+		req.Mode = strings.ToLower(val)
+	}
+}
+
+func parseSIRunOnlyArg(args []string, i int, req *api.SelfImproveStartRequest) (int, bool) {
+	flag := strings.ToLower(args[i])
+	switch flag {
+	case "allow", "easy", "eval", "mode":
+		if i+1 >= len(args) {
+			return i, false
+		}
+		applySIRunOption(flag, args[i+1], req)
+		return i + 1, true
+	default:
+		if req.Target != "" {
+			return i, false
+		}
+		req.Target = args[i]
+		return i, true
+	}
+}
+
 func parseSIRunArgs(args []string) (api.SelfImproveStartRequest, bool) {
 	req := api.SelfImproveStartRequest{}
 	for i := 0; i < len(args); i++ {
-		a := args[i]
-		low := strings.ToLower(a)
-		switch low {
-		case "budget":
-			if i+1 >= len(args) {
+		if matched, ok := parseSISharedFlag(args, i, false, &req.Settings); matched {
+			if !ok {
 				return req, false
 			}
 			i++
-			v, err := strconv.ParseFloat(args[i], 64)
-			if err != nil || v <= 0 {
-				return req, false
-			}
-			req.Settings.MaxCostUSD = v
-		case "nodes":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			n, err := strconv.Atoi(args[i])
-			if err != nil || n <= 0 {
-				return req, false
-			}
-			req.Settings.MaxNodes = n
-		case "targets":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			n, err := strconv.Atoi(args[i])
-			if err != nil || n < 0 || n > 10 {
-				return req, false
-			}
-			req.Settings.MaxComparisons = n
-		case "trials":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			n, err := strconv.Atoi(args[i])
-			if err != nil || n <= 0 {
-				return req, false
-			}
-			req.Settings.ConsistencyTrials = n
-		case "coding":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			req.Settings.CodingModel = args[i]
-		case "expand":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			req.Settings.ExpandModel = args[i]
-		case "judge":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			req.Settings.JudgeModel = args[i]
-		case "frontier-judge":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			req.Settings.FrontierJudgeModel = args[i]
-		case "allow":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			for _, p := range strings.Split(args[i], ",") {
-				if p = strings.TrimSpace(p); p != "" {
-					req.AllowPaths = append(req.AllowPaths, p)
-				}
-			}
-		case "easy":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			req.EasyCmd = args[i]
-		case "eval":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			req.EvalCmd = args[i]
-			if req.Mode == "" {
-				req.Mode = "code"
-			}
-		case "mode":
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			req.Mode = strings.ToLower(args[i])
-		default:
-			if req.Target == "" {
-				req.Target = a
-			} else {
-				return req, false
-			}
+			continue
 		}
+		nextI, ok := parseSIRunOnlyArg(args, i, &req)
+		if !ok {
+			return req, false
+		}
+		i = nextI
 	}
 	return req, true
 }
@@ -438,23 +394,27 @@ func siStop(ctx context.Context, args []string, app *App) {
 	fmt.Println(i18n.T("si.stopped", "run", safe(res.RunID), "status", safe(res.Status)))
 }
 
+func filterSIRuns(runs []api.SelfImproveRun, runID string) []api.SelfImproveRun {
+	for _, r := range runs {
+		if r.RunID == runID {
+			return []api.SelfImproveRun{r}
+		}
+	}
+	return nil
+}
+
 func siResults(ctx context.Context, args []string, app *App) {
 	runs, err := app.Workspace.ListSelfImproveRuns(ctx, 10)
 	if err != nil {
 		fmt.Printf("%s✗ %s%s\n", Red, i18n.T("si.failed", "error", safe(err.Error())), Reset)
 		return
 	}
+	if len(args) > 0 {
+		runs = filterSIRuns(runs, args[0])
+	}
 	if len(runs) == 0 {
 		fmt.Println(i18n.T("si.no_runs"))
 		return
-	}
-	if len(args) > 0 {
-		for _, r := range runs {
-			if r.RunID == args[0] {
-				runs = []api.SelfImproveRun{r}
-				break
-			}
-		}
 	}
 	for _, r := range runs {
 		fmt.Println(i18n.T("si.run_row",
@@ -472,9 +432,8 @@ func siResults(ctx context.Context, args []string, app *App) {
 	}
 }
 
-func siDiff(ctx context.Context, args []string, app *App) {
-	nodeID := -1
-	var runID string
+func parseSINodeArgs(args []string) (runID string, nodeID int) {
+	nodeID = -1
 	for _, a := range args {
 		if n, err := strconv.Atoi(strings.TrimPrefix(a, "#")); err == nil {
 			nodeID = n
@@ -482,6 +441,11 @@ func siDiff(ctx context.Context, args []string, app *App) {
 			runID = a
 		}
 	}
+	return runID, nodeID
+}
+
+func siDiff(ctx context.Context, args []string, app *App) {
+	runID, nodeID := parseSINodeArgs(args)
 	d, err := app.Workspace.GetSelfImproveDiff(ctx, runID, nodeID)
 	if err != nil {
 		fmt.Printf("%s✗ %s%s\n", Red, i18n.T("si.failed", "error", safe(err.Error())), Reset)
@@ -496,15 +460,7 @@ func siDiff(ctx context.Context, args []string, app *App) {
 }
 
 func siApply(ctx context.Context, args []string, app *App) {
-	nodeID := -1
-	var runID string
-	for _, a := range args {
-		if n, err := strconv.Atoi(strings.TrimPrefix(a, "#")); err == nil {
-			nodeID = n
-		} else if runID == "" {
-			runID = a
-		}
-	}
+	runID, nodeID := parseSINodeArgs(args)
 	if nodeID < 0 {
 		fmt.Printf("%s%s%s\n", Yellow, i18n.T("si.apply_usage"), Reset)
 		return

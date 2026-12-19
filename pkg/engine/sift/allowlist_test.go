@@ -127,3 +127,142 @@ func TestParseBenchmarkScore(t *testing.T) {
 	require.Error(t, ValidatePatchPaths(ModeCode, []string{"bench.sh"}, []string{"**/*.go"}, []string{"bench.sh"}, nil))
 	assert.Equal(t, []string{"a.go", "b.go"}, NormalizeAllowPaths([]string{" a.go ", "", "a.go", "b.go"}))
 }
+
+func TestAllowlistEdgeCases(t *testing.T) {
+	cases := []struct {
+		name    string
+		mode    string
+		changed []string
+		allow   []string
+		deny    []string
+		wantErr string
+	}{
+		{
+			name:    "empty patch path",
+			mode:    ModeHarness,
+			changed: []string{"   "},
+			allow:   []string{".agents/**"},
+			wantErr: "empty patch path",
+		},
+		{
+			name:    "dot path rejected as traversal",
+			mode:    ModeHarness,
+			changed: []string{"."},
+			allow:   []string{"**"},
+			wantErr: "path traversal",
+		},
+		{
+			name:    "skips empty and dot globs in allow list",
+			mode:    ModeHarness,
+			changed: []string{".agents/AGENTS.md"},
+			allow:   []string{"", " ", ".", ".agents/AGENTS.md"},
+		},
+		{
+			name:    "collapses consecutive double stars",
+			mode:    ModeHarness,
+			changed: []string{".agents/skills/go/SKILL.md"},
+			allow:   []string{".agents/**/**/SKILL.md"},
+		},
+		{
+			name:    "double star non-matching suffix returns false",
+			mode:    ModeHarness,
+			changed: []string{".agents/skills/go/README.md"},
+			allow:   []string{".agents/**/SKILL.md"},
+			wantErr: "outside allow_paths",
+		},
+		{
+			name:    "pattern longer than candidate path segments",
+			mode:    ModeHarness,
+			changed: []string{"a/b"},
+			allow:   []string{"a/b/c"},
+			wantErr: "outside allow_paths",
+		},
+		{
+			name:    "code mode permits evals when allowed",
+			mode:    ModeCode,
+			changed: []string{".agents/evals/suite.md"},
+			allow:   []string{".agents/evals/**"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidatePatchPaths(tc.mode, tc.changed, tc.allow, tc.deny, nil)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}
+
+func TestParseBenchmarkScoreEdgeCases(t *testing.T) {
+	okCases := []struct {
+		name      string
+		format    string
+		stdout    string
+		exitCode  int
+		wantScore float64
+		wantSum   string
+	}{
+		{name: "empty format defaults to auto with exit 0", format: "", stdout: "all good", exitCode: 0, wantScore: 1.0, wantSum: "exit 0"},
+		{name: "exit format with non-zero code", format: "exit", stdout: "failed", exitCode: 3, wantScore: 0.0, wantSum: "exit 3"},
+		{name: "auto format falls back to exit 0", format: "auto", stdout: "plain ok output", exitCode: 0, wantScore: 1.0, wantSum: "exit 0"},
+		{name: "json skips malformed lines before valid json", format: "json", stdout: "{\"score\": 0.75}\n{not valid json}\n", exitCode: 0, wantScore: 0.75, wantSum: "score=0.750"},
+		{name: "json clamps negative score to 0", format: "json", stdout: `{"score": -0.5}`, exitCode: 0, wantScore: 0.0, wantSum: "score=0.000"},
+		{name: "json clamps score above 100 to 1", format: "json", stdout: `{"score": 150}`, exitCode: 0, wantScore: 1.0, wantSum: "score=1.000"},
+		{name: "ratio clamps value above 100 to 1", format: "ratio", stdout: "score: 120", exitCode: 0, wantScore: 1.0, wantSum: "score=1.000"},
+	}
+	for _, tc := range okCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sc, sum, err := ParseBenchmarkScore(tc.format, tc.stdout, tc.exitCode)
+			require.NoError(t, err)
+			assert.InDelta(t, tc.wantScore, sc, 1e-6)
+			assert.Equal(t, tc.wantSum, sum)
+		})
+	}
+
+	errCases := []struct {
+		name   string
+		format string
+		stdout string
+	}{
+		{name: "json ignores zero total and errors", format: "json", stdout: `{"passed": 0, "total": 0}`},
+		{name: "ratio ignores passed greater than total", format: "ratio", stdout: "12/10"},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := ParseBenchmarkScore(tc.format, tc.stdout, 0)
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestValidateGitSymlinkModes(t *testing.T) {
+	t.Run("ValidateGitDiffRaw allows regular files and rejects mode 120000", func(t *testing.T) {
+		okRaw := ":100644 100644 aaa bbb M\t.agents/AGENTS.md\n:100644 000000 aaa 000 D\t.agents/rules/old.md\nmalformed-line\n:no-tab-line\n"
+		require.NoError(t, ValidateGitDiffRaw(okRaw))
+
+		badNew := ":000000 120000 000 bbb A\t.agents/rules/link.md\n"
+		err := ValidateGitDiffRaw(badNew)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "120000")
+
+		badOld := ":120000 000000 aaa 000 D\t.agents/rules/old-link.md\n"
+		err = ValidateGitDiffRaw(badOld)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "120000")
+	})
+
+	t.Run("ValidateGitIndexEntries allows regular entries and rejects mode 120000", func(t *testing.T) {
+		okIndex := "100644 abcdef 0\t.agents/AGENTS.md\n100755 abcdef 0\tscript.sh\n\nno-tab\n"
+		require.NoError(t, ValidateGitIndexEntries(okIndex))
+
+		badIndex := "120000 abcdef 0\t.agents/rules/evil.md\n"
+		err := ValidateGitIndexEntries(badIndex)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "120000")
+	})
+}

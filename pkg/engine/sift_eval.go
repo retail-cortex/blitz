@@ -20,14 +20,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/api"
-	"github.com/retail-cortex/blitz/pkg/atomicfile"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/evals"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
@@ -35,388 +33,96 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine/sift"
 	"github.com/retail-cortex/blitz/pkg/engine/skills"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
-	"github.com/retail-cortex/blitz/pkg/worktree"
 )
 
-func (w *Workspace) siftCheckpointDir() string {
-	return filepath.Join(w.StorageDir(), "sift", w.storeID(), "runs")
-}
-
-// StartSelfImprove executes a budget-constrained, disaggregated SIFT tree-search
-// run over isolated git worktrees and returns the final checkpoint summary
-// (Implements: SIFT-03, SIFT-04, SIFT-05, SIFT-10, SIFT-15).
-func (w *Workspace) StartSelfImprove(ctx context.Context, req api.SelfImproveStartRequest, on func(api.SelfImproveRun)) (api.SelfImproveRun, error) {
-	cfg := w.settings()
-	var sess sift.Settings
-	if req.SessionID != "" && w.storage != nil {
-		if stored, err := w.storage.SelfImprove(req.SessionID); err == nil {
-			sess = stored
-		}
+// buildSiftSkillRubric assembles concise rubric bullets from the active
+// code-review skill and matching language/stack skills (Implements: SIFT-07).
+func (w *Workspace) buildSiftSkillRubric(changedPaths []string) sift.SkillRubric {
+	if w.skills == nil {
+		return sift.SkillRubric{}
 	}
-	settings := apiToSiftSettings(req.Settings).Resolve(w.siftBase())
-	if req.Settings.MaxCostUSD == 0 && sess.MaxCostUSD > 0 {
-		settings.MaxCostUSD = sess.MaxCostUSD
-	}
-	if req.Settings.CodingModel == "" && sess.CodingModel != "" {
-		settings.CodingModel = sess.CodingModel
-	}
-	if req.Settings.ExpandModel == "" && sess.ExpandModel != "" {
-		settings.ExpandModel = sess.ExpandModel
-	}
-	if req.Settings.JudgeModel == "" && sess.JudgeModel != "" {
-		settings.JudgeModel = sess.JudgeModel
-	}
-	if req.Settings.FrontierJudgeModel == "" && sess.FrontierJudgeModel != "" {
-		settings.FrontierJudgeModel = sess.FrontierJudgeModel
-	}
-	if req.Settings.MaxNodes == 0 && sess.MaxNodes > 0 {
-		settings.MaxNodes = sess.MaxNodes
-	}
-
-	rec, err := w.RecommendSelfImprove(ctx, api.SelfImproveRecommendRequest{
-		SessionID: req.SessionID,
-		Target:    req.Target,
-		Mode:      req.Mode,
-		Overrides: siftAPI(settings, w.siftBase()),
-	})
-	if err != nil {
-		return api.SelfImproveRun{}, err
-	}
-	settings.CodingModel = rec.CodingModel
-	settings.ExpandModel = rec.ExpandModel
-	settings.JudgeModel = rec.JudgeModel
-	settings.FrontierJudgeModel = rec.FrontierJudgeModel
-
-	_, mode, customTarget := w.resolveSelfImproveTarget(req.Target, req.Mode)
-	allowPaths := sift.NormalizeAllowPaths(req.AllowPaths)
-	easyCmd := strings.TrimSpace(req.EasyCmd)
-	evalCmd := strings.TrimSpace(req.EvalCmd)
-	scoreFmt := strings.TrimSpace(req.ScoreFormat)
-	cmdTimeout := 5 * time.Minute
-	if customTarget != nil {
-		if len(allowPaths) == 0 {
-			allowPaths = sift.NormalizeAllowPaths(customTarget.AllowPaths)
-		}
-		if easyCmd == "" {
-			easyCmd = strings.TrimSpace(customTarget.EasyCmd)
-		}
-		if evalCmd == "" {
-			evalCmd = strings.TrimSpace(customTarget.EvalCmd)
-		}
-		if scoreFmt == "" {
-			scoreFmt = strings.TrimSpace(customTarget.ScoreFormat)
-		}
-		if d, derr := time.ParseDuration(strings.TrimSpace(customTarget.CmdTimeout)); derr == nil && d > 0 {
-			cmdTimeout = d
-		}
-	}
-	if len(allowPaths) == 0 && mode == sift.ModeHarness {
-		allowPaths = sift.NormalizeAllowPaths(cfg.SelfImprove.Resolve().AllowPaths)
-	}
-	if mode == sift.ModeCode {
-		if evalCmd == "" {
-			return api.SelfImproveRun{}, errors.New("sift code mode requires eval_cmd (configure [self_improve.targets.<name>] or pass eval <cmd>)")
-		}
-		if len(allowPaths) == 0 {
-			return api.SelfImproveRun{}, errors.New("sift code mode requires explicit allow_paths")
-		}
-	}
-
-	// Refuse unpriced models up-front unless allow_unpriced is set (SIFT-10).
-	if !settings.AllowUnpricedModels() {
-		if (!rec.CodingPriced && mode == sift.ModeHarness) || !rec.ExpandPriced || !rec.JudgePriced || (settings.FrontierJudgeModel != "" && !rec.FrontierPriced) {
-			return api.SelfImproveRun{}, fmt.Errorf("%w; configure [pricing] or set allow_unpriced = true", sift.ErrUnpricedModel)
-		}
-	}
-
-	runID := "si-" + newRunID()
-	runCtx, cancel := context.WithCancel(ctx)
-	w.siftMu.Lock()
-	if w.siftRuns == nil {
-		w.siftRuns = make(map[string]context.CancelFunc)
-	}
-	w.siftRuns[runID] = cancel
-	w.siftMu.Unlock()
-	defer func() {
-		cancel()
-		w.siftMu.Lock()
-		delete(w.siftRuns, runID)
-		w.siftMu.Unlock()
-	}()
-
-	habitProfile := w.buildHabitProfile()
-
-	// Prepare immutable Harness evaluation definition from the base workspace
-	// (never from candidate worktrees; SIFT-11).
-	var harnessEval evals.Eval
-	var skillTarget string
-	var synthesizedCases []evals.Case
-	if mode == sift.ModeHarness {
-		if sk, ok := strings.CutPrefix(rec.Target, api.SkillEvalPrefix); ok {
-			skillTarget = sk
-			if _, ok := w.skills.Get(sk); !ok {
-				return api.SelfImproveRun{}, fmt.Errorf("%w: skill %q", api.ErrUnknownEval, sk)
-			}
-		} else if rec.Target == "habits" || rec.Target == "prompts" {
-			promptFiles := w.collectPromptSnapshotFiles()
-			cases, synUsage, synErr := sift.SynthesizeHabitCases(runCtx, w.siftAsk, settings.ExpandModel, habitProfile, promptFiles, 6)
-			if synErr != nil {
-				return api.SelfImproveRun{}, fmt.Errorf("synthesizing habit consistency cases: %w", synErr)
-			}
-			_ = synUsage
-			synthesizedCases = cases
-			harnessEval = evals.Eval{Name: rec.Target, Near: evals.Judge, Cases: cases}
-		} else {
-			loaded, _, evalErr := w.eval(rec.Target)
-			if evalErr != nil {
-				return api.SelfImproveRun{}, evalErr
-			}
-			if loaded.Problem != "" {
-				return api.SelfImproveRun{}, fmt.Errorf("%w: %s", api.ErrEvalNotRunnable, loaded.Problem)
-			}
-			harnessEval = loaded
-		}
-	}
-
-	baseCfg := cfg.SelfImprove.Resolve()
-	orchCfg := sift.RunConfig{
-		RunID:             runID,
-		Workspace:         w.Dir(),
-		Target:            rec.Target,
-		Mode:              mode,
-		Settings:          settings,
-		AllowPaths:        allowPaths,
-		CheckpointDir:     w.siftCheckpointDir(),
-		BTAlpha:           baseCfg.BTAlpha,
-		BTBeta:            baseCfg.BTBeta,
-		BTEta:             baseCfg.BTEta,
-		BTLambda:          baseCfg.BTLambda,
-		ExpandConcurrency: baseCfg.ExpandConcurrency,
-		EvalConcurrency:   baseCfg.EvalConcurrency,
-		EstExpandUSD:      max(0.01, rec.EstExpandUSD/float64(max(1, settings.MaxNodes-1))),
-		EstJudgeUSD:       max(0.005, rec.EstJudgeUSD/float64(max(1, (settings.MaxNodes-1)*max(1, settings.MaxComparisons)))),
-		EstEvalUSD:        max(0.01, rec.EstEvalUSD/float64(max(1, settings.MaxNodes))),
-		CodingPriced:      rec.CodingPriced,
-		ExpandPriced:      rec.ExpandPriced,
-		JudgePriced:       rec.JudgePriced,
-		FrontierPriced:    rec.FrontierPriced,
-	}
-
-	var easyGateFn func(context.Context, sift.Node) (sift.EvalOutcome, error)
-	if mode == sift.ModeCode && easyCmd != "" {
-		easyGateFn = func(gctx context.Context, node sift.Node) (sift.EvalOutcome, error) {
-			return w.siftEvalCodeCmd(gctx, node, easyCmd, "exit", cmdTimeout)
-		}
-	} else if mode == sift.ModeHarness && len(harnessEval.Cases) >= 4 && baseCfg.EasyGateCases > 0 {
-		gateCases := min(baseCfg.EasyGateCases, len(harnessEval.Cases))
-		easyEval := harnessEval
-		easyEval.Cases = slices.Clone(harnessEval.Cases[:gateCases])
-		easyGateFn = func(gctx context.Context, node sift.Node) (sift.EvalOutcome, error) {
-			out, err := w.siftEvalHarnessNode(gctx, node, settings.CodingModel, easyEval, "", 1)
-			if err == nil {
-				out.Passed = out.Score > 0
-			}
-			return out, err
-		}
-	}
-	_ = synthesizedCases
-
-	orch := sift.NewOrchestrator(orchCfg, sift.Callbacks{
-		Expand: func(ectx context.Context, parent sift.Node, parentFailures string) (sift.CandidatePatch, error) {
-			return w.siftExpandNode(ectx, mode, rec.Target, settings, allowPaths, habitProfile, parent, parentFailures)
-		},
-		EvaluateEasy: easyGateFn,
-		EvaluateFull: func(vctx context.Context, node sift.Node) (sift.EvalOutcome, error) {
-			if mode == sift.ModeCode {
-				return w.siftEvalCodeCmd(vctx, node, evalCmd, scoreFmt, cmdTimeout)
-			}
-			return w.siftEvalHarnessNode(vctx, node, settings.CodingModel, harnessEval, skillTarget, max(1, settings.ConsistencyTrials))
-		},
-		Judge: func(jctx context.Context, model string, candA, candB map[string]string) (int, string, api.Usage, error) {
-			var rubric sift.SkillRubric
-			if settings.UseSkillRubricsEnabled() {
-				changed := make([]string, 0, len(candA)+len(candB))
-				for k := range candA {
-					changed = append(changed, k)
-				}
-				for k := range candB {
-					changed = append(changed, k)
-				}
-				rubric = w.buildSiftSkillRubric(changed)
-			}
-			return sift.PairwiseJudge(jctx, w.siftAsk, model, mode, habitProfile, rubric, candA, candB)
-		},
-		CleanupNode: func(node sift.Node) {
-			w.siftRemoveWorktree(node.Worktree, true)
-		},
-		OnProgress: func(cp sift.Checkpoint) {
-			if on != nil {
-				on(checkpointToAPI(cp))
-			}
-		},
-	})
-
-	res, err := orch.Run(runCtx)
-	apiRun := checkpointToAPI(res.Checkpoint)
-	if err != nil {
-		return apiRun, err
-	}
-	return apiRun, nil
-}
-
-// StopSelfImprove cancels an active SIFT run (or all active runs when runID
-// is empty) and returns the latest persisted checkpoint snapshot (Implements: SIFT-16).
-func (w *Workspace) StopSelfImprove(_ context.Context, runID string) (api.SelfImproveRun, error) {
-	w.siftMu.Lock()
-	if runID == "" {
-		for _, cancel := range w.siftRuns {
-			cancel()
-		}
-	} else if cancel, ok := w.siftRuns[runID]; ok {
-		cancel()
-	}
-	w.siftMu.Unlock()
-
-	if runID != "" {
-		if cp, err := sift.LoadCheckpoint(w.siftCheckpointDir(), runID); err == nil {
-			return checkpointToAPI(cp), nil
-		}
-	}
-	list, err := w.ListSelfImproveRuns(context.Background(), 1)
-	if err != nil || len(list) == 0 {
-		return api.SelfImproveRun{RunID: runID, Status: string(sift.StatusStopped)}, nil
-	}
-	return list[0], nil
-}
-
-// ListSelfImproveRuns lists saved SIFT checkpoints newest first (Implements: SIFT-16).
-func (w *Workspace) ListSelfImproveRuns(_ context.Context, limit int) ([]api.SelfImproveRun, error) {
-	cps, err := sift.ListCheckpoints(w.siftCheckpointDir())
-	if err != nil {
-		return nil, err
-	}
-	if limit > 0 && len(cps) > limit {
-		cps = cps[:limit]
-	}
-	out := make([]api.SelfImproveRun, len(cps))
-	for i, cp := range cps {
-		out[i] = checkpointToAPI(cp)
-	}
-	return out, nil
-}
-
-// GetSelfImproveDiff returns the unified diff for nodeID in runID against HEAD
-// (Implements: SIFT-15, SIFT-16).
-func (w *Workspace) GetSelfImproveDiff(ctx context.Context, runID string, nodeID int) (api.SelfImproveDiff, error) {
-	cp, nd, err := w.findSiftNode(runID, nodeID)
-	if err != nil {
-		return api.SelfImproveDiff{}, err
-	}
-	if nd.Branch == "" {
-		return api.SelfImproveDiff{RunID: cp.RunID, NodeID: nd.ID, Summary: nd.Summary}, nil
-	}
-	diff, err := gitOutput(ctx, w.Dir(), "diff", "HEAD.."+nd.Branch)
-	if err != nil {
-		return api.SelfImproveDiff{}, fmt.Errorf("git diff %s: %w", nd.Branch, err)
-	}
-	return api.SelfImproveDiff{
-		RunID:        cp.RunID,
-		NodeID:       nd.ID,
-		Branch:       nd.Branch,
-		Summary:      nd.Summary,
-		ChangedFiles: slices.Clone(nd.ChangedFiles),
-		Diff:         diff,
-	}, nil
-}
-
-// ApplySelfImproveNode applies nodeID's validated allow-listed changes from its
-// isolated branch into the workspace only upon explicit user action, reloads
-// instructions/agents, and settles candidate worktrees (Implements: SIFT-15).
-func (w *Workspace) ApplySelfImproveNode(ctx context.Context, runID string, nodeID int) (api.SelfImproveDiff, error) {
-	cp, nd, err := w.findSiftNode(runID, nodeID)
-	if err != nil {
-		return api.SelfImproveDiff{}, err
-	}
-	if nd.Branch == "" {
-		return api.SelfImproveDiff{}, fmt.Errorf("node %d has no candidate branch to apply", nodeID)
-	}
-	namesOut, err := gitOutput(ctx, w.Dir(), "diff", "--name-only", "HEAD.."+nd.Branch)
-	if err != nil {
-		return api.SelfImproveDiff{}, fmt.Errorf("diffing %s: %w", nd.Branch, err)
-	}
-	var changed []string
-	for line := range strings.SplitSeq(namesOut, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			changed = append(changed, line)
-		}
-	}
-	if err := sift.ValidatePatchPaths(cp.Mode, changed, cp.AllowPaths, nil, w.agents.IsBuiltin); err != nil {
-		return api.SelfImproveDiff{}, err
-	}
-	diff, _ := gitOutput(ctx, w.Dir(), "diff", "HEAD.."+nd.Branch)
-
-	for _, rel := range changed {
-		dst := filepath.Join(w.Dir(), filepath.FromSlash(rel))
-		content, showErr := gitShowFile(ctx, w.Dir(), nd.Branch+":"+rel)
-		if showErr != nil {
-			// File was deleted on candidate branch.
-			if _, statErr := os.Stat(dst); statErr == nil {
-				if rmErr := os.Remove(dst); rmErr != nil {
-					return api.SelfImproveDiff{}, rmErr
-				}
-			}
+	want := w.wantedSiftRubricSkills(changedPaths)
+	var names []string
+	var buf strings.Builder
+	for _, name := range want {
+		sk, ok := w.skills.Get(name)
+		if !ok {
 			continue
 		}
-		if err := atomicfile.MkdirWrite(dst, content, 0o755, 0o644); err != nil {
-			return api.SelfImproveDiff{}, err
+		names = append(names, name)
+		appendBuiltinRubricSkill(&buf, name, sk)
+		if buf.Len() >= siftDefaultRubricBytes {
+			break
 		}
 	}
-
-	if cp.Mode == sift.ModeHarness {
-		_, _ = w.ReloadMemory(context.WithoutCancel(ctx))
-		w.RefreshAgents(context.WithoutCancel(ctx))
-		w.reloadSkills()
-	}
-	for _, n := range cp.Nodes {
-		if n.Worktree != "" {
-			w.siftRemoveWorktree(n.Worktree, true)
+	for _, sk := range w.skills.List() {
+		if slices.Contains(names, sk.Name) || strings.HasPrefix(sk.Path, "builtin://") {
+			continue
+		}
+		names = append(names, sk.Name)
+		fmt.Fprintf(&buf, "### Workspace Skill: %s\n%s\n", sk.Name, strings.TrimSpace(sk.Description))
+		if buf.Len() >= siftDefaultRubricBytes {
+			break
 		}
 	}
-	return api.SelfImproveDiff{
-		RunID:        cp.RunID,
-		NodeID:       nd.ID,
-		Branch:       nd.Branch,
-		Summary:      nd.Summary,
-		ChangedFiles: changed,
-		Diff:         diff,
-	}, nil
+	summary := strings.TrimSpace(buf.String())
+	if len(summary) > siftDefaultRubricBytes {
+		summary = summary[:siftDefaultRubricBytes] + "\n...[truncated]"
+	}
+	return sift.SkillRubric{Skills: names, Summary: summary}
 }
 
-func (w *Workspace) findSiftNode(runID string, nodeID int) (sift.Checkpoint, sift.Node, error) {
-	if runID == "" {
-		cps, err := sift.ListCheckpoints(w.siftCheckpointDir())
-		if err != nil || len(cps) == 0 {
-			return sift.Checkpoint{}, sift.Node{}, errors.New("no SIFT runs found")
-		}
-		runID = cps[0].RunID
-	}
-	cp, err := sift.LoadCheckpoint(w.siftCheckpointDir(), runID)
-	if err != nil {
-		return sift.Checkpoint{}, sift.Node{}, err
-	}
-	if nodeID < 0 {
-		nodeID = cp.BestNodeID
-	}
-	for _, nd := range cp.Nodes {
-		if nd.ID == nodeID {
-			return cp, nd, nil
+func (w *Workspace) wantedSiftRubricSkills(changedPaths []string) []string {
+	want := []string{"code-review", "testing-tdd"}
+	addUnique := func(items ...string) {
+		for _, item := range items {
+			if !slices.Contains(want, item) {
+				want = append(want, item)
+			}
 		}
 	}
-	return sift.Checkpoint{}, sift.Node{}, fmt.Errorf("node %d not found in run %s", nodeID, runID)
+	for _, lang := range w.detectWorkspaceStack() {
+		switch lang {
+		case "go", "python":
+			addUnique(lang)
+		case "typescript":
+			addUnique("typescript", "react")
+		}
+	}
+	for _, p := range changedPaths {
+		addUnique(skillsForPathExt(strings.ToLower(filepath.Ext(p)))...)
+	}
+	return want
+}
+
+func skillsForPathExt(ext string) []string {
+	switch ext {
+	case ".go":
+		return []string{"go"}
+	case ".py":
+		return []string{"python"}
+	case ".tsx", ".jsx":
+		return []string{"typescript", "react"}
+	case ".ts", ".js":
+		return []string{"typescript"}
+	case ".sql":
+		return []string{"sql"}
+	default:
+		return nil
+	}
+}
+
+func appendBuiltinRubricSkill(buf *strings.Builder, name string, sk *skills.Skill) {
+	fmt.Fprintf(buf, "### Skill: %s\n%s\n", name, strings.TrimSpace(sk.Description))
+	if name == "code-review" {
+		if ref, err := sk.ReadScript("references/checklist.md"); err == nil {
+			buf.WriteString(strings.TrimSpace(string(ref)) + "\n")
+		}
+	}
 }
 
 func (w *Workspace) siftAsk(ctx context.Context, modelRef, system, user string) (string, api.Usage, error) {
-	cfg := w.settings()
+	cfg := w.siftConfig()
 	llm, err := w.newModel(ctx, cfg, modelRef)
 	if err != nil {
 		return "", api.Usage{}, err
@@ -450,6 +156,27 @@ func (w *Workspace) collectPromptSnapshotFiles() map[string]string {
 	return out
 }
 
+func (w *Workspace) openSiftCandidateWorkspace(ctx context.Context, dir, modelRef, permissionMode string) (*Workspace, error) {
+	candCfg := *w.siftConfig()
+	candCfg.Tools.WorkspaceDir = dir
+	candCfg.Blitz.DefaultModel = modelRef
+	if permissionMode != "" {
+		candCfg.Blitz.PermissionMode = permissionMode
+	}
+	candCfg.Audit.Enabled = false
+	candCfg.Search.Enabled = false
+	candCfg.Workers.Enabled = false
+	candCfg.MCP.Servers = nil
+	candCfg.Hooks = config.HooksConfig{}
+	candCfg.LSP = nil
+
+	llm, err := w.newModel(ctx, &candCfg, modelRef)
+	if err != nil {
+		return nil, err
+	}
+	return Open(ctx, &candCfg, Options{Model: llm, NewModel: w.newModel, Workers: w.workerStore})
+}
+
 func (w *Workspace) siftExpandNode(
 	ctx context.Context,
 	mode, target string,
@@ -459,8 +186,7 @@ func (w *Workspace) siftExpandNode(
 	parent sift.Node,
 	parentFailures string,
 ) (sift.CandidatePatch, error) {
-	parentRef := cmp.Or(parent.Branch, "HEAD")
-	wt, err := w.siftCreateWorktree(parentRef)
+	wt, err := w.siftCreateWorktree(cmp.Or(parent.Branch, "HEAD"))
 	if err != nil {
 		return sift.CandidatePatch{}, err
 	}
@@ -471,22 +197,7 @@ func (w *Workspace) siftExpandNode(
 		}
 	}()
 
-	candCfg := *w.settings()
-	candCfg.Tools.WorkspaceDir = wt.Path
-	candCfg.Blitz.DefaultModel = settings.ExpandModel
-	candCfg.Blitz.PermissionMode = "accept-edits"
-	candCfg.Audit.Enabled = false
-	candCfg.Search.Enabled = false
-	candCfg.Workers.Enabled = false
-	candCfg.MCP.Servers = nil
-	candCfg.Hooks = config.HooksConfig{}
-	candCfg.LSP = nil
-
-	expandLLM, err := w.newModel(ctx, &candCfg, settings.ExpandModel)
-	if err != nil {
-		return sift.CandidatePatch{}, err
-	}
-	candWS, err := Open(ctx, &candCfg, Options{Model: expandLLM, NewModel: w.newModel, Workers: w.workerStore})
+	candWS, err := w.openSiftCandidateWorkspace(ctx, wt.Path, settings.ExpandModel, "accept-edits")
 	if err != nil {
 		return sift.CandidatePatch{}, err
 	}
@@ -507,26 +218,11 @@ func (w *Workspace) siftExpandNode(
 		return sift.CandidatePatch{Usage: usage}, turnErr
 	}
 
-	changed, err := gitChangedPaths(ctx, wt.Path)
+	changed, files, err := w.validateAndCommitCandidate(ctx, wt.Path, mode, allowPaths, parent.ID)
 	if err != nil {
 		return sift.CandidatePatch{Usage: usage}, err
 	}
-	if err := sift.ValidatePatchPaths(mode, changed, allowPaths, nil, w.agents.IsBuiltin); err != nil {
-		return sift.CandidatePatch{Usage: usage}, err
-	}
-	if err := gitCommitPaths(ctx, wt.Path, changed, fmt.Sprintf("sift: candidate from node %d", parent.ID)); err != nil {
-		return sift.CandidatePatch{Usage: usage}, err
-	}
-	files := make(map[string]string, len(changed))
-	for _, rel := range changed {
-		if data, rerr := os.ReadFile(filepath.Join(wt.Path, filepath.FromSlash(rel))); rerr == nil {
-			files[rel] = string(data)
-		}
-	}
-	summary := strings.TrimSpace(firstSummaryLine(output))
-	if summary == "" {
-		summary = fmt.Sprintf("edited %s", strings.Join(changed, ", "))
-	}
+	summary := cmp.Or(strings.TrimSpace(firstSummaryLine(output)), fmt.Sprintf("edited %s", strings.Join(changed, ", ")))
 	cleanupOnErr = false
 	return sift.CandidatePatch{
 		Branch:       wt.Branch,
@@ -538,9 +234,32 @@ func (w *Workspace) siftExpandNode(
 	}, nil
 }
 
+func (w *Workspace) validateAndCommitCandidate(ctx context.Context, wtPath, mode string, allowPaths []string, parentID int) ([]string, map[string]string, error) {
+	changed, err := gitChangedPaths(ctx, wtPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := sift.ValidatePatchPaths(mode, changed, allowPaths, nil, w.agents.IsBuiltin); err != nil {
+		return nil, nil, err
+	}
+	if err := gitRejectWorktreeSymlinks(wtPath, changed); err != nil {
+		return nil, nil, err
+	}
+	if err := gitCommitPaths(ctx, wtPath, changed, fmt.Sprintf("sift: candidate from node %d", parentID)); err != nil {
+		return nil, nil, err
+	}
+	files := make(map[string]string, len(changed))
+	for _, rel := range changed {
+		if data, rerr := os.ReadFile(filepath.Join(wtPath, filepath.FromSlash(rel))); rerr == nil {
+			files[rel] = string(data)
+		}
+	}
+	return changed, files, nil
+}
+
 func (w *Workspace) siftEvalCodeCmd(ctx context.Context, node sift.Node, command, scoreFmt string, timeout time.Duration) (sift.EvalOutcome, error) {
 	dir := cmp.Or(node.Worktree, w.Dir())
-	cfg := w.settings()
+	cfg := w.siftConfig()
 	writable := append(tools.DefaultShellWritableDirs(), dir)
 	sb, err := tools.NewOSSandbox(tools.OSSandboxSpec{
 		Mode:         tools.ShellSandboxMode(cmp.Or(cfg.Sandbox.Shell, string(tools.SandboxAuto))),
@@ -580,25 +299,9 @@ func (w *Workspace) siftEvalCodeCmd(ctx context.Context, node sift.Node, command
 }
 
 func (w *Workspace) siftEvalHarnessNode(ctx context.Context, node sift.Node, codingModel string, e evals.Eval, skillTarget string, trials int) (sift.EvalOutcome, error) {
-	evalDir := cmp.Or(node.Worktree, w.Dir())
-	var evalWS *Workspace
-	if node.Worktree == "" {
-		evalWS = w
-	} else {
-		candCfg := *w.settings()
-		candCfg.Tools.WorkspaceDir = evalDir
-		candCfg.Blitz.DefaultModel = codingModel
-		candCfg.Audit.Enabled = false
-		candCfg.Search.Enabled = false
-		candCfg.Workers.Enabled = false
-		candCfg.MCP.Servers = nil
-		candCfg.Hooks = config.HooksConfig{}
-		candCfg.LSP = nil
-		codingLLM, cerr := w.newModel(ctx, &candCfg, codingModel)
-		if cerr != nil {
-			return sift.EvalOutcome{}, cerr
-		}
-		opened, err := Open(ctx, &candCfg, Options{Model: codingLLM, NewModel: w.newModel, Workers: w.workerStore})
+	evalWS := w
+	if node.Worktree != "" {
+		opened, err := w.openSiftCandidateWorkspace(ctx, node.Worktree, codingModel, "")
 		if err != nil {
 			return sift.EvalOutcome{}, err
 		}
@@ -609,70 +312,15 @@ func (w *Workspace) siftEvalHarnessNode(ctx context.Context, node sift.Node, cod
 	var totalUsage api.Usage
 	var trialScores []float64
 	var failBuf strings.Builder
-
 	for t := range trials {
 		if ctx.Err() != nil {
 			break
 		}
-		var run api.EvalRun
-		if skillTarget != "" {
-			sk, ok := w.skills.Get(skillTarget)
-			if !ok {
-				return sift.EvalOutcome{}, fmt.Errorf("%w: skill %q", api.ErrUnknownEval, skillTarget)
-			}
-			// Load skill from base workspace if built-in, else candidate worktree's version.
-			if csk, ok := evalWS.skills.Get(skillTarget); ok {
-				sk = csk
-			}
-			list := skills.Scenarios(sk)
-			if len(list) == 0 {
-				return sift.EvalOutcome{}, fmt.Errorf("%w: skill %q has no scenarios", api.ErrEvalNotRunnable, skillTarget)
-			}
-			scorerFn, err := evalWS.evalScorer(ctx, evals.Eval{Near: evals.Judge})
-			if err != nil {
-				return sift.EvalOutcome{}, err
-			}
-			agent, _ := evalWS.skillAgent(sk, "")
-			for _, sc := range list {
-				r := evalWS.runScenario(ctx, sk, sc, agent, scorerFn)
-				run.Results = append(run.Results, r)
-			}
-		} else {
-			scorerFn, err := evalWS.evalScorer(ctx, e)
-			if err != nil {
-				return sift.EvalOutcome{}, err
-			}
-			agents := e.Agents
-			if len(agents) == 0 {
-				agents = []string{evalWS.engine.ActiveAgent()}
-			}
-			note := evalWS.evalSkillNote(e.Skills)
-			for _, c := range e.Cases {
-				for _, ag := range agents {
-					r := evalWS.runEvalCase(ctx, e, c, ag, note, scorerFn)
-					run.Results = append(run.Results, r)
-				}
-			}
+		results, err := w.runSiftHarnessTrial(ctx, evalWS, e, skillTarget)
+		if err != nil {
+			return sift.EvalOutcome{}, err
 		}
-
-		passed := 0
-		for _, r := range run.Results {
-			totalUsage.Calls += max(1, r.Calls)
-			totalUsage.Input += r.InputTokens
-			totalUsage.Output += r.OutputTokens
-			totalUsage.Cached += r.CachedTokens
-			totalUsage.CostUSD += r.CostUSD
-			if r.Status == api.EvalPass {
-				passed++
-			} else if t == 0 && failBuf.Len() < 2000 {
-				fmt.Fprintf(&failBuf, "- %s (%s): %s\n", r.Case, r.Status, r.Reason)
-			}
-		}
-		totalUsage.Priced = true
-		score := 0.0
-		if len(run.Results) > 0 {
-			score = float64(passed) / float64(len(run.Results))
-		}
+		score := accumulateSiftTrialResults(results, t == 0, &totalUsage, &failBuf)
 		trialScores = append(trialScores, score)
 	}
 	cons := sift.ConsistencyScore(trialScores)
@@ -684,6 +332,73 @@ func (w *Workspace) siftEvalHarnessNode(ctx context.Context, node sift.Node, cod
 		FailureText: failBuf.String(),
 		Usage:       totalUsage,
 	}, nil
+}
+
+func (w *Workspace) runSiftHarnessTrial(ctx context.Context, evalWS *Workspace, e evals.Eval, skillTarget string) ([]api.EvalResult, error) {
+	if skillTarget != "" {
+		return w.runSiftSkillTrial(ctx, evalWS, skillTarget)
+	}
+	scorerFn, err := evalWS.evalScorer(ctx, e)
+	if err != nil {
+		return nil, err
+	}
+	agents := e.Agents
+	if len(agents) == 0 {
+		agents = []string{evalWS.engine.ActiveAgent()}
+	}
+	note := evalWS.evalSkillNote(e.Skills)
+	results := make([]api.EvalResult, 0, len(e.Cases)*len(agents))
+	for _, c := range e.Cases {
+		for _, ag := range agents {
+			results = append(results, evalWS.runEvalCase(ctx, e, c, ag, note, scorerFn))
+		}
+	}
+	return results, nil
+}
+
+func (w *Workspace) runSiftSkillTrial(ctx context.Context, evalWS *Workspace, skillTarget string) ([]api.EvalResult, error) {
+	sk, ok := w.skills.Get(skillTarget)
+	if !ok {
+		return nil, fmt.Errorf("%w: skill %q", api.ErrUnknownEval, skillTarget)
+	}
+	if csk, ok := evalWS.skills.Get(skillTarget); ok {
+		sk = csk
+	}
+	list := skills.Scenarios(sk)
+	if len(list) == 0 {
+		return nil, fmt.Errorf("%w: skill %q has no scenarios", api.ErrEvalNotRunnable, skillTarget)
+	}
+	scorerFn, err := evalWS.evalScorer(ctx, evals.Eval{Near: evals.Judge})
+	if err != nil {
+		return nil, err
+	}
+	agent, _ := evalWS.skillAgent(sk, "")
+	results := make([]api.EvalResult, 0, len(list))
+	for _, sc := range list {
+		results = append(results, evalWS.runScenario(ctx, sk, sc, agent, scorerFn))
+	}
+	return results, nil
+}
+
+func accumulateSiftTrialResults(results []api.EvalResult, collectFailures bool, totalUsage *api.Usage, failBuf *strings.Builder) float64 {
+	passed := 0
+	for _, r := range results {
+		totalUsage.Calls += max(1, r.Calls)
+		totalUsage.Input += r.InputTokens
+		totalUsage.Output += r.OutputTokens
+		totalUsage.Cached += r.CachedTokens
+		totalUsage.CostUSD += r.CostUSD
+		if r.Status == api.EvalPass {
+			passed++
+		} else if collectFailures && failBuf.Len() < 2000 {
+			fmt.Fprintf(failBuf, "- %s (%s): %s\n", r.Case, r.Status, r.Reason)
+		}
+	}
+	totalUsage.Priced = true
+	if len(results) == 0 {
+		return 0
+	}
+	return float64(passed) / float64(len(results))
 }
 
 // unattendedWithEdits runs an unattended turn permitting workspace file edits
@@ -716,26 +431,6 @@ func (w *Workspace) unattendedWithEdits(ctx context.Context, label, agent string
 	return res.Output, w.engine.Usage(rec.ID), refusals, err
 }
 
-func (w *Workspace) siftCreateWorktree(ref string) (worktree.Worktree, error) {
-	w.siftWorktreeMu.Lock()
-	defer w.siftWorktreeMu.Unlock()
-	return worktree.Create(w.Dir(), worktree.NewName("si-"), ref)
-}
-
-func (w *Workspace) siftRemoveWorktree(wtPath string, deleteBranch bool) {
-	if wtPath == "" {
-		return
-	}
-	w.siftWorktreeMu.Lock()
-	defer w.siftWorktreeMu.Unlock()
-	name := filepath.Base(wtPath)
-	_ = worktree.SettleWithOptions(w.Dir(), name, worktree.SettleOptions{
-		Force:             true,
-		DeleteBranch:      deleteBranch,
-		ForceDeleteBranch: deleteBranch,
-	})
-}
-
 func buildSiftExpandPrompt(mode, target string, allowPaths []string, profile sift.HabitProfile, rubric sift.SkillRubric, parent sift.Node, failures string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are performing a focused SIFT self-improvement step (mode=%s, target=%s, parent node=%d, accuracy=%.3f).\n",
@@ -757,53 +452,6 @@ func buildSiftExpandPrompt(mode, target string, allowPaths []string, profile sif
 	return b.String()
 }
 
-func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return string(out), nil
-}
-
-func gitShowFile(ctx context.Context, dir, spec string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "show", spec)
-	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")
-	return cmd.Output()
-}
-
-func gitChangedPaths(ctx context.Context, dir string) ([]string, error) {
-	out, err := gitOutput(ctx, dir, "status", "--porcelain", "-uall")
-	if err != nil {
-		return nil, err
-	}
-	var changed []string
-	for line := range strings.SplitSeq(out, "\n") {
-		if len(line) < 4 {
-			continue
-		}
-		p := strings.TrimSpace(line[3:])
-		if _, after, ok := strings.Cut(p, " -> "); ok {
-			p = after
-		}
-		p = strings.Trim(p, `"`)
-		if p != "" {
-			changed = append(changed, filepath.ToSlash(p))
-		}
-	}
-	return changed, nil
-}
-
-func gitCommitPaths(ctx context.Context, dir string, paths []string, msg string) error {
-	args := append([]string{"add", "--"}, paths...)
-	if _, err := gitOutput(ctx, dir, args...); err != nil {
-		return err
-	}
-	_, err := gitOutput(ctx, dir, "-c", "user.name=Blitz SIFT", "-c", "user.email=sift@blitz.local", "commit", "-m", msg)
-	return err
-}
-
 func firstSummaryLine(s string) string {
 	for line := range strings.SplitSeq(strings.TrimSpace(s), "\n") {
 		if t := strings.TrimSpace(line); t != "" {
@@ -814,52 +462,4 @@ func firstSummaryLine(s string) string {
 		}
 	}
 	return ""
-}
-
-func checkpointToAPI(cp sift.Checkpoint) api.SelfImproveRun {
-	nodes := make([]api.SelfImproveNode, len(cp.Nodes))
-	for i, n := range cp.Nodes {
-		nodes[i] = api.SelfImproveNode{
-			ID:            n.ID,
-			ParentID:      n.ParentID,
-			Branch:        n.Branch,
-			Summary:       n.Summary,
-			ChangedFiles:  slices.Clone(n.ChangedFiles),
-			BTScore:       n.BTScore,
-			Accuracy:      n.Accuracy,
-			RawAccuracies: slices.Clone(n.RawAccuracies),
-			EvalDone:      n.EvalDone,
-			FailedGate:    n.FailedGate,
-			Visits:        n.Visits,
-			BTRank:        n.BTRank,
-			AccRank:       n.AccRank,
-		}
-	}
-	return api.SelfImproveRun{
-		RunID:       cp.RunID,
-		Workspace:   cp.Workspace,
-		Target:      cp.Target,
-		Mode:        cp.Mode,
-		Status:      string(cp.Status),
-		StopReason:  cp.StopReason,
-		Settings:    siftAPI(cp.Settings, config.DefaultConfig().SelfImprove),
-		AllowPaths:  slices.Clone(cp.AllowPaths),
-		BestNodeID:  cp.BestNodeID,
-		JudgeBestID: cp.JudgeBestID,
-		Nodes:       nodes,
-		Cost: api.SelfImproveCost{
-			MaxCostUSD:    cp.Cost.MaxCostUSD,
-			TotalUSD:      cp.Cost.TotalUSD,
-			ReservedUSD:   cp.Cost.ReservedUSD,
-			ExpandUSD:     cp.Cost.ExpandUSD,
-			JudgeUSD:      cp.Cost.JudgeUSD,
-			EvalUSD:       cp.Cost.EvalUSD,
-			ExpandCalls:   cp.Cost.ExpandCalls,
-			JudgeCalls:    cp.Cost.JudgeCalls,
-			EvalCalls:     cp.Cost.EvalCalls,
-			UnpricedCalls: cp.Cost.UnpricedCalls,
-		},
-		CreatedAt: cp.CreatedAt,
-		UpdatedAt: cp.UpdatedAt,
-	}
 }

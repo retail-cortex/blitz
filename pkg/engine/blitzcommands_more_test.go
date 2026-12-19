@@ -16,6 +16,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,8 +27,10 @@ import (
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
+	"github.com/retail-cortex/blitz/pkg/plugins"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/adk/v2/model"
 )
 
 // Every list and show command answers in a new workspace, asking nothing
@@ -547,4 +550,173 @@ func TestBlitzEvalsNotesAndPlugins(t *testing.T) {
 	pol, err := runCmd(t, w, "org policy", nil)
 	require.NoError(t, err)
 	assert.Equal(t, true, pol.(map[string]any)["own_plugins"])
+}
+
+// SIFT commands with active session and error branches, plus doctor, eval run,
+// plugin list, settings set, and window cancellation edge cases.
+func TestBlitzSICommandsAndEdgeCases(t *testing.T) {
+	w, _, _ := blitzWorkspace(t, api.DecisionOnce, "", func(cfg *config.Config) {
+		cfg.LLM.Provider = "anthropic"
+		cfg.LLM.Anthropic.Model = "claude-opus-5"
+	})
+	ctx := context.Background()
+
+	// Unknown command name in runBlitzCommand directly.
+	_, err := w.runBlitzCommand(ctx, api.BlitzCommand{Name: "unimplemented command"}, nil)
+	assert.ErrorContains(t, err, "isn't available yet")
+
+	// si recommend and si status with an active session.
+	sess, err := w.NewSession()
+	require.NoError(t, err)
+	_, err = w.SetSessionSelfImprove(ctx, sess.ID, api.SelfImproveSettings{
+		Enabled:     true,
+		CodingModel: "claude-haiku-4-5",
+		ExpandModel: "claude-sonnet-5",
+		JudgeModel:  "claude-opus-5",
+		MaxCostUSD:  6.0,
+	})
+	require.NoError(t, err)
+
+	recOut, err := runCmd(t, w, "si recommend", map[string]any{"target": "habits", "budget": 2.5})
+	require.NoError(t, err)
+	rec, ok := recOut.(api.SelfImproveRecommendation)
+	require.True(t, ok)
+	assert.InDelta(t, 2.5, rec.MaxCostUSD, 1e-6)
+
+	stOut, err := runCmd(t, w, "si status", nil)
+	require.NoError(t, err)
+	stMap := stOut.(map[string]any)
+	assert.True(t, stMap["settings"].(api.SelfImproveSettings).Enabled)
+
+	// si status propagates ListSelfImproveRuns error when checkpoint dir is a file.
+	cpDir := w.siftCheckpointDir()
+	require.NoError(t, os.MkdirAll(filepath.Dir(cpDir), 0o755))
+	require.NoError(t, os.WriteFile(cpDir, []byte("not-a-dir"), 0o644))
+	_, err = runCmd(t, w, "si status", nil)
+	assert.Error(t, err)
+	require.NoError(t, os.Remove(cpDir))
+
+	// plugin list returns loaded plugins.
+	w.pluginsMu.Lock()
+	w.plugins = []plugins.Loaded{{Plugin: &plugins.Plugin{Name: "demo-plug", Dir: "/tmp/demo-plug"}}}
+	w.pluginsMu.Unlock()
+	plugsOut, err := runCmd(t, w, "plugin list", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []map[string]any{{"name": "demo-plug", "dir": "/tmp/demo-plug"}}, plugsOut)
+
+	// connector enable skips non-matching connectors before finding target.
+	require.NoError(t, os.WriteFile(filepath.Join(w.Dir(), "a.db"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(w.Dir(), "b.db"), nil, 0o600))
+	_, err = runCmd(t, w, "connector save", map[string]any{"kind": "sqlite", "name": "alpha", "settings": map[string]any{"database": "a.db"}})
+	require.NoError(t, err)
+	_, err = runCmd(t, w, "connector save", map[string]any{"kind": "sqlite", "name": "beta", "settings": map[string]any{"database": "b.db"}})
+	require.NoError(t, err)
+	out, err := runCmd(t, w, "connector disable", map[string]any{"name": "beta"})
+	require.NoError(t, err)
+	assert.Equal(t, false, out.(map[string]any)["on"])
+
+	// doctor reports model error and permissions problem.
+	w.modelMu.Lock()
+	w.modelErr = errors.New("api key missing")
+	w.modelMu.Unlock()
+	w.permMu.Lock()
+	w.permProblem = errors.New("bad permission rule")
+	w.permMu.Unlock()
+
+	docOut, err := runCmd(t, w, "doctor", nil)
+	require.NoError(t, err)
+	checks := docOut.([]doctorCheck)
+	assert.True(t, slices.ContainsFunc(checks, func(c doctorCheck) bool { return c.Check == "model" && c.State == "problem" }))
+	assert.True(t, slices.ContainsFunc(checks, func(c doctorCheck) bool { return c.Check == "permissions" && c.State == "problem" }))
+
+	// toWindow returns ctx.Err() when window send channel is blocked.
+	win := &browserWindow{send: make(chan api.AgentBrowserCommand)}
+	w.browsers.mu.Lock()
+	w.browsers.windows = append(w.browsers.windows, win)
+	w.browsers.mu.Unlock()
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	assert.ErrorIs(t, w.toWindow(cctx, api.AgentBrowserCommand{Kind: "view", Path: "x"}), context.Canceled)
+	w.browsers.mu.Lock()
+	w.browsers.windows = nil
+	w.browsers.mu.Unlock()
+
+	// spec verify with judge: true on nonexistent file returns error before asking.
+	_, err = runCmd(t, w, "spec verify", map[string]any{"path": "does-not-exist.md", "judge": true})
+	assert.Error(t, err)
+
+	// settings set: unsafe mode blocked even when current mode is unsafe; invalid settings key/value errors.
+	_, err = w.SetPermissionMode("unsafe")
+	require.NoError(t, err)
+	_, err = runCmd(t, w, "settings set", map[string]any{"key": "mode", "value": "unsafe"})
+	assert.ErrorIs(t, err, api.ErrUnsafeNotHere)
+
+	// settings set: valid workspace setting via default branch and invalid value error.
+	wsOut, err := runCmd(t, w, "settings set", map[string]any{"key": "search.enabled", "value": "false"})
+	require.NoError(t, err)
+	assert.Equal(t, "false", wsOut.(map[string]any)["search.enabled"])
+	_, err = runCmd(t, w, "settings set", map[string]any{"key": "search.enabled", "value": "notabool"})
+	assert.Error(t, err)
+	_, err = runCmd(t, w, "settings set", map[string]any{"key": "sandbox.shell", "value": "off"})
+	assert.Error(t, err)
+
+	// settings set: invalid model ref in workspace and in an active conversation with messages.
+	origNewModel := w.newModel
+	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) {
+		return nil, errors.New("bad model")
+	}
+	_, err = runCmd(t, w, "settings set", map[string]any{"key": "model", "value": "no-such-provider/bad-model"})
+	assert.Error(t, err)
+	w.newModel = origNewModel
+	_, err = w.Run(ctx, sess.ID, api.Turn{Text: "hello"}, func(api.Event) {})
+	require.NoError(t, err)
+	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) {
+		return nil, errors.New("bad model")
+	}
+	_, err = runCmd(t, w, "settings set", map[string]any{"key": "model", "value": "no-such-provider/bad-model"})
+	assert.Error(t, err)
+	w.newModel = origNewModel
+
+	// askSecret propagates AskUser error.
+	wErr, _, _ := blitzWorkspace(t, api.DecisionOnce, "", nil)
+	wErr.SetUI(func(context.Context, api.ApprovalRequest) (api.Decision, error) { return api.DecisionOnce, nil },
+		func(context.Context, string, []string) (string, error) { return "", errors.New("prompt canceled") })
+	_, err = runCmd(t, wErr, "secret set", map[string]any{"name": "MY_SECRET"})
+	assert.ErrorContains(t, err, "prompt canceled")
+
+	// connector save refuses to overwrite a global connection.
+	globalDBDir := filepath.Join(config.ConfigDir(w.cfg.Dir), "connectors", "databases")
+	require.NoError(t, os.MkdirAll(globalDBDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(globalDBDir, "shared.yaml"), []byte("sources:\n  shared:\n    kind: sqlite\n    database: a.db\n"), 0o644))
+	_, err = runCmd(t, w, "connector save", map[string]any{"kind": "sqlite", "name": "shared", "settings": map[string]any{"database": "a.db"}})
+	assert.ErrorContains(t, err, "Settings changes it")
+
+	// eval run approved: active bgCtx, canceled bgCtx, and nil bgCtx.
+	writeEval(t, w, "quick", "| ID | Prompt | Output | Output type |\n|-|-|-|-|\n| a | hi | hi | Exact |\n")
+	evOut, err := runCmd(t, w, "eval run", map[string]any{"name": "quick"})
+	require.NoError(t, err)
+	assert.Equal(t, "quick", evOut.(map[string]any)["started"])
+	require.Eventually(t, func() bool {
+		runs, err := w.EvalRuns("quick", 1)
+		return err == nil && len(runs) > 0
+	}, 5*time.Second, 10*time.Millisecond)
+
+	// Canceled bgCtx returns error.
+	w2, _, _ := blitzWorkspace(t, api.DecisionOnce, "", nil)
+	writeEval(t, w2, "quick", "| ID | Prompt | Output | Output type |\n|-|-|-|-|\n| a | hi | hi | Exact |\n")
+	w2.bgStop()
+	_, err = runCmd(t, w2, "eval run", map[string]any{"name": "quick"})
+	assert.ErrorIs(t, err, context.Canceled)
+
+	// Nil bgCtx branch.
+	w3, _, _ := blitzWorkspace(t, api.DecisionOnce, "", nil)
+	writeEval(t, w3, "quick", "| ID | Prompt | Output | Output type |\n|-|-|-|-|\n| a | hi | hi | Exact |\n")
+	w3.bgCtx = nil
+	evOut3, err := runCmd(t, w3, "eval run", map[string]any{"name": "quick"})
+	require.NoError(t, err)
+	assert.Equal(t, "quick", evOut3.(map[string]any)["started"])
+	require.Eventually(t, func() bool {
+		runs, err := w3.EvalRuns("quick", 1)
+		return err == nil && len(runs) > 0
+	}, 5*time.Second, 10*time.Millisecond)
 }

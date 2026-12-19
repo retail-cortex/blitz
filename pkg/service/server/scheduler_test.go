@@ -23,6 +23,9 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/retail-cortex/blitz/pkg/api"
+	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/engine"
+	"github.com/retail-cortex/blitz/pkg/engine/runtime"
 	"github.com/retail-cortex/blitz/pkg/engine/workers"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"github.com/stretchr/testify/assert"
@@ -197,4 +200,234 @@ func TestLiveRunsLeavesOutEndedRuns(t *testing.T) {
 	require.Len(t, runs, 1)
 	assert.Equal(t, "a", runs[0].ID)
 	assert.Empty(t, sc.liveRuns("/w", "other"))
+}
+
+func TestWithVersionAndSchedulerDefaults(t *testing.T) {
+	cases := []struct {
+		name              string
+		version           string
+		wantVersion       string
+		cfg               SchedulerConfig
+		wantMaxConcurrent int
+		wantRescan        time.Duration
+	}{
+		{
+			name:              "empty version keeps dev and zero scheduler config gets defaults",
+			version:           "",
+			wantVersion:       "dev",
+			cfg:               SchedulerConfig{},
+			wantMaxConcurrent: 1,
+			wantRescan:        time.Minute,
+		},
+		{
+			name:              "explicit version and positive scheduler config preserved",
+			version:           "2.3.4",
+			wantVersion:       "2.3.4",
+			cfg:               SchedulerConfig{MaxConcurrent: 3, Rescan: 5 * time.Second},
+			wantMaxConcurrent: 3,
+			wantRescan:        5 * time.Second,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New(nil, WithVersion(tc.version), WithScheduler(tc.cfg))
+			t.Cleanup(func() { _ = s.Close() })
+			assert.Equal(t, tc.wantVersion, s.version)
+			require.NotNil(t, s.sched)
+			assert.Equal(t, tc.wantMaxConcurrent, cap(s.sched.slots))
+			assert.Equal(t, tc.wantRescan, s.sched.cfg.Rescan)
+		})
+	}
+}
+
+func TestSchedulerTickerRescanAndListWorkersError(t *testing.T) {
+	t.Run("rescan ticker picks up newly enabled worker", func(t *testing.T) {
+		c, s := serveScheduler(t, 15*time.Millisecond, true)
+		ctx := context.Background()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+
+		// Add and enable worker after StartScheduler's initial pass so registration
+		// happens on a subsequent ticker tick (case <-t.C:).
+		addWorker(t, dir, "ticked", "---\nschedule: Daily at 6 AM\n---\nGo.\n")
+		list, err := c.ListWorkers(ctx, connect.NewRequest(&pb.ListWorkersRequest{Workspace: dir}))
+		require.NoError(t, err)
+		require.Len(t, list.Msg.Workers, 1)
+		_, err = c.EnableWorker(ctx, connect.NewRequest(&pb.EnableWorkerRequest{
+			Workspace: dir,
+			Name:      "ticked",
+			Hash:      list.Msg.Workers[0].Hash,
+		}))
+		require.NoError(t, err)
+
+		require.Eventually(t, func() bool {
+			_, ok := registered(s.sched, dir, "ticked")
+			return ok
+		}, 5*time.Second, 15*time.Millisecond, "expected ticker rescan to register worker")
+	})
+
+	t.Run("rescan keeps entries when ListWorkers fails", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("MODENV_PREFIX", "")
+		store, err := workers.OpenStore(filepath.Join(t.TempDir(), "workers.json"))
+		require.NoError(t, err)
+		s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
+			cfg := config.DefaultConfig()
+			cfg.Tools.WorkspaceDir = dir
+			cfg.Session.StorageDir = t.TempDir()
+			cfg.Workers.Enabled = false // forces ListWorkers to return api.ErrWorkersDisabled
+			return engine.Open(ctx, cfg, engine.Options{Model: runtime.NewMockLLM("m"), Workers: store})
+		}, WithScheduler(SchedulerConfig{
+			Store:         store,
+			Runs:          workers.OpenRunLog(filepath.Join(t.TempDir(), "runs")),
+			MaxConcurrent: 1,
+			Rescan:        time.Hour,
+		}))
+		t.Cleanup(func() { _ = s.Close() })
+
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		require.NoError(t, store.Enable(dir, &workers.Worker{Name: "kept", Hash: "h1"}, "h1"))
+		s.sched.register(dir, api.WorkerInfo{Name: "kept", Hash: "h1", Cron: "0 6 * * *", State: api.StateEnabled})
+
+		s.sched.rescan(context.Background())
+		hash, ok := registered(s.sched, dir, "kept")
+		assert.True(t, ok, "entry should remain registered when ListWorkers fails")
+		assert.Equal(t, "h1", hash)
+	})
+}
+
+func TestSchedulerCronCallbackAndStopRun(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("cron callback logs error when worker fails to start", func(t *testing.T) {
+		_, s := serveScheduler(t, time.Hour, false)
+		sc := s.sched
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+
+		sc.register(dir, api.WorkerInfo{Name: "missing", Hash: "h1", Cron: "0 6 * * *", State: api.StateEnabled})
+		sc.mu.Lock()
+		id := sc.entries[key(dir, "missing")].id
+		sc.mu.Unlock()
+		require.NotZero(t, id)
+
+		// Running the scheduled cron job directly invokes sc.start, which returns
+		// api.ErrUnknownWorker and exercises the warning log branch.
+		sc.cron.Entry(id).Job.Run()
+	})
+
+	t.Run("stopRun handles unknown and live runs", func(t *testing.T) {
+		llm := thinking{calls: make(chan struct{}, 2)}
+		c, s := serveSchedulerWith(t, time.Hour, false, llm)
+		sc := s.sched
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+
+		_, ok := sc.stopRun("no-such-run")
+		assert.False(t, ok)
+
+		addWorker(t, dir, "slow", "---\nschedule: Daily at 6 AM\n---\nTake your time.\n")
+		list, err := c.ListWorkers(ctx, connect.NewRequest(&pb.ListWorkersRequest{Workspace: dir}))
+		require.NoError(t, err)
+		require.Len(t, list.Msg.Workers, 1)
+		_, err = c.EnableWorker(ctx, connect.NewRequest(&pb.EnableWorkerRequest{
+			Workspace: dir,
+			Name:      "slow",
+			Hash:      list.Msg.Workers[0].Hash,
+		}))
+		require.NoError(t, err)
+
+		sc.register(dir, api.WorkerInfo{Name: "slow", Hash: list.Msg.Workers[0].Hash, Cron: "0 6 * * *", State: api.StateEnabled})
+		sc.mu.Lock()
+		id := sc.entries[key(dir, "slow")].id
+		sc.mu.Unlock()
+		require.NotZero(t, id)
+
+		// Trigger via cron callback so a real live run starts.
+		sc.cron.Entry(id).Job.Run()
+		select {
+		case <-llm.calls:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for scheduled worker run to reach LLM")
+		}
+
+		live := sc.liveRuns(dir, "slow")
+		require.Len(t, live, 1)
+		stopped, ok := sc.stopRun(live[0].ID)
+		require.True(t, ok)
+		assert.Equal(t, live[0].ID, stopped.ID)
+
+		require.Eventually(t, func() bool {
+			return len(sc.liveRuns(dir, "slow")) == 0
+		}, 10*time.Second, 20*time.Millisecond, "stopped run did not leave live map")
+	})
+}
+
+func TestLiveRunEventRingBuffer(t *testing.T) {
+	lr := &liveRun{keep: 2, changed: make(chan struct{})}
+	ev := func(s string) *pb.TurnEvent {
+		return &pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: s}}}
+	}
+
+	for _, s := range []string{"e1", "e2", "e3", "e4"} {
+		prev := lr.changed
+		lr.add(ev(s), false)
+		select {
+		case <-prev:
+		default:
+			t.Fatalf("expected changed channel to close on add(%q)", s)
+		}
+	}
+	assert.Len(t, lr.events, 2)
+	assert.Equal(t, 2, lr.dropped)
+	assert.Equal(t, "e3", lr.events[0].GetText().GetText())
+	assert.Equal(t, "e4", lr.events[1].GetText().GetText())
+	assert.False(t, lr.done)
+
+	lr.add(nil, true)
+	assert.True(t, lr.done)
+	assert.Len(t, lr.events, 2)
+}
+
+func TestSchedulerAcquireScheduledWaitingAndStop(t *testing.T) {
+	_, s := serveScheduler(t, time.Hour, false)
+	sc := s.sched
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	// Occupy all run slots so a scheduled acquire blocks waiting for a slot.
+	for i := 0; i < cap(sc.slots); i++ {
+		sc.slots <- struct{}{}
+	}
+	defer func() {
+		for len(sc.slots) > 0 {
+			<-sc.slots
+		}
+	}()
+
+	waitErr := make(chan error, 1)
+	go func() {
+		waitErr <- sc.acquire(dir, "slow", false)
+	}()
+
+	require.Eventually(t, func() bool {
+		sc.mu.Lock()
+		defer sc.mu.Unlock()
+		return sc.waiting[key(dir, "slow")]
+	}, 5*time.Second, 5*time.Millisecond, "scheduled run did not register in waiting map")
+
+	// A second scheduled acquire for the same workspace/worker returns ErrRunInProgress immediately.
+	err = sc.acquire(dir, "slow", false)
+	assert.ErrorIs(t, err, api.ErrRunInProgress)
+
+	// Stopping the scheduler wakes the waiting acquire with errStopped.
+	sc.stop()
+	select {
+	case err := <-waitErr:
+		assert.ErrorIs(t, err, errStopped)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for blocked acquire to return errStopped")
+	}
 }

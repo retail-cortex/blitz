@@ -157,14 +157,7 @@ func (r *Remote) GetSelfImproveDiff(ctx context.Context, runID string, nodeID in
 	if err != nil {
 		return api.SelfImproveDiff{}, fromAPI(err)
 	}
-	return api.SelfImproveDiff{
-		RunID:        res.Msg.RunId,
-		NodeID:       int(res.Msg.NodeId),
-		Branch:       res.Msg.Branch,
-		Summary:      res.Msg.Summary,
-		ChangedFiles: res.Msg.ChangedFiles,
-		Diff:         res.Msg.Diff,
-	}, nil
+	return siftDiffFromPB(res.Msg), nil
 }
 
 // ApplySelfImproveNode applies a reviewed candidate node to the workspace
@@ -174,14 +167,30 @@ func (r *Remote) ApplySelfImproveNode(ctx context.Context, runID string, nodeID 
 	if err != nil {
 		return api.SelfImproveDiff{}, fromAPI(err)
 	}
+	return siftDiffFromPB(res.Msg), nil
+}
+
+type pbSelfImproveDiff interface {
+	GetRunId() string
+	GetNodeId() int32
+	GetBranch() string
+	GetSummary() string
+	GetChangedFiles() []string
+	GetDiff() string
+}
+
+func siftDiffFromPB(m pbSelfImproveDiff) api.SelfImproveDiff {
+	if m == nil {
+		return api.SelfImproveDiff{}
+	}
 	return api.SelfImproveDiff{
-		RunID:        res.Msg.RunId,
-		NodeID:       int(res.Msg.NodeId),
-		Branch:       res.Msg.Branch,
-		Summary:      res.Msg.Summary,
-		ChangedFiles: res.Msg.ChangedFiles,
-		Diff:         res.Msg.Diff,
-	}, nil
+		RunID:        m.GetRunId(),
+		NodeID:       int(m.GetNodeId()),
+		Branch:       m.GetBranch(),
+		Summary:      m.GetSummary(),
+		ChangedFiles: m.GetChangedFiles(),
+		Diff:         m.GetDiff(),
+	}
 }
 
 func siftSettingsToPB(s api.SelfImproveSettings) *pb.SelfImproveSettings {

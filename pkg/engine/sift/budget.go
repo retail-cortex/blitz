@@ -116,19 +116,24 @@ func (g *BudgetGuard) Reserve(phase string, estUSD float64, priced bool) (int64,
 	}
 	committed := g.totalUSDLocked() + g.reservedUSDLocked()
 	if g.maxCostUSD > 0 && committed+estUSD > g.maxCostUSD+1e-9 {
-		// Allow one minimal call only if nothing has been spent yet and estUSD
-		// itself does not exceed the cap; otherwise trip immediately.
-		if g.totalUSDLocked() >= g.maxCostUSD || committed+estUSD > g.maxCostUSD {
-			if committed >= g.maxCostUSD && g.cancel != nil {
-				g.cancel(ErrBudgetExceeded)
-			}
-			return 0, fmt.Errorf("%w ($%.4f + est $%.4f > cap $%.2f)", ErrBudgetExceeded, committed, estUSD, g.maxCostUSD)
+		if committed >= g.maxCostUSD && g.cancel != nil {
+			g.cancel(ErrBudgetExceeded)
 		}
+		return 0, fmt.Errorf("%w ($%.4f + est $%.4f > cap $%.2f)", ErrBudgetExceeded, committed, estUSD, g.maxCostUSD)
 	}
 	g.nextToken++
 	tok := g.nextToken
 	g.reserved[tok] = estUSD
 	return tok, nil
+}
+
+// RecordInitialUsage charges pre-loop API spend (such as habit case synthesis)
+// to phase without a prior reservation token (Implements: SIFT-10).
+func (g *BudgetGuard) RecordInitialUsage(phase string, usage api.Usage) error {
+	if usage.Calls == 0 && usage.CostUSD == 0 && usage.SearchCostUSD == 0 && usage.Unpriced == 0 {
+		return nil
+	}
+	return g.Record(0, phase, usage)
 }
 
 // Release frees a reservation without recording spend (e.g., cancelled before

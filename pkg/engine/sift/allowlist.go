@@ -35,6 +35,8 @@ var harnessDenyGlobs = []string{
 	".agents/evals/**",
 }
 
+const gitModeSymlink = "120000"
+
 // ValidatePatchPaths verifies that every changed path is relative, inside the
 // workspace, allowed by allowGlobs, not matched by any immutable/mode deny
 // glob, and does not collide with built-in agent names (Implements: SIFT-11).
@@ -43,24 +45,82 @@ func ValidatePatchPaths(mode string, changed, allowGlobs, denyGlobs []string, is
 		return fmt.Errorf("sift: candidate produced no file changes")
 	}
 	for _, raw := range changed {
-		clean, err := cleanRelPath(raw)
-		if err != nil {
+		if err := validateSinglePatchPath(mode, raw, allowGlobs, denyGlobs, isBuiltinAgent); err != nil {
 			return err
 		}
-		if matchesAnyGlob(clean, immutableDenyGlobs) || matchesAnyGlob(clean, denyGlobs) {
-			return fmt.Errorf("sift: path %q is in immutable deny-list", clean)
+	}
+	return nil
+}
+
+func validateSinglePatchPath(mode, raw string, allowGlobs, denyGlobs []string, isBuiltinAgent func(string) bool) error {
+	clean, err := cleanRelPath(raw)
+	if err != nil {
+		return err
+	}
+	if matchesAnyGlob(clean, immutableDenyGlobs) || matchesAnyGlob(clean, denyGlobs) {
+		return fmt.Errorf("sift: path %q is in immutable deny-list", clean)
+	}
+	if mode != ModeCode && matchesAnyGlob(clean, harnessDenyGlobs) {
+		return fmt.Errorf("sift: path %q cannot be modified in harness mode", clean)
+	}
+	if err := checkBuiltinAgentCollision(mode, clean, isBuiltinAgent); err != nil {
+		return err
+	}
+	if len(allowGlobs) > 0 && !matchesAnyGlob(clean, allowGlobs) {
+		return fmt.Errorf("sift: path %q is outside allow_paths", clean)
+	}
+	return nil
+}
+
+func checkBuiltinAgentCollision(mode, clean string, isBuiltinAgent func(string) bool) error {
+	if mode == ModeCode || isBuiltinAgent == nil {
+		return nil
+	}
+	if !strings.HasPrefix(clean, ".agents/agents/") || !strings.HasSuffix(clean, ".md") {
+		return nil
+	}
+	name := strings.TrimSuffix(path.Base(clean), ".md")
+	if isBuiltinAgent(name) {
+		return fmt.Errorf("sift: %q collides with built-in agent %q; steer it via .agents/rules/ or .agents/AGENTS.md instead", clean, name)
+	}
+	return nil
+}
+
+// ValidateGitDiffRaw rejects any symlink entry (mode 120000) in the output of
+// `git diff --raw` (Implements: SIFT-11).
+func ValidateGitDiffRaw(raw string) error {
+	for line := range strings.SplitSeq(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, ":") {
+			continue
 		}
-		if mode != ModeCode && matchesAnyGlob(clean, harnessDenyGlobs) {
-			return fmt.Errorf("sift: path %q cannot be modified in harness mode", clean)
+		meta, p, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
 		}
-		if mode != ModeCode && isBuiltinAgent != nil && strings.HasPrefix(clean, ".agents/agents/") && strings.HasSuffix(clean, ".md") {
-			name := strings.TrimSuffix(path.Base(clean), ".md")
-			if isBuiltinAgent(name) {
-				return fmt.Errorf("sift: %q collides with built-in agent %q; steer it via .agents/rules/ or .agents/AGENTS.md instead", clean, name)
-			}
+		fields := strings.Fields(strings.TrimPrefix(meta, ":"))
+		if len(fields) >= 2 && (fields[0] == gitModeSymlink || fields[1] == gitModeSymlink) {
+			return fmt.Errorf("sift: symlink %q (mode %s) is forbidden", strings.Trim(p, `"`), gitModeSymlink)
 		}
-		if len(allowGlobs) > 0 && !matchesAnyGlob(clean, allowGlobs) {
-			return fmt.Errorf("sift: path %q is outside allow_paths", clean)
+	}
+	return nil
+}
+
+// ValidateGitIndexEntries rejects any symlink entry (mode 120000) in the output
+// of `git ls-files -s` (Implements: SIFT-11).
+func ValidateGitIndexEntries(lsFilesOut string) error {
+	for line := range strings.SplitSeq(lsFilesOut, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		meta, p, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(meta)
+		if len(fields) >= 1 && fields[0] == gitModeSymlink {
+			return fmt.Errorf("sift: symlink %q (mode %s) is forbidden", strings.Trim(p, `"`), gitModeSymlink)
 		}
 	}
 	return nil

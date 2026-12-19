@@ -22,7 +22,8 @@ import { FileService } from "./gen/blitz/v1/file_pb";
 import { SessionService } from "./gen/blitz/v1/session_pb";
 import { WorkspaceService } from "./gen/blitz/v1/workspace_pb";
 import { stopAllLoops } from "./loops";
-import { builtin, builtinCommands, builtinsInOrder, commandGroups, exportName, goalPrompt, parseOptimize, parseSISettings, parseTiers, searchStatusText, type CommandContext } from "./slashCommands";
+import { builtin, builtinCommands, builtinsInOrder, commandGroups, exportName, goalPrompt, parseOptimize, parseSIRunArgs, parseSISettings, parseTiers, searchStatusText, type CommandContext } from "./slashCommands";
+import { parseSINodeArgs } from "./siftCommands";
 import { forgetStatus, statusOf } from "./status";
 
 vi.mock("./clipboard", () => ({ copyText: vi.fn(async () => {}) }));
@@ -147,8 +148,18 @@ beforeEach(() => {
         getSandbox: () => ({ summary: ["Shell: sandboxed", "Network: off"] }),
         listMCPServers: () => ({ servers: [{ name: "github", target: "npx gh", autoApprove: true }] }),
         recommendSelfImprove: (r) => (rec(`recommendSI ${r.target}`), { target: r.target || "habits", mode: "harness", codingModel: "gpt-5-mini", expandModel: "gpt-5", judgeModel: "gpt-5.4", estExpandUsd: 0.4, estJudgeUsd: 0.2, estEvalUsd: 0.6, estTotalUsd: 1.2, maxCostUsd: 5.0, maxNodes: 12, maxComparisons: 6, consistencyTrials: 1, warnings: [], presets: [], command: "/si run habits" }),
-        listSelfImproveRuns: () => ({ runs: [] }),
-        applySelfImproveNode: (r) => (rec(`applySI ${r.nodeId}`), { runId: "si-1", nodeId: r.nodeId, branch: "blitz/si-1", summary: "refined rule", changedFiles: [".agents/AGENTS.md"], diff: "+rule" }),
+        startSelfImprove: async function* (r) {
+          rec(`startSI ${r.target} ${r.mode}`);
+          yield { run: { runId: "si-9", target: r.target, mode: r.mode || "harness", status: "completed", bestNodeId: 1, judgeBestId: 1, nodes: [], cost: { totalUsd: 0.42, maxCostUsd: 5.0 } }, done: true };
+        },
+        stopSelfImprove: (r) => (rec(`stopSI ${r.runId}`), { run: { runId: r.runId || "si-9", status: "stopped" } }),
+        listSelfImproveRuns: () => ({
+          runs: [
+            { runId: "si-1", target: "habits", mode: "harness", status: "completed", bestNodeId: 1, nodes: [{ id: 1, parentId: 0, accuracy: 0.85, btScore: 1.2, visits: 2, summary: "refined rule" }], cost: { totalUsd: 0.25, maxCostUsd: 5.0 } },
+          ],
+        }),
+        getSelfImproveDiff: (r) => (rec(`diffSI ${r.runId} ${r.nodeId}`), { runId: r.runId || "si-1", nodeId: r.nodeId, branch: "blitz/si-1", summary: "refined rule", changedFiles: [".agents/AGENTS.md"], diff: r.nodeId === 9 ? "" : "+rule" }),
+        applySelfImproveNode: (r) => (rec(`applySI ${r.runId ? `${r.runId} ` : ""}${r.nodeId}`), { runId: r.runId || "si-1", nodeId: r.nodeId, branch: "blitz/si-1", summary: "refined rule", changedFiles: [".agents/AGENTS.md"], diff: "+rule" }),
         getServiceInfo: () => ({ version: "0.5.3" }),
         listAgents: () => ({ agents: [{ name: "blitz", displayName: "Blitz", description: "main", active: true, pinnedModel: "" }, { name: "qa", displayName: "QA", description: "tests", pinnedModel: "anthropic/claude-haiku-4-5" }] }),
         setAgent: (r) => (rec(`setAgent ${r.name}`), { agent: { displayName: "QA" } }),
@@ -607,11 +618,41 @@ describe("/plugin", () => {
 });
 
 describe("/si", () => {
-  it("parses settings, updates session overrides, recommends budgets, and applies candidates", async () => {
-    const base = { enabled: false, nudge: true, useSkillRubrics: true, codingModel: "", expandModel: "", judgeModel: "", frontierJudgeModel: "", maxCostUsd: 5, allowUnpriced: false, maxNodes: 12, maxComparisons: 6, consistencyTrials: 1, maxWallTime: "30m" };
-    const parsed = parseSISettings(["on", "budget", "3.5", "coding", "gpt-5-mini", "judge", "gpt-5.4", "nodes", "8", "trials", "2"], base);
-    expect(parsed).toMatchObject({ enabled: true, maxCostUsd: 3.5, codingModel: "gpt-5-mini", judgeModel: "gpt-5.4", maxNodes: 8, consistencyTrials: 2 });
-    expect(parseSISettings(["bogus"], base)).toBeUndefined();
+  const baseSI = { enabled: false, nudge: true, useSkillRubrics: true, codingModel: "", expandModel: "", judgeModel: "", frontierJudgeModel: "", maxCostUsd: 5, allowUnpriced: false, maxNodes: 12, maxComparisons: 6, consistencyTrials: 1, maxWallTime: "30m" };
+
+  it("parses settings and run arguments matching CLI", () => {
+    const parsed = parseSISettings(["on", "budget", "3.5", "coding", "gpt-5-mini", "expand", "gpt-5", "judge", "gpt-5.4", "frontier-judge", "o3", "nudge", "off", "skills", "off", "nodes", "8", "targets", "4", "trials", "2", "timeout", "15m"], baseSI);
+    expect(parsed).toMatchObject({ enabled: true, nudge: false, useSkillRubrics: false, maxCostUsd: 3.5, codingModel: "gpt-5-mini", expandModel: "gpt-5", judgeModel: "gpt-5.4", frontierJudgeModel: "o3", maxNodes: 8, maxComparisons: 4, consistencyTrials: 2, maxWallTime: "15m" });
+    expect(parseSISettings(["off", "coding", "auto", "status"], parsed!)).toMatchObject({ enabled: false, codingModel: "" });
+    for (const bad of [["bogus"], ["budget", "0"], ["nodes", "0"], ["targets", "11"], ["trials", "-1"], ["nudge", "maybe"], ["coding"], ["timeout"]]) {
+      expect(parseSISettings(bad, baseSI), bad.join(" ")).toBeUndefined();
+    }
+
+    expect(parseSIRunArgs(["poly", "budget", "4", "nodes", "6", "targets", "3", "trials", "2", "coding", "m1", "allow", "a.go, b.go", "easy", "vet", "eval", "test"])).toEqual({
+      target: "poly",
+      mode: "code",
+      settings: { maxCostUsd: 4, maxNodes: 6, maxComparisons: 3, consistencyTrials: 2, codingModel: "m1" },
+      allowPaths: ["a.go", "b.go"],
+      easyCmd: "vet",
+      evalCmd: "test",
+    });
+    expect(parseSIRunArgs(["habits", "mode", "HARNESS", "eval", "check"])).toMatchObject({ target: "habits", mode: "harness", evalCmd: "check" });
+    for (const bad of [["budget", "-1"], ["allow"], ["a", "b"]]) {
+      expect(parseSIRunArgs(bad), bad.join(" ")).toBeUndefined();
+    }
+  });
+
+  it("parses diff and apply node arguments in either order", () => {
+    expect(parseSINodeArgs([])).toEqual({ runId: "", nodeId: -1 });
+    expect(parseSINodeArgs(["#2"])).toEqual({ runId: "", nodeId: 2 });
+    expect(parseSINodeArgs(["si-123"])).toEqual({ runId: "si-123", nodeId: -1 });
+    expect(parseSINodeArgs(["si-123", "#2"])).toEqual({ runId: "si-123", nodeId: 2 });
+    expect(parseSINodeArgs(["#2", "si-123"])).toEqual({ runId: "si-123", nodeId: 2 });
+  });
+
+  it("executes settings, recommend, run, stop, results, diff (both orders), and apply", async () => {
+    const noSess = await exec("/si status", { sessionId: "" });
+    expect(noSess.said).toContain("No conversation yet");
 
     const r1 = await exec("/si on budget 4.50 coding gpt-5-mini");
     expect(r1.calls.some((c) => c.startsWith("setSI s1 true 4.5 gpt-5-mini"))).toBe(true);
@@ -620,9 +661,43 @@ describe("/si", () => {
     expect(recRes.calls).toContain("recommendSI habits");
     expect(recRes.said).toContain("$1.20");
 
+    const runRes = await exec("/si run habits");
+    expect(runRes.calls).toContain("startSI habits ");
+    expect(runRes.said).toContain("si-9");
+
+    const stopRes = await exec("/si stop si-9");
+    expect(stopRes.calls).toContain("stopSI si-9");
+    expect(stopRes.said).toContain("stopped");
+
+    const resAll = await exec("/si results");
+    expect(resAll.said).toContain("si-1");
+    expect(resAll.said).toContain("refined rule");
+
+    const resMissing = await exec("/si results si-nope");
+    expect(resMissing.said).toContain("No SIFT runs");
+    expect(resMissing.said).not.toContain("si-1");
+
+    const diffRunFirst = await exec("/si diff si-123 #2");
+    expect(diffRunFirst.calls).toContain("diffSI si-123 2");
+    expect(diffRunFirst.said).toContain("+rule");
+
+    const diffNodeFirst = await exec("/si diff #2 si-123");
+    expect(diffNodeFirst.calls).toContain("diffSI si-123 2");
+    expect(diffNodeFirst.said).toContain("+rule");
+
+    const diffEmpty = await exec("/si diff 9");
+    expect(diffEmpty.calls).toContain("diffSI  9");
+    expect(diffEmpty.said).toContain("no file diff");
+
     const applyRes = await exec("/si apply 2");
     expect(applyRes.calls).toContain("applySI 2");
     expect(applyRes.did).toContain("settingsChanged");
+
+    const applyBoth = await exec("/si apply si-123 #3");
+    expect(applyBoth.calls).toContain("applySI si-123 3");
+
+    const applyBad = await exec("/si apply");
+    expect(applyBad.said).toContain("error:");
   });
 });
 

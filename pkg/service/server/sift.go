@@ -87,13 +87,8 @@ func (h workspaceService) StartSelfImprove(ctx context.Context, r req[pb.StartSe
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go func() {
-		select {
-		case <-h.s.upkeep.ctx.Done():
-			cancel()
-		case <-runCtx.Done():
-		}
-	}()
+	stop := context.AfterFunc(h.s.upkeep.ctx, cancel)
+	defer stop()
 
 	res, err := w.StartSelfImprove(runCtx, api.SelfImproveStartRequest{
 		SessionID:   r.Msg.SessionId,
@@ -105,7 +100,9 @@ func (h workspaceService) StartSelfImprove(ctx context.Context, r req[pb.StartSe
 		EvalCmd:     r.Msg.EvalCmd,
 		ScoreFormat: r.Msg.ScoreFormat,
 	}, func(run api.SelfImproveRun) {
-		_ = stream.Send(&pb.StartSelfImproveResponse{Run: siftRunMsg(run)})
+		if err := stream.Send(&pb.StartSelfImproveResponse{Run: siftRunMsg(run)}); err != nil {
+			cancel()
+		}
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return toAPI(err)
@@ -142,41 +139,54 @@ func (h workspaceService) ListSelfImproveRuns(ctx context.Context, r req[pb.List
 }
 
 func (h workspaceService) GetSelfImproveDiff(ctx context.Context, r req[pb.GetSelfImproveDiffRequest]) (*connect.Response[pb.GetSelfImproveDiffResponse], error) {
-	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	d, err := h.siftNodeOp(ctx, r.Msg.Workspace, r.Msg.RunId, int(r.Msg.NodeId), (*workspace).GetSelfImproveDiff)
 	if err != nil {
 		return nil, err
 	}
-	d, err := w.GetSelfImproveDiff(ctx, r.Msg.RunId, int(r.Msg.NodeId))
-	if err != nil {
-		return nil, toAPI(err)
-	}
-	return ok(&pb.GetSelfImproveDiffResponse{
-		RunId:        d.RunID,
-		NodeId:       int32(d.NodeID),
-		Branch:       d.Branch,
-		Summary:      d.Summary,
-		ChangedFiles: d.ChangedFiles,
-		Diff:         d.Diff,
-	})
+	return ok(siftDiffMsg(d))
 }
 
 func (h workspaceService) ApplySelfImproveNode(ctx context.Context, r req[pb.ApplySelfImproveNodeRequest]) (*connect.Response[pb.ApplySelfImproveNodeResponse], error) {
-	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	d, err := h.siftNodeOp(ctx, r.Msg.Workspace, r.Msg.RunId, int(r.Msg.NodeId), (*workspace).ApplySelfImproveNode)
 	if err != nil {
 		return nil, err
 	}
-	d, err := w.ApplySelfImproveNode(ctx, r.Msg.RunId, int(r.Msg.NodeId))
+	return ok(siftApplyDiffMsg(d))
+}
+
+func (h workspaceService) siftNodeOp(ctx context.Context, ws, runID string, nodeID int, op func(*workspace, context.Context, string, int) (api.SelfImproveDiff, error)) (api.SelfImproveDiff, error) {
+	w, err := h.s.workspace(ctx, ws)
 	if err != nil {
-		return nil, toAPI(err)
+		return api.SelfImproveDiff{}, err
 	}
-	return ok(&pb.ApplySelfImproveNodeResponse{
+	d, err := op(w, ctx, runID, nodeID)
+	if err != nil {
+		return api.SelfImproveDiff{}, toAPI(err)
+	}
+	return d, nil
+}
+
+func siftDiffMsg(d api.SelfImproveDiff) *pb.GetSelfImproveDiffResponse {
+	return &pb.GetSelfImproveDiffResponse{
 		RunId:        d.RunID,
 		NodeId:       int32(d.NodeID),
 		Branch:       d.Branch,
 		Summary:      d.Summary,
 		ChangedFiles: d.ChangedFiles,
 		Diff:         d.Diff,
-	})
+	}
+}
+
+func siftApplyDiffMsg(d api.SelfImproveDiff) *pb.ApplySelfImproveNodeResponse {
+	m := siftDiffMsg(d)
+	return &pb.ApplySelfImproveNodeResponse{
+		RunId:        m.RunId,
+		NodeId:       m.NodeId,
+		Branch:       m.Branch,
+		Summary:      m.Summary,
+		ChangedFiles: m.ChangedFiles,
+		Diff:         m.Diff,
+	}
 }
 
 func siftRunMsg(r api.SelfImproveRun) *pb.SelfImproveRun {
