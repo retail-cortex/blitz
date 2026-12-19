@@ -198,7 +198,10 @@ go_library(
         "//pkg/secretscan",
         "//pkg/terminal",
         "//pkg/textutil",
+<<<<<<< HEAD
         "//pkg/worktree",
+=======
+>>>>>>> db1f4e96c42323b80dab47b317d5ea98ae689827
         "//pkg/xlsx",
         "@com_github_a2aproject_a2a_go_v2//a2aclient",
         "@com_github_a2aproject_a2a_go_v2//a2aclient/agentcard",
