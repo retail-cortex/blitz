@@ -151,6 +151,7 @@ export function PlanReviewBox({
   const [comments, setComments] = useState<StoredPlanComment[]>([]);
   const [collapsedAnchors, setCollapsedAnchors] = useState<Set<number>>(() => new Set());
   const sourceRef = useRef<HTMLTextAreaElement | null>(null);
+  const visualCommentRef = useRef<(() => void) | null>(null);
   const nextId = useRef(1);
   const prevPlan = useRef(review.planText);
 
@@ -305,6 +306,7 @@ export function PlanReviewBox({
         onComment={handleVisualComment}
         comments={visualComments}
         onDeleteComment={removeComment}
+        commentTriggerRef={visualCommentRef}
         headerTools={
           isEdited ? (
             <>
@@ -316,11 +318,16 @@ export function PlanReviewBox({
           ) : undefined
         }
         tools={
-          view === "source" ? (
-            <Button small icon={mdiCommentPlusOutline} onClick={openSourceComposer}>
-              {t("desktop.review.plan_comment_selection")}
-            </Button>
-          ) : undefined
+          <Button
+            small
+            icon={mdiCommentPlusOutline}
+            onMouseDown={(e) => {
+              if (view === "visual") e.preventDefault();
+            }}
+            onClick={() => (view === "visual" ? visualCommentRef.current?.() : openSourceComposer())}
+          >
+            {t("desktop.review.plan_comment_selection")}
+          </Button>
         }
       />
 

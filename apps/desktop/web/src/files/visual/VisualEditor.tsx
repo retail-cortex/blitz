@@ -20,7 +20,7 @@
 // CodeMirror editors. It reads the tab's text and gives back Markdown
 // faithful to the file (VE-04): the tab keeps the text, so saving, unsaved
 // changes and conflicts work as in Source.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Extension, getSchema, type Editor, type JSONContent, type NodeViewRendererProps } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -211,6 +211,8 @@ interface Props {
   onAttachComment?: (c: SpecReviewComment) => void;
   /** Deletes an inline review comment (e.g. a pending plan review comment). */
   onDeleteComment?: (id: string) => void;
+  /** Optional ref populated with a trigger to open the inline comment popover for the current selection. */
+  commentTriggerRef?: RefObject<(() => void) | null>;
 }
 
 /** A Markdown file, edited in its rendered form. */
@@ -232,6 +234,7 @@ export function VisualEditor({
   onResolveComment,
   onAttachComment,
   onDeleteComment,
+  commentTriggerRef,
 }: Props) {
   const snack = useSnackbar();
   const parsed = useRef<Parsed | null>(null);
@@ -545,6 +548,20 @@ export function VisualEditor({
     inlineCommentsRef.current.onDelete = onDeleteComment;
     editor.view.dispatch(editor.state.tr.setMeta(inlineCommentsKey, true).setMeta("addToHistory", false));
   }, [editor, comments, expandedComments, text, onDeleteComment]);
+
+  useEffect(() => {
+    if (!commentTriggerRef) return;
+    if (!editor || editor.isDestroyed) {
+      commentTriggerRef.current = null;
+      return;
+    }
+    commentTriggerRef.current = () => {
+      if (!editor.isDestroyed) setCommenting(selectionTargetAt(editor, text, parsed.current));
+    };
+    return () => {
+      commentTriggerRef.current = null;
+    };
+  }, [commentTriggerRef, editor, text]);
 
   if (!editor || editor.isDestroyed) return null;
   const open: Openers = {

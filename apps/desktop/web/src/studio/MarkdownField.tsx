@@ -67,6 +67,7 @@ export function MarkdownField({
   onResolveComment,
   onAttachComment,
   onDeleteComment,
+  commentTriggerRef,
 }: {
   label: string;
   supporting?: ReactNode;
@@ -113,6 +114,8 @@ export function MarkdownField({
   onAttachComment?: (c: SpecReviewComment) => void;
   /** Deletes an inline review comment inside VisualEditor. */
   onDeleteComment?: (id: string) => void;
+  /** Optional ref populated with a trigger to open VisualEditor's inline comment popover. */
+  commentTriggerRef?: RefObject<(() => void) | null>;
 }) {
   const id = useId();
   const controlled = controlledView !== undefined;
@@ -163,6 +166,7 @@ export function MarkdownField({
               onResolveComment={onResolveComment}
               onAttachComment={onAttachComment}
               onDeleteComment={onDeleteComment}
+              commentTriggerRef={commentTriggerRef}
             />
           </Suspense>
         </div>

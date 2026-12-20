@@ -278,10 +278,10 @@ describe("PlanReviewBox (REV-02)", () => {
 
     await waitForSelector(host, ".ProseMirror");
 
-    // Add an inline comment from VisualEditor's toolbar.
-    const commentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Add review comment"]')!;
-    expect(commentBtn).not.toBeNull();
-    act(() => commentBtn.click());
+    // Add an inline comment directly from the visible "Comment on selection" button in Visual mode.
+    const visualCommentBtn = findButton(host!, t("desktop.review.plan_comment_selection"))!;
+    expect(visualCommentBtn).not.toBeUndefined();
+    act(() => visualCommentBtn.click());
 
     const popoverTa = document.body.querySelector<HTMLTextAreaElement>(".visual-comment textarea")!;
     act(() => setNativeValue(popoverTa, "Check backwards compatibility"));
