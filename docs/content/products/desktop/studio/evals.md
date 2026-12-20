@@ -11,14 +11,14 @@ Choose **Studio › Resources › Agents › Evals**. Studio's menu shows once *
 
 ![Studio › Resources › Agents › Evals: the evals with their last run, and the agents that have none](../../../../images/desktop/studio-evals.png)
 
-Each eval shows its cases, its last run (passed, warnings, cost) and ▶ to run it. **Agents without evals** lists your agents that nothing checks yet, each with **Draft evals**.
+Each eval shows its cases, its last run (passed, warnings, cost) and ▶ to run it. **Agents and skills without evals** lists your agents and skills that nothing checks yet, each with **Draft evals**.
 
-## Draft evals for an agent
+## Draft evals for an agent or skill
 
-1. Under **Agents without evals**, choose **Draft evals** beside the agent (or **Write evals** in the agent's own form).
-2. A model reads what the agent is for and its instructions and proposes cases: typical asks, edge cases, and what it should decline. Say what you'd like covered, if anything, then choose **Draft**.
+1. Under **Agents and skills without evals**, choose **Draft evals** beside the agent or skill (or **Write evals** in the agent's form, or **Draft scenarios** in a skill's Scenarios tab).
+2. A model reads what the agent or skill is for, its instructions, tools, and trigger phrases and proposes cases: typical asks, edge cases, and what it should decline. Say what you'd like covered, if anything, then choose **Draft**.
 3. Edit the cases until each expected answer is one you'd accept. Nothing is saved until you save.
-4. Choose **Save**. It's saved as `.agents/evals/<name>.md`, a Markdown table of cases.
+4. Choose **Save**. It's saved as `.agents/evals/<name>.md`, a Markdown table of cases (or `.agents/skills/<name>/scenarios/*.md` for skill scenarios).
 
 **+** (**New eval**) starts an empty one instead.
 
@@ -32,10 +32,10 @@ An eval has three tabs:
 - **Settings**: its name, the agents it runs on, and the rest of how it's run and scored.
 - **Runs**: the run going on, each case scored as it finishes with its cost so far, then past runs. Open a result to see the expected answer beside the agent's, and why it was scored that way.
 
-## Run it, and refine the agent
+## Run it, and refine the agent or skill
 
 1. Choose **Run** (or ▶ in the list). The run goes on in the background: leave the eval, or close Studio, and it carries on. Open the eval again to follow it, or **Stop** it.
-2. When the agent misses cases, choose **Refine *agent*'s instructions**. The model rewrites the instructions with the failed cases in hand; you review the change, and it's saved to the agent.
+2. When the agent or skill misses cases, choose **Refine instructions**. The model rewrites the instructions with the failed cases in hand; you review the change, and it's saved. You can also launch **Self-Improve with SIFT** directly from the failure card to optimize the prompt using tree-search.
 3. Run it again.
 
 From then on, saving the agent offers to run its evals again. In CI, `blitz eval <name>` runs an eval and fails on a **Fail** case.

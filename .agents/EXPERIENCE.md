@@ -14,4 +14,5 @@
 - When model tiering is enabled, pass `tier: "frontier"` when invoking `coder` for multi-file Go/Bazel changes; mid-tier `coder` escalated on 100% of tasks (averaging 38.5 calls and $1.86/task). (2026-12-10 "Grab the feat/external-dirs branch and do a code review of…"; 2026-12-10 "Create a new branch for harness-mm")
 - Use Colima to test Linux builds locally before committing or pushing. (2026-12-10 "With the latest change in this workspace, how can we valida…")
 - Git operations over SSH fail in the sandbox (`~/.ssh/known_hosts: Operation not permitted`); use `gh` CLI or local branches instead of `git fetch`/`git push` over SSH. (2026-12-10 "Create a new branch for harness-mm"; 2026-12-10 "With the latest change in this workspace, how can we valida…"; 2026-12-11 "Good morning. Can you review the difference between v1.4.2…")
+- When `bazel` is unavailable on PATH in the sandbox shell, Bazel's own `gofmt` (and `go`) under `bazel-blitz/external/rules_go++go_sdk+*/bin/gofmt` can still be run to verify Go formatting before committing or pushing.
 

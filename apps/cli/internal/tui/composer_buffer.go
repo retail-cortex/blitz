@@ -646,6 +646,17 @@ func (b *composerBuffer) lineBounds(pos int) (start, end int) {
 	return start, end
 }
 
+// hasNewline reports whether the buffer contains any explicit newline rune.
+func (b *composerBuffer) hasNewline() bool {
+	return slices.Contains(b.buf, '\n')
+}
+
+// onFirstLogicalLine reports whether the cursor is on the first logical line
+// (no explicit newline precedes the cursor).
+func (b *composerBuffer) onFirstLogicalLine() bool {
+	return !slices.Contains(b.buf[:b.cursor], '\n')
+}
+
 func formatChipLabel(chip pasteChip, fn func(id, lines int) string) string {
 	if fn != nil {
 		return fn(chip.id, chip.lines)

@@ -23,7 +23,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/atomicfile"
 )
 
@@ -37,6 +39,7 @@ const (
 // historyStore manages persistent, multi-line-safe prompt history with draft
 // preservation during navigation and incremental reverse search.
 type historyStore struct {
+	mu       sync.Mutex
 	path     string
 	limit    int
 	entries  []string
@@ -68,6 +71,8 @@ func newHistoryStore(path string, limit int) (*historyStore, error) {
 // directory (0700) and file (0600) if they do not exist yet. Multi-line
 // JSON-escaped lines and legacy plain-text lines are both supported.
 func (h *historyStore) Load() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.path == "" {
 		return nil
 	}
@@ -101,12 +106,18 @@ func (h *historyStore) Load() error {
 		loaded = loaded[len(loaded)-h.limit:]
 	}
 	h.entries = loaded
-	h.ResetNav()
+	h.resetNavLocked()
 	return nil
 }
 
 // Save writes all entries atomically to the history file with 0600 permissions.
 func (h *historyStore) Save() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.saveLocked()
+}
+
+func (h *historyStore) saveLocked() error {
 	if h.path == "" {
 		return nil
 	}
@@ -123,33 +134,60 @@ func (h *historyStore) Save() error {
 // consecutive duplicates, enforcing the HistorySize cap, and saving to disk
 // when a path is configured.
 func (h *historyStore) Add(entry string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	norm := normalizeNewlines(entry)
 	if strings.TrimSpace(norm) == "" {
-		h.ResetNav()
+		h.resetNavLocked()
 		return nil
 	}
 	if len(h.entries) > 0 && h.entries[len(h.entries)-1] == norm {
-		h.ResetNav()
+		h.resetNavLocked()
 		return nil
 	}
 	h.entries = append(h.entries, norm)
 	if len(h.entries) > h.limit {
 		h.entries = h.entries[len(h.entries)-h.limit:]
 	}
-	h.ResetNav()
-	return h.Save()
+	h.resetNavLocked()
+	return h.saveLocked()
+}
+
+// Merge incorporates seeded session prompts while preserving locally recorded
+// entries (such as /slash and !shell commands), then resets navigation state.
+func (h *historyStore) Merge(seeded []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.entries = mergeHistoryEntries(h.entries, seeded, h.limit)
+	h.resetNavLocked()
 }
 
 // ResetNav clears history browsing state so the next Prev captures a fresh draft.
 func (h *historyStore) ResetNav() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.resetNavLocked()
+}
+
+func (h *historyStore) resetNavLocked() {
 	h.cursor = len(h.entries)
 	h.browsing = false
 	h.draft = ""
 }
 
+// Browsing reports whether navigation is currently positioned on a recalled
+// history entry (false once Next restores the saved draft or after ResetNav).
+func (h *historyStore) Browsing() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.browsing
+}
+
 // Prev steps backward to an older history entry. On the first call after
 // ResetNav, currentDraft is saved so stepping back down with Next restores it.
 func (h *historyStore) Prev(currentDraft string) (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if len(h.entries) == 0 {
 		return "", false
 	}
@@ -169,6 +207,8 @@ func (h *historyStore) Prev(currentDraft string) (string, bool) {
 // Next steps forward to a newer history entry, restoring the saved draft once
 // stepping past the newest entry.
 func (h *historyStore) Next() (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if !h.browsing {
 		return "", false
 	}
@@ -187,6 +227,8 @@ func (h *historyStore) Next() (string, bool) {
 // startIdx (inclusive) and walking backward toward 0. Values of startIdx >=
 // Len() are clamped to Len()-1; values < 0 return (-1, "", false).
 func (h *historyStore) Search(query string, startIdx int) (idx int, entry string, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if len(h.entries) == 0 || startIdx < 0 {
 		return -1, "", false
 	}
@@ -203,10 +245,90 @@ func (h *historyStore) Search(query string, startIdx int) (idx int, entry string
 }
 
 // Len returns the number of stored entries.
-func (h *historyStore) Len() int { return len(h.entries) }
+func (h *historyStore) Len() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.entries)
+}
 
 // Entries returns a copy of all stored history entries, oldest first.
-func (h *historyStore) Entries() []string { return slices.Clone(h.entries) }
+func (h *historyStore) Entries() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.entries)
+}
+
+// ExtractSessionPrompts extracts user-authored prompts and steer messages from
+// a session transcript (Role == "user" and Kind == "" or "steer"), excluding
+// system-injected messages such as "hook", "plan", and "task".
+func ExtractSessionPrompts(messages []api.Message) []string {
+	raw := make([]string, 0, len(messages))
+	for _, m := range messages {
+		if m.Role != "user" {
+			continue
+		}
+		if m.Kind != "" && m.Kind != "steer" {
+			continue
+		}
+		raw = append(raw, m.Text)
+	}
+	return sanitizeHistoryEntries(raw, 0)
+}
+
+// sanitizeHistoryEntries normalizes line endings, skips blank/whitespace-only
+// entries and consecutive duplicates, and retains at most limit newest entries
+// when limit > 0.
+func sanitizeHistoryEntries(entries []string, limit int) []string {
+	var out []string
+	for _, raw := range entries {
+		norm := normalizeNewlines(raw)
+		if strings.TrimSpace(norm) == "" {
+			continue
+		}
+		if len(out) > 0 && out[len(out)-1] == norm {
+			continue
+		}
+		out = append(out, norm)
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out
+}
+
+// mergeHistoryEntries combines locally recorded session entries (which may
+// include /slash and !shell commands absent from LLM transcripts) with prompts
+// extracted from the session transcript, preserving relative order and
+// collapsing consecutive duplicates.
+func mergeHistoryEntries(existing, seeded []string, limit int) []string {
+	cleanExisting := sanitizeHistoryEntries(existing, limit)
+	cleanSeeded := sanitizeHistoryEntries(seeded, limit)
+	if len(cleanExisting) == 0 {
+		return cleanSeeded
+	}
+	if len(cleanSeeded) == 0 {
+		return cleanExisting
+	}
+	merged := make([]string, 0, len(cleanExisting)+len(cleanSeeded))
+	eIdx := 0
+	for _, prompt := range cleanSeeded {
+		found := -1
+		for i := eIdx; i < len(cleanExisting); i++ {
+			if cleanExisting[i] == prompt {
+				found = i
+				break
+			}
+		}
+		if found != -1 {
+			merged = append(merged, cleanExisting[eIdx:found+1]...)
+			eIdx = found + 1
+		} else {
+			merged = append(merged, prompt)
+		}
+	}
+	merged = append(merged, cleanExisting[eIdx:]...)
+	return sanitizeHistoryEntries(merged, limit)
+}
 
 // decodeHistoryLine decodes a JSON-encoded history line, falling back cleanly
 // to legacy plain-text lines.

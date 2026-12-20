@@ -234,9 +234,9 @@ func applySIRunOption(flag, val string, req *api.SelfImproveStartRequest) {
 				req.AllowPaths = append(req.AllowPaths, p)
 			}
 		}
-	case "easy":
+	case "easy", "easy_cmd":
 		req.EasyCmd = val
-	case "eval":
+	case "eval", "eval_cmd":
 		req.EvalCmd = val
 		if req.Mode == "" {
 			req.Mode = "code"
@@ -249,12 +249,15 @@ func applySIRunOption(flag, val string, req *api.SelfImproveStartRequest) {
 func parseSIRunOnlyArg(args []string, i int, req *api.SelfImproveStartRequest) (int, bool) {
 	flag := strings.ToLower(args[i])
 	switch flag {
-	case "allow", "easy", "eval", "mode":
+	case "allow", "easy", "easy_cmd", "eval", "eval_cmd", "mode":
 		if i+1 >= len(args) {
 			return i, false
 		}
 		applySIRunOption(flag, args[i+1], req)
 		return i + 1, true
+	case "include-scripts":
+		req.IncludeSkillScripts = true
+		return i, true
 	default:
 		if req.Target != "" {
 			return i, false
@@ -264,7 +267,126 @@ func parseSIRunOnlyArg(args []string, i int, req *api.SelfImproveStartRequest) (
 	}
 }
 
+// tokenizeSIArgs performs shell-style quote-aware tokenization so quoted
+// multi-word command flag values (eval "..." and easy "...") parse cleanly
+// without usage errors (Implements: SIFTA-05).
+func tokenizeSIArgs(input string) ([]string, bool) {
+	var (
+		tokens  []string
+		cur     strings.Builder
+		inToken bool
+		quote   byte // 0, '\'', or '"'
+	)
+	flush := func() {
+		if inToken {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+			inToken = false
+		}
+	}
+	for i := 0; i < len(input); i++ {
+		ch := input[i]
+		switch {
+		case quote == '\'':
+			if ch == '\'' {
+				quote = 0
+			} else {
+				cur.WriteByte(ch)
+			}
+		case quote == '"':
+			if ch == '"' {
+				quote = 0
+			} else if ch == '\\' && i+1 < len(input) {
+				next := input[i+1]
+				if next == '"' || next == '\\' {
+					cur.WriteByte(next)
+					i++
+				} else {
+					cur.WriteByte(ch)
+				}
+			} else {
+				cur.WriteByte(ch)
+			}
+		default:
+			switch ch {
+			case ' ', '\t', '\n', '\r':
+				flush()
+			case '\'', '"':
+				quote = ch
+				inToken = true
+			case '\\':
+				if i+1 >= len(input) {
+					return nil, false
+				}
+				i++
+				cur.WriteByte(input[i])
+				inToken = true
+			default:
+				cur.WriteByte(ch)
+				inToken = true
+			}
+		}
+	}
+	if quote != 0 {
+		return nil, false
+	}
+	flush()
+	return tokens, true
+}
+
+// rejoinQuotedTokens normalizes whitespace-split argument slices that still
+// carry raw shell quotes (Implements: SIFTA-05). Already-tokenized slices
+// without leading quotes pass through unchanged.
+func rejoinQuotedTokens(args []string) ([]string, bool) {
+	hasRawQuotes := false
+	for _, a := range args {
+		if len(a) > 0 && (a[0] == '"' || a[0] == '\'') {
+			hasRawQuotes = true
+			break
+		}
+	}
+	if !hasRawQuotes {
+		return args, true
+	}
+	var out []string
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if len(tok) == 0 || (tok[0] != '"' && tok[0] != '\'') {
+			out = append(out, tok)
+			continue
+		}
+		joined := tok
+		for {
+			parsed, ok := tokenizeSIArgs(joined)
+			if ok && len(parsed) == 1 {
+				out = append(out, parsed[0])
+				break
+			}
+			i++
+			if i >= len(args) {
+				return nil, false
+			}
+			joined += " " + args[i]
+		}
+	}
+	return out, true
+}
+
+// parseSIRunLine tokenizes a raw `/si run ...` argument string with shell-style
+// quote awareness before parsing run options (Implements: SIFTA-05).
+func parseSIRunLine(line string) (api.SelfImproveStartRequest, bool) {
+	tokens, ok := tokenizeSIArgs(line)
+	if !ok {
+		return api.SelfImproveStartRequest{}, false
+	}
+	return parseSIRunArgs(tokens)
+}
+
 func parseSIRunArgs(args []string) (api.SelfImproveStartRequest, bool) {
+	args, ok := rejoinQuotedTokens(args)
+	if !ok {
+		return api.SelfImproveStartRequest{}, false
+	}
 	req := api.SelfImproveStartRequest{}
 	for i := 0; i < len(args); i++ {
 		if matched, ok := parseSISharedFlag(args, i, false, &req.Settings); matched {
@@ -294,10 +416,11 @@ func siRecommend(ctx context.Context, args []string, app *App) {
 		sessionID = cur.ID
 	}
 	rec, err := app.Workspace.RecommendSelfImprove(ctx, api.SelfImproveRecommendRequest{
-		SessionID: sessionID,
-		Target:    req.Target,
-		Mode:      req.Mode,
-		Overrides: req.Settings,
+		SessionID:           sessionID,
+		Target:              req.Target,
+		Mode:                req.Mode,
+		IncludeSkillScripts: req.IncludeSkillScripts,
+		Overrides:           req.Settings,
 	})
 	if err != nil {
 		fmt.Printf("%s✗ %s%s\n", Red, i18n.T("si.failed", "error", safe(err.Error())), Reset)
@@ -340,10 +463,11 @@ func siRun(ctx context.Context, args []string, app *App) {
 		req.SessionID = cur.ID
 	}
 	rec, err := app.Workspace.RecommendSelfImprove(ctx, api.SelfImproveRecommendRequest{
-		SessionID: req.SessionID,
-		Target:    req.Target,
-		Mode:      req.Mode,
-		Overrides: req.Settings,
+		SessionID:           req.SessionID,
+		Target:              req.Target,
+		Mode:                req.Mode,
+		IncludeSkillScripts: req.IncludeSkillScripts,
+		Overrides:           req.Settings,
 	})
 	if err != nil {
 		fmt.Printf("%s✗ %s%s\n", Red, i18n.T("si.failed", "error", safe(err.Error())), Reset)

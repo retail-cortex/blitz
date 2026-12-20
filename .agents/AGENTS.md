@@ -28,6 +28,8 @@ The specifications in `.agents/specs/` (indexed in `.agents/specs/README.md`) de
   - Test coverage meets or exceeds floor.
   - Colima runs the linux build and passes
   - All other checks and scripts pass
+  - Create or update release notes under `docs/content/releases/` (or ask the user first) before pushing the PR.
+  - Whenever `go.mod` or `go.sum` changes, run `govulncheck` on the release binaries (as in `.agents/scripts/release-check.sh`) before pushing.
   - Then check in and create a PR with useful notes
 
 ## Workspace Layout

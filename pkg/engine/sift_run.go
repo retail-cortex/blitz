@@ -15,9 +15,11 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -51,15 +53,23 @@ type siftHarnessTarget struct {
 
 // StartSelfImprove executes a budget-constrained, disaggregated SIFT tree-search
 // run over isolated git worktrees and returns the final checkpoint summary
-// (Implements: SIFT-03, SIFT-04, SIFT-05, SIFT-10, SIFT-15).
+// (Implements: SIFT-03, SIFT-04, SIFT-05, SIFT-10, SIFT-15, SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06).
 func (w *Workspace) StartSelfImprove(ctx context.Context, req api.SelfImproveStartRequest, on func(api.SelfImproveRun)) (api.SelfImproveRun, error) {
 	cfg := w.siftConfig()
 	settings := w.resolveStartSiftSettings(req)
+	rt, err := w.resolveSiftArtifact(req.Target, req.Mode, req.IncludeSkillScripts)
+	if err != nil {
+		return api.SelfImproveRun{}, err
+	}
+	if rt.artifact.Kind == sift.KindAgent && w.agents != nil && w.agents.IsBuiltin(rt.artifact.Name) {
+		return api.SelfImproveRun{}, fmt.Errorf("sift: agent %q collides with built-in agent; steer it via .agents/rules/ or .agents/AGENTS.md instead", rt.artifact.Name)
+	}
 	rec, err := w.RecommendSelfImprove(ctx, api.SelfImproveRecommendRequest{
-		SessionID: req.SessionID,
-		Target:    req.Target,
-		Mode:      req.Mode,
-		Overrides: siftAPI(settings, w.siftBase()),
+		SessionID:           req.SessionID,
+		Target:              req.Target,
+		Mode:                req.Mode,
+		IncludeSkillScripts: req.IncludeSkillScripts,
+		Overrides:           siftAPI(settings, w.siftBase()),
 	})
 	if err != nil {
 		return api.SelfImproveRun{}, err
@@ -69,40 +79,85 @@ func (w *Workspace) StartSelfImprove(ctx context.Context, req api.SelfImproveSta
 	settings.JudgeModel = rec.JudgeModel
 	settings.FrontierJudgeModel = rec.FrontierJudgeModel
 
-	_, mode, customTarget := w.resolveSelfImproveTarget(req.Target, req.Mode)
-	opts, err := resolveStartTargetOptions(mode, req, customTarget, cfg)
+	opts, err := resolveStartTargetOptions(rt, req, cfg)
 	if err != nil {
 		return api.SelfImproveRun{}, err
 	}
-	if err := validateStartPricing(mode, settings, rec); err != nil {
+	if err := validateStartPricing(rt.mode, isDryRunArtifactKind(rt.artifact.Kind), settings, rec); err != nil {
 		return api.SelfImproveRun{}, err
 	}
 
 	runID, runCtx, unregister := w.registerSiftRun(ctx)
 	defer unregister()
 
+	startedAt := time.Now().UTC()
+	initialCP := sift.Checkpoint{
+		RunID:      runID,
+		Workspace:  w.Dir(),
+		Target:     rec.Target,
+		Mode:       rt.mode,
+		Status:     sift.StatusRunning,
+		Settings:   settings,
+		AllowPaths: slices.Clone(opts.allowPaths),
+		Cost:       sift.CostSnapshot{MaxCostUSD: settings.MaxCostUSD},
+		Progress: &sift.ProgressEvent{
+			Phase:          sift.ProgressSynthesizing,
+			ActiveNodes:    0,
+			ElapsedSeconds: 0,
+		},
+		CreatedAt: startedAt,
+		UpdatedAt: startedAt,
+	}
+	_ = sift.SaveCheckpoint(w.siftCheckpointDir(), initialCP)
+
+	synthesized := false
+	onSynthesizing := func() {
+		synthesized = true
+		if on == nil {
+			return
+		}
+		// Emit structured synthesizing phase before case synthesis LLM call (Implements: SIFTU-02).
+		on(checkpointToAPI(initialCP))
+	}
+
 	habitProfile := w.buildHabitProfile()
-	ht, err := w.prepareHarnessTarget(runCtx, mode, rec.Target, settings, habitProfile)
+	ht, err := w.prepareHarnessTarget(runCtx, rt, opts, settings, habitProfile, onSynthesizing)
 	if err != nil {
+		status := sift.StatusFailed
+		if errors.Is(err, context.Canceled) {
+			status = sift.StatusStopped
+		}
+		// Persist terminal checkpoint if setup/synthesis fails or is cancelled (Implements: SIFTU-03).
+		cp := initialCP
+		cp.Status = status
+		cp.StopReason = err.Error()
+		cp.Progress = &sift.ProgressEvent{
+			Phase:          sift.ProgressStopped,
+			ActiveNodes:    0,
+			ElapsedSeconds: max(0, time.Since(startedAt).Seconds()),
+		}
+		cp.UpdatedAt = time.Now().UTC()
+		_ = sift.SaveCheckpoint(w.siftCheckpointDir(), cp)
+		if synthesized && errors.Is(err, context.Canceled) {
+			return checkpointToAPI(cp), err
+		}
 		return api.SelfImproveRun{}, err
 	}
 
 	baseCfg := cfg.SelfImprove.Resolve()
-	orchCfg := w.buildSiftRunConfig(runID, mode, rec, settings, opts.allowPaths, baseCfg, ht.synUsage)
+	orchCfg := w.buildSiftRunConfig(runID, rt.mode, rec, settings, opts.allowPaths, baseCfg, ht.synUsage, startedAt)
 	orch := sift.NewOrchestrator(orchCfg, sift.Callbacks{
 		Expand: func(ectx context.Context, parent sift.Node, parentFailures string) (sift.CandidatePatch, error) {
-			return w.siftExpandNode(ectx, mode, rec.Target, settings, opts.allowPaths, habitProfile, parent, parentFailures)
+			return w.siftExpandNode(ectx, rt.mode, rec.Target, settings, opts.allowPaths, habitProfile, parent, parentFailures)
 		},
-		EvaluateEasy: w.buildSiftEasyGate(mode, settings, opts, ht.eval, baseCfg.EasyGateCases),
-		EvaluateFull: func(vctx context.Context, node sift.Node) (sift.EvalOutcome, error) {
-			if mode == sift.ModeCode {
-				return w.siftEvalCodeCmd(vctx, node, opts.evalCmd, opts.scoreFmt, opts.cmdTimeout)
-			}
-			return w.siftEvalHarnessNode(vctx, node, settings.CodingModel, ht.eval, ht.skillTarget, max(1, settings.ConsistencyTrials))
-		},
-		Judge: w.buildSiftJudgeCallback(mode, settings, habitProfile),
+		EvaluateEasy: w.buildSiftEasyGate(rt, settings, opts, ht.eval, baseCfg.EasyGateCases),
+		EvaluateFull: w.buildSiftFullEval(rt, settings, opts, ht, habitProfile),
+		Judge:        w.buildSiftJudgeCallback(rt.mode, settings, habitProfile),
 		CleanupNode: func(node sift.Node) {
-			w.siftRemoveWorktree(node.Worktree, true)
+			// Remove the worktree checkout to free disk space, but keep admitted
+			// candidate branches until ApplySelfImproveNode so Studio can inspect
+			// diffs for any node after the run finishes.
+			w.siftRemoveWorktree(node.Worktree, node.ID == 0 || node.FailedGate)
 		},
 		OnProgress: func(cp sift.Checkpoint) {
 			if on != nil {
@@ -115,7 +170,7 @@ func (w *Workspace) StartSelfImprove(ctx context.Context, req api.SelfImproveSta
 	return checkpointToAPI(res.Checkpoint), err
 }
 
-func resolveStartTargetOptions(mode string, req api.SelfImproveStartRequest, customTarget *config.SelfImproveTarget, cfg *config.Config) (siftTargetOpts, error) {
+func resolveStartTargetOptions(rt resolvedSiftTarget, req api.SelfImproveStartRequest, cfg *config.Config) (siftTargetOpts, error) {
 	opts := siftTargetOpts{
 		allowPaths: sift.NormalizeAllowPaths(req.AllowPaths),
 		easyCmd:    strings.TrimSpace(req.EasyCmd),
@@ -123,14 +178,18 @@ func resolveStartTargetOptions(mode string, req api.SelfImproveStartRequest, cus
 		scoreFmt:   strings.TrimSpace(req.ScoreFormat),
 		cmdTimeout: 5 * time.Minute,
 	}
-	if customTarget != nil {
-		applyCustomTargetDefaults(&opts, customTarget)
+	if rt.customTarget != nil {
+		applyCustomTargetDefaults(&opts, rt.customTarget)
 	}
-	if len(opts.allowPaths) == 0 && mode == sift.ModeHarness {
+	// Auto-scope default AllowPaths strictly to the targeted artifact (SIFTA-01, SIFTA-02).
+	if len(opts.allowPaths) == 0 && len(rt.defaultAllowPaths) > 0 {
+		opts.allowPaths = slices.Clone(rt.defaultAllowPaths)
+	}
+	if len(opts.allowPaths) == 0 && rt.mode == sift.ModeHarness {
 		opts.allowPaths = sift.NormalizeAllowPaths(cfg.SelfImprove.Resolve().AllowPaths)
 	}
-	if mode == sift.ModeCode {
-		if opts.evalCmd == "" {
+	if rt.mode == sift.ModeCode {
+		if opts.evalCmd == "" && !rt.scriptUsesSkillEval {
 			return siftTargetOpts{}, errors.New("sift code mode requires eval_cmd (configure [self_improve.targets.<name>] or pass eval <cmd>)")
 		}
 		if len(opts.allowPaths) == 0 {
@@ -158,11 +217,12 @@ func applyCustomTargetDefaults(opts *siftTargetOpts, customTarget *config.SelfIm
 	}
 }
 
-func validateStartPricing(mode string, settings sift.Settings, rec api.SelfImproveRecommendation) error {
+func validateStartPricing(mode string, rubricEval bool, settings sift.Settings, rec api.SelfImproveRecommendation) error {
 	if settings.AllowUnpricedModels() {
 		return nil
 	}
-	if (!rec.CodingPriced && mode == sift.ModeHarness) || !rec.ExpandPriced || !rec.JudgePriced || (settings.FrontierJudgeModel != "" && !rec.FrontierPriced) {
+	needsCoding := mode == sift.ModeHarness && !rubricEval
+	if (needsCoding && !rec.CodingPriced) || !rec.ExpandPriced || !rec.JudgePriced || (settings.FrontierJudgeModel != "" && !rec.FrontierPriced) {
 		return fmt.Errorf(siftUnpricedErrFmt, sift.ErrUnpricedModel)
 	}
 	return nil
@@ -185,23 +245,30 @@ func (w *Workspace) registerSiftRun(ctx context.Context) (string, context.Contex
 	}
 }
 
-func (w *Workspace) prepareHarnessTarget(ctx context.Context, mode, target string, settings sift.Settings, habitProfile sift.HabitProfile) (siftHarnessTarget, error) {
-	if mode != sift.ModeHarness {
+func (w *Workspace) prepareHarnessTarget(ctx context.Context, rt resolvedSiftTarget, opts siftTargetOpts, settings sift.Settings, habitProfile sift.HabitProfile, onSynthesizing func()) (siftHarnessTarget, error) {
+	if rt.mode == sift.ModeMetaEval {
 		return siftHarnessTarget{}, nil
 	}
-	if sk, ok := strings.CutPrefix(target, api.SkillEvalPrefix); ok {
-		if w.skills == nil {
-			return siftHarnessTarget{}, fmt.Errorf("%w: skill %q", api.ErrUnknownEval, sk)
+	if rt.mode == sift.ModeCode {
+		if rt.scriptUsesSkillEval && opts.evalCmd == "" {
+			return siftHarnessTarget{skillTarget: rt.artifact.SkillOwner}, nil
 		}
-		if _, ok := w.skills.Get(sk); !ok {
-			return siftHarnessTarget{}, fmt.Errorf("%w: skill %q", api.ErrUnknownEval, sk)
-		}
-		return siftHarnessTarget{skillTarget: sk}, nil
+		return siftHarnessTarget{}, nil
 	}
-	if target == "habits" || target == "prompts" {
-		return w.synthesizeHarnessTarget(ctx, target, settings, habitProfile)
+	switch rt.artifact.Kind {
+	case sift.KindWorkflow, sift.KindWorker, sift.KindCommand:
+		return siftHarnessTarget{}, nil
+	case sift.KindSkill:
+		return w.prepareSkillHarnessTarget(ctx, rt.artifact, settings, habitProfile, onSynthesizing)
+	case sift.KindAgent:
+		return w.prepareAgentHarnessTarget(ctx, rt.artifact, settings, habitProfile, onSynthesizing)
+	case sift.KindRule, sift.KindGuardrail:
+		return w.synthesizeArtifactTarget(ctx, rt.artifact, settings, habitProfile, onSynthesizing)
 	}
-	loaded, _, err := w.eval(target)
+	if rt.target == "habits" || rt.target == "prompts" {
+		return w.synthesizeHarnessTarget(ctx, rt.target, settings, habitProfile, onSynthesizing)
+	}
+	loaded, _, err := w.eval(rt.target)
 	if err != nil {
 		return siftHarnessTarget{}, err
 	}
@@ -211,15 +278,78 @@ func (w *Workspace) prepareHarnessTarget(ctx context.Context, mode, target strin
 	return siftHarnessTarget{eval: loaded}, nil
 }
 
-func (w *Workspace) synthesizeHarnessTarget(ctx context.Context, target string, settings sift.Settings, habitProfile sift.HabitProfile) (siftHarnessTarget, error) {
+func (w *Workspace) prepareSkillHarnessTarget(ctx context.Context, at sift.ArtifactTarget, settings sift.Settings, habitProfile sift.HabitProfile, onSynthesizing func()) (siftHarnessTarget, error) {
+	if w.skills == nil {
+		return siftHarnessTarget{}, fmt.Errorf("%w: skill %q", api.ErrUnknownEval, at.Name)
+	}
+	if _, ok := w.skills.Get(at.Name); !ok {
+		return siftHarnessTarget{}, fmt.Errorf("%w: skill %q", api.ErrUnknownEval, at.Name)
+	}
+	if w.skillScenarioCount(at.Name) > 0 || len(w.runnableSkillEvals(at.Name)) > 0 {
+		return siftHarnessTarget{skillTarget: at.Name}, nil
+	}
+	return w.synthesizeArtifactTarget(ctx, at, settings, habitProfile, onSynthesizing)
+}
+
+func (w *Workspace) prepareAgentHarnessTarget(ctx context.Context, at sift.ArtifactTarget, settings sift.Settings, habitProfile sift.HabitProfile, onSynthesizing func()) (siftHarnessTarget, error) {
+	if covering := w.agentCoveringEvals(at.Name); len(covering) > 0 {
+		combined := evals.Eval{Name: at.Raw, Agents: []string{at.Name}, Near: evals.Judge}
+		for _, e := range covering {
+			combined.Cases = append(combined.Cases, e.Cases...)
+			for _, sk := range e.Skills {
+				if !slices.Contains(combined.Skills, sk) {
+					combined.Skills = append(combined.Skills, sk)
+				}
+			}
+		}
+		return siftHarnessTarget{eval: combined}, nil
+	}
+	return w.synthesizeArtifactTarget(ctx, at, settings, habitProfile, onSynthesizing)
+}
+
+func (w *Workspace) synthesizeArtifactTarget(ctx context.Context, at sift.ArtifactTarget, settings sift.Settings, habitProfile sift.HabitProfile, onSynthesizing func()) (siftHarnessTarget, error) {
+	if err := w.checkSiftSynthBudget(settings); err != nil {
+		return siftHarnessTarget{}, err
+	}
+	files := w.collectTargetArtifactFiles(w.Dir(), at)
+	if len(files) == 0 {
+		return siftHarnessTarget{}, fmt.Errorf("sift: target %q has no files to evaluate", at.Raw)
+	}
+	if onSynthesizing != nil {
+		onSynthesizing()
+	}
+	cases, synUsage, err := sift.SynthesizeArtifactCases(ctx, w.siftAsk, settings.ExpandModel, at.Kind, at.Name, files, habitProfile, 6)
+	if err != nil {
+		return siftHarnessTarget{}, fmt.Errorf("synthesizing %s consistency cases: %w", at.Kind, err)
+	}
+	ev := evals.Eval{Name: at.Raw, Near: evals.Judge, Cases: cases}
+	if at.Kind == sift.KindAgent {
+		ev.Agents = []string{at.Name}
+	} else if at.Kind == sift.KindSkill {
+		ev.Skills = []string{at.Name}
+	}
+	return siftHarnessTarget{eval: ev, synUsage: synUsage}, nil
+}
+
+func (w *Workspace) checkSiftSynthBudget(settings sift.Settings) error {
 	estSynUSD, synPriced := w.modelCallEstimateUSD(settings.ExpandModel, siftEstExpandTokensIn, siftEstExpandTokensOut)
 	if !synPriced && !settings.AllowUnpricedModels() {
-		return siftHarnessTarget{}, fmt.Errorf(siftUnpricedErrFmt, sift.ErrUnpricedModel)
+		return fmt.Errorf(siftUnpricedErrFmt, sift.ErrUnpricedModel)
 	}
 	if settings.MaxCostUSD > 0 && estSynUSD > settings.MaxCostUSD+1e-9 {
-		return siftHarnessTarget{}, fmt.Errorf("%w (habit synthesis est $%.4f > cap $%.2f)", sift.ErrBudgetExceeded, estSynUSD, settings.MaxCostUSD)
+		return fmt.Errorf("%w (case synthesis est $%.4f > cap $%.2f)", sift.ErrBudgetExceeded, estSynUSD, settings.MaxCostUSD)
+	}
+	return nil
+}
+
+func (w *Workspace) synthesizeHarnessTarget(ctx context.Context, target string, settings sift.Settings, habitProfile sift.HabitProfile, onSynthesizing func()) (siftHarnessTarget, error) {
+	if err := w.checkSiftSynthBudget(settings); err != nil {
+		return siftHarnessTarget{}, err
 	}
 	promptFiles := w.collectPromptSnapshotFiles()
+	if onSynthesizing != nil {
+		onSynthesizing()
+	}
 	cases, synUsage, err := sift.SynthesizeHabitCases(ctx, w.siftAsk, settings.ExpandModel, habitProfile, promptFiles, 6)
 	if err != nil {
 		return siftHarnessTarget{}, fmt.Errorf("synthesizing habit consistency cases: %w", err)
@@ -237,6 +367,7 @@ func (w *Workspace) buildSiftRunConfig(
 	allowPaths []string,
 	baseCfg config.SelfImproveConfig,
 	synUsage api.Usage,
+	startedAt time.Time,
 ) sift.RunConfig {
 	return sift.RunConfig{
 		RunID:             runID,
@@ -261,28 +392,52 @@ func (w *Workspace) buildSiftRunConfig(
 		FrontierPriced:    rec.FrontierPriced,
 		InitialUsagePhase: sift.PhaseExpand,
 		InitialUsage:      synUsage,
+		StartedAt:         startedAt,
 	}
 }
 
-func (w *Workspace) buildSiftEasyGate(mode string, settings sift.Settings, opts siftTargetOpts, harnessEval evals.Eval, easyGateCases int) func(context.Context, sift.Node) (sift.EvalOutcome, error) {
-	if mode == sift.ModeCode && opts.easyCmd != "" {
+func (w *Workspace) buildSiftEasyGate(rt resolvedSiftTarget, settings sift.Settings, opts siftTargetOpts, harnessEval evals.Eval, easyGateCases int) func(context.Context, sift.Node) (sift.EvalOutcome, error) {
+	if rt.mode == sift.ModeCode && opts.easyCmd != "" {
 		return func(gctx context.Context, node sift.Node) (sift.EvalOutcome, error) {
 			return w.siftEvalCodeCmd(gctx, node, opts.easyCmd, "exit", opts.cmdTimeout)
 		}
 	}
-	if mode == sift.ModeHarness && len(harnessEval.Cases) >= 4 && easyGateCases > 0 {
+	hasArtifactGate := rt.artifact.Typed && rt.artifact.Kind != sift.KindScript
+	hasCaseSubset := rt.mode == sift.ModeHarness && len(harnessEval.Cases) >= 4 && easyGateCases > 0
+	if !hasArtifactGate && !hasCaseSubset {
+		return nil
+	}
+	return func(gctx context.Context, node sift.Node) (sift.EvalOutcome, error) {
+		if hasArtifactGate {
+			gate := w.validateArtifactEasyGate(cmp.Or(node.Worktree, w.Dir()), rt.artifact)
+			if !gate.Passed || !hasCaseSubset {
+				return gate, nil
+			}
+		}
 		gateCases := min(easyGateCases, len(harnessEval.Cases))
 		easyEval := harnessEval
 		easyEval.Cases = slices.Clone(harnessEval.Cases[:gateCases])
-		return func(gctx context.Context, node sift.Node) (sift.EvalOutcome, error) {
-			out, err := w.siftEvalHarnessNode(gctx, node, settings.CodingModel, easyEval, "", 1)
-			if err == nil {
-				out.Passed = out.Score > 0
-			}
-			return out, err
+		out, err := w.siftEvalHarnessNode(gctx, node, settings.CodingModel, easyEval, "", 1)
+		if err == nil {
+			out.Passed = out.Score > 0
+		}
+		return out, err
+	}
+}
+
+func (w *Workspace) buildSiftFullEval(rt resolvedSiftTarget, settings sift.Settings, opts siftTargetOpts, ht siftHarnessTarget, habitProfile sift.HabitProfile) func(context.Context, sift.Node) (sift.EvalOutcome, error) {
+	return func(vctx context.Context, node sift.Node) (sift.EvalOutcome, error) {
+		switch {
+		case rt.mode == sift.ModeMetaEval:
+			return w.siftEvalMetaEvalNode(vctx, node, rt.artifact, settings.JudgeModel, habitProfile)
+		case rt.mode == sift.ModeCode && opts.evalCmd != "":
+			return w.siftEvalCodeCmd(vctx, node, opts.evalCmd, opts.scoreFmt, opts.cmdTimeout)
+		case isDryRunArtifactKind(rt.artifact.Kind):
+			return w.siftEvalDryRunNode(vctx, node, rt.artifact, settings, habitProfile)
+		default:
+			return w.siftEvalHarnessNode(vctx, node, settings.CodingModel, ht.eval, ht.skillTarget, max(1, settings.ConsistencyTrials))
 		}
 	}
-	return nil
 }
 
 func (w *Workspace) buildSiftJudgeCallback(mode string, settings sift.Settings, habitProfile sift.HabitProfile) func(context.Context, string, map[string]string, map[string]string) (int, string, api.Usage, error) {
@@ -327,6 +482,24 @@ func (w *Workspace) StopSelfImprove(_ context.Context, runID string) (api.SelfIm
 	return list[0], nil
 }
 
+// GetSelfImproveRun loads a persisted SIFT checkpoint by runID. Returns
+// found=false with nil error when no checkpoint exists for runID
+// (Implements: SIFTU-01).
+func (w *Workspace) GetSelfImproveRun(_ context.Context, runID string) (api.SelfImproveRun, bool, error) {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return api.SelfImproveRun{}, false, nil
+	}
+	cp, err := sift.LoadCheckpoint(w.siftCheckpointDir(), runID)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return api.SelfImproveRun{}, false, nil
+		}
+		return api.SelfImproveRun{}, false, err
+	}
+	return checkpointToAPI(cp), true, nil
+}
+
 // ListSelfImproveRuns lists saved SIFT checkpoints newest first (Implements: SIFT-16).
 func (w *Workspace) ListSelfImproveRuns(_ context.Context, limit int) ([]api.SelfImproveRun, error) {
 	cps, err := sift.ListCheckpoints(w.siftCheckpointDir())
@@ -353,7 +526,10 @@ func (w *Workspace) GetSelfImproveDiff(ctx context.Context, runID string, nodeID
 	if nd.Branch == "" {
 		return api.SelfImproveDiff{RunID: cp.RunID, NodeID: nd.ID, Summary: nd.Summary}, nil
 	}
-	diff, err := gitOutput(ctx, w.Dir(), "diff", "HEAD.."+nd.Branch)
+	if _, revErr := gitOutput(ctx, w.Dir(), "rev-parse", "--verify", "--quiet", nd.Branch+"^{commit}"); revErr != nil {
+		return api.SelfImproveDiff{}, fmt.Errorf("git diff unavailable: candidate branch %q for node #%d was already cleaned up", nd.Branch, nd.ID)
+	}
+	diff, err := gitOutput(ctx, w.Dir(), "diff", "HEAD..."+nd.Branch)
 	if err != nil {
 		return api.SelfImproveDiff{}, fmt.Errorf("git diff %s: %w", nd.Branch, err)
 	}
@@ -386,7 +562,7 @@ func (w *Workspace) ApplySelfImproveNode(ctx context.Context, runID string, node
 	if err := sift.ValidatePatchPaths(cp.Mode, changed, cp.AllowPaths, nil, w.agents.IsBuiltin); err != nil {
 		return api.SelfImproveDiff{}, err
 	}
-	diff, err := gitOutput(ctx, w.Dir(), "diff", "HEAD.."+nd.Branch)
+	diff, err := gitOutput(ctx, w.Dir(), "diff", "HEAD..."+nd.Branch)
 	if err != nil {
 		return api.SelfImproveDiff{}, fmt.Errorf("git diff %s: %w", nd.Branch, err)
 	}
@@ -394,7 +570,7 @@ func (w *Workspace) ApplySelfImproveNode(ctx context.Context, runID string, node
 		return api.SelfImproveDiff{}, err
 	}
 
-	if cp.Mode == sift.ModeHarness {
+	if cp.Mode == sift.ModeHarness || cp.Mode == sift.ModeMetaEval {
 		_, _ = w.ReloadMemory(context.WithoutCancel(ctx))
 		w.RefreshAgents(context.WithoutCancel(ctx))
 		w.reloadSkills()
@@ -402,6 +578,9 @@ func (w *Workspace) ApplySelfImproveNode(ctx context.Context, runID string, node
 	for _, n := range cp.Nodes {
 		if n.Worktree != "" {
 			w.siftRemoveWorktree(n.Worktree, n.ID != nd.ID)
+		}
+		if n.ID != nd.ID && n.Branch != "" {
+			_, _ = gitOutput(ctx, w.Dir(), "branch", "-D", n.Branch)
 		}
 	}
 	return api.SelfImproveDiff{
@@ -424,7 +603,10 @@ func (w *Workspace) findSiftNode(runID string, nodeID int) (sift.Checkpoint, sif
 	}
 	cp, err := sift.LoadCheckpoint(w.siftCheckpointDir(), runID)
 	if err != nil {
-		return sift.Checkpoint{}, sift.Node{}, err
+		if os.IsNotExist(err) {
+			return sift.Checkpoint{}, sift.Node{}, fmt.Errorf("SIFT run %q has no checkpoint on disk yet", runID)
+		}
+		return sift.Checkpoint{}, sift.Node{}, fmt.Errorf("load SIFT run %q: %w", runID, err)
 	}
 	if nodeID < 0 {
 		nodeID = cp.BestNodeID
@@ -456,6 +638,15 @@ func checkpointToAPI(cp sift.Checkpoint) api.SelfImproveRun {
 			AccRank:       n.AccRank,
 		}
 	}
+	var progress *api.SelfImproveEvent
+	if cp.Progress != nil {
+		progress = &api.SelfImproveEvent{
+			Phase:             cp.Progress.Phase,
+			ActiveNodes:       cp.Progress.ActiveNodes,
+			ElapsedSeconds:    cp.Progress.ElapsedSeconds,
+			LatestNodeSummary: cp.Progress.LatestNodeSummary,
+		}
+	}
 	return api.SelfImproveRun{
 		RunID:       cp.RunID,
 		Workspace:   cp.Workspace,
@@ -482,5 +673,6 @@ func checkpointToAPI(cp sift.Checkpoint) api.SelfImproveRun {
 		},
 		CreatedAt: cp.CreatedAt,
 		UpdatedAt: cp.UpdatedAt,
+		Progress:  progress,
 	}
 }

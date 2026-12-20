@@ -89,10 +89,53 @@ func (w *Workspace) eval(name string) (evals.Eval, []string, error) {
 	return evals.Eval{}, nil, fmt.Errorf("%w: %q", api.ErrUnknownEval, name)
 }
 
+// SkillEvals returns the workspace's evals whose skills list covers skill
+// (Implements: SKEV-03).
+func (w *Workspace) SkillEvals(skill string) []evals.Eval {
+	var out []evals.Eval
+	for _, e := range w.Evals() {
+		if slices.Contains(e.Skills, skill) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // EvalRuns are an eval's recorded runs, newest first ("skill:<name>":
-// a skill's scenario runs).
+// a skill's scenario runs merged with runs of covering .agents/evals/*.md;
+// Implements: SKEV-03).
 func (w *Workspace) EvalRuns(name string, limit int) ([]api.EvalRun, error) {
-	return w.evalRuns.List(w.Dir(), name, limit)
+	skill, isSkill := strings.CutPrefix(name, api.SkillEvalPrefix)
+	if !isSkill {
+		return w.evalRuns.List(w.Dir(), name, limit)
+	}
+	runs, err := w.evalRuns.List(w.Dir(), name, 0)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(runs))
+	for _, r := range runs {
+		seen[r.ID] = true
+	}
+	for _, e := range w.SkillEvals(skill) {
+		extra, lerr := w.evalRuns.List(w.Dir(), e.Name, 0)
+		if lerr != nil {
+			continue
+		}
+		for _, r := range extra {
+			if !seen[r.ID] {
+				seen[r.ID] = true
+				runs = append(runs, r)
+			}
+		}
+	}
+	slices.SortStableFunc(runs, func(a, b api.EvalRun) int {
+		return b.Started.Compare(a.Started)
+	})
+	if limit > 0 && len(runs) > limit {
+		runs = runs[:limit]
+	}
+	return runs, nil
 }
 
 // RunEval runs eval name: each case (or those o.Cases names) on each of

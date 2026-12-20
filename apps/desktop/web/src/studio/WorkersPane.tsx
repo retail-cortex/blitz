@@ -16,7 +16,7 @@
 
 import { GradeBadge } from "./GradeBadge";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { mdiAlertCircleOutline, mdiArrowLeft, mdiCalendarClock, mdiCalendarPlus, mdiDeleteOutline, mdiProgressClock, mdiRefresh, mdiStopCircleOutline } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiArrowLeft, mdiAutoFix, mdiCalendarClock, mdiCalendarPlus, mdiDeleteOutline, mdiProgressClock, mdiRefresh, mdiStopCircleOutline } from "@mdi/js";
 import { workers } from "../api";
 import { message } from "../errors";
 import { t } from "../i18n";
@@ -51,6 +51,7 @@ export function WorkersPane({
   global,
   onLeave,
   onDirty,
+  onSelfImprove,
 }: {
   dir: string;
   intent?: ItemIntent;
@@ -59,6 +60,8 @@ export function WorkersPane({
   /** Called when a worker sends the user elsewhere (a run's conversation). */
   onLeave?: () => void;
   onDirty?: (dirty: boolean) => void;
+  /** Opens the SIFT Configuration Panel pre-scoped to worker:<name> (Implements: SIFTU-09). */
+  onSelfImprove?: (target: string) => void;
 }) {
   const snack = useSnackbar();
   const [list, setList] = useState<Worker[] | null>(null);
@@ -217,6 +220,12 @@ export function WorkersPane({
               <IconButton icon={mdiArrowLeft} label={t("desktop.workers.back")} onClick={back} />
               <h2 className="t-headline spacer ellipsis">{title}</h2>
               {open.mode === "read" && worker && <WorkerChip state={worker.state} />}
+              {open.mode !== "new" && worker && !global && onSelfImprove && (
+                /* Self-Improve trigger for worker:<name> (Implements: SIFTU-09). */
+                <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`worker:${worker.name}`)}>
+                  {t("desktop.sift.improve_action")}
+                </Button>
+              )}
             </div>
             {open.mode === "new" && <WorkerEditor key="new" dir={dir} footer={footer} onCancel={back} onDirty={setDirty} onSaved={toRead} />}
             {open.mode === "edit" && worker && (

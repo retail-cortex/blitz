@@ -65,9 +65,10 @@ threshold: 0.8          # how close the answer must be, 0 to 1
 
 In Studio, a skill's **Scenarios** tab is the quickest way to make them:
 
-1. **Try it:** type what a user might ask and choose **Try**. The agent can use any skill, as in a chat, so you see whether it used this one ("It used release-notes" or "It didn't use release-notes") and what it said. **Give it the skill** tries only the answer.
-2. **Keep it:** when the result is what you want (or shows what it should have done), keep it as a scenario. It's filled in from the try: whether the skill should be used, the skills it used, and the answer as the one expected. Change anything before saving.
-3. **Run all** runs the skill's scenarios in the background. A scenario passes when the right skills were used and the answer is close enough to the one expected.
+1. **Draft scenarios:** choose **Draft scenarios** to have a model synthesize positive-trigger (`executes: true`), negative-trigger (`executes: false`), and threshold-gated outcome scenarios from the skill's triggers and instructions.
+2. **Try it:** type what a user might ask and choose **Try**. The agent can use any skill, as in a chat, so you see whether it used this one ("It used release-notes" or "It didn't use release-notes") and what it said. **Give it the skill** tries only the answer.
+3. **Keep it:** when the result is what you want (or shows what it should have done), keep it as a scenario. It's filled in from the try: whether the skill should be used, the skills it used, and the answer as the one expected. Change anything before saving.
+4. **Run all** runs the skill's scenarios in the background. A scenario passes when the right skills were used and the answer is close enough to the one expected. When a scenario fails, **Refine instructions** rewrites the skill's prompt, or click **Self-Improve with SIFT** to evolve the skill through worktree search.
 
 From a terminal or CI, `blitz eval --skill release-notes` runs them, and fails when one does. Each scenario costs an agent turn and a judge's call. Trying a skill uses it as saved, so save your changes first.
 

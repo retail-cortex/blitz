@@ -22,24 +22,56 @@ import (
 )
 
 // immutableDenyGlobs are never writable by any SIFT candidate regardless of
-// mode or allow_paths (Implements: SIFT-11).
+// mode or allow_paths (Implements: SIFT-11, SIFTA-03, SIFTA-06).
 var immutableDenyGlobs = []string{
 	".git/**",
 	".blitz/**",
 	".agents/specs/**",
 	".agents/.ledger/**",
+	".env",
+	".env.*",
+	"**/.env",
+	"**/.env.*",
+	"**/.env.toml",
+	"**/*.pem",
+	"**/*.key",
+	"**/*.p12",
+	"**/*.pfx",
+	"**/*.jks",
+	"**/*.keystore",
+	"**/*.keychain",
+	"**/*.keychain-db",
+	"**/*credentials*.json",
+	"**/*secret*.json",
+	"**/*secrets*.toml",
+	"**/*secrets*.yaml",
+	"**/*secrets*.yml",
+	"**/id_rsa",
+	"**/id_ed25519",
+	"**/id_ecdsa",
 }
 
-// harnessDenyGlobs block tampering with eval suites in Harness/Prompt Mode.
+// harnessDenyGlobs block tampering with eval suites and skill scenarios in
+// standard Harness/Prompt Mode (anti-reward-hacking invariant; Implements: SIFT-11, SIFTA-02).
 var harnessDenyGlobs = []string{
 	".agents/evals/**",
+	".agents/skills/**/scenarios/**",
+}
+
+// metaEvalOnlyGlobs define the ONLY paths editable in opt-in ModeMetaEval,
+// enforcing the anti-reward-hacking invariant that meta-eval runs can never
+// modify the agent, skill, or code under test (Implements: SIFTA-02).
+var metaEvalOnlyGlobs = []string{
+	".agents/evals/*.md",
+	".agents/skills/*/scenarios/*.md",
 }
 
 const gitModeSymlink = "120000"
 
 // ValidatePatchPaths verifies that every changed path is relative, inside the
 // workspace, allowed by allowGlobs, not matched by any immutable/mode deny
-// glob, and does not collide with built-in agent names (Implements: SIFT-11).
+// glob, respects the ModeMetaEval anti-reward-hacking boundary, and does not
+// collide with built-in agent names (Implements: SIFT-11, SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06).
 func ValidatePatchPaths(mode string, changed, allowGlobs, denyGlobs []string, isBuiltinAgent func(string) bool) error {
 	if len(changed) == 0 {
 		return fmt.Errorf("sift: candidate produced no file changes")
@@ -60,8 +92,21 @@ func validateSinglePatchPath(mode, raw string, allowGlobs, denyGlobs []string, i
 	if matchesAnyGlob(clean, immutableDenyGlobs) || matchesAnyGlob(clean, denyGlobs) {
 		return fmt.Errorf("sift: path %q is in immutable deny-list", clean)
 	}
-	if mode != ModeCode && matchesAnyGlob(clean, harnessDenyGlobs) {
-		return fmt.Errorf("sift: path %q cannot be modified in harness mode", clean)
+	switch mode {
+	case ModeMetaEval:
+		// Anti-reward-hacking invariant (SIFTA-02): ModeMetaEval may ONLY modify
+		// .agents/evals/*.md or .agents/skills/*/scenarios/*.md, never the
+		// agent, skill, rule, or code under test.
+		if !matchesAnyGlob(clean, metaEvalOnlyGlobs) {
+			return fmt.Errorf("sift: path %q cannot be modified in meta_eval mode", clean)
+		}
+	case ModeCode:
+		// Code mode relies on immutableDenyGlobs + explicit allowGlobs.
+	default:
+		// Standard harness mode denies .agents/evals/** and scenarios/** (SIFTA-02).
+		if matchesAnyGlob(clean, harnessDenyGlobs) {
+			return fmt.Errorf("sift: path %q cannot be modified in harness mode", clean)
+		}
 	}
 	if err := checkBuiltinAgentCollision(mode, clean, isBuiltinAgent); err != nil {
 		return err

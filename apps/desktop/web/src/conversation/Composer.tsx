@@ -62,8 +62,8 @@ import type { StashedPrompt } from "./usePromptStash";
 // hover, and on focus for the keyboard).
 function KeyHint({ running }: { running: boolean }) {
   const text = running
-    ? t("desktop.composer.queue_hint")
-    : `${t("desktop.keys.enter")} ${t("desktop.keys.to_send")} · ${t("desktop.keys.shift")}+${t("desktop.keys.enter")} ${t("desktop.keys.new_line")} · ${t("desktop.stash.hint")} · ${t("desktop.composer.plan_hint")}`;
+    ? `${t("desktop.composer.queue_hint")} · ${t("desktop.composer.history_hint")}`
+    : `${t("desktop.keys.enter")} ${t("desktop.keys.to_send")} · ${t("desktop.keys.shift")}+${t("desktop.keys.enter")} ${t("desktop.keys.new_line")} · ${t("desktop.composer.history_hint")} · ${t("desktop.stash.hint")} · ${t("desktop.composer.plan_hint")}`;
   return (
     <span className="key-hint" tabIndex={0} role="note" aria-label={text} data-tip={text}>
       <Icon path={mdiKeyboardOutline} size="sm" />
@@ -161,6 +161,10 @@ export function Composer({
   onRestoreStashed,
   onRemoveStashed,
   onClearStashed,
+  onHistoryPrev,
+  onHistoryNext,
+  onHistoryReset,
+  historyBrowsing = false,
   voice,
 }: {
   commands: CommandSpec[];
@@ -192,11 +196,26 @@ export function Composer({
   onRestoreStashed?: (id: string) => void;
   onRemoveStashed?: (id: string) => void;
   onClearStashed?: () => void;
+  /** Steps backward through session prompt & command history on ArrowUp. */
+  onHistoryPrev?: (currentDraft: string) => string | null;
+  /** Steps forward through session prompt & command history on ArrowDown. */
+  onHistoryNext?: () => string | null;
+  /** Resets active history browsing state on manual edit or submission. */
+  onHistoryReset?: () => void;
+  /** True while the composer is displaying a recalled history entry. */
+  historyBrowsing?: boolean;
   /** The microphone, beside Send (spec_063_voice VOX-20). */
   voice?: ReactNode;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  // Active immediately after an ArrowUp/ArrowDown history recall so consecutive
+  // presses keep cycling past multiline or soft-wrapped commands until the user
+  // types, pastes, clicks, or moves the caret manually.
+  const historyStepping = useRef(false);
+  useEffect(() => {
+    if (!historyBrowsing) historyStepping.current = false;
+  }, [historyBrowsing]);
   const [viewing, setViewing] = useState<WebBlock | null>(null);
   const busy = uploading(attachments);
   // An attachment that didn't upload is removed before sending, not left out.
@@ -363,10 +382,13 @@ export function Composer({
   };
   // Completing {secrets:…}: the workspace's and the global names.
   const secretSuggest = useSecretSuggest(draft, setDraft, ref, dir);
+  // Suppress secret suggestions while viewing an unchanged recalled history draft.
+  const secretSuppressed = dismissed !== "" && dismissed === draft;
+  const secretOpen = secretSuggest.open && !secretSuppressed;
   // Command usage hint and argument completion for `/cmd …` (when not handled by /plugin or other mentions).
   const argHint = menuOpen || pluginTarget ? null : commandArgHint(draft, commands);
   const argOptions = argHint?.options ?? [];
-  const argHintOpen = !!argHint && !pluginOpen && !mentionOpen && !skillOpen && !prOpen && !secretSuggest.open && dismissed !== draft;
+  const argHintOpen = !!argHint && !pluginOpen && !mentionOpen && !skillOpen && !prOpen && !secretOpen && dismissed !== draft;
   const chooseArg = (opt: CommandArgOption) => {
     setDraft(opt.insert);
     setCaret(opt.insert.length);
@@ -383,6 +405,17 @@ export function Composer({
     setCaret(e.currentTarget.selectionStart ?? 0);
     secretSuggest.trackCaret(e);
   };
+  const applyRecalled = (recalled: string) => {
+    historyStepping.current = true;
+    // Suppress completion popups for the recalled draft until the user edits it.
+    setDismissed(recalled);
+    setDraft(recalled);
+    setCaret(recalled.length);
+    requestAnimationFrame(() => {
+      const el = ref.current;
+      if (el) el.setSelectionRange(recalled.length, recalled.length);
+    });
+  };
   // Grow with the text, up to a limit.
   useEffect(() => {
     const el = ref.current;
@@ -396,12 +429,16 @@ export function Composer({
   const send = () => {
     const text = draft.trim();
     if (!text || busy || failed) return;
+    historyStepping.current = false;
+    onHistoryReset?.();
     setDraft("");
     onSubmit(text);
   };
   const steerNow = () => {
     const text = draft.trim();
     if (!text) return;
+    historyStepping.current = false;
+    onHistoryReset?.();
     setDraft("");
     (onSteer ?? onSubmit)(text);
   };
@@ -442,7 +479,7 @@ export function Composer({
           </div>
         </div>
       )}
-      {!menuOpen && !pluginOpen && !mentionOpen && !skillOpen && !prOpen && secretSuggest.menu}
+      {!menuOpen && !pluginOpen && !mentionOpen && !skillOpen && !prOpen && !secretSuppressed && secretSuggest.menu}
       {prOpen && (
         <div ref={activeMenuRef} className="command-menu" role="listbox" aria-label={t("desktop.pr.mention")}>
           {prFound.map((it, i) => (
@@ -574,11 +611,18 @@ export function Composer({
         rows={1}
         className={shellLine(draft).shell ? "shell-mode" : undefined}
         onChange={(e) => {
+          historyStepping.current = false;
+          onHistoryReset?.();
           setDraft(e.target.value);
           trackCaret(e);
         }}
+        onMouseDown={() => {
+          historyStepping.current = false;
+        }}
         onSelect={trackCaret}
         onPaste={(e) => {
+          historyStepping.current = false;
+          onHistoryReset?.();
           const files = Array.from(e.clipboardData.files);
           if (files.length) {
             e.preventDefault();
@@ -593,7 +637,7 @@ export function Composer({
             if (canStash) onStash?.();
             return;
           }
-          if (!menuOpen && !pluginOpen && !mentionOpen && !skillOpen && !prOpen && secretSuggest.onKeyDown(e)) return;
+          if (!menuOpen && !pluginOpen && !mentionOpen && !skillOpen && !prOpen && !secretSuppressed && secretSuggest.onKeyDown(e)) return;
           if (pluginOpen && !e.nativeEvent.isComposing) {
             const n = pluginFound.length;
             const chosen = pluginFound[Math.min(pick, n - 1)];
@@ -709,6 +753,56 @@ export function Composer({
               complete(chosen);
               return;
             }
+          }
+          const anyMenuOpen = menuOpen || argHintOpen || pluginOpen || mentionOpen || skillOpen || prOpen || secretOpen;
+          if (
+            !anyMenuOpen &&
+            !e.nativeEvent.isComposing &&
+            !e.metaKey &&
+            !e.ctrlKey &&
+            !e.altKey &&
+            !e.shiftKey &&
+            (e.key === "ArrowUp" || e.key === "ArrowDown")
+          ) {
+            const el = e.currentTarget;
+            const start = el.selectionStart ?? 0;
+            const end = el.selectionEnd ?? 0;
+            const noSelection = start === end;
+            if (e.key === "ArrowUp" && onHistoryPrev) {
+              const onFirstLine = noSelection && !draft.slice(0, start).includes("\n");
+              if (historyStepping.current || onFirstLine) {
+                const recalled = onHistoryPrev(draft);
+                if (recalled !== null) {
+                  e.preventDefault();
+                  applyRecalled(recalled);
+                  return;
+                }
+              }
+            }
+            if (e.key === "ArrowDown" && onHistoryNext && (historyBrowsing || historyStepping.current)) {
+              const onLastLine = noSelection && !draft.slice(end).includes("\n");
+              if (historyStepping.current || onLastLine) {
+                const recalled = onHistoryNext();
+                if (recalled !== null) {
+                  e.preventDefault();
+                  applyRecalled(recalled);
+                  return;
+                }
+                historyStepping.current = false;
+              }
+            }
+          }
+          if (
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowRight" ||
+            e.key === "ArrowUp" ||
+            e.key === "ArrowDown" ||
+            e.key === "Home" ||
+            e.key === "End" ||
+            e.key === "PageUp" ||
+            e.key === "PageDown"
+          ) {
+            historyStepping.current = false;
           }
           // Implements: DESK-08, DSK-114 — Mod+Enter immediately steers while a turn runs.
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.nativeEvent.isComposing) {

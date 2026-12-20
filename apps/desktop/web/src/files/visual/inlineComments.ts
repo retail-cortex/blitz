@@ -21,7 +21,7 @@
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { mdiChevronUp, mdiCommentPlusOutline, mdiCommentTextOutline, mdiMessageArrowRightOutline, mdiRestore, mdiCheckCircleOutline } from "@mdi/js";
+import { mdiChevronUp, mdiCommentPlusOutline, mdiCommentTextOutline, mdiMessageArrowRightOutline, mdiRestore, mdiCheckCircleOutline, mdiTrashCanOutline } from "@mdi/js";
 import { compactQuote, formatLineRange } from "../../attachments";
 import type { SpecReviewComment } from "../../gen/blitz/v1/workspace_pb";
 import { t } from "../../i18n";
@@ -40,6 +40,7 @@ export interface InlineCommentsState {
   onResolve?: (id: string, resolved: boolean, resolution: string) => Promise<void> | void;
   onAttach?: (comment: SpecReviewComment) => void;
   onReply?: (pos: number, anchorLine: number, requirementId: string, snippet: string) => void;
+  onDelete?: (id: string) => void;
 }
 
 function countNewlines(s: string): number {
@@ -226,6 +227,20 @@ function buildCommentEntry(c: SpecReviewComment, state: InlineCommentsState): HT
     });
     meta.appendChild(resBtn);
   }
+
+  if (state.onDelete) {
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "inline-comment-icon-btn";
+    delBtn.title = t("desktop.review.plan_remove");
+    delBtn.setAttribute("aria-label", t("desktop.review.plan_remove"));
+    delBtn.appendChild(svgIcon(mdiTrashCanOutline));
+    delBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      state.onDelete?.(c.id);
+    });
+    meta.appendChild(delBtn);
+  }
   row.appendChild(meta);
 
   if (c.snippet) {
@@ -369,7 +384,7 @@ export function inlineCommentsPlugin(stateRef: { current: InlineCommentsState })
               Decoration.widget(
                 threadPos,
                 () => buildThreadWidget(block, anchorKey, comments, st),
-                { side: isItem ? 1 : -1, key: `thread-${anchorKey}-${comments.map((c) => `${c.id}:${c.resolved}`).join("|")}` },
+                { side: isItem ? 1 : -1, key: `thread-${anchorKey}-${comments.map((c) => `${c.id}:${c.resolved}:${c.body}`).join("|")}` },
               ),
             );
           }

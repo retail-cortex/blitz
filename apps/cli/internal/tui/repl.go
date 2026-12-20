@@ -329,6 +329,7 @@ func RunREPL(ctx context.Context, app *App) error {
 			return fmt.Errorf("failed to create session: %w", err)
 		}
 	}
+	syncSessionHistory(app)
 
 	interrupts := app.Interrupts
 	if interrupts == nil {
@@ -396,6 +397,7 @@ func RunREPL(ctx context.Context, app *App) error {
 		if app.FirstPrompt != "" { // blitz -i "prompt": sent as if typed
 			line, app.FirstPrompt = app.FirstPrompt, ""
 			fmt.Printf("%s%s\n", prompt, safe(line))
+			recordInputHistory(app.Input, line)
 		} else {
 			idleCtx, stopIdle := cancelOnSignal(ctx, interrupts)
 			readCtx, stopLoopWait := app.loops.waitCtx(idleCtx)
@@ -708,6 +710,7 @@ func watchSteering(ctx context.Context, app *App, sessionID string, printer *Pri
 		if errors.Is(err, api.ErrSteerTooLate) {
 			late(text)
 		}
+		recordInputHistory(app.Input, text)
 		fmt.Printf("%s%s%s\n", Dim, i18n.T("steer.queued"), Reset)
 	})
 }
@@ -876,3 +879,45 @@ func (app *App) ListTasks() []api.TaskInfo { return app.Workspace.ListTasks() }
 
 // StopTask stops one of the current workspace's tasks.
 func (app *App) StopTask(id string) (api.TaskInfo, error) { return app.Workspace.StopTask(id) }
+
+// sessionHistoryInput is an Input that maintains per-session Up/Down history.
+type sessionHistoryInput interface {
+	SetSessionHistory(sessionID string, prompts []string)
+}
+
+// historyRecorder is an Input that records submitted prompts and commands.
+type historyRecorder interface {
+	RecordHistory(entry string)
+}
+
+// syncSessionHistory synchronizes the terminal's active session history from
+// the workspace's currently active session.
+func syncSessionHistory(app *App) {
+	if app == nil || app.Workspace == nil {
+		return
+	}
+	if _, ok := app.Input.(sessionHistoryInput); !ok {
+		return
+	}
+	if active, ok := app.Workspace.ActiveSession(); ok {
+		syncSessionHistoryInfo(app, active)
+	}
+}
+
+// syncSessionHistoryInfo synchronizes the terminal's active session history
+// from s, extracting user prompts and steer messages from s.Messages.
+func syncSessionHistoryInfo(app *App, s api.SessionInfo) {
+	if app == nil || s.ID == "" {
+		return
+	}
+	if sh, ok := app.Input.(sessionHistoryInput); ok {
+		sh.SetSessionHistory(s.ID, ExtractSessionPrompts(s.Messages))
+	}
+}
+
+// recordInputHistory records a submitted prompt or command when in supports it.
+func recordInputHistory(in Input, entry string) {
+	if r, ok := in.(historyRecorder); ok {
+		r.RecordHistory(entry)
+	}
+}

@@ -28,7 +28,7 @@ The list shows the skills in `.agents/skills`, each with its kind (simple, combi
 - **General** also has the skills it combines, the agents it's offered to, and its tools.
 - **References**: files the skill reads, such as a style guide or an example. Add, upload, edit or delete them; PDFs, images and Markdown preview.
 - **Scripts**: a new script from a template, **Redraft** to have the model write it, and **Test run** with arguments. The **Packages** section adds the packages a script needs.
-- **Scenarios**: check that the skill works. Type what a user might ask and choose **Try** to see whether the agent used the skill and what it said; **Keep it** to save a good try as a scenario; **Run all** runs them in the background.
+- **Scenarios**: check that the skill works. Choose **Draft scenarios** to generate trigger and outcome checks automatically; or type what a user might ask and choose **Try** to see whether the agent used the skill and what it said; **Keep it** saves a good try as a scenario; **Run all** runs them in the background. If a scenario fails, use **Refine instructions** or trigger a **Self-Improve** run.
 
 Opening a file gives it the whole tab; the back arrow returns to the list.
 

@@ -565,3 +565,161 @@ func TestComposerEdgeBranchesAndTerminalLifecycle(t *testing.T) {
 		f.in.mu.Unlock()
 	})
 }
+
+func TestComposerSoftWrappedSingleLineHistoryNavigation(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeTerminal(t) // 80 cols -> wrapWidth 77 for "> " prompt
+
+	longCmd := "/si run --target coder --coding-model gemini-2.5-pro --expand-model gemini-2.5-flash --judge-model gemini-2.5-pro --max-cost 2.50 --strict-eval"
+	require.GreaterOrEqual(t, len(longCmd), 140)
+
+	f.in.RecordHistory("older prompt")
+	f.in.RecordHistory(longCmd)
+	f.in.RecordHistory("/status")
+
+	// Consecutive Up presses must not get trapped on soft-wrapped rows of longCmd;
+	// consecutive Down presses walk forward and restore the unsent draft.
+	f.keys(t,
+		"unsent draft",
+		"\x1b[A", // "/status"
+		"\x1b[A", // longCmd (143 chars, wraps onto 2 visual rows)
+		"\x1b[A", // "older prompt" (not trapped in longCmd)
+		"\x1b[B", // longCmd
+		"\x1b[B", // "/status"
+		"\x1b[B", // restores "unsent draft"
+		"\r",
+	)
+	got, err := within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Equal(t, "unsent draft", got)
+
+	// Confirm stopping on the older prompt submits it directly.
+	f.keys(t,
+		"\x1b[A", // "unsent draft"
+		"\x1b[A", // "/status"
+		"\x1b[A", // longCmd
+		"\x1b[A", // "older prompt"
+		"\r",
+	)
+	got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Equal(t, "older prompt", got)
+
+	// Editing a recalled wrapped command clears historyNav so Up moves visually
+	// to row 0 first before stepping to older history.
+	f.keys(t,
+		"\x1b[A", // "older prompt"
+		"\x1b[A", // "unsent draft"
+		"\x1b[A", // "/status"
+		"\x1b[A", // longCmd
+		"!",      // edit at end of visual row 1 -> clears historyNav
+		"\x1b[A", // visual move up to visual row 0 (NOT history yet)
+		"#",      // inserted inside visual row 0 of longCmd
+		"\r",
+	)
+	got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Contains(t, got, "#")
+	assert.True(t, strings.HasSuffix(got, "!"))
+	assert.True(t, strings.HasPrefix(got, "/si run "))
+}
+
+func TestComposerSessionScopedHistoryAndGlobalCtrlR(t *testing.T) {
+	ctx := context.Background()
+	histPath := filepath.Join(t.TempDir(), "history")
+	f := newFakeTerminalWith(t, TerminalOptions{HistoryFile: histPath})
+
+	// Seed global history with a prior session's command.
+	require.NoError(t, f.in.history.Add("global legacy command"))
+
+	// Sync session A with transcript prompt, then enter /slash and !shell commands.
+	f.in.SetSessionHistory("sess-a", []string{"prompt A1"})
+	f.keys(t, "/si status\r")
+	got, err := within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Equal(t, "/si status", got)
+
+	f.keys(t, "!git status\r")
+	got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Equal(t, "!git status", got)
+
+	// Switch to empty session B: Up does not recall session A or global entries,
+	// while Ctrl+R searches global HistoryFile across sessions.
+	f.in.SetSessionHistory("sess-b", nil)
+	f.keys(t, "\x1b[A", "fresh B\r")
+	got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Equal(t, "fresh B", got)
+
+	f.keys(t, "\x12", "legacy", "\r")
+	got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Equal(t, "global legacy command", got)
+
+	// Switch back to session A with transcript messages only: local /slash & !shell survive.
+	f.in.SetSessionHistory("sess-a", []string{"prompt A1"})
+	f.keys(t, "\x1b[A", "\x1b[A", "\x1b[A", "\r")
+	got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Equal(t, "prompt A1", got)
+
+	f.keys(t, "\x1b[A", "\x1b[A", "\r") // "prompt A1" -> "!git status"
+	got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Equal(t, "!git status", got)
+
+	// Clearing session history falls back to the global store.
+	f.in.SetSessionHistory("", nil)
+	f.keys(t, "\x1b[A", "\r")
+	got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+	require.NoError(t, err)
+	assert.Equal(t, "!git status", got)
+}
+
+func TestComposerAskSteerAndVimHistoryNavigation(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("AskSteer records submitted steer messages and skips cancelled ones", func(t *testing.T) {
+		f := newFakeTerminal(t)
+		f.in.SetSessionHistory("sess-steer", nil)
+
+		// Cancelled steer (Esc) is not added to history.
+		f.keys(t, " dropped", "\x1b")
+		got, err := within(t, func() (string, error) { return f.in.AskSteer(ctx, "steer> ", "cancel") })
+		require.NoError(t, err)
+		assert.Equal(t, "", got)
+		assert.Empty(t, f.in.navHistory().Entries())
+
+		// Submitted steer is recorded and recallable via Up arrow.
+		f.keys(t, "tabs\r")
+		got, err = within(t, func() (string, error) { return f.in.AskSteer(ctx, "steer> ", "use ") })
+		require.NoError(t, err)
+		assert.Equal(t, "use tabs", got)
+
+		f.keys(t, "\x1b[A", "\r")
+		got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+		require.NoError(t, err)
+		assert.Equal(t, "use tabs", got)
+	})
+
+	t.Run("Vim insert and normal mode Up/Down history navigation with wrapped command", func(t *testing.T) {
+		f := newFakeTerminalWith(t, TerminalOptions{Vim: true})
+		longCmd := "/si run --target coder --coding-model gemini-2.5-pro --expand-model gemini-2.5-flash --judge-model gemini-2.5-pro --max-cost 3.00 --verbose"
+		f.in.SetSessionHistory("sess-vim", []string{"oldest vim prompt"})
+		f.in.RecordHistory(longCmd)
+		f.in.RecordHistory("/help")
+
+		// Vim insert mode: Up/Up/Up traverses through wrapped longCmd to oldest, Down returns to longCmd.
+		f.keys(t, "\x1b[A", "\x1b[A", "\x1b[A", "\x1b[B", "\r")
+		got, err := within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+		require.NoError(t, err)
+		assert.Equal(t, longCmd, got)
+
+		// Vim normal mode: Esc enters normal mode, Up/Up/Up traverses wrapped entry, 'a' appends cleanly.
+		f.keys(t, "\x1b", "\x1b[A", "\x1b[A", "\x1b[A", "\x1b[A", "a", "!\r")
+		got, err = within(t, func() (string, error) { return f.in.ReadInput(ctx, "> ") })
+		require.NoError(t, err)
+		assert.Equal(t, "oldest vim prompt!", got)
+	})
+}

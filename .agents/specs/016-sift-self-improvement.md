@@ -28,3 +28,8 @@ Add budget-constrained, opt-in recursive self-improvement to Blitz based on **SI
 - **SIFT-14**: When `/si on` is enabled and `nudge` is true, `Workspace.offerSelfImprove` MUST emit throttled, zero-spend post-turn suggestions recommending a target, models, budget, and `/si run` command upon repeated failures, corrections, or `verifyDiff` findings; the agent `blitz` tool MUST also expose `si recommend` and `si status`.
 - **SIFT-15**: Candidate patches MUST remain on isolated `blitz/si-*` worktree branches and MUST NOT modify the user's working tree until explicitly reviewed (`/si results`, `/si diff`) and applied via `/si apply <node>`.
 - **SIFT-16**: Connect RPC (`SessionService` + `WorkspaceService`), `api.Backend`, `pkg/client`, CLI `/si`, and Desktop `/si` MUST provide full parity for configuration, recommendations, streaming progress, cancellation, diff preview, and human-gated application while maintaining `apps/desktop` $\not\to$ `pkg/engine` isolation.
+
+## Related Specifications
+- [017-skill-evals-parity.md](017-skill-evals-parity.md) — Skill Evals & Scenarios parity (`SKEV-*`).
+- [018-sift-artifact-targets.md](018-sift-artifact-targets.md) — Extended artifact-wide SIFT targets, Meta-Eval mode, and quote-aware `/si` parsing (`SIFTA-*`).
+- [019-sift-studio-and-events.md](019-sift-studio-and-events.md) — Daemon background runs, live Desktop eventing, SIFT Configuration Panel, and Studio integration (`SIFTU-*`).

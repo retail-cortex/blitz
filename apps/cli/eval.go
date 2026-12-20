@@ -47,9 +47,10 @@ one when it names none), unattended and without changing files or running
 commands, each output scored against the one expected: exact, or near by a
 model's judgement or embeddings. Exits 1 when a case scoped fail fails.
 
-With --skill, run a skill's scenarios (scenarios/*.md, Castor's format):
-each prompt with the skills offered, checking the skills it expects were
-used, or that the skill wasn't, and the answer against the outcome.`,
+With --skill, run a skill's scenarios (scenarios/*.md, Castor's format) and
+any covering .agents/evals/*.md evals targeting that skill (SKEV-03): each
+scenario checks trigger activation and outcome, and each covering eval runs
+with the skill attached.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if o.skill != "" {
 				return cobra.NoArgs(cmd, args)
@@ -57,6 +58,7 @@ used, or that the skill wasn't, and the answer against the outcome.`,
 			return cobra.ExactArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// SKEV-03: skill:<name> runs both scenarios/*.md and covering .agents/evals/*.md.
 			name := api.SkillEvalPrefix + o.skill
 			if o.skill == "" {
 				name = args[0]
@@ -67,7 +69,7 @@ used, or that the skill wasn't, and the answer against the outcome.`,
 	f := cmd.Flags()
 	f.StringSliceVar(&o.cases, "case", nil, "Run only these cases, by ID (comma-separated or repeated)")
 	f.BoolVar(&o.json, "json", false, "Print the run as JSON when it's done, instead of each result")
-	f.StringVar(&o.skill, "skill", "", "Run this skill's scenarios instead of an eval (--case picks scenarios by name)")
+	f.StringVar(&o.skill, "skill", "", "Run this skill's scenarios and covering evals (--case picks scenarios/cases by name or ID)")
 	return cmd
 }
 

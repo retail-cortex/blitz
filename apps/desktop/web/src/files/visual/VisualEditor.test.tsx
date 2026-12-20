@@ -345,4 +345,53 @@ describe("VisualEditor inline review comments (REV-01)", () => {
     act(() => resolveBtn.click());
     expect(resolvedCalls).toEqual([{ id: "c-open", resolved: true }]);
   });
+
+  it("renders a remove button when onDeleteComment is provided and removes the comment on click", () => {
+    const planDoc = "# Plan\n\n1. Update proto\n2. Add tests\n";
+    const deleted: string[] = [];
+    const initial = [
+      {
+        $typeName: "blitz.v1.SpecReviewComment" as const,
+        id: "plan-1",
+        spec: "",
+        requirementId: "",
+        startLine: 3,
+        endLine: 3,
+        snippet: "1. Update proto",
+        body: "Double check field tags",
+        author: "",
+        blocking: false,
+        resolved: false,
+        resolution: "",
+        resolvedBy: "",
+      },
+    ];
+    host ??= document.body.appendChild(document.createElement("div"));
+    root ??= createRoot(host);
+    const renderWith = (comments: typeof initial) =>
+      act(() =>
+        root!.render(
+          <VisualEditor
+            dir="/w"
+            path="plan.md"
+            text={planDoc}
+            comments={comments}
+            onDeleteComment={(id) => deleted.push(id)}
+            onChange={() => {}}
+            onSave={() => {}}
+          />,
+        ),
+      );
+    renderWith(initial);
+
+    expect(host.textContent).toContain("Double check field tags");
+    const delBtn = host.querySelector<HTMLButtonElement>('.visual-inline-thread button[aria-label="Remove comment"]');
+    expect(delBtn).not.toBeNull();
+    act(() => delBtn!.click());
+    expect(deleted).toEqual(["plan-1"]);
+
+    renderWith([]);
+    expect(host.querySelector(".visual-inline-thread")).toBeNull();
+    expect(host.textContent).not.toContain("Double check field tags");
+  });
 });

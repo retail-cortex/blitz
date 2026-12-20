@@ -299,6 +299,56 @@ func buildOSSandbox(ws *Workspace, sb config.SandboxConfig) (*OSSandbox, error) 
 	})
 }
 
+// BuildOSSandboxForDir builds an OS shell sandbox rooted at dir while
+// preserving configured external writable/read-only paths, worktree git admin
+// dirs, blocked paths, and network policy (SIFT eval_cmd/easy_cmd parity).
+func BuildOSSandboxForDir(dir string, sb config.SandboxConfig, blocked []string) (*OSSandbox, error) {
+	writable := append([]string{dir}, DefaultShellWritableDirs()...)
+	readOnly := lspDriverDirs()
+	for _, p := range sb.ReadOnlyPaths {
+		if real, err := canonicalDir(resolveIn(dir, p)); err == nil {
+			if !slices.Contains(readOnly, real) {
+				readOnly = append(readOnly, real)
+			}
+		} else if !slices.Contains(readOnly, p) {
+			readOnly = append(readOnly, p)
+		}
+	}
+	for _, p := range sb.AllowedPaths {
+		if real, err := canonicalDir(resolveIn(dir, p)); err == nil && !slices.Contains(writable, real) {
+			writable = append(writable, real)
+		}
+	}
+	for _, d := range blitzWorktreeGitWritableDirs(dir) {
+		if !slices.Contains(writable, d) && !pathInAnyWritable(d, readOnly) {
+			writable = append(writable, d)
+		}
+	}
+	for _, d := range sb.ShellWritablePaths {
+		if real, err := canonicalDir(resolveIn(dir, d)); err == nil && !slices.Contains(writable, real) {
+			writable = append(writable, real)
+		}
+	}
+	scanDirs := append([]string{dir}, sb.AllowedPaths...)
+	scanDirs = append(scanDirs, sb.ReadOnlyPaths...)
+	var matcher *PathMatcher
+	if len(blocked) > 0 {
+		m, err := NewPathMatcher(blocked, scanDirs)
+		if err != nil {
+			return nil, err
+		}
+		matcher = m
+	}
+	return NewOSSandbox(OSSandboxSpec{
+		Mode:         ShellSandboxMode(cmp.Or(sb.Shell, string(SandboxAuto))),
+		WritableDirs: writable,
+		ReadOnlyDirs: readOnly,
+		ScanDirs:     scanDirs,
+		Blocked:      matcher,
+		AllowNetwork: sb.AllowNetwork,
+	})
+}
+
 // NewRegistryWithOptions initializes all standard Blitz tools with optional
 // overrides such as a shared ProcessManager.
 func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skillProv *skills.Provider, opts ...RegistryOption) (*Registry, error) {

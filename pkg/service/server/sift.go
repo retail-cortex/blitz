@@ -72,25 +72,22 @@ func (h workspaceService) RecommendSelfImprove(ctx context.Context, r req[pb.Rec
 		Warnings:           rec.Warnings,
 		Presets:            presets,
 		Command:            rec.Command,
+		// Target introspection metadata (Implements: SIFTA-04).
+		ArtifactKind:      rec.ArtifactKind,
+		DefaultAllowPaths: rec.DefaultAllowPaths,
+		EvalSource:        rec.EvalSource,
+		RequiresEvalCmd:   rec.RequiresEvalCmd,
 	})
 }
 
+// StartSelfImprove starts a SIFT run in the daemon's liveSift registry and
+// streams progress snapshots and structured events (Implements: SIFTU-01, SIFTU-02).
 func (h workspaceService) StartSelfImprove(ctx context.Context, r req[pb.StartSelfImproveRequest], stream *connect.ServerStream[pb.StartSelfImproveResponse]) error {
 	w, err := h.s.workspace(ctx, r.Msg.Workspace)
 	if err != nil {
 		return err
 	}
-	if _, busy := h.s.upkeep.sift.LoadOrStore(w.Dir(), true); busy {
-		return apiError(connect.CodeFailedPrecondition, "FAILED_PRECONDITION", errors.New("a SIFT self-improvement run is already active in this workspace"))
-	}
-	defer h.s.upkeep.sift.Delete(w.Dir())
-
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(h.s.upkeep.ctx, cancel)
-	defer stop()
-
-	res, err := w.StartSelfImprove(runCtx, api.SelfImproveStartRequest{
+	l, err := h.s.startSift(ctx, w, api.SelfImproveStartRequest{
 		SessionID:   r.Msg.SessionId,
 		Target:      r.Msg.Target,
 		Mode:        r.Msg.Mode,
@@ -99,21 +96,67 @@ func (h workspaceService) StartSelfImprove(ctx context.Context, r req[pb.StartSe
 		EasyCmd:     r.Msg.EasyCmd,
 		EvalCmd:     r.Msg.EvalCmd,
 		ScoreFormat: r.Msg.ScoreFormat,
-	}, func(run api.SelfImproveRun) {
-		if err := stream.Send(&pb.StartSelfImproveResponse{Run: siftRunMsg(run)}); err != nil {
-			cancel()
-		}
+		Background:  r.Msg.Background,
 	})
-	if err != nil && !errors.Is(err, context.Canceled) {
-		return toAPI(err)
+	if err != nil {
+		return err
 	}
-	return stream.Send(&pb.StartSelfImproveResponse{Run: siftRunMsg(res), Done: true})
+	if !r.Msg.Background {
+		defer l.cancel()
+	}
+	return l.follow(ctx, true, func(run api.SelfImproveRun, ev *api.SelfImproveEvent, done bool) error {
+		return stream.Send(&pb.StartSelfImproveResponse{
+			Run:   siftRunMsg(run),
+			Done:  done,
+			Event: siftEventMsg(ev),
+		})
+	})
 }
 
+// WatchSelfImproveRun attaches to an active daemon-owned SIFT run or streams
+// the latest completed checkpoint with done=true (Implements: SIFTU-01, SIFTU-02).
+func (h workspaceService) WatchSelfImproveRun(ctx context.Context, r req[pb.WatchSelfImproveRunRequest], stream *connect.ServerStream[pb.WatchSelfImproveRunResponse]) error {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return err
+	}
+	if l := h.s.liveSift(w.Dir(), r.Msg.RunId); l != nil {
+		return l.follow(ctx, false, func(run api.SelfImproveRun, ev *api.SelfImproveEvent, done bool) error {
+			return stream.Send(&pb.WatchSelfImproveRunResponse{
+				Run:   siftRunMsg(run),
+				Done:  done,
+				Event: siftEventMsg(ev),
+			})
+		})
+	}
+	run, found, err := w.GetSelfImproveRun(ctx, r.Msg.RunId)
+	if err != nil {
+		return toAPI(err)
+	}
+	if !found {
+		return errUnknownSiftRun(r.Msg.RunId)
+	}
+	run.Active = false
+	ev := defaultTerminalSiftEvent(run)
+	run.Progress = ev
+	return stream.Send(&pb.WatchSelfImproveRunResponse{
+		Run:   siftRunMsg(run),
+		Done:  true,
+		Event: siftEventMsg(ev),
+	})
+}
+
+// StopSelfImprove cancels an active daemon-owned SIFT run idempotently and
+// returns its persisted stopped snapshot (Implements: SIFTU-03).
 func (h workspaceService) StopSelfImprove(ctx context.Context, r req[pb.StopSelfImproveRequest]) (*connect.Response[pb.StopSelfImproveResponse], error) {
 	w, err := h.s.workspace(ctx, r.Msg.Workspace)
 	if err != nil {
 		return nil, err
+	}
+	if run, stopped, err := h.s.stopSift(ctx, w.Dir(), r.Msg.RunId); err != nil {
+		return nil, err
+	} else if stopped {
+		return ok(&pb.StopSelfImproveResponse{Run: siftRunMsg(run)})
 	}
 	run, err := w.StopSelfImprove(ctx, r.Msg.RunId)
 	if err != nil {
@@ -127,9 +170,15 @@ func (h workspaceService) ListSelfImproveRuns(ctx context.Context, r req[pb.List
 	if err != nil {
 		return nil, err
 	}
-	runs, err := w.ListSelfImproveRuns(ctx, int(r.Msg.Limit))
+	limit := int(r.Msg.Limit)
+	runs, err := w.ListSelfImproveRuns(ctx, limit)
 	if err != nil {
 		return nil, toAPI(err)
+	}
+	// Merge active daemon-owned runs with persisted checkpoints (Implements: SIFTU-01).
+	runs = withLiveSifts(h.s.liveSifts(w.Dir()), runs)
+	if limit > 0 && len(runs) > limit {
+		runs = runs[:limit]
 	}
 	out := make([]*pb.SelfImproveRun, len(runs))
 	for i, run := range runs {
@@ -232,8 +281,23 @@ func siftRunMsg(r api.SelfImproveRun) *pb.SelfImproveRun {
 			EvalCalls:     int32(r.Cost.EvalCalls),
 			UnpricedCalls: int32(r.Cost.UnpricedCalls),
 		},
-		CreatedAt: ts(r.CreatedAt),
-		UpdatedAt: ts(r.UpdatedAt),
+		CreatedAt:  ts(r.CreatedAt),
+		UpdatedAt:  ts(r.UpdatedAt),
+		Active:     r.Active,
+		Background: r.Background,
+		Progress:   siftEventMsg(r.Progress),
+	}
+}
+
+func siftEventMsg(ev *api.SelfImproveEvent) *pb.SelfImproveEvent {
+	if ev == nil {
+		return nil
+	}
+	return &pb.SelfImproveEvent{
+		Phase:             ev.Phase,
+		ActiveNodes:       int32(ev.ActiveNodes),
+		ElapsedSeconds:    ev.ElapsedSeconds,
+		LatestNodeSummary: ev.LatestNodeSummary,
 	}
 }
 

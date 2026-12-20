@@ -5,6 +5,7 @@ weight: 55
 
 What each release of Blitz brings, beyond the change list on [GitHub's releases page](https://github.com/retail-cortex/blitz/releases).
 
+- [Blitz 1.6.3](blitz-1.6.3.md): Skill evals parity across CLI and Desktop Studio, artifact-wide SIFT with typed targets and anti-reward-hacking Meta-Eval mode, daemon live SIFT runs and Studio eventing, Plan Mode Visual/Source review with inline comments and execution parity, and Up/Down arrow session history cycling.
 - [Blitz 1.6.2](blitz-1.6.2.md): budget-constrained SIFT recursive self-improvement (`/si`), dual harness/prompt and code-benchmark worktree search, Bradley–Terry pairwise full-file judging, and `code-review` skill + `/tiers verify` feedback integration.
 - [Blitz 1.6.1](blitz-1.6.1.md): multi-format tabular grid, Excel editing/formulas/export, lazy-loaded Vega-Lite charts, and inline expandable review comment threads.
 - [Blitz 1.6.0](blitz-1.6.0.md): inline review comments on specs/plans/visual Markdown, `blitz spec steward` PR reviews, automatic background knowledge distillation, Slack Socket Mode & mTLS/relay remote control with sleep-aware backoff, and native JetBrains IDE plugin.

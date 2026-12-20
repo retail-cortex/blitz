@@ -27,6 +27,7 @@ go_library(
         "loop_helpers.go",
         "score.go",
         "settings.go",
+        "targets.go",
     ],
     importpath = "github.com/retail-cortex/blitz/pkg/engine/sift",
     visibility = [
@@ -54,6 +55,7 @@ go_test(
         "checkpoint_test.go",
         "habits_test.go",
         "loop_test.go",
+        "targets_test.go",
     ],
     embed = [":sift"],
     deps = [

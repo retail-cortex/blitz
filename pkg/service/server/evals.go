@@ -18,11 +18,13 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/engine"
 	"github.com/retail-cortex/blitz/pkg/engine/evals"
+	"github.com/retail-cortex/blitz/pkg/engine/skills"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -248,7 +250,15 @@ func (h workspaceService) ListEvalRuns(ctx context.Context, r req[pb.ListEvalRun
 	if err != nil {
 		return nil, evalError(err)
 	}
-	runs = withLiveEvals(h.s.liveEvals(w.Dir(), r.Msg.Name), runs)
+	live := h.s.liveEvals(w.Dir(), r.Msg.Name)
+	// Include live runs of covering .agents/evals/*.md alongside skill:<name>
+	// scenario runs (Implements: SKEV-03).
+	if skill, ok := strings.CutPrefix(r.Msg.Name, api.SkillEvalPrefix); ok {
+		for _, e := range w.SkillEvals(skill) {
+			live = append(live, h.s.liveEvals(w.Dir(), e.Name)...)
+		}
+	}
+	runs = withLiveEvals(live, runs)
 	if len(runs) > limit {
 		runs = runs[:limit]
 	}
@@ -259,14 +269,18 @@ func (h workspaceService) ListEvalRuns(ctx context.Context, r req[pb.ListEvalRun
 	return ok(out)
 }
 
+// DraftEvalCases drafts cases for an agent or a skill (Implements: SKEV-01).
 func (h workspaceService) DraftEvalCases(ctx context.Context, r req[pb.DraftEvalCasesRequest]) (*connect.Response[pb.DraftEvalCasesResponse], error) {
 	w, err := h.s.workspace(ctx, r.Msg.Workspace)
 	if err != nil {
 		return nil, err
 	}
 	existing := evalOf(&pb.EvalSpec{Cases: r.Msg.Existing}).Cases
-	d, err := w.DraftEvalCases(ctx, r.Msg.Agent, r.Msg.Request, existing)
+	d, err := w.DraftEvalCases(ctx, r.Msg.Agent, r.Msg.Skill, r.Msg.Request, existing)
 	if err != nil {
+		if errors.Is(err, skills.ErrUnknownSkill) {
+			return nil, skillErr(err)
+		}
 		return nil, invalid(err)
 	}
 	return ok(&pb.DraftEvalCasesResponse{Cases: evalCasesMsg(d.Cases), Problem: d.Problem})

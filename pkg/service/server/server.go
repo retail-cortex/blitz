@@ -70,6 +70,7 @@ type Server struct {
 	turns      liveTurns      // turns with an ID, which outlive their streams
 	threads    threadProcs    // active threads exposed in blitzd's process table (PR-02)
 	evals      evalRuns       // eval runs going on
+	sifts      siftRuns       // SIFT self-improvement runs going on (SIFTU-01)
 	models     modelLists     // providers' models, for ListModels
 	act        activity       // requests served, for IdleFor
 	signins    signin.Runner  // providers' sign-ins, one per provider at a time
@@ -176,6 +177,7 @@ func (s *Server) Close() error {
 	s.stopRuns()
 	s.stopTurns()
 	s.stopEvals()
+	s.stopSifts()
 	s.stopUpkeep()
 	s.mu.Lock()
 	open := s.workspaces

@@ -24,6 +24,7 @@ import {
   mdiArrowDown,
   mdiArrowLeft,
   mdiArrowUp,
+  mdiAutoFix,
   mdiCheckCircleOutline,
   mdiChevronDown,
   mdiChevronRight,
@@ -36,6 +37,7 @@ import {
   mdiLoading,
   mdiPlay,
   mdiPlus,
+  mdiPuzzleOutline,
   mdiRobotOutline,
   mdiStop,
   mdiUndoVariant,
@@ -43,10 +45,10 @@ import {
 import { workspaces } from "../api";
 import { message } from "../errors";
 import { t, tn } from "../i18n";
-import { AgentScope, type AgentFile, type EvalCase, type EvalCaseSchema, type EvalFile, type EvalResult, type EvalRun, type RunEvalResponse, type WatchEvalRunResponse } from "../gen/blitz/v1/workspace_pb";
+import { AgentScope, type AgentFile, type EvalCase, type EvalCaseSchema, type EvalFile, type EvalResult, type EvalRun, type RunEvalResponse, type SkillFile, type SkillInfo, type WatchEvalRunResponse } from "../gen/blitz/v1/workspace_pb";
 import { Button, Dialog, Field, Icon, IconButton, Segmented, Switch, Tabs, useSnackbar, MultiSelect } from "@blitz/webui";
 import { DraftButton } from "./Draft";
-import { agentsToRefine, evalNameFor, evalsForAgent, refineRequest } from "./evalCoverage";
+import { agentsToRefine, evalNameFor, evalsForAgent, evalsForSkill, refineRequest, refineSkillRequest, skillsToRefine, uncoveredSkills } from "./evalCoverage";
 import { useEvalFollow } from "./evalFollow";
 import { casesFromDraft, duplicateIds, emptyEvalForm, formFromEval, money, resultsCost, seconds, moveCase, newCase, resultsByCase, resultStatuses, runCounts, sameEvalForm, specFromForm, type CaseForm, type EvalForm } from "./evalForm";
 import { ConfirmDialog, ProblemList, useDiscardGuard } from "./paneParts";
@@ -93,14 +95,20 @@ export function EvalsPane({
   global = false,
   onDirty,
   forAgent,
+  forSkill,
   onHandled,
+  onSelfImprove,
 }: {
   workspace: string;
   /** The global evals (Settings › Resources › Agents › Evals): saved in ~/.blitz/evals, run in the home workspace (EV-40). */
   global?: boolean;
   onDirty?: (dirty: boolean) => void;
   forAgent?: string;
+  /** Opens EvalsPane scoped to a skill's eval or drafts one for it (Implements: SKEV-04, SKEV-05). */
+  forSkill?: string;
   onHandled?: () => void;
+  /** Opens the SIFT Configuration Panel for an artifact target (Implements: SKEV-07, SIFTU-09). */
+  onSelfImprove?: (target: string) => void;
 }) {
   const folder = global ? "~/.blitz/evals" : ".agents/evals";
   const snack = useSnackbar();
@@ -115,14 +123,18 @@ export function EvalsPane({
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [agents, setAgents] = useState<string[]>([]);
-  const [skills, setSkills] = useState<string[]>([]);
+  const [skillInfos, setSkillInfos] = useState<SkillInfo[]>([]);
+  const skills = skillInfos.map((s) => s.name);
+  // Filter state for slicing evals by agent or skill (Implements: SKEV-05).
+  const [filterKind, setFilterKind] = useState<"all" | "agent" | "skill">("all");
+  const [filterValue, setFilterValue] = useState("");
   // The agents with a file (the workspace's, the user's): built-in ones get no drafted evals.
   const [ownAgents, setOwnAgents] = useState<string[]>([]);
   const [runs, setRuns] = useState<EvalRun[]>([]);
   const [shown, setShown] = useState<string>("");
   const [loaded, setLoaded] = useState(false);
-  // The draft dialog: for which agent, and whether its cases go into the open eval.
-  const [drafting, setDrafting] = useState<{ agent: string; append: boolean } | null>(null);
+  // The draft dialog: for which agent or skill, and whether its cases go into the open eval (Implements: SKEV-05).
+  const [drafting, setDrafting] = useState<{ target: "agent" | "skill"; name: string; append: boolean } | null>(null);
   // The run shown, followed (evalFollow): leaving stops only the following; the run goes on in the service.
   const followed = useRef("");
   const {
@@ -163,7 +175,7 @@ export function EvalsPane({
       setOwnAgents([...new Set(all.flat())]),
     );
     workspaces.listSkills({ workspace }).then(
-      (r) => setSkills(r.skills.map((s) => s.name)),
+      (r) => setSkillInfos(r.skills),
       // A list a picker offers: a failure is said, not taken for none.
       (e) => snack(message(e), { error: true }),
     );
@@ -173,10 +185,19 @@ export function EvalsPane({
     if (!forAgent || !loaded) return;
     const own = evalsForAgent(list, forAgent)[0];
     if (own) showForm(own.name, formFromEval(own));
-    else setDrafting({ agent: forAgent, append: false });
+    else setDrafting({ target: "agent", name: forAgent, append: false });
     onHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [forAgent, loaded]);
+  // Opened for a skill (from SkillsPane or global SkillSettings): its eval, or a draft of one (Implements: SKEV-04, SKEV-05).
+  useEffect(() => {
+    if (!forSkill || !loaded) return;
+    const own = evalsForSkill(list, forSkill)[0];
+    if (own) showForm(own.name, formFromEval(own));
+    else setDrafting({ target: "skill", name: forSkill, append: false });
+    onHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [forSkill, loaded]);
 
   const file = open ? list.find((e) => e.name === open) : undefined;
   const isNew = open === "";
@@ -305,15 +326,30 @@ export function EvalsPane({
   const canRun = !!file && !dirty && !file.problem && form.cases.length > 0;
   const shownRun = runs.find((r) => r.id === shown);
   const uncovered = ownAgents.filter((a) => evalsForAgent(list, a).length === 0);
-  // Drafted cases: a new eval for the agent, or more cases in the open one.
-  const drafted = (agent: string, cases: EvalCase[], append: boolean) => {
+  // Skills without covering evals or scenarios (Implements: SKEV-05).
+  const uncoveredSkillList = uncoveredSkills(skillInfos, list, global);
+  const filteredList = list.filter((e) => {
+    if (filterKind === "agent") return filterValue ? e.agents.includes(filterValue) : e.agents.length > 0;
+    if (filterKind === "skill") return filterValue ? e.skills.includes(filterValue) : e.skills.length > 0;
+    return true;
+  });
+  // Drafted cases: a new eval for the agent or skill, or more cases in the open one (Implements: SKEV-05).
+  const drafted = (target: "agent" | "skill", name: string, cases: EvalCase[], append: boolean) => {
     setDrafting(null);
     if (append) {
-      setForm((f) => ({ ...f, cases: [...f.cases, ...casesFromDraft(cases)], agents: f.agents.length ? f.agents : [agent] }));
+      setForm((f) => ({
+        ...f,
+        cases: [...f.cases, ...casesFromDraft(cases)],
+        agents: target === "agent" ? (f.agents.length ? f.agents : [name]) : f.agents,
+        skills: target === "skill" ? [...new Set([...f.skills, name])] : f.skills,
+      }));
       setTab("cases");
       return;
     }
-    const f: EvalForm = { ...emptyEvalForm, name: evalNameFor(agent, list.map((e) => e.name)), description: t("desktop.evals.drafted_description", { agent }), agents: [agent], cases: casesFromDraft(cases) };
+    const f: EvalForm =
+      target === "skill"
+        ? { ...emptyEvalForm, name: evalNameFor(name, list.map((e) => e.name)), description: t("desktop.evals.drafted_skill_description", { skill: name }), skills: [name], cases: casesFromDraft(cases) }
+        : { ...emptyEvalForm, name: evalNameFor(name, list.map((e) => e.name)), description: t("desktop.evals.drafted_description", { agent: name }), agents: [name], cases: casesFromDraft(cases) };
     // Unsaved until saved: closing it asks first.
     leave(() => {
       setForm(f);
@@ -343,8 +379,57 @@ export function EvalsPane({
           </div>
         )}
         {list.length === 0 && !error && <p className="t-body-sm muted">{t("desktop.evals.none")}</p>}
+        {list.length > 0 && (
+          /* Filter evals by agent or skill (Implements: SKEV-05). */
+          <div className="row wrap eval-filters" style={{ gap: 8 }}>
+            <Segmented
+              small
+              label={t("desktop.evals.filter_label")}
+              value={filterKind}
+              options={[
+                { value: "all", label: t("desktop.evals.filter_all") },
+                { value: "agent", label: t("desktop.evals.filter_agent") },
+                { value: "skill", label: t("desktop.evals.filter_skill") },
+              ]}
+              onChange={(v) => {
+                setFilterKind(v as "all" | "agent" | "skill");
+                setFilterValue("");
+              }}
+            />
+            {filterKind === "agent" && (
+              <select
+                className="select"
+                aria-label={t("desktop.evals.filter_agent")}
+                value={filterValue}
+                onChange={(e) => setFilterValue(e.target.value)}
+              >
+                <option value="">{t("desktop.evals.filter_choose_agent")}</option>
+                {[...new Set([...agents, ...list.flatMap((e) => e.agents)])].map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            )}
+            {filterKind === "skill" && (
+              <select
+                className="select"
+                aria-label={t("desktop.evals.filter_skill")}
+                value={filterValue}
+                onChange={(e) => setFilterValue(e.target.value)}
+              >
+                <option value="">{t("desktop.evals.filter_choose_skill")}</option>
+                {[...new Set([...skills, ...list.flatMap((e) => e.skills)])].map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
         <div className="list">
-          {list.map((e) => {
+          {filteredList.map((e) => {
             const last = e.lastRun;
             const icon = e.problem ? mdiAlertCircleOutline : last ? statusIcon[last.status] : mdiFlaskOutline;
             const cls = e.problem ? "error-text" : last ? statusClass(last.status) : undefined;
@@ -386,8 +471,28 @@ export function EvalsPane({
                   <Icon path={mdiRobotOutline} className="muted" />
                   <span className="spacer ellipsis">{a}</span>
                   <span className="trailing">
-                    <Button small icon={mdiCreationOutline} onClick={() => setDrafting({ agent: a, append: false })}>
+                    <Button small icon={mdiCreationOutline} onClick={() => setDrafting({ target: "agent", name: a, append: false })}>
                       {t("desktop.evals.draft_for")}
+                    </Button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {uncoveredSkillList.length > 0 && (
+          /* Skills without evals or scenarios, with one-click Draft evals targeting the skill and i18n copy (Implements: SKEV-05, SKEV-08). */
+          <section className="stack rule-section" style={{ gap: 4 }}>
+            <span className="t-title-sm">{t("desktop.evals.uncovered_skills")}</span>
+            <span className="t-body-sm muted">{t("desktop.evals.uncovered_skills_hint")}</span>
+            <div className="list">
+              {uncoveredSkillList.map((s) => (
+                <div key={s} className="list-item">
+                  <Icon path={mdiPuzzleOutline} className="muted" />
+                  <span className="spacer ellipsis">{s}</span>
+                  <span className="trailing">
+                    <Button small icon={mdiCreationOutline} onClick={() => setDrafting({ target: "skill", name: s, append: false })}>
+                      {t("desktop.evals.draft_for_skill")}
                     </Button>
                   </span>
                 </div>
@@ -403,6 +508,12 @@ export function EvalsPane({
               <IconButton icon={mdiArrowLeft} label={t("desktop.evals.back")} onClick={close} />
               <h2 className="t-headline spacer ellipsis">{title}</h2>
               {dirty && <span className="t-body-sm muted">{t("desktop.agents.unsaved")}</span>}
+              {file && onSelfImprove && (
+                /* Self-Improve Meta-Eval trigger for eval:<name> (Implements: SIFTU-09). */
+                <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`eval:${file.name}`)}>
+                  {t("desktop.evals.sift_eval")}
+                </Button>
+              )}
               {running ? (
                 <Button icon={mdiStop} disabled={!live?.run?.id} onClick={() => void stopRun()}>
                   {t("desktop.evals.stop")}
@@ -505,7 +616,19 @@ export function EvalsPane({
                   <Button icon={mdiPlus} onClick={addCase}>
                     {t("desktop.evals.add_case")}
                   </Button>
-                  <Button icon={mdiCreationOutline} disabled={ownAgents.length === 0} onClick={() => setDrafting({ agent: form.agents.find((a) => ownAgents.includes(a)) ?? ownAgents[0] ?? "", append: true })}>
+                  <Button
+                    icon={mdiCreationOutline}
+                    disabled={ownAgents.length === 0 && skills.length === 0}
+                    onClick={() => {
+                      if (form.skills.length > 0 && form.agents.length === 0) {
+                        setDrafting({ target: "skill", name: form.skills[0], append: true });
+                      } else if (ownAgents.length > 0) {
+                        setDrafting({ target: "agent", name: form.agents.find((a) => ownAgents.includes(a)) ?? ownAgents[0] ?? "", append: true });
+                      } else {
+                        setDrafting({ target: "skill", name: skills[0] ?? "", append: true });
+                      }
+                    }}
+                  >
                     {t("desktop.evals.draft_cases")}
                   </Button>
                 </div>
@@ -568,7 +691,7 @@ export function EvalsPane({
                       <span className="t-body-sm muted">{[summary({ counts: {}, results: live.results }), live.results.length ? t(running ? "desktop.evals.cost_so_far" : "desktop.evals.cost", { cost: money(resultsCost(live.results)) }) : ""].filter(Boolean).join(" · ")}</span>
                     </div>
                     {running && <progress className="eval-progress" max={live.total} value={live.results.length} aria-label={t("desktop.evals.progress")} />}
-                    {!running && <Refine workspace={workspace} results={live.results} />}
+                    {!running && <Refine workspace={workspace} results={live.results} evalSkills={file?.skills ?? form.skills} onSelfImprove={onSelfImprove} />}
                     <Results results={live.results} />
                   </section>
                 )}
@@ -590,7 +713,7 @@ export function EvalsPane({
                           </div>
                           {shownRun?.id === r.id && (
                             <>
-                              <Refine workspace={workspace} results={r.results} />
+                              <Refine workspace={workspace} results={r.results} evalSkills={file?.skills ?? form.skills} onSelfImprove={onSelfImprove} />
                               <Results results={r.results} />
                             </>
                           )}
@@ -636,10 +759,12 @@ export function EvalsPane({
           <DraftCases
             workspace={workspace}
             agents={ownAgents}
-            agent={drafting.agent}
+            skills={skills}
+            initialTarget={drafting.target}
+            initialName={drafting.name}
             existing={drafting.append ? specFromForm(form).cases : []}
             onClose={() => setDrafting(null)}
-            onDrafted={(agent, cases) => drafted(agent, cases, drafting.append)}
+            onDrafted={(target, name, cases) => drafted(target, name, cases, drafting.append)}
           />,
           document.body,
         )}
@@ -706,33 +831,44 @@ export function Results({ results }: { results: EvalResult[] }) {
   );
 }
 
-/** Has the model draft cases for an agent, from what it's for and its instructions. */
+/** Has the model draft cases for an agent or a skill, toggling target between Agent and Skill (Implements: SKEV-05). */
 function DraftCases({
   workspace,
   agents,
-  agent: initial,
+  skills,
+  initialTarget,
+  initialName,
   existing,
   onClose,
   onDrafted,
 }: {
   workspace: string;
   agents: string[];
-  agent: string;
+  skills: string[];
+  initialTarget: "agent" | "skill";
+  initialName: string;
   existing: MessageInitShape<typeof EvalCaseSchema>[];
   onClose: () => void;
-  onDrafted: (agent: string, cases: EvalCase[]) => void;
+  onDrafted: (target: "agent" | "skill", name: string, cases: EvalCase[]) => void;
 }) {
-  const [agent, setAgent] = useState(initial || agents[0] || "");
+  const [target, setTarget] = useState<"agent" | "skill">(initialTarget);
+  const [agent, setAgent] = useState((initialTarget === "agent" ? initialName : "") || agents[0] || "");
+  const [skill, setSkill] = useState((initialTarget === "skill" ? initialName : "") || skills[0] || "");
   const [request, setRequest] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const activeName = target === "skill" ? skill : agent;
   const draft = async () => {
     setBusy(true);
     setError("");
     try {
-      const r = await workspaces.draftEvalCases({ workspace, agent, request: request.trim(), existing });
+      const r = await workspaces.draftEvalCases(
+        target === "skill"
+          ? { workspace, agent: "", skill, request: request.trim(), existing }
+          : { workspace, agent, skill: "", request: request.trim(), existing },
+      );
       if (r.problem) setError(r.problem);
-      else onDrafted(agent, r.cases);
+      else onDrafted(target, activeName, r.cases);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -747,25 +883,52 @@ function DraftCases({
       footer={
         <>
           <Button onClick={onClose}>{t("desktop.cancel")}</Button>
-          <Button variant="filled" icon={busy ? mdiLoading : mdiCreationOutline} iconSpin={busy} disabled={busy || !agent} onClick={() => void draft()}>
+          <Button variant="filled" icon={busy ? mdiLoading : mdiCreationOutline} iconSpin={busy} disabled={busy || !activeName} onClick={() => void draft()}>
             {busy ? t("desktop.draft.drafting") : t("desktop.evals.draft_go")}
           </Button>
         </>
       }
     >
       <div className="stack" style={{ gap: 12 }}>
-        <p className="t-body-sm muted">{t("desktop.evals.draft_hint")}</p>
-        <Field label={t("desktop.evals.draft_agent")}>
-          {(id) => (
-            <select id={id} className="select" value={agent} onChange={(e) => setAgent(e.target.value)}>
-              {[...new Set([initial, ...agents].filter(Boolean))].map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
+        <p className="t-body-sm muted">{t(target === "skill" ? "desktop.evals.draft_skill_hint" : "desktop.evals.draft_hint")}</p>
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="t-label">{t("desktop.evals.draft_target")}</span>
+          <Segmented
+            small
+            label={t("desktop.evals.draft_target")}
+            value={target}
+            options={[
+              { value: "agent", label: t("desktop.evals.draft_target_agent") },
+              { value: "skill", label: t("desktop.evals.draft_target_skill") },
+            ]}
+            onChange={(v) => setTarget(v as "agent" | "skill")}
+          />
+        </div>
+        {target === "agent" ? (
+          <Field label={t("desktop.evals.draft_agent")}>
+            {(id) => (
+              <select id={id} className="select" value={agent} onChange={(e) => setAgent(e.target.value)}>
+                {[...new Set([initialTarget === "agent" ? initialName : "", ...agents].filter(Boolean))].map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        ) : (
+          <Field label={t("desktop.evals.draft_skill")}>
+            {(id) => (
+              <select id={id} className="select" value={skill} onChange={(e) => setSkill(e.target.value)}>
+                {[...new Set([initialTarget === "skill" ? initialName : "", ...skills].filter(Boolean))].map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        )}
         <Field label={t("desktop.evals.draft_request")}>{(id) => <textarea id={id} className="input" rows={3} value={request} placeholder={t("desktop.evals.draft_request_placeholder")} onChange={(e) => setRequest(e.target.value)} />}</Field>
         {error && <p className="error-text">{error}</p>}
       </div>
@@ -774,17 +937,32 @@ function DraftCases({
 }
 
 /**
- * Refine: for each agent with cases it missed, Redraft its instructions
- * with those cases as the request; Use saves the agent's file. An agent
- * without a file of its own (a built-in one) isn't offered.
+ * Refine: for each agent or skill with missed cases, offers Redraft instructions and Self-Improve
+ * with SIFT CTAs (Implements: SKEV-07, SIFTU-09).
  */
-function Refine({ workspace, results }: { workspace: string; results: EvalResult[] }) {
+function Refine({
+  workspace,
+  results,
+  evalSkills = [],
+  onSelfImprove,
+}: {
+  workspace: string;
+  results: EvalResult[];
+  evalSkills?: string[];
+  onSelfImprove?: (target: string) => void;
+}) {
   const snack = useSnackbar();
   const names = agentsToRefine(results);
+  const skillNames = skillsToRefine(results, evalSkills);
   const [files, setFiles] = useState<{ file: AgentFile; scope: AgentScope }[]>([]);
+  const [skillFiles, setSkillFiles] = useState<SkillFile[]>([]);
   const key = names.join(",");
+  const skillKey = skillNames.join(",");
   useEffect(() => {
-    if (!names.length) return;
+    if (!names.length) {
+      setFiles([]);
+      return;
+    }
     let live = true;
     void Promise.all([AgentScope.WORKSPACE, AgentScope.USER].map((scope) => workspaces.listAgentFiles({ workspace, scope }).then((r) => r.files.map((file) => ({ file, scope })), (e) => (snack(message(e), { error: true }), []))))
       .then((all) => live && setFiles(all.flat().filter((f) => f.file.agent && names.includes(f.file.agent.name))));
@@ -793,7 +971,26 @@ function Refine({ workspace, results }: { workspace: string; results: EvalResult
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspace, key]);
-  if (!files.length) return null;
+  useEffect(() => {
+    if (!skillNames.length) {
+      setSkillFiles([]);
+      return;
+    }
+    let live = true;
+    void Promise.all(
+      skillNames.map((name) =>
+        workspaces.getSkillFile({ workspace, name }).then(
+          (r) => (r.file && r.file.editable && r.file.spec ? [r.file] : []),
+          () => [] as SkillFile[],
+        ),
+      ),
+    ).then((all) => live && setSkillFiles(all.flat()));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace, skillKey]);
+  if (!files.length && !skillFiles.length && !(onSelfImprove && skillNames.length)) return null;
   const save = async (f: { file: AgentFile; scope: AgentScope }, prompt: string) => {
     try {
       const r = await workspaces.saveAgentFile({ workspace, scope: f.scope, previousName: f.file.agent!.name, agent: { ...f.file.agent!, prompt } });
@@ -804,12 +1001,55 @@ function Refine({ workspace, results }: { workspace: string; results: EvalResult
       snack(message(e), { error: true });
     }
   };
+  const saveSkill = async (sf: SkillFile, instructions: string) => {
+    const spec = sf.spec;
+    if (!spec) return;
+    try {
+      const r = await workspaces.saveSkill({ workspace, previousName: spec.name, hash: sf.hash, skill: { ...spec, instructions } });
+      if (r.problems.length) return snack(r.problems.join("; "), { error: true });
+      snack(t("desktop.evals.refined_skill", { skill: spec.name }));
+      setSkillFiles((all) => all.map((x) => (x === sf && r.file ? r.file : x)));
+    } catch (e) {
+      snack(message(e), { error: true });
+    }
+  };
   return (
     <div className="row wrap" style={{ gap: 8 }}>
       {files.map((f) => {
         const a = f.file.agent!;
-        return <DraftButton key={a.name} workspace={workspace} kind="agent" name={a.displayName || a.name} description={a.description} current={a.prompt} request={refineRequest(results, a.name)} label={t("desktop.evals.refine", { agent: a.name })} onUse={(text) => void save(f, text)} />;
+        return (
+          <span key={`agent-${a.name}`} className="row wrap" style={{ gap: 6 }}>
+            <DraftButton workspace={workspace} kind="agent" name={a.displayName || a.name} description={a.description} current={a.prompt} request={refineRequest(results, a.name)} label={t("desktop.evals.refine", { agent: a.name })} onUse={(text) => void save(f, text)} />
+            {onSelfImprove && (
+              <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`agent:${a.name}`)}>
+                {t("desktop.evals.sift_agent", { agent: a.name })}
+              </Button>
+            )}
+          </span>
+        );
       })}
+      {skillFiles.map((sf) => {
+        const sp = sf.spec!;
+        return (
+          <DraftButton
+            key={`skill-refine-${sp.name}`}
+            workspace={workspace}
+            kind="skill"
+            name={sp.name}
+            description={sp.description}
+            current={sp.instructions}
+            request={refineSkillRequest(results, sp.name)}
+            label={t("desktop.evals.refine_skill", { skill: sp.name })}
+            onUse={(text) => void saveSkill(sf, text)}
+          />
+        );
+      })}
+      {onSelfImprove &&
+        skillNames.map((s) => (
+          <Button key={`skill-sift-${s}`} small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`skill:${s}`)}>
+            {t("desktop.evals.sift_skill", { skill: s })}
+          </Button>
+        ))}
     </div>
   );
 }

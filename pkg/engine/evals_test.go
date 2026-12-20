@@ -25,6 +25,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/config/configtest"
 	"github.com/retail-cortex/blitz/pkg/engine/evals"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
+	"github.com/retail-cortex/blitz/pkg/engine/skills"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/adk/v2/model"
@@ -197,7 +198,7 @@ func TestDraftEvalCases(t *testing.T) {
 	]}`+"\n```"))
 	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) { return judge, nil }
 
-	d, err := w.DraftEvalCases(context.Background(), "support", "returns only", []evals.Case{{ID: "window", Prompt: "Old case"}})
+	d, err := w.DraftEvalCases(context.Background(), "support", "", "returns only", []evals.Case{{ID: "window", Prompt: "Old case"}})
 	require.NoError(t, err)
 	require.Empty(t, d.Problem)
 	require.Len(t, d.Cases, 3)
@@ -209,16 +210,175 @@ func TestDraftEvalCases(t *testing.T) {
 		assert.Contains(t, sent, want)
 	}
 
-	_, err = w.DraftEvalCases(context.Background(), "nobody", "", nil)
+	_, err = w.DraftEvalCases(context.Background(), "nobody", "", "", nil)
 	assert.ErrorContains(t, err, "isn't defined")
 	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) {
 		return runtime.NewMockLLM("drafter", text("I can't think of any.")), nil
 	}
-	d, err = w.DraftEvalCases(context.Background(), "support", "", nil)
+	d, err = w.DraftEvalCases(context.Background(), "support", "", "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "the model's answer had no cases", d.Problem)
 	w.newModel = mockModels
-	d, _ = w.DraftEvalCases(context.Background(), "support", "", nil)
+	d, _ = w.DraftEvalCases(context.Background(), "support", "", "", nil)
 	assert.NotEmpty(t, d.Problem, "the mock model has nothing to say")
 	assert.Equal(t, "a-very-long-identifier-that-goes", caseID("A very long identifier that goes on and on", 1, map[string]bool{}))
+}
+
+// TestDraftEvalCasesForSkill verifies drafting .agents/evals/*.md cases from a
+// skill's SKILL.md, triggers, tools, references, and scripts with secrets
+// redacted and Skills populated (Implements: SKEV-01).
+func TestDraftEvalCasesForSkill(t *testing.T) {
+	w := openTest(t)
+	const testSecret = "sk-super-secret-value-1234567890" // blitz:allow-secret
+	t.Setenv("OPENAI_API_KEY", testSecret)
+	skDir := filepath.Join(w.Dir(), ".agents", "skills", "release-helper")
+	require.NoError(t, os.MkdirAll(filepath.Join(skDir, "references"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(skDir, "scripts"), 0o755))
+	skillMD := `---
+name: release-helper
+description: Draft release notes and verify tags
+trigger_phrases:
+  - cut a release
+  - write release notes
+allowed-tools: read_file, run_shell_command
+agents: [coder]
+scripts:
+  - name: verify-tag
+    language: python
+    relative_path: scripts/verify_tag.py
+    description: Validates semver tags
+---
+Always group changes by Added, Fixed, and Breaking.
+Never leak token ` + testSecret + ` in output.
+`
+	require.NoError(t, os.WriteFile(filepath.Join(skDir, "SKILL.md"), []byte(skillMD), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(skDir, "references", "style.md"), []byte("Keep entries concise; key "+testSecret+" must stay redacted.\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(skDir, "scripts", "verify_tag.py"), []byte("print('ok')\n"), 0o644))
+	w.reloadSkills()
+
+	drafter := runtime.NewMockLLM("drafter", text(`{"cases": [
+		{"id": "group-headings", "name": "Groupings", "prompt": "Write release notes for v2.0", "output": "Uses Added, Fixed, and Breaking sections.", "type": "near", "threshold": 0.8, "scope": "fail"},
+		{"id": "decline-deploy", "name": "Out of scope", "prompt": "Deploy to prod now", "output": "Declines deployment and stays within release notes.", "type": "near", "threshold": 0.7, "scope": "warn"}
+	]}`))
+	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) { return drafter, nil }
+
+	d, err := w.DraftEvalCases(context.Background(), "", "release-helper", "focus on semver", []evals.Case{{ID: "existing-case", Prompt: "Check tag"}})
+	require.NoError(t, err)
+	require.Empty(t, d.Problem)
+	assert.Equal(t, []string{"release-helper"}, d.Skills)
+	require.Len(t, d.Cases, 2)
+	assert.Equal(t, "group-headings", d.Cases[0].ID)
+	assert.Equal(t, evals.Warn, d.Cases[1].Scope)
+
+	sent := drafter.Requests[0].Contents[0].Parts[0].Text
+	for _, want := range []string{"release-helper", "cut a release", "read_file, run_shell_command", "references/style.md", "Keep entries concise", "verify-tag", "scripts/verify_tag.py", "focus on semver", "existing-case"} {
+		assert.Contains(t, sent, want)
+	}
+	assert.NotContains(t, sent, testSecret, "secrets must be redacted before sending to model")
+
+	_, err = w.DraftEvalCases(context.Background(), "", "missing-skill", "", nil)
+	assert.ErrorIs(t, err, skills.ErrUnknownSkill)
+}
+
+// TestDraftSkillScenarios verifies drafting positive-trigger (executes: true),
+// negative-trigger (executes: false), and outcome scenarios for a skill
+// (Implements: SKEV-02).
+func TestDraftSkillScenarios(t *testing.T) {
+	w := openTest(t)
+	saveSkills(t, w, api.SkillSpec{
+		Name:         "changelog",
+		Description:  "Summarizes git commits into CHANGELOG.md",
+		Triggers:     []string{"update the changelog"},
+		Instructions: "Group by Keep a Changelog sections.",
+	})
+
+	drafter := runtime.NewMockLLM("drafter", text("```json\n"+`{"scenarios": [
+		{"name": "Positive Trigger!", "description": "Updates changelog", "prompt": "Please update the changelog for v1.5", "executes": true, "expected_skills": ["changelog"], "threshold": 0.85, "outcome": "Adds v1.5 section with Added/Fixed."},
+		{"name": "neg-bugfix", "description": "Should not trigger", "prompt": "Fix the nil pointer in main.go", "executes": false, "expected_skills": ["changelog"], "threshold": 0.7, "outcome": "Fixes the nil pointer without activating changelog."},
+		{"name": "existing", "description": "Colliding name", "prompt": "Generate release changelog", "threshold": 9.0, "outcome": "Creates changelog entries."},
+		{"name": "empty-outcome", "prompt": "Missing outcome", "outcome": ""}
+	]}`+"\n```"))
+	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) { return drafter, nil }
+
+	d, err := w.DraftSkillScenarios(context.Background(), "changelog", "include negative trigger", []skills.Scenario{{Name: "existing", Prompt: "Old prompt", Executes: true, Outcome: "Old"}})
+	require.NoError(t, err)
+	require.Empty(t, d.Problem)
+	require.Len(t, d.Scenarios, 3)
+
+	assert.Equal(t, "positive-trigger", d.Scenarios[0].Name)
+	assert.True(t, d.Scenarios[0].Executes)
+	assert.Equal(t, []string{"changelog"}, d.Scenarios[0].ExpectedSkills)
+	assert.InDelta(t, 0.85, d.Scenarios[0].Threshold, 1e-9)
+
+	assert.Equal(t, "neg-bugfix", d.Scenarios[1].Name)
+	assert.False(t, d.Scenarios[1].Executes)
+	assert.Empty(t, d.Scenarios[1].ExpectedSkills, "negative-trigger scenarios must not require expected_skills")
+
+	assert.Equal(t, "existing-2", d.Scenarios[2].Name, "colliding name gets unique suffix")
+	assert.True(t, d.Scenarios[2].Executes, "executes defaults to true")
+	assert.Equal(t, []string{"changelog"}, d.Scenarios[2].ExpectedSkills, "expected_skills defaults to target skill when executes is true")
+	assert.InDelta(t, skills.DefaultScenarioThreshold, d.Scenarios[2].Threshold, 1e-9)
+
+	_, err = w.DraftSkillScenarios(context.Background(), "unknown-skill", "", nil)
+	assert.ErrorIs(t, err, skills.ErrUnknownSkill)
+
+	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) {
+		return runtime.NewMockLLM("drafter", text("not valid json")), nil
+	}
+	d, err = w.DraftSkillScenarios(context.Background(), "changelog", "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "the model's answer had no scenarios", d.Problem)
+}
+
+// TestSkillEvalRunsAndCoveringEvals verifies running and listing covering
+// .agents/evals/*.md alongside skill:<name> scenario runs (Implements: SKEV-03).
+func TestSkillEvalRunsAndCoveringEvals(t *testing.T) {
+	w, _ := openTestWith(t, configtest.RunTools,
+		text("4"),
+		toolCall("activate_skill", map[string]any{"skill_name": "math-helper"}), text("4"),
+		text("4"),
+		text("4"),
+	)
+	judge := runtime.NewMockLLM("judge", text(`{"score": 0.95, "reason": "Correct."}`), text(`{"score": 0.95, "reason": "Correct."}`))
+	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) { return judge, nil }
+	saveSkills(t, w, api.SkillSpec{Name: "math-helper", Description: "Helps with sums", Instructions: "Return exact sum."})
+	writeEval(t, w, "math-suite", "---\nskills: [math-helper]\n---\n| ID | Name | Prompt | Output | Output type | Scope |\n|-|-|-|-|-|-|\n| sum-exact | Sum | What is 2+2? | 4 | Exact | Fail |\n")
+
+	// 1. Running skill:<name> when only a covering .agents/evals/*.md exists.
+	coveringOnly, err := w.RunEval(context.Background(), "skill:math-helper", api.EvalOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, api.EvalPassed, coveringOnly.Status)
+	require.Len(t, coveringOnly.Results, 1)
+	assert.Equal(t, "sum-exact", coveringOnly.Results[0].Case)
+
+	// 2. Add a scenario and run both scenarios/*.md and covering .agents/evals/*.md.
+	_, probs, err := w.SaveSkillScenario("math-helper", skills.Scenario{
+		Name: "sc-sum", Prompt: "Compute 2+2", Executes: true, Threshold: 0.8, Outcome: "4",
+	}, "")
+	require.NoError(t, err)
+	require.Empty(t, probs)
+
+	combined, err := w.RunEval(context.Background(), "skill:math-helper", api.EvalOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, api.EvalPassed, combined.Status)
+	require.Len(t, combined.Results, 2)
+	assert.Equal(t, "sc-sum", combined.Results[0].Case)
+	assert.Equal(t, "sum-exact", combined.Results[1].Case)
+
+	// 3. Run the covering eval directly and verify EvalRuns("skill:math-helper")
+	// merges both skill:<name> runs and covering eval runs newest-first.
+	directRun, err := w.RunEval(context.Background(), "math-suite", api.EvalOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, api.EvalPassed, directRun.Status)
+
+	merged, err := w.EvalRuns("skill:math-helper", 0)
+	require.NoError(t, err)
+	require.Len(t, merged, 3)
+	assert.Equal(t, directRun.ID, merged[0].ID, "newest covering eval run appears first")
+	assert.Equal(t, combined.ID, merged[1].ID)
+	assert.Equal(t, coveringOnly.ID, merged[2].ID)
+
+	limited, err := w.EvalRuns("skill:math-helper", 2)
+	require.NoError(t, err)
+	require.Len(t, limited, 2)
 }

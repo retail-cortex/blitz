@@ -160,8 +160,9 @@ export function SettingsDrawer({ onClose, initial = "providers", scope: initialS
       setSection(id);
     });
   const [scope] = useState(initialScope);
-  // The global agent Evals opens for (from its form).
+  // The global agent or skill Evals opens for (from its form; Implements: SKEV-04, EV-40).
   const [evalsFor, setEvalsFor] = useState("");
+  const [evalsForSkill, setEvalsForSkill] = useState("");
   const flip = useFlip(initial === "file");
   // Simple mode shows what a newcomer needs (shownTabs); a section hidden
   // when advanced is turned off falls back to the first.
@@ -243,10 +244,26 @@ export function SettingsDrawer({ onClose, initial = "providers", scope: initialS
                 <OrgItems kind="agent" />
               </>
             )}
-            {section === "evals" && <GlobalEvals onDirty={setDirty} forAgent={evalsFor} onHandled={() => setEvalsFor("")} />}
+            {section === "evals" && (
+              <GlobalEvals
+                onDirty={setDirty}
+                forAgent={evalsFor}
+                forSkill={evalsForSkill}
+                onHandled={() => {
+                  setEvalsFor("");
+                  setEvalsForSkill("");
+                }}
+              />
+            )}
             {section === "skills" && (
               <>
-                <SkillSettings />
+                <UserSkills
+                  onEvals={(skill) => {
+                    setEvalsFor("");
+                    setEvalsForSkill(skill);
+                    pick("evals");
+                  }}
+                />
                 <OrgItems kind="skill" />
               </>
             )}
@@ -319,15 +336,21 @@ function UserAgents({ onEvals }: { onEvals: (agent: string) => void }) {
   return <AgentEditor workspace="" scope={AgentScope.USER} context={active} onEvals={onEvals} evalsIn={home.dir} />;
 }
 
+// The user's global skills (~/.blitz/skills), wired to Global Evals (Implements: SKEV-04, EV-40).
+function UserSkills({ onEvals }: { onEvals: (skill: string) => void }) {
+  const home = useHomeWorkspace();
+  return <SkillSettings onEvals={onEvals} evalsIn={home.dir} />;
+}
+
 // The global evals (~/.blitz/evals, spec_042_evals EV-40): the global
 // agents' and skills', run in the home workspace as the global jobs are.
-function GlobalEvals({ onDirty, forAgent, onHandled }: { onDirty: (dirty: boolean) => void; forAgent: string; onHandled: () => void }) {
+function GlobalEvals({ onDirty, forAgent, forSkill, onHandled }: { onDirty: (dirty: boolean) => void; forAgent: string; forSkill: string; onHandled: () => void }) {
   const home = useHomeWorkspace();
   if (home.error) return <p className="error-text">{home.error}</p>;
   if (!home.dir) return null;
   return (
     <div className="slide-box">
-      <EvalsPane workspace={home.dir} global onDirty={onDirty} forAgent={forAgent} onHandled={onHandled} />
+      <EvalsPane workspace={home.dir} global onDirty={onDirty} forAgent={forAgent} forSkill={forSkill} onHandled={onHandled} />
     </div>
   );
 }

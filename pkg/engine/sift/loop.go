@@ -88,6 +88,7 @@ type RunConfig struct {
 	InitialUsagePhase string
 	InitialUsage      api.Usage
 	Seed              uint64
+	StartedAt         time.Time
 }
 
 // RunResult is the terminal outcome of an Orchestrator run.
@@ -184,7 +185,10 @@ func (o *Orchestrator) Run(ctx context.Context) (RunResult, error) {
 }
 
 func (o *Orchestrator) newRunState(ctx, runCtx context.Context) *siftRunState {
-	startedAt := time.Now().UTC()
+	startedAt := o.cfg.StartedAt
+	if startedAt.IsZero() {
+		startedAt = time.Now().UTC()
+	}
 	nodes := []Node{{ID: 0, ParentID: -1, Summary: "root (baseline)", BTScore: 1}}
 	wins := [][]float64{{0}}
 	evalHeap := &evalMinHeap{}

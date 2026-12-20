@@ -430,13 +430,118 @@ describe("useConversationRun per-session streaming & liveTurn resumption (DESK-0
     await vi.waitFor(() => expect(sentTexts).toEqual(["step 1", "queued step 2"]));
     expect(queued).toEqual(["queued step 3"]);
 
-    // Abort turn 2 with Stop -> must NOT pop "queued step 3"!
+    // Stop turn 2 -> waits for stopTurn, then pops and runs "queued step 3".
     await act(async () => {
       await hookRef.stop();
     });
-    await new Promise<void>((r) => setTimeout(r, 30));
-    expect(sentTexts).toEqual(["step 1", "queued step 2"]);
-    expect(queued).toEqual(["queued step 3"]);
+    await vi.waitFor(() => expect(sentTexts).toEqual(["step 1", "queued step 2", "queued step 3"]));
+    expect(queued).toEqual([]);
+  });
+
+  it("progresses queued prompt without hanging when a followed background flow is stopped", async () => {
+    const bgChannels = new Map<string, LiveTurnChannel>();
+    const turnChannels = new Map<string, LiveTurnChannel>();
+    const sentTexts: string[] = [];
+    let stopBgCalled = false;
+
+    setTransport(
+      createRouterTransport(({ service }) => {
+        service(SessionService, {
+          watchBackground: async function* (req, ctx) {
+            let ch = bgChannels.get(req.id);
+            if (!ch) {
+              ch = new LiveTurnChannel();
+              bgChannels.set(req.id, ch);
+            }
+            for await (const r of ch.watch(0n, ctx.signal)) {
+              yield { event: r.event };
+            }
+          },
+          stopBackground: () => {
+            stopBgCalled = true;
+            // Even if the background stream doesn't emit Finished before returning,
+            // stopSessionRun aborts the watcher so the UI never hangs.
+            return {};
+          },
+          runTurn: (req, ctx) => {
+            if (req.turn?.text) sentTexts.push(req.turn.text);
+            let ch = turnChannels.get(req.turnId);
+            if (!ch) {
+              ch = new LiveTurnChannel();
+              turnChannels.set(req.turnId, ch);
+            }
+            return ch.watch(req.afterSeq, ctx.signal);
+          },
+          getActiveSession: () => ({ session: makeSession("s-flow-q") }),
+        });
+      }),
+    );
+
+    const queued = ["queued after flow stop"];
+    const sess = makeSession("s-flow-q");
+    let hookRef!: ReturnType<typeof useConversationRun>;
+    let runningState = false;
+
+    function Harness() {
+      const [entries, setEntries] = useState<Entry[]>([]);
+      const entriesRef = useRef(entries);
+      entriesRef.current = entries;
+      const [, setTasks] = useState<Task[]>([]);
+      const [running, setRunning] = useState(false);
+      runningState = running;
+      const [, setWaits] = useState<Pending[]>([]);
+      const [, setTurnUsage] = useState("");
+      const [, setTotal] = useState<Usage | undefined>();
+      const [, setError] = useState("");
+      const stick = useRef(true);
+
+      hookRef = useConversationRun({
+        dir: "/repo",
+        name: "repo",
+        session: sess,
+        entriesRef,
+        running,
+        setRunning,
+        setEntries,
+        setTasks,
+        setWaits,
+        setTurnUsage,
+        setTotal,
+        setError,
+        refreshList: async () => {},
+        refreshTotal: async () => {},
+        fail: () => {},
+        onSettingsChanged: () => {},
+        tell: () => {},
+        snack: () => {},
+        stick,
+        registerStop: () => {},
+        onTurnFinished: (_target, runNext) => {
+          const next = queued.shift();
+          if (!next) return false;
+          void runNext(next);
+          return true;
+        },
+      });
+      return null;
+    }
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => root!.render(<Harness />));
+
+    act(() => {
+      void hookRef.run("", { follow: "bg-flow-1" });
+    });
+    await vi.waitFor(() => expect(bgChannels.has("bg-flow-1")).toBe(true));
+    expect(runningState).toBe(true);
+
+    await act(async () => {
+      await hookRef.stop();
+    });
+    expect(stopBgCalled).toBe(true);
+    await vi.waitFor(() => expect(sentTexts).toEqual(["queued after flow stop"]));
+    expect(queued).toEqual([]);
   });
 
   it("passes sessionId on live usage refresh, persists st.total across thread switches, and emits usageUpdated on finish", async () => {

@@ -58,6 +58,7 @@ func TestStudioHandlersRefuseARelativeWorkspace(t *testing.T) {
 		"DeleteEval":          func() error { return unary(w.DeleteEval, &pb.DeleteEvalRequest{Workspace: ws}) },
 		"ListEvalRuns":        func() error { return unary(w.ListEvalRuns, &pb.ListEvalRunsRequest{Workspace: ws}) },
 		"DraftEvalCases":      func() error { return unary(w.DraftEvalCases, &pb.DraftEvalCasesRequest{Workspace: ws}) },
+		"DraftSkillScenarios": func() error { return unary(w.DraftSkillScenarios, &pb.DraftSkillScenariosRequest{Workspace: ws}) },
 		"ListWorkflows":       func() error { return unary(w.ListWorkflows, &pb.ListWorkflowsRequest{Workspace: ws}) },
 		"SaveWorkflow":        func() error { return unary(w.SaveWorkflow, &pb.SaveWorkflowRequest{Workspace: ws}) },
 		"DeleteWorkflow":      func() error { return unary(w.DeleteWorkflow, &pb.DeleteWorkflowRequest{Workspace: ws}) },

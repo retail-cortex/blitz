@@ -16,7 +16,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { mdiAlertCircleOutline, mdiChartDonut, mdiChevronDown, mdiChevronRight, mdiCogOutline, mdiInformationOutline, mdiOpenInNew, mdiRefresh, mdiStop, mdiWrenchOutline } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiAutoFix, mdiChartDonut, mdiChevronDown, mdiChevronRight, mdiCogOutline, mdiInformationOutline, mdiOpenInNew, mdiRefresh, mdiStop, mdiWrenchOutline } from "@mdi/js";
 import { config, workspaces } from "../api";
 import { message } from "../errors";
 import { compose } from "../events";
@@ -49,7 +49,25 @@ const when = (t?: { seconds: bigint; nanos: number }) => (t ? new Date(ms(t)).to
  * picked (its card, closed again from its head); Re-check judges
  * what changed (Re-check all, everything), after saying what it costs.
  */
-export function OverviewPane({ workspace, health, onOpen, onClose, onStarted }: { workspace: string; health?: WorkspaceHealth; onOpen: (kind: HealthKind, name: string, path: string) => void; onClose: () => void; onStarted: () => void }) {
+export function OverviewPane({
+  workspace,
+  health,
+  onOpen,
+  onClose,
+  onStarted,
+  onSelfImprove,
+  onOpenSift,
+}: {
+  workspace: string;
+  health?: WorkspaceHealth;
+  onOpen: (kind: HealthKind, name: string, path: string) => void;
+  onClose: () => void;
+  onStarted: () => void;
+  /** Opens SiftConfigPanel pre-scoped to habits (Implements: SIFTU-09). */
+  onSelfImprove?: (target: string) => void;
+  /** Opens Studio › Self-Improve monitor (Implements: SIFTU-10). */
+  onOpenSift?: () => void;
+}) {
   const snack = useSnackbar();
   const [open, setOpen] = useState<string[]>(() => loadOpen(workspace));
   const [asking, setAsking] = useState<{ force: boolean; items: number; cost: number; priced: boolean; scope: { kinds?: string[]; items?: string[]; force: boolean } } | null>(null);
@@ -101,6 +119,18 @@ export function OverviewPane({ workspace, health, onOpen, onClose, onStarted }: 
             .filter(Boolean)
             .join(" · ")}
         </span>
+        {onSelfImprove && (
+          /* Self-Improve trigger for workspace habits from Overview (Implements: SIFTU-09). */
+          <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove("habits")}>
+            {t("desktop.sift.improve_habits")}
+          </Button>
+        )}
+        {onOpenSift && (
+          /* Direct link to Studio › Self-Improve monitor (Implements: SIFTU-10). */
+          <Button small variant="text" onClick={onOpenSift}>
+            {t("desktop.studio.sift")}
+          </Button>
+        )}
         <Button small icon={mdiRefresh} disabled={going} onClick={() => void ask({ force: false })}>
           {t("desktop.health.recheck")}
         </Button>

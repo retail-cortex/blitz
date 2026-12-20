@@ -183,24 +183,12 @@ func (w *Workspace) modelCallEstimateUSD(model string, inTok, outTok int64) (flo
 }
 
 func (w *Workspace) resolveSelfImproveTarget(target, mode string) (resolvedTarget, resolvedMode string, customTarget *config.SelfImproveTarget) {
-	cfg := w.siftConfig()
+	if rt, err := w.resolveSiftArtifact(target, mode, false); err == nil {
+		return rt.target, rt.mode, rt.customTarget
+	}
 	t := strings.TrimSpace(target)
 	if t == "" {
-		t = "habits"
-	}
-	if name, ok := strings.CutPrefix(t, "target:"); ok {
-		t = name
-	}
-	if tgt, ok := cfg.SelfImprove.Targets[t]; ok {
-		m := strings.ToLower(strings.TrimSpace(tgt.Mode))
-		if m == "" {
-			if strings.TrimSpace(tgt.EvalCmd) != "" {
-				m = sift.ModeCode
-			} else {
-				m = sift.ModeHarness
-			}
-		}
-		return t, m, &tgt
+		t = sift.KindHabits
 	}
 	m := strings.ToLower(strings.TrimSpace(mode))
 	if m == "" {
@@ -210,14 +198,34 @@ func (w *Workspace) resolveSelfImproveTarget(target, mode string) (resolvedTarge
 }
 
 func (w *Workspace) evalCaseCountForTarget(target, mode string) int {
-	if mode == sift.ModeCode {
+	if mode == sift.ModeCode || mode == sift.ModeMetaEval {
 		return 1
 	}
-	if skill, ok := strings.CutPrefix(target, api.SkillEvalPrefix); ok {
-		if sc, err := w.SkillScenarios(skill); err == nil && len(sc) > 0 {
-			return len(sc)
+	if at, err := sift.ParseArtifactTarget(target, false); err == nil && at.Typed {
+		switch at.Kind {
+		case sift.KindSkill:
+			total := w.skillScenarioCount(at.Name)
+			for _, e := range w.runnableSkillEvals(at.Name) {
+				total += len(e.Cases)
+			}
+			if total > 0 {
+				return total
+			}
+			return 3
+		case sift.KindAgent:
+			total := 0
+			for _, e := range w.agentCoveringEvals(at.Name) {
+				total += len(e.Cases)
+			}
+			if total > 0 {
+				return total
+			}
+			return 5
+		case sift.KindRule, sift.KindGuardrail:
+			return 6
+		case sift.KindWorkflow, sift.KindWorker, sift.KindCommand, sift.KindEval, sift.KindScenarios:
+			return 1
 		}
-		return 3
 	}
 	if target == "habits" || target == "prompts" {
 		return 6
@@ -229,12 +237,16 @@ func (w *Workspace) evalCaseCountForTarget(target, mode string) int {
 }
 
 // RecommendSelfImprove resolves per-role models, checks organization model
-// policy and pricing, and computes pre-flight phase USD estimates
-// (Implements: SIFT-12).
+// policy and pricing, resolves typed artifact target metadata, and computes
+// pre-flight phase USD estimates (Implements: SIFT-12, SIFTA-01, SIFTA-02, SIFTA-04).
 func (w *Workspace) RecommendSelfImprove(_ context.Context, req api.SelfImproveRecommendRequest) (api.SelfImproveRecommendation, error) {
 	cfg := w.siftConfig()
 	resolved := w.resolveRecommendSettings(req)
-	target, mode, _ := w.resolveSelfImproveTarget(req.Target, req.Mode)
+	rt, err := w.resolveSiftArtifact(req.Target, req.Mode, req.IncludeSkillScripts)
+	if err != nil {
+		return api.SelfImproveRecommendation{}, err
+	}
+	target, mode := rt.target, rt.mode
 
 	codingModel := w.resolveSiftRoleModel(cfg, resolved.CodingModel, tiers.Lightweight)
 	expandModel := w.resolveSiftRoleModel(cfg, resolved.ExpandModel, tiers.Mid)
@@ -250,11 +262,15 @@ func (w *Workspace) RecommendSelfImprove(_ context.Context, req api.SelfImproveR
 		{"judge", judgeModel},
 		{"frontier_judge", frontierJudge},
 	}
-	warnings := siftRolePolicyWarnings(cfg, roles)
+	warnings := append(siftRolePolicyWarnings(cfg, roles), rt.warnings...)
+	if rt.requiresEvalCmd {
+		warnings = append(warnings, fmt.Sprintf("target %q requires eval_cmd to evaluate candidates", target))
+	}
 
 	cases := w.evalCaseCountForTarget(target, mode)
 	trials := max(1, resolved.ConsistencyTrials)
-	pricing, priceWarnings := w.siftPhasePricing(mode, codingModel, expandModel, judgeModel, frontierJudge, cases, trials)
+	rubricEval := mode == sift.ModeMetaEval || isDryRunArtifactKind(rt.artifact.Kind)
+	pricing, priceWarnings := w.siftPhasePricing(mode, rubricEval, codingModel, expandModel, judgeModel, frontierJudge, cases, trials)
 	warnings = append(warnings, priceWarnings...)
 
 	estimateFor := func(nodes, comps int) (exp, jdg, ev float64) {
@@ -289,6 +305,10 @@ func (w *Workspace) RecommendSelfImprove(_ context.Context, req api.SelfImproveR
 		Warnings:           warnings,
 		Presets:            buildSiftPresets(resolved.MaxCostUSD, estimateFor),
 		Command:            fmt.Sprintf("/si run %s budget %.2f nodes %d coding %s expand %s judge %s", target, resolved.MaxCostUSD, resolved.MaxNodes, codingModel, expandModel, judgeModel),
+		ArtifactKind:       rt.artifact.Kind,
+		DefaultAllowPaths:  rt.defaultAllowPaths,
+		EvalSource:         rt.evalSource,
+		RequiresEvalCmd:    rt.requiresEvalCmd,
 	}, nil
 }
 
@@ -353,7 +373,7 @@ type siftPhasePriceInfo struct {
 	frontPriced  bool
 }
 
-func (w *Workspace) siftPhasePricing(mode, codingModel, expandModel, judgeModel, frontierJudge string, cases, trials int) (siftPhasePriceInfo, []string) {
+func (w *Workspace) siftPhasePricing(mode string, rubricEval bool, codingModel, expandModel, judgeModel, frontierJudge string, cases, trials int) (siftPhasePriceInfo, []string) {
 	expUnit, expPriced := w.modelCallEstimateUSD(expandModel, siftEstExpandTokensIn, siftEstExpandTokensOut)
 	jdgUnit, jdgPriced := w.modelCallEstimateUSD(judgeModel, siftEstJudgeTokensIn, siftEstJudgeTokensOut)
 	codCaseUnit, codPriced := w.modelCallEstimateUSD(codingModel, siftEstEvalCaseIn, siftEstEvalCaseOut)
@@ -362,7 +382,7 @@ func (w *Workspace) siftPhasePricing(mode, codingModel, expandModel, judgeModel,
 		_, frontPriced = w.modelCallEstimateUSD(frontierJudge, siftEstJudgeTokensIn, siftEstJudgeTokensOut)
 	}
 	var warnings []string
-	if !codPriced {
+	if !codPriced && mode == sift.ModeHarness && !rubricEval {
 		warnings = append(warnings, fmt.Sprintf("coding model %q has no price; configure [pricing] or allow_unpriced", codingModel))
 	}
 	if !expPriced {
@@ -375,8 +395,12 @@ func (w *Workspace) siftPhasePricing(mode, codingModel, expandModel, judgeModel,
 		warnings = append(warnings, fmt.Sprintf("frontier_judge model %q has no price", frontierJudge))
 	}
 	evalNodeUnit := codCaseUnit * float64(cases*trials)
-	if mode == sift.ModeCode {
+	switch {
+	case mode == sift.ModeCode:
 		evalNodeUnit = 0
+		codPriced = true
+	case rubricEval:
+		evalNodeUnit = jdgUnit
 		codPriced = true
 	}
 	return siftPhasePriceInfo{

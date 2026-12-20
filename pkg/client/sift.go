@@ -92,11 +92,16 @@ func (r *Remote) RecommendSelfImprove(ctx context.Context, req api.SelfImproveRe
 		Warnings:           res.Msg.Warnings,
 		Presets:            presets,
 		Command:            res.Msg.Command,
+		// Target introspection metadata (Implements: SIFTA-04).
+		ArtifactKind:      res.Msg.ArtifactKind,
+		DefaultAllowPaths: res.Msg.DefaultAllowPaths,
+		EvalSource:        res.Msg.EvalSource,
+		RequiresEvalCmd:   res.Msg.RequiresEvalCmd,
 	}, nil
 }
 
 // StartSelfImprove starts a SIFT run and streams progress updates to on
-// (WorkspaceService.StartSelfImprove; Implements: SIFT-16).
+// (WorkspaceService.StartSelfImprove; Implements: SIFT-16, SIFTU-01, SIFTU-02).
 func (r *Remote) StartSelfImprove(ctx context.Context, req api.SelfImproveStartRequest, on func(api.SelfImproveRun)) (api.SelfImproveRun, error) {
 	stream, err := r.workspaces.StartSelfImprove(ctx, connect.NewRequest(&pb.StartSelfImproveRequest{
 		Workspace:   r.dir,
@@ -108,16 +113,45 @@ func (r *Remote) StartSelfImprove(ctx context.Context, req api.SelfImproveStartR
 		EasyCmd:     req.EasyCmd,
 		EvalCmd:     req.EvalCmd,
 		ScoreFormat: req.ScoreFormat,
+		Background:  req.Background,
 	}))
 	if err != nil {
 		return api.SelfImproveRun{}, fromAPI(err)
 	}
+	return drainSiftStream(stream, on)
+}
+
+// WatchSelfImproveRun attaches to an active daemon-owned SIFT run or returns
+// the latest persisted completed snapshot (WorkspaceService.WatchSelfImproveRun;
+// Implements: SIFTU-01, SIFTU-02).
+func (r *Remote) WatchSelfImproveRun(ctx context.Context, runID string, on func(api.SelfImproveRun)) (api.SelfImproveRun, error) {
+	stream, err := r.workspaces.WatchSelfImproveRun(ctx, connect.NewRequest(&pb.WatchSelfImproveRunRequest{
+		Workspace: r.dir,
+		RunId:     runID,
+	}))
+	if err != nil {
+		return api.SelfImproveRun{}, fromAPI(err)
+	}
+	return drainSiftStream(stream, on)
+}
+
+type pbSelfImproveStreamMsg interface {
+	GetRun() *pb.SelfImproveRun
+	GetDone() bool
+	GetEvent() *pb.SelfImproveEvent
+}
+
+func drainSiftStream[T any](stream *connect.ServerStreamForClient[T], on func(api.SelfImproveRun)) (api.SelfImproveRun, error) {
+	defer stream.Close()
 	var last api.SelfImproveRun
 	for stream.Receive() {
-		msg := stream.Msg()
-		if msg.Run != nil {
-			last = siftRunFromPB(msg.Run)
-			if !msg.Done && on != nil {
+		msg := any(stream.Msg()).(pbSelfImproveStreamMsg)
+		if run := msg.GetRun(); run != nil {
+			last = siftRunFromPB(run)
+			if ev := msg.GetEvent(); ev != nil {
+				last.Progress = siftEventFromPB(ev)
+			}
+			if !msg.GetDone() && on != nil {
 				on(last)
 			}
 		}
@@ -276,7 +310,22 @@ func siftRunFromPB(m *pb.SelfImproveRun) api.SelfImproveRun {
 			EvalCalls:     int(c.GetEvalCalls()),
 			UnpricedCalls: int(c.GetUnpricedCalls()),
 		},
-		CreatedAt: m.GetCreatedAt().AsTime(),
-		UpdatedAt: m.GetUpdatedAt().AsTime(),
+		CreatedAt:  m.GetCreatedAt().AsTime(),
+		UpdatedAt:  m.GetUpdatedAt().AsTime(),
+		Active:     m.GetActive(),
+		Background: m.GetBackground(),
+		Progress:   siftEventFromPB(m.GetProgress()),
+	}
+}
+
+func siftEventFromPB(m *pb.SelfImproveEvent) *api.SelfImproveEvent {
+	if m == nil {
+		return nil
+	}
+	return &api.SelfImproveEvent{
+		Phase:             m.GetPhase(),
+		ActiveNodes:       int(m.GetActiveNodes()),
+		ElapsedSeconds:    m.GetElapsedSeconds(),
+		LatestNodeSummary: m.GetLatestNodeSummary(),
 	}
 }

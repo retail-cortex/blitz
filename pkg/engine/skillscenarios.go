@@ -158,8 +158,35 @@ func (w *Workspace) skillPrompt(ctx context.Context, s *skills.Skill, agent, pro
 	return out, used, spent, refusals, err
 }
 
-// runSkillScenarios runs skill's scenarios (or those o.Cases names) as
-// eval name (SkillEvalPrefix + skill) and records the run.
+// coveringSkillCases collects runnable covering .agents/evals/*.md cases for
+// skill, optionally filtered by caseIDs (Implements: SKEV-03).
+type coveringSkillEval struct {
+	eval  evals.Eval
+	cases []evals.Case
+}
+
+func (w *Workspace) coveringSkillEvals(skill string, caseIDs []string) []coveringSkillEval {
+	var out []coveringSkillEval
+	for _, e := range w.SkillEvals(skill) {
+		if e.Problem != "" || len(e.Cases) == 0 {
+			continue
+		}
+		cases := e.Cases
+		if len(caseIDs) > 0 {
+			cases = slices.DeleteFunc(slices.Clone(cases), func(c evals.Case) bool {
+				return !slices.Contains(caseIDs, c.ID) && !slices.Contains(caseIDs, e.Name+"/"+c.ID)
+			})
+		}
+		if len(cases) > 0 {
+			out = append(out, coveringSkillEval{eval: e, cases: cases})
+		}
+	}
+	return out
+}
+
+// runSkillScenarios runs skill's scenarios and covering .agents/evals/*.md
+// cases (or those o.Cases names) as eval name (SkillEvalPrefix + skill) and
+// records the run (Implements: SKEV-03).
 func (w *Workspace) runSkillScenarios(ctx context.Context, name, skill string, o api.EvalOptions) (api.EvalRun, error) {
 	s, ok := w.skills.Get(skill)
 	if !ok {
@@ -169,8 +196,9 @@ func (w *Workspace) runSkillScenarios(ctx context.Context, name, skill string, o
 	if len(o.Cases) > 0 {
 		list = slices.DeleteFunc(list, func(sc skills.Scenario) bool { return !slices.Contains(o.Cases, sc.Name) })
 	}
-	if len(list) == 0 {
-		return api.EvalRun{}, fmt.Errorf("%w: the skill has no scenario to run", api.ErrEvalNotRunnable)
+	covering := w.coveringSkillEvals(skill, o.Cases)
+	if len(list) == 0 && len(covering) == 0 {
+		return api.EvalRun{}, fmt.Errorf("%w: the skill has no scenario or covering eval to run", api.ErrEvalNotRunnable)
 	}
 	agent, err := w.skillAgent(s, "")
 	if err != nil {
@@ -180,27 +208,58 @@ func (w *Workspace) runSkillScenarios(ctx context.Context, name, skill string, o
 	if o.OnStart != nil {
 		o.OnStart(run)
 	}
-	score, err := w.evalScorer(ctx, evals.Eval{Near: evals.Judge})
-	if err != nil {
-		run.Status, run.Error, run.Duration = api.EvalFailed, err.Error(), time.Since(run.Started)
-		return run, w.recordEval(run)
+	if len(list) > 0 {
+		score, err := w.evalScorer(ctx, evals.Eval{Near: evals.Judge})
+		if err != nil {
+			run.Status, run.Error, run.Duration = api.EvalFailed, err.Error(), time.Since(run.Started)
+			return run, w.recordEval(run)
+		}
+		for _, sc := range list {
+			if ctx.Err() != nil {
+				break
+			}
+			r := w.runScenario(ctx, s, sc, agent, score)
+			run.Results = append(run.Results, r)
+			addEvalRunUsage(&run, r)
+			if o.OnResult != nil {
+				o.OnResult(r)
+			}
+		}
 	}
-	for _, sc := range list {
+	for _, ce := range covering {
 		if ctx.Err() != nil {
 			break
 		}
-		r := w.runScenario(ctx, s, sc, agent, score)
-		run.Results = append(run.Results, r)
-		addEvalRunUsage(&run, r)
-		if o.OnResult != nil {
-			o.OnResult(r)
+		score, err := w.evalScorer(ctx, ce.eval)
+		if err != nil {
+			run.Status, run.Error, run.Duration = api.EvalFailed, err.Error(), time.Since(run.Started)
+			return run, w.recordEval(run)
+		}
+		agents := ce.eval.Agents
+		if len(agents) == 0 {
+			agents = []string{agent}
+		}
+		note := w.evalSkillNote(ce.eval.Skills)
+		for _, c := range ce.cases {
+			for _, ag := range agents {
+				if ctx.Err() != nil {
+					break
+				}
+				r := w.runEvalCase(ctx, ce.eval, c, ag, note, score)
+				run.Results = append(run.Results, r)
+				addEvalRunUsage(&run, r)
+				if o.OnResult != nil {
+					o.OnResult(r)
+				}
+			}
 		}
 	}
 	run.Duration = time.Since(run.Started)
+	counts := run.Counts()
 	switch {
 	case ctx.Err() != nil:
 		run.Status = api.EvalStopped
-	case slices.ContainsFunc(run.Results, func(r api.EvalResult) bool { return r.Status != api.EvalPass }):
+	case counts[api.EvalFail] > 0 || slices.ContainsFunc(run.Results, func(r api.EvalResult) bool { return r.Status == api.EvalError && r.Scope == evals.Fail }):
 		run.Status = api.EvalFailed
 	default:
 		run.Status = api.EvalPassed

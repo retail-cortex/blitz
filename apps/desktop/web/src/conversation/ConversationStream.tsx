@@ -18,7 +18,7 @@ import { showView } from "../events";
 import { ModelFile } from "../ModelFile";
 import { ShellCard } from "../ShellCard";
 import { EntryView, ToolGroup } from "./MessageEntries";
-import { JobCard, ReflectCard, TaskCard } from "./StatusCards";
+import { JobCard, ReflectCard, SelfImproveCard, TaskCard } from "./StatusCards";
 import { groupTools, type Entry } from "../turns";
 
 /** Renders the stream of entries and tool results in the conversation. */
@@ -70,6 +70,8 @@ export function ConversationStream({
           </div>
         ) : g.entry.kind === "reflect" ? (
           <ReflectCard key={g.at} dir={dir} patterns={g.entry.patterns} />
+        ) : g.entry.kind === "selfImprove" ? (
+          <SelfImproveCard key={g.at} dir={dir} sessionId={sessionId} due={g.entry} />
         ) : g.entry.kind === "file" ? (
           <ModelFile key={g.at} dir={dir} entry={g.entry} />
         ) : g.entry.kind === "shell" ? (

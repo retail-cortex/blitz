@@ -1,0 +1,620 @@
+{
+  "spec": "019-sift-studio-and-events.md",
+  "items": {
+    "SIFTU-01": {
+      "text": "`pkg/service/server` MUST mirror `evalruns.go` (`EV-07a`) with a daemon-owned `liveSift` registry: add `background: bool` to `StartSelfImproveRequest`, plus `WatchSelfImproveRun(workspace, run_id)` and active-run reporting in `ListSelfImproveRuns` so closing Studio, switching tabs, or refreshing Desktop never aborts a background SIFT run.",
+      "fingerprint": "fac129695190",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "fac129695190",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 29,
+          "kind": "code",
+          "text": "// Daemon-owned SIFT self-improvement runs (.agents/specs/019 SIFTU-01,"
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 43,
+          "kind": "code",
+          "text": "// liveSift tracks an active SIFT run owned by the daemon (Implements: SIFTU-01)."
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 59,
+          "kind": "code",
+          "text": "// siftRuns tracks all active daemon-owned SIFT runs (Implements: SIFTU-01, SIFTU-03)."
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 206,
+          "kind": "code",
+          "text": "// (Implements: SIFTU-01, SIFTU-02). For StartSelfImprove (fromStart=true) it"
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 243,
+          "kind": "code",
+          "text": "// client disconnect never aborts it (Implements: SIFTU-01, SIFTU-02, SIFTU-03)."
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 321,
+          "kind": "code",
+          "text": "// (Implements: SIFTU-01)."
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 340,
+          "kind": "code",
+          "text": "// (Implements: SIFTU-01)."
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 408,
+          "kind": "code",
+          "text": "// deduplicating by RunID so each run appears once (Implements: SIFTU-01)."
+        }
+      ]
+    },
+    "SIFTU-02": {
+      "text": "`StartSelfImprove` and `WatchSelfImproveRun` streams MUST emit structured progress events (`phase`: `synthesizing | expanding | easy_gate | judging | evaluating | checkpointed | completed | stopped | budget_reached`, active node counts, per-phase USD spend, elapsed wall time, `best_node_id`, `judge_best_id`, and latest node summary).",
+      "fingerprint": "5dcd15180247",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "5dcd15180247",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 30,
+          "kind": "code",
+          "text": "// SIFTU-02, SIFTU-03): mirrors evalruns.go (EV-07a) so background SIFT runs"
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 37,
+          "kind": "code",
+          "text": "// (Implements: SIFTU-02)."
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 206,
+          "kind": "code",
+          "text": "// (Implements: SIFTU-01, SIFTU-02). For StartSelfImprove (fromStart=true) it"
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 243,
+          "kind": "code",
+          "text": "// client disconnect never aborts it (Implements: SIFTU-01, SIFTU-02, SIFTU-03)."
+        },
+        {
+          "path": "pkg/service/server/siftruns_test.go",
+          "line": 72,
+          "kind": "test",
+          "text": "// ListSelfImproveRuns merges active runs), SIFTU-02 (structured progress"
+        },
+        {
+          "path": "pkg/service/server/siftruns_test.go",
+          "line": 93,
+          "kind": "test",
+          "text": "// checkpoints without duplicating run_id (SIFTU-01, SIFTU-02)."
+        },
+        {
+          "path": "pkg/service/server/siftruns_test.go",
+          "line": 106,
+          "kind": "test",
+          "text": "// SIFTU-01 + SIFTU-02: WatchSelfImproveRun attaches from another client."
+        },
+        {
+          "path": "pkg/service/server/siftruns_test.go",
+          "line": 267,
+          "kind": "test",
+          "text": "// TestSiftStructuredProgressPhases proves SIFTU-02 structured phase emission"
+        }
+      ]
+    },
+    "SIFTU-03": {
+      "text": "`StopSelfImprove` MUST be idempotent for background runs and guarantee clean cancellation and checkpoint persistence on daemon shutdown.",
+      "fingerprint": "4f8a0e6e1417",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "4f8a0e6e1417",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 30,
+          "kind": "code",
+          "text": "// SIFTU-02, SIFTU-03): mirrors evalruns.go (EV-07a) so background SIFT runs"
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 59,
+          "kind": "code",
+          "text": "// siftRuns tracks all active daemon-owned SIFT runs (Implements: SIFTU-01, SIFTU-03)."
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 243,
+          "kind": "code",
+          "text": "// client disconnect never aborts it (Implements: SIFTU-01, SIFTU-02, SIFTU-03)."
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 359,
+          "kind": "code",
+          "text": "// checkpoint persistence (Implements: SIFTU-03)."
+        },
+        {
+          "path": "pkg/service/server/siftruns.go",
+          "line": 396,
+          "kind": "code",
+          "text": "// (Implements: SIFTU-03)."
+        },
+        {
+          "path": "pkg/service/server/siftruns_test.go",
+          "line": 73,
+          "kind": "test",
+          "text": "// events), and SIFTU-03 (idempotent StopSelfImprove \u0026 clean shutdown checkpoint"
+        },
+        {
+          "path": "pkg/service/server/siftruns_test.go",
+          "line": 145,
+          "kind": "test",
+          "text": "// SIFTU-03: StopSelfImprove cancels the active background run cleanly."
+        },
+        {
+          "path": "pkg/service/server/siftruns_test.go",
+          "line": 166,
+          "kind": "test",
+          "text": "// SIFTU-03: Repeated StopSelfImprove is idempotent."
+        }
+      ]
+    },
+    "SIFTU-04": {
+      "text": "**Conversation Isolation**: SIFT execution progress, node diffs, and summaries MUST NOT be persisted into session LLM message history; surface them exclusively through transient UI state, cards, status bar, and Studio panes.",
+      "fingerprint": "88a7fa939ba0",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "88a7fa939ba0",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTU-04, SIFTU-05, and SIFTU-06:"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.test.tsx",
+          "line": 104,
+          "kind": "test",
+          "text": "describe(\"SelfImproveCard \u0026 SIFT chat isolation (SIFTU-04, SIFTU-05)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.test.tsx",
+          "line": 105,
+          "kind": "test",
+          "text": "it(\"reduces selfImproveDue into a structured selfImprove entry and never hydrates it from persisted messages (SIFTU-04, SIFTU-05)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.test.ts",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTU-04 and SIFTU-06: workspace-scoped useSiftRuns store tracks active/recent SIFT runs"
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.test.ts",
+          "line": 60,
+          "kind": "test",
+          "text": "describe(\"useSiftRuns store \u0026 alerts (SIFTU-04, SIFTU-06)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.ts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Workspace-scoped live store for SIFT self-improvement runs (Implements: SIFTU-04, SIFTU-06, SIFTU-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.ts",
+          "line": 160,
+          "kind": "code",
+          "text": "* initial run snapshot arrives while continuing to stream progress into the store (Implements: SIFTU-04, SIFTU-06, SIFTU-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/MessageEntries.tsx",
+          "line": 120,
+          "kind": "code",
+          "text": "return null; // a ReflectCard, SelfImproveCard, ShellCard or ModelFile, drawn with the workspace (Implements: SIFTU-04, SIFTU-05)"
+        }
+      ]
+    },
+    "SIFTU-05": {
+      "text": "**Interactive `SelfImproveCard` in Chat (`turns.ts`, `conversation/StatusCards.tsx`)**: Replace the plain text notice for `selfImproveDue` with a structured `SelfImproveCard` (matching `ReflectCard`) showing trigger reason, pattern score, target, estimated vs cap USD, and actions: **Configure \u0026 Run** (opens the SIFT Configuration Panel pre-filled), **Run Now** (starts in background), and **Mute Nudges**.",
+      "fingerprint": "acb52d3abc90",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "acb52d3abc90",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTU-04, SIFTU-05, and SIFTU-06:"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.test.tsx",
+          "line": 104,
+          "kind": "test",
+          "text": "describe(\"SelfImproveCard \u0026 SIFT chat isolation (SIFTU-04, SIFTU-05)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.test.tsx",
+          "line": 105,
+          "kind": "test",
+          "text": "it(\"reduces selfImproveDue into a structured selfImprove entry and never hydrates it from persisted messages (SIFTU-04, SIFTU-05)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.test.tsx",
+          "line": 137,
+          "kind": "test",
+          "text": "it(\"handles Configure \u0026 Run, Run Now (background), and Mute Nudges actions (SIFTU-05)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/Workspace.tsx",
+          "line": 181,
+          "kind": "code",
+          "text": "// Listen for SiftConfigPanel launch events from chat cards or slash commands (Implements: SIFTU-05, SIFTU-08)."
+        },
+        {
+          "path": "apps/desktop/web/src/app.css",
+          "line": 1862,
+          "kind": "code",
+          "text": "/* SIFT Self-Improve Configuration Panel, Studio pane, and Status Bar pill (SIFTU-05..SIFTU-11). */"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/MessageEntries.tsx",
+          "line": 120,
+          "kind": "code",
+          "text": "return null; // a ReflectCard, SelfImproveCard, ShellCard or ModelFile, drawn with the workspace (Implements: SIFTU-04, SIFTU-05)"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.tsx",
+          "line": 165,
+          "kind": "code",
+          "text": "* Structured chat card for a SIFT self-improvement nudge (Implements: SIFTU-04, SIFTU-05)."
+        }
+      ]
+    },
+    "SIFTU-06": {
+      "text": "**Live Status Bar Pill \u0026 Completion Alerts (`siftRuns.ts`, `StatusBar.tsx`)**: Add a workspace-scoped `useSiftRuns` store powering a clickable Status Bar pill while a SIFT run is active (showing target, nodes completed/max, and `$spent/$cap`), plus a completion/budget-cap snackbar (and optional desktop notification) with a one-click **Review \u0026 Apply** button.",
+      "fingerprint": "83ee0f3a588f",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "83ee0f3a588f",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTU-04, SIFTU-05, and SIFTU-06:"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/StatusCards.test.tsx",
+          "line": 209,
+          "kind": "test",
+          "text": "describe(\"StatusBar SiftStatusItem pill (SIFTU-06)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.test.ts",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTU-04 and SIFTU-06: workspace-scoped useSiftRuns store tracks active/recent SIFT runs"
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.test.ts",
+          "line": 60,
+          "kind": "test",
+          "text": "describe(\"useSiftRuns store \u0026 alerts (SIFTU-04, SIFTU-06)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.test.ts",
+          "line": 115,
+          "kind": "test",
+          "text": "])(\"formats terminal notification message for $status (SIFTU-06)\", ({ status, stopReason, wantText, wantErr }) =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.ts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Workspace-scoped live store for SIFT self-improvement runs (Implements: SIFTU-04, SIFTU-06, SIFTU-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.ts",
+          "line": 32,
+          "kind": "code",
+          "text": "/** Snapshot state for a single workspace's SIFT runs (Implements: SIFTU-06). */"
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.ts",
+          "line": 39,
+          "kind": "code",
+          "text": "/** Terminal notification callback fired when an active SIFT run finishes (Implements: SIFTU-06). */"
+        }
+      ]
+    },
+    "SIFTU-07": {
+      "text": "**Non-Blocking Desktop `/si run` (`siftCommands.ts`)**: `runSIRun` MUST start runs with `background: true`, immediately surfacing live progress and a link to Studio's Self-Improve monitor rather than blocking silently until completion.",
+      "fingerprint": "9acc4e0f9214",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "9acc4e0f9214",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/siftCommands.test.ts",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTA-05 and SIFTU-07: quote-aware /si argument tokenization and"
+        },
+        {
+          "path": "apps/desktop/web/src/siftCommands.test.ts",
+          "line": 129,
+          "kind": "test",
+          "text": "describe(\"non-blocking /si run (SIFTA-05, SIFTU-07)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.ts",
+          "line": 17,
+          "kind": "code",
+          "text": "// Workspace-scoped live store for SIFT self-improvement runs (Implements: SIFTU-04, SIFTU-06, SIFTU-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/siftRuns.ts",
+          "line": 160,
+          "kind": "code",
+          "text": "* initial run snapshot arrives while continuing to stream progress into the store (Implements: SIFTU-04, SIFTU-06, SIFTU-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/siftCommands.ts",
+          "line": 18,
+          "kind": "code",
+          "text": "// (.agents/specs/016 SIFT-12..SIFT-16, .agents/specs/018 SIFTA-05, .agents/specs/019 SIFTU-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/siftCommands.ts",
+          "line": 344,
+          "kind": "code",
+          "text": "// Starts a daemon-owned background SIFT run and immediately surfaces live status + Studio link (Implements: SIFTU-04, SIFTU-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/siftCommands.ts",
+          "line": 416,
+          "kind": "code",
+          "text": "/** Executes the `/si` slash command and its subcommands (Implements: SIFT-12..SIFT-16, SIFTA-05, SIFTU-07). */"
+        }
+      ]
+    },
+    "SIFTU-08": {
+      "text": "Provide a shared modal/drawer **SIFT Configuration Panel** launchable for any artifact target, automatically hydrating from `RecommendSelfImprove`:",
+      "fingerprint": "cbb29e21ed90",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "cbb29e21ed90",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/studio/SiftConfigPanel.tsx",
+          "line": 17,
+          "kind": "code",
+          "text": "// Shared SIFT Configuration Panel launchable for any artifact target (Implements: SIFTU-08)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftConfigPanel.tsx",
+          "line": 32,
+          "kind": "code",
+          "text": "/** Tier alias suggestions offered alongside explicit provider/model names (Implements: SIFTU-08). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftConfigPanel.tsx",
+          "line": 35,
+          "kind": "code",
+          "text": "/** Editable form state for SiftConfigPanel (Implements: SIFTU-08). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftConfigPanel.tsx",
+          "line": 68,
+          "kind": "code",
+          "text": "/** Builds a copyable quote-safe `/si run ...` command from configuration state (Implements: SIFTA-05, SIFTU-08). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftConfigPanel.tsx",
+          "line": 110,
+          "kind": "code",
+          "text": "* target, hydrated live from RecommendSelfImprove (Implements: SIFTU-08)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTU-08, SIFTU-09, SIFTU-10, and SIFTU-11:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 109,
+          "kind": "test",
+          "text": "describe(\"SiftConfigPanel (SIFTU-08, SIFTU-09)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 110,
+          "kind": "test",
+          "text": "it(\"builds quote-safe /si run commands with multi-word eval and easy commands (SIFTA-05, SIFTU-08)\", () =\u003e {"
+        }
+      ]
+    },
+    "SIFTU-09": {
+      "text": "Integrate a **Self-Improve** trigger button directly into Studio › Resources › **Agents** (`agent:\u003cname\u003e`), **Skills** (`skill:\u003cname\u003e`), **Skill Scripts** (`script:\u003cskill\u003e/\u003cfile\u003e`), **Evals** (`eval:\u003cname\u003e` + post-failure optimize CTA), **Rules** (`rule:\u003cname\u003e`), **Guardrails** (`guardrail:\u003cname\u003e`), **Workflows** (`workflow:\u003cname\u003e`), **Jobs** (`worker:\u003cname\u003e`), and **Overview** (`habits`), each opening `SiftConfigPanel` pre-scoped to that artifact.",
+      "fingerprint": "1417bb86b62a",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "1417bb86b62a",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTU-08, SIFTU-09, SIFTU-10, and SIFTU-11:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 109,
+          "kind": "test",
+          "text": "describe(\"SiftConfigPanel (SIFTU-08, SIFTU-09)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SKEV-04, SKEV-05, SKEV-06, SKEV-07, SKEV-08, and SIFTU-09:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 123,
+          "kind": "test",
+          "text": "describe(\"Skill Evals Parity (SKEV-04..SKEV-08, SIFTU-09)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 124,
+          "kind": "test",
+          "text": "it(\"SkillsPane shows eval/scenario coverage badges, Evals/Draft actions, and Self-Improve trigger (SKEV-04, SIFTU-09)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 233,
+          "kind": "test",
+          "text": "it(\"EvalsPane lists uncovered skills, filters by skill, drafts for skill, and offers post-run skill Refine + SIFT (SKEV-05, SKEV-07, SIFTU-09)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/AgentEditor.tsx",
+          "line": 79,
+          "kind": "code",
+          "text": "/** Opens the SIFT Configuration Panel pre-scoped to agent:\u003cname\u003e (Implements: SIFTU-09). */"
+        },
+        {
+          "path": "apps/desktop/web/src/AgentEditor.tsx",
+          "line": 352,
+          "kind": "code",
+          "text": "/* Self-Improve trigger for agent:\u003cname\u003e (Implements: SIFTU-09). */"
+        }
+      ]
+    },
+    "SIFTU-10": {
+      "text": "Add a dedicated top-level **Self-Improve** entry (`\"sift\"`) to Studio's left rail (`StudioDrawer.tsx`) and Studio menu (`MenuBar.tsx`, `simpleMode.ts`—visible in advanced mode; also reachable from Overview, Status Bar pill, and completion alerts) powered by `SiftRunsPane.tsx` displaying active and past runs, live node tree/table (ID, parent, BT rank/score, accuracy/consistency, visits, pre-gate status, changed files), live cost breakdown, and **Stop**.",
+      "fingerprint": "6f25f8b295ba",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "6f25f8b295ba",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/siftRuns.ts",
+          "line": 196,
+          "kind": "code",
+          "text": "/** Stops an active SIFT run idempotently and updates the workspace store (Implements: SIFTU-06, SIFTU-10). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftRunsPane.tsx",
+          "line": 18,
+          "kind": "code",
+          "text": "// reviewing candidate node diffs against HEAD, and human-gated apply (Implements: SIFTU-10, SIFTU-11)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftRunsPane.tsx",
+          "line": 79,
+          "kind": "code",
+          "text": "* live cost breakdown, Stop control, and inline Diff Review \u0026 Human-Gated Apply (Implements: SIFTU-10, SIFTU-11)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTU-08, SIFTU-09, SIFTU-10, and SIFTU-11:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 218,
+          "kind": "test",
+          "text": "describe(\"SiftRunsPane monitor, diff review \u0026 human-gated apply (SIFTU-10, SIFTU-11)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/OverviewPane.tsx",
+          "line": 68,
+          "kind": "code",
+          "text": "/** Opens Studio › Self-Improve monitor (Implements: SIFTU-10). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/OverviewPane.tsx",
+          "line": 129,
+          "kind": "code",
+          "text": "/* Direct link to Studio › Self-Improve monitor (Implements: SIFTU-10). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/StudioDrawer.tsx",
+          "line": 51,
+          "kind": "code",
+          "text": "* Studio's side list (spec_040_studio STU-02, .agents/specs/019 SIFTU-10): the Overview of it all"
+        }
+      ]
+    },
+    "SIFTU-11": {
+      "text": "Integrate inline **Diff Review \u0026 Human-Gated Apply** (`GetSelfImproveDiff` / `ApplySelfImproveNode`) highlighting `Best Accuracy` vs `Judge #1` nodes, showing unified/side-by-side diffs against `HEAD`, requiring explicit confirmation before applying, and automatically invoking `workspaces.reloadAgentFiles` upon apply so Studio panes reflect applied changes immediately.",
+      "fingerprint": "e00352037433",
+      "verified_at": "2026-12-19T20:26:26.898302-06:00",
+      "verified_fingerprint": "e00352037433",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/studio/SiftRunsPane.tsx",
+          "line": 18,
+          "kind": "code",
+          "text": "// reviewing candidate node diffs against HEAD, and human-gated apply (Implements: SIFTU-10, SIFTU-11)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftRunsPane.tsx",
+          "line": 79,
+          "kind": "code",
+          "text": "* live cost breakdown, Stop control, and inline Diff Review \u0026 Human-Gated Apply (Implements: SIFTU-10, SIFTU-11)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftRunsPane.tsx",
+          "line": 129,
+          "kind": "code",
+          "text": "// Fetch diff against HEAD for the selected candidate node (Implements: SIFTU-11)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftRunsPane.tsx",
+          "line": 171,
+          "kind": "code",
+          "text": "// Human-gated apply: applies candidate node and immediately reloads workspace agent files (Implements: SIFTU-11)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTU-08, SIFTU-09, SIFTU-10, and SIFTU-11:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 218,
+          "kind": "test",
+          "text": "describe(\"SiftRunsPane monitor, diff review \u0026 human-gated apply (SIFTU-10, SIFTU-11)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/app.css",
+          "line": 1862,
+          "kind": "code",
+          "text": "/* SIFT Self-Improve Configuration Panel, Studio pane, and Status Bar pill (SIFTU-05..SIFTU-11). */"
+        }
+      ]
+    }
+  }
+}

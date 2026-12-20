@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/api"
@@ -107,6 +108,8 @@ func skillsForPathExt(ext string) []string {
 		return []string{"typescript"}
 	case ".sql":
 		return []string{"sql"}
+	case ".sh", ".bash", ".zsh":
+		return []string{"shell"}
 	default:
 		return nil
 	}
@@ -158,11 +161,23 @@ func (w *Workspace) collectPromptSnapshotFiles() map[string]string {
 
 func (w *Workspace) openSiftCandidateWorkspace(ctx context.Context, dir, modelRef, permissionMode string) (*Workspace, error) {
 	candCfg := *w.siftConfig()
+	liveSandbox := w.settings().Sandbox
+	candCfg.Sandbox = liveSandbox
+	candCfg.Sandbox.AllowedPaths = slices.Clone(liveSandbox.AllowedPaths)
+	candCfg.Sandbox.ReadOnlyPaths = slices.Clone(liveSandbox.ReadOnlyPaths)
+	candCfg.Sandbox.BlockedPaths = slices.Clone(liveSandbox.BlockedPaths)
+	candCfg.Sandbox.HiddenPaths = slices.Clone(liveSandbox.HiddenPaths)
+	candCfg.Sandbox.ShellWritablePaths = slices.Clone(liveSandbox.ShellWritablePaths)
+	if dir != "" && dir != w.Dir() && !slices.Contains(candCfg.Sandbox.ReadOnlyPaths, w.Dir()) {
+		candCfg.Sandbox.ReadOnlyPaths = append(candCfg.Sandbox.ReadOnlyPaths, w.Dir())
+	}
+	// Strip interactive ask rules so unattended candidate worktrees never fail
+	// or stall waiting on a user prompt while still enforcing deny rules.
+	candCfg.Permissions.Ask = nil
+	candCfg.ProjectPermissions.Ask = nil
 	candCfg.Tools.WorkspaceDir = dir
 	candCfg.Blitz.DefaultModel = modelRef
-	if permissionMode != "" {
-		candCfg.Blitz.PermissionMode = permissionMode
-	}
+	candCfg.Blitz.PermissionMode = cmp.Or(permissionMode, string(api.ModeAcceptEdits))
 	candCfg.Audit.Enabled = false
 	candCfg.Search.Enabled = false
 	candCfg.Workers.Enabled = false
@@ -175,6 +190,19 @@ func (w *Workspace) openSiftCandidateWorkspace(ctx context.Context, dir, modelRe
 		return nil, err
 	}
 	return Open(ctx, &candCfg, Options{Model: llm, NewModel: w.newModel, Workers: w.workerStore})
+}
+
+func (w *Workspace) siftExpandAgent() string {
+	ag := ""
+	if w.engine != nil {
+		ag = w.engine.ActiveAgent()
+	}
+	if ag != "" && w.agents != nil {
+		if spec, ok := w.agents.Get(ag); ok && strings.EqualFold(strings.TrimSpace(spec.PermissionMode), string(api.ModePlan)) {
+			return ""
+		}
+	}
+	return ag
 }
 
 func (w *Workspace) siftExpandNode(
@@ -197,7 +225,7 @@ func (w *Workspace) siftExpandNode(
 		}
 	}()
 
-	candWS, err := w.openSiftCandidateWorkspace(ctx, wt.Path, settings.ExpandModel, "accept-edits")
+	candWS, err := w.openSiftCandidateWorkspace(ctx, wt.Path, settings.ExpandModel, string(api.ModeAcceptEdits))
 	if err != nil {
 		return sift.CandidatePatch{}, err
 	}
@@ -208,7 +236,7 @@ func (w *Workspace) siftExpandNode(
 		rubric = w.buildSiftSkillRubric(parent.ChangedFiles)
 	}
 	prompt := buildSiftExpandPrompt(mode, target, allowPaths, habitProfile, rubric, parent, parentFailures)
-	output, usage, _, turnErr := candWS.unattendedWithEdits(ctx, "si expand", w.engine.ActiveAgent(), api.Turn{
+	output, usage, refusals, turnErr := candWS.unattendedWithEdits(ctx, "si expand", w.siftExpandAgent(), api.Turn{
 		Text:     "SIFT self-improvement expansion",
 		Prompt:   prompt,
 		MaxTurns: 18,
@@ -220,6 +248,9 @@ func (w *Workspace) siftExpandNode(
 
 	changed, files, err := w.validateAndCommitCandidate(ctx, wt.Path, mode, allowPaths, parent.ID)
 	if err != nil {
+		if len(refusals) > 0 {
+			return sift.CandidatePatch{Usage: usage}, fmt.Errorf("%w (refused tools: %s)", err, strings.Join(refusals, ", "))
+		}
 		return sift.CandidatePatch{Usage: usage}, err
 	}
 	summary := cmp.Or(strings.TrimSpace(firstSummaryLine(output)), fmt.Sprintf("edited %s", strings.Join(changed, ", ")))
@@ -259,19 +290,22 @@ func (w *Workspace) validateAndCommitCandidate(ctx context.Context, wtPath, mode
 
 func (w *Workspace) siftEvalCodeCmd(ctx context.Context, node sift.Node, command, scoreFmt string, timeout time.Duration) (sift.EvalOutcome, error) {
 	dir := cmp.Or(node.Worktree, w.Dir())
-	cfg := w.siftConfig()
-	writable := append(tools.DefaultShellWritableDirs(), dir)
-	sb, err := tools.NewOSSandbox(tools.OSSandboxSpec{
-		Mode:         tools.ShellSandboxMode(cmp.Or(cfg.Sandbox.Shell, string(tools.SandboxAuto))),
-		WritableDirs: writable,
-		AllowNetwork: false,
-	})
+	sbCfg := w.settings().Sandbox
+	sbCfg.AllowedPaths = slices.Clone(sbCfg.AllowedPaths)
+	sbCfg.ReadOnlyPaths = slices.Clone(sbCfg.ReadOnlyPaths)
+	sbCfg.BlockedPaths = slices.Clone(sbCfg.BlockedPaths)
+	sbCfg.HiddenPaths = slices.Clone(sbCfg.HiddenPaths)
+	sbCfg.ShellWritablePaths = slices.Clone(sbCfg.ShellWritablePaths)
+	if dir != w.Dir() && !slices.Contains(sbCfg.ReadOnlyPaths, w.Dir()) {
+		sbCfg.ReadOnlyPaths = append(sbCfg.ReadOnlyPaths, w.Dir())
+	}
+	sb, err := tools.BuildOSSandboxForDir(dir, sbCfg, sbCfg.BlockedPaths)
 	if err != nil {
 		return sift.EvalOutcome{}, err
 	}
 	env := &tools.ExecEnv{
 		Sandbox:  sb,
-		ScrubEnv: cfg.Sandbox.ScrubEnv,
+		ScrubEnv: sbCfg.ScrubEnv,
 		Dir:      dir,
 	}
 	out, exitCode, runErr := env.RunSandboxed(ctx, dir, command, timeout)
@@ -334,6 +368,36 @@ func (w *Workspace) siftEvalHarnessNode(ctx context.Context, node sift.Node, cod
 	}, nil
 }
 
+const siftEvalCaseConcurrency = 4
+
+// runSiftEvalTasks executes fn(i) for i in [0, n) using a bounded worker pool
+// and stores each outcome at its pre-allocated index so result ordering stays
+// deterministic.
+func runSiftEvalTasks(n int, fn func(int) api.EvalResult) []api.EvalResult {
+	results := make([]api.EvalResult, n)
+	if n == 0 {
+		return results
+	}
+	workers := min(siftEvalCaseConcurrency, n)
+	jobs := make(chan int, n)
+	for i := range n {
+		jobs <- i
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				results[idx] = fn(idx)
+			}
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
 func (w *Workspace) runSiftHarnessTrial(ctx context.Context, evalWS *Workspace, e evals.Eval, skillTarget string) ([]api.EvalResult, error) {
 	if skillTarget != "" {
 		return w.runSiftSkillTrial(ctx, evalWS, skillTarget)
@@ -347,13 +411,19 @@ func (w *Workspace) runSiftHarnessTrial(ctx context.Context, evalWS *Workspace, 
 		agents = []string{evalWS.engine.ActiveAgent()}
 	}
 	note := evalWS.evalSkillNote(e.Skills)
-	results := make([]api.EvalResult, 0, len(e.Cases)*len(agents))
+	type caseTask struct {
+		c  evals.Case
+		ag string
+	}
+	tasks := make([]caseTask, 0, len(e.Cases)*len(agents))
 	for _, c := range e.Cases {
 		for _, ag := range agents {
-			results = append(results, evalWS.runEvalCase(ctx, e, c, ag, note, scorerFn))
+			tasks = append(tasks, caseTask{c: c, ag: ag})
 		}
 	}
-	return results, nil
+	return runSiftEvalTasks(len(tasks), func(i int) api.EvalResult {
+		return evalWS.runEvalCase(ctx, e, tasks[i].c, tasks[i].ag, note, scorerFn)
+	}), nil
 }
 
 func (w *Workspace) runSiftSkillTrial(ctx context.Context, evalWS *Workspace, skillTarget string) ([]api.EvalResult, error) {
@@ -365,19 +435,44 @@ func (w *Workspace) runSiftSkillTrial(ctx context.Context, evalWS *Workspace, sk
 		sk = csk
 	}
 	list := skills.Scenarios(sk)
-	if len(list) == 0 {
-		return nil, fmt.Errorf("%w: skill %q has no scenarios", api.ErrEvalNotRunnable, skillTarget)
-	}
-	scorerFn, err := evalWS.evalScorer(ctx, evals.Eval{Near: evals.Judge})
-	if err != nil {
-		return nil, err
+	covering := evalWS.runnableSkillEvals(skillTarget)
+	if len(list) == 0 && len(covering) == 0 {
+		return nil, fmt.Errorf("%w: skill %q has no scenarios or covering evals", api.ErrEvalNotRunnable, skillTarget)
 	}
 	agent, _ := evalWS.skillAgent(sk, "")
-	results := make([]api.EvalResult, 0, len(list))
-	for _, sc := range list {
-		results = append(results, evalWS.runScenario(ctx, sk, sc, agent, scorerFn))
+	tasks := make([]func() api.EvalResult, 0, len(list))
+	if len(list) > 0 {
+		scorerFn, err := evalWS.evalScorer(ctx, evals.Eval{Near: evals.Judge})
+		if err != nil {
+			return nil, err
+		}
+		for _, sc := range list {
+			tasks = append(tasks, func() api.EvalResult {
+				return evalWS.runScenario(ctx, sk, sc, agent, scorerFn)
+			})
+		}
 	}
-	return results, nil
+	for _, ce := range covering {
+		scorerFn, err := evalWS.evalScorer(ctx, ce)
+		if err != nil {
+			return nil, err
+		}
+		agents := ce.Agents
+		if len(agents) == 0 {
+			agents = []string{agent}
+		}
+		note := evalWS.evalSkillNote(ce.Skills)
+		for _, c := range ce.Cases {
+			for _, ag := range agents {
+				tasks = append(tasks, func() api.EvalResult {
+					return evalWS.runEvalCase(ctx, ce, c, ag, note, scorerFn)
+				})
+			}
+		}
+	}
+	return runSiftEvalTasks(len(tasks), func(i int) api.EvalResult {
+		return tasks[i]()
+	}), nil
 }
 
 func accumulateSiftTrialResults(results []api.EvalResult, collectFailures bool, totalUsage *api.Usage, failBuf *strings.Builder) float64 {
@@ -419,22 +514,28 @@ func (w *Workspace) unattendedWithEdits(ctx context.Context, label, agent string
 		st.Release()
 		_ = st.Delete(rec.ID)
 	}()
+	var mu sync.Mutex
 	var refusals []string
 	decide := func(_ context.Context, req api.ApprovalRequest) (api.Decision, error) {
-		if req.Kind == api.ActionWrite {
+		if req.Kind == api.ActionWrite || req.Kind == api.ActionDelete {
 			return api.DecisionOnce, nil
 		}
+		mu.Lock()
 		refusals = append(refusals, req.Tool)
+		mu.Unlock()
 		return api.DecisionDeny, nil
 	}
 	res, err := w.run(tools.Unattended(ctx, decide), rec.ID, turn{Turn: t, agent: agent}, func(api.Event) {}, st, runtime.WithAgent(agent))
-	return res.Output, w.engine.Usage(rec.ID), refusals, err
+	mu.Lock()
+	defer mu.Unlock()
+	return res.Output, w.engine.Usage(rec.ID), slices.Clone(refusals), err
 }
 
 func buildSiftExpandPrompt(mode, target string, allowPaths []string, profile sift.HabitProfile, rubric sift.SkillRubric, parent sift.Node, failures string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are performing a focused SIFT self-improvement step (mode=%s, target=%s, parent node=%d, accuracy=%.3f).\n",
 		mode, target, parent.ID, parent.Accuracy)
+	b.WriteString("Shell, network, and MCP tools are disabled in this expansion step; use file read/search/edit tools directly.\n")
 	b.WriteString("Editable paths (ONLY edit files matching these globs):\n")
 	for _, g := range allowPaths {
 		b.WriteString("- " + g + "\n")
@@ -448,7 +549,12 @@ func buildSiftExpandPrompt(mode, target string, allowPaths []string, profile sif
 	if strings.TrimSpace(failures) != "" {
 		b.WriteString("\nParent Evaluation Failures / Traces:\n" + failures + "\n")
 	}
-	b.WriteString("\nMake one minimal, high-leverage improvement targeting the root cause or template inconsistency. Do not touch eval suites, specs, or files outside the allow-list. End with a 1-sentence summary of your edit.")
+	if mode == sift.ModeMetaEval {
+		// Meta-Eval expansion instructions (Implements: SIFTA-02).
+		b.WriteString("\nImprove the eval suite or skill scenarios strictly within the allow-list to increase instruction/edge-case coverage, discriminative power against known failure modes, non-redundancy, and unambiguous expected outputs. Do NOT make tests trivially passable and do NOT modify the agent, skill, or code under test. End with a 1-sentence summary of your edit.")
+	} else {
+		b.WriteString("\nMake one minimal, high-leverage improvement targeting the root cause or template inconsistency. Do not touch eval suites, skill scenarios, specs, or files outside the allow-list. End with a 1-sentence summary of your edit.")
+	}
 	return b.String()
 }
 

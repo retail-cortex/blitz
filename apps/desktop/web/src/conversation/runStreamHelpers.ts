@@ -52,6 +52,8 @@ export interface SessionRunState {
   late: string[];
   abort: AbortController | null;
   finished: Promise<void>;
+  /** Pending server stop promise awaited before advancing queued follow-ups. */
+  stopPromise?: Promise<void>;
 }
 
 /** Workspace-wide summary across all concurrently running sessions (Implements: DESK-07, DSK-111). */
@@ -264,10 +266,16 @@ export function openReattachStream(st: SessionRunState, ctl: AbortController): A
   );
 }
 
-/** Stops an active turn or background watch and waits for its stream to finish (Implements: DSK-21b). */
+/** Stops an active turn or background watch and waits for its stream and server run to finish (Implements: DSK-21b). */
 export async function stopSessionRun(st: SessionRunState): Promise<void> {
   if (st.following) {
-    await sessions.stopBackground({ id: st.following }).catch(() => st.abort?.abort());
+    const stopping = sessions
+      .stopBackground({ id: st.following })
+      .catch(() => undefined)
+      .then(() => undefined);
+    st.stopPromise = stopping;
+    await stopping;
+    st.abort?.abort();
     await st.finished;
     return;
   }
@@ -275,8 +283,15 @@ export async function stopSessionRun(st: SessionRunState): Promise<void> {
   // failed), then has the service stop the turn and waits for it:
   // the stream ending no longer stops it (DSK-21b).
   const id = st.turnId;
+  const stopping = id
+    ? sessions
+        .stopTurn({ workspace: st.workspace, turnId: id })
+        .catch(() => undefined)
+        .then(() => undefined)
+    : Promise.resolve();
+  st.stopPromise = stopping;
   st.abort?.abort();
-  if (id) await sessions.stopTurn({ workspace: st.workspace, turnId: id }).catch(() => undefined);
+  await stopping;
   await st.finished;
 }
 

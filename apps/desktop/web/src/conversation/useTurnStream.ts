@@ -221,16 +221,20 @@ async function completeFinishedRun(
   }
   void ctx.refreshList();
   ctx.onSettingsChanged();
-  const combined = [...leftover, ...st.late.splice(0)];
-  if (combined.length > 0 && !ctl.signal.aborted && onFollowUp) {
-    onFollowUp(combined.join("\n\n"));
-  } else if (!ctl.signal.aborted && !st.error) {
-    // Implements: DESK-08, DSK-113 — auto-pop next queued follow-up when turn finishes without Stop.
-    ctx.onTurnFinished()?.(st.session, (text, opts) => ctx.runNext(st.session, text, opts));
+  if (st.stopPromise) {
+    await st.stopPromise;
   }
+  if (!ctx.isMounted()) return;
   if (ctx.runs.get(st.sessionId) === st && !st.running) {
     ctx.runs.delete(st.sessionId);
     ctx.publishSummary();
+  }
+  const combined = [...leftover, ...st.late.splice(0)];
+  if (combined.length > 0 && !ctl.signal.aborted && onFollowUp) {
+    onFollowUp(combined.join("\n\n"));
+  } else if (ctl.signal.aborted || !st.error) {
+    // Implements: DESK-08, DSK-113 — auto-pop next queued follow-up when turn/flow finishes or is stopped.
+    ctx.onTurnFinished()?.(st.session, (text, opts) => ctx.runNext(st.session, text, opts));
   }
 }
 

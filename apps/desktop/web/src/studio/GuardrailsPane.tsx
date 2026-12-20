@@ -20,6 +20,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   mdiAlertCircleOutline,
   mdiArrowLeft,
+  mdiAutoFix,
   mdiCheckCircleOutline,
   mdiCloseCircleOutline,
   mdiContentSaveOutline,
@@ -60,7 +61,18 @@ type Open = { builtin: BuiltinId } | { name: string } | null;
  * the limits), or a custom one's stage, action, tools, agents and check
  * with Redraft; and Try it, where a sample can be checked.
  */
-export function GuardrailsPane({ workspace, onDirty, onRules }: { workspace: string; onDirty?: (dirty: boolean) => void; onRules?: () => void }) {
+export function GuardrailsPane({
+  workspace,
+  onDirty,
+  onRules,
+  onSelfImprove,
+}: {
+  workspace: string;
+  onDirty?: (dirty: boolean) => void;
+  onRules?: () => void;
+  /** Opens the SIFT Configuration Panel pre-scoped to guardrail:<name> (Implements: SIFTU-09). */
+  onSelfImprove?: (target: string) => void;
+}) {
   const snack = useSnackbar();
   const [builtins, setBuiltins] = useState<BuiltinGuardrail[]>([]);
   const [custom, setCustom] = useState<GuardrailFile[]>([]);
@@ -255,6 +267,12 @@ export function GuardrailsPane({ workspace, onDirty, onRules }: { workspace: str
               <IconButton icon={mdiArrowLeft} label={t("desktop.guardrails.back")} onClick={close} />
               <h2 className="t-headline spacer ellipsis">{title}</h2>
               {dirty && <span className="t-body-sm muted">{t("desktop.agents.unsaved")}</span>}
+              {!b && "name" in open && open.name && editable && onSelfImprove && (
+                /* Self-Improve trigger for guardrail:<name> (Implements: SIFTU-09). */
+                <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`guardrail:${open.name}`)}>
+                  {t("desktop.sift.improve_action")}
+                </Button>
+              )}
               {b && <Switch label={t(`desktop.guardrails.builtin.${b}`)} checked={!form.off} disabled={!editable} onChange={(v) => set("off", !v)} />}
             </div>
             <p className="t-body-sm muted rule-form-intro">{t(b ? `desktop.guardrails.builtin_help.${b}` : "desktop.guardrails.custom_intro")}</p>

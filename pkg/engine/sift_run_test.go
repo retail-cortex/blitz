@@ -17,10 +17,12 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -678,4 +680,359 @@ func TestSiftGitPromptAndSummaryHelpers(t *testing.T) {
 			assert.Equal(t, tc.want, firstSummaryLine(tc.in))
 		})
 	}
+}
+
+// TestSiftGetRunAndSynthesisCancelCheckpoint proves SIFTU-01 checkpoint lookup
+// and SIFTU-02/SIFTU-03 synthesizing phase + stopped checkpoint persistence on
+// cancellation.
+func TestSiftGetRunAndSynthesisCancelCheckpoint(t *testing.T) {
+	w, _ := remoteRepos(t)
+	ctx := context.Background()
+	commitIn(t, w.Dir(), ".agents/AGENTS.md", "# Base\n", "base agents", false)
+
+	w.setSettings(func(c *config.Config) {
+		c.LLM.Provider = "anthropic"
+		c.LLM.Anthropic.Model = "claude-opus-5"
+		c.SelfImprove.Enabled = true
+		c.SelfImprove.CodingModel = "claude-haiku-4-5"
+		c.SelfImprove.ExpandModel = "claude-sonnet-5"
+		c.SelfImprove.JudgeModel = "claude-opus-5"
+	})
+
+	_, found, err := w.GetSelfImproveRun(ctx, "")
+	require.NoError(t, err)
+	assert.False(t, found)
+	_, found, err = w.GetSelfImproveRun(ctx, "si-missing")
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	runCtx, cancel := context.WithCancel(ctx)
+	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) {
+		cancel()
+		return nil, context.Canceled
+	}
+	var sawSynth string
+	res, err := w.StartSelfImprove(runCtx, api.SelfImproveStartRequest{
+		Target: "habits",
+		Mode:   sift.ModeHarness,
+	}, func(u api.SelfImproveRun) {
+		if u.Progress != nil && u.Progress.Phase == sift.ProgressSynthesizing {
+			sawSynth = u.RunID
+		}
+	})
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.NotEmpty(t, sawSynth)
+	assert.Equal(t, sawSynth, res.RunID)
+	assert.Equal(t, string(sift.StatusStopped), res.Status)
+
+	loaded, found, err := w.GetSelfImproveRun(ctx, sawSynth)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, sawSynth, loaded.RunID)
+	assert.Equal(t, string(sift.StatusStopped), loaded.Status)
+	require.NotNil(t, loaded.Progress)
+	assert.Equal(t, sift.ProgressStopped, loaded.Progress.Phase)
+}
+
+func TestSiftParallelEvalTrialOrderingAndConcurrency(t *testing.T) {
+	trackPeak := func(cur, peak *atomic.Int32) func() {
+		n := cur.Add(1)
+		for {
+			prev := peak.Load()
+			if n <= prev || peak.CompareAndSwap(prev, n) {
+				break
+			}
+		}
+		return func() { cur.Add(-1) }
+	}
+	firstPromptLine := func(req *model.LLMRequest) string {
+		if req == nil {
+			return ""
+		}
+		for i := len(req.Contents) - 1; i >= 0; i-- {
+			for _, p := range req.Contents[i].Parts {
+				if p.Text != "" {
+					s := strings.TrimSpace(p.Text)
+					if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+						s = strings.TrimSpace(s[:idx])
+					}
+					return s
+				}
+			}
+		}
+		return ""
+	}
+
+	t.Run("runSiftHarnessTrial executes concurrently with deterministic order", func(t *testing.T) {
+		w, _ := remoteRepos(t)
+		ctx := context.Background()
+		writeEval(t, w, "exact6", "| ID | Prompt | Output | Output type |\n|-|-|-|-|\n"+
+			"| c1 | token-1 | token-1 | Exact |\n"+
+			"| c2 | token-2 | token-2 | Exact |\n"+
+			"| c3 | token-3 | token-3 | Exact |\n"+
+			"| c4 | token-4 | token-4 | Exact |\n"+
+			"| c5 | token-5 | token-5 | Exact |\n"+
+			"| c6 | token-6 | mismatch | Exact |\n")
+		loaded, _, err := w.eval("exact6")
+		require.NoError(t, err)
+
+		var inFlight, peak, entered atomic.Int32
+		twoActive := make(chan struct{})
+		var once sync.Once
+		llm := &routingLLM{
+			name: "concurrent-exact",
+			onReq: func(req *model.LLMRequest) string {
+				done := trackPeak(&inFlight, &peak)
+				defer done()
+				if entered.Add(1) >= 2 {
+					once.Do(func() { close(twoActive) })
+				}
+				select {
+				case <-twoActive:
+				case <-time.After(2 * time.Second):
+				}
+				return firstPromptLine(req)
+			},
+		}
+		require.NoError(t, w.engine.SetModel(ctx, llm))
+
+		results, err := w.runSiftHarnessTrial(ctx, w, loaded, "")
+		require.NoError(t, err)
+		require.Len(t, results, 6)
+		wantIDs := []string{"c1", "c2", "c3", "c4", "c5", "c6"}
+		wantStatus := []string{api.EvalPass, api.EvalPass, api.EvalPass, api.EvalPass, api.EvalPass, api.EvalFail}
+		for i := range wantIDs {
+			assert.Equal(t, wantIDs[i], results[i].Case)
+			assert.Equal(t, wantStatus[i], results[i].Status)
+		}
+		assert.GreaterOrEqual(t, int(peak.Load()), 2, "eval cases should run concurrently")
+		assert.LessOrEqual(t, int(peak.Load()), siftEvalCaseConcurrency)
+		assert.Empty(t, runSiftEvalTasks(0, nil))
+	})
+
+	t.Run("runSiftSkillTrial executes scenarios and covering evals concurrently in order", func(t *testing.T) {
+		w, _ := remoteRepos(t)
+		ctx := context.Background()
+		dir := w.Dir()
+
+		commitIn(t, dir, ".agents/skills/par-sk/SKILL.md", "---\nname: par-sk\ndescription: Parallel test skill\n---\nEcho.\n", "add skill", false)
+		commitIn(t, dir, ".agents/skills/par-sk/scenarios/s1.md", "---\nprompt: sc-1\nexecutes: false\n---\nok\n", "s1", false)
+		commitIn(t, dir, ".agents/skills/par-sk/scenarios/s2.md", "---\nprompt: sc-2\nexecutes: false\n---\nok\n", "s2", false)
+		commitIn(t, dir, ".agents/skills/par-sk/scenarios/s3.md", "---\nprompt: sc-3\nexecutes: false\n---\nok\n", "s3", false)
+		writeEval(t, w, "par-cov", "---\nskills: [par-sk]\n---\n| ID | Prompt | Output | Output type |\n|-|-|-|-|\n"+
+			"| e1 | ev-1 | ev-1 | Exact |\n"+
+			"| e2 | ev-2 | ev-2 | Exact |\n"+
+			"| e3 | ev-3 | ev-3 | Exact |\n")
+		w.reloadSkills()
+
+		var inFlight, peak, entered atomic.Int32
+		twoActive := make(chan struct{})
+		var once sync.Once
+		llm := &routingLLM{
+			name: "concurrent-skill",
+			onReq: func(req *model.LLMRequest) string {
+				done := trackPeak(&inFlight, &peak)
+				defer done()
+				if entered.Add(1) >= 2 {
+					once.Do(func() { close(twoActive) })
+				}
+				select {
+				case <-twoActive:
+				case <-time.After(2 * time.Second):
+				}
+				return firstPromptLine(req)
+			},
+		}
+		require.NoError(t, w.engine.SetModel(ctx, llm))
+		w.newModel = func(_ context.Context, _ *config.Config, ref string) (model.LLM, error) {
+			return runtime.NewMockLLM(ref, text(`{"score": 0.95, "reason": "matched"}`)), nil
+		}
+
+		results, err := w.runSiftSkillTrial(ctx, w, "par-sk")
+		require.NoError(t, err)
+		require.Len(t, results, 6)
+		assert.Equal(t, []string{"s1", "s2", "s3", "e1", "e2", "e3"}, []string{
+			results[0].Case, results[1].Case, results[2].Case,
+			results[3].Case, results[4].Case, results[5].Case,
+		})
+		for _, r := range results {
+			assert.Equal(t, api.EvalPass, r.Status, "case %s: %s", r.Case, r.Reason)
+		}
+		assert.GreaterOrEqual(t, int(peak.Load()), 2, "skill scenarios and covering cases should run concurrently")
+		assert.LessOrEqual(t, int(peak.Load()), siftEvalCaseConcurrency)
+	})
+}
+
+func TestSiftCandidatePermissionsAndExternalDirs(t *testing.T) {
+	ctx := context.Background()
+	w, _ := remoteRepos(t)
+
+	extRO := t.TempDir()
+	extRW := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(extRO, "ref.txt"), []byte("external-ref-ok"), 0o644))
+
+	// Configure live external directories and an ask rule on writes.
+	nextCfg := *w.siftConfig()
+	nextCfg.Sandbox.ReadOnlyPaths = []string{extRO}
+	nextCfg.Sandbox.AllowedPaths = []string{extRW}
+	require.NoError(t, w.ReloadExternalDirs(&nextCfg))
+
+	w.setSettings(func(c *config.Config) {
+		c.Permissions.Ask = []string{"write(*)"}
+		c.ProjectPermissions.Ask = []string{"edit(*)"}
+	})
+	w.newModel = func(_ context.Context, _ *config.Config, ref string) (model.LLM, error) {
+		return runtime.NewMockLLM(ref, text("ok")), nil
+	}
+
+	wt, err := w.siftCreateWorktree("HEAD")
+	require.NoError(t, err)
+	defer w.siftRemoveWorktree(wt.Path, true)
+
+	candWS, err := w.openSiftCandidateWorkspace(ctx, wt.Path, "test-model", string(api.ModeAcceptEdits))
+	require.NoError(t, err)
+	defer candWS.Close()
+
+	// Candidate workspace retains external roots and adds w.Dir() as read-only,
+	// while stripping interactive ask rules.
+	canon := func(p string) string {
+		if r, e := filepath.EvalSymlinks(p); e == nil {
+			return r
+		}
+		return p
+	}
+	candExt := candWS.ExternalRoots()
+	extDirs := make([]string, len(candExt))
+	for i, r := range candExt {
+		extDirs[i] = r.Dir
+	}
+	assert.Contains(t, extDirs, canon(extRO))
+	assert.Contains(t, extDirs, canon(extRW))
+	assert.Contains(t, extDirs, canon(w.Dir()))
+	assert.NoError(t, candWS.tools.Hooks().Approve(ctx, api.ApprovalRequest{
+		Tool: "create_file", Kind: api.ActionWrite, Detail: "test.txt",
+	}))
+
+	// siftExpandAgent avoids plan-mode agents.
+	commitIn(t, w.Dir(), ".agents/agents/planner-ro.md", "---\nname: planner-ro\ndescription: Read only\npermission_mode: plan\n---\nPlan.\n", "add plan agent", false)
+	w.RefreshAgents(ctx)
+	prevAgent := w.engine.ActiveAgent()
+	require.NoError(t, w.engine.SetActiveAgent(ctx, "planner-ro"))
+	assert.Equal(t, "", w.siftExpandAgent())
+	if prevAgent != "" {
+		_ = w.engine.SetActiveAgent(ctx, prevAgent)
+	}
+
+	// siftEvalCodeCmd can read external ReadOnlyPaths and write external AllowedPaths.
+	targetOut := filepath.Join(extRW, "out.txt")
+	cmd := fmt.Sprintf("cat %q > %q && echo 1.0", filepath.Join(extRO, "ref.txt"), targetOut)
+	out, err := w.siftEvalCodeCmd(ctx, sift.Node{ID: 1, Worktree: wt.Path}, cmd, "auto", 15*time.Second)
+	require.NoError(t, err)
+	assert.True(t, out.Passed, "summary=%s failure=%s", out.Summary, out.FailureText)
+	assert.Equal(t, 1.0, out.Score)
+	written, err := os.ReadFile(targetOut)
+	require.NoError(t, err)
+	assert.Equal(t, "external-ref-ok", strings.TrimSpace(string(written)))
+
+	// collectTargetArtifactFiles finds skills stored outside w.Dir() (e.g. ~/.blitz or external dirs).
+	extSkillRoot := t.TempDir()
+	extSkillDir := filepath.Join(extSkillRoot, "ext-skill")
+	require.NoError(t, os.MkdirAll(extSkillDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(extSkillDir, "SKILL.md"), []byte("---\nname: ext-skill\ndescription: External skill\n---\nUse external ref.\n"), 0o644))
+	require.NoError(t, w.skills.ReplaceExternalDirs(nil, []string{extSkillRoot}))
+	files := w.collectTargetArtifactFiles(w.Dir(), sift.ArtifactTarget{Raw: "skill:ext-skill", Kind: sift.KindSkill, Name: "ext-skill"})
+	assert.NotEmpty(t, files)
+}
+
+func TestSiftRetainsAdmittedBranchesAfterCleanupAndFriendlyMissingDiff(t *testing.T) {
+	ctx := context.Background()
+	w, _ := remoteRepos(t)
+
+	wt1, err := w.siftCreateWorktree("HEAD")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(wt1.Path, ".agents"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wt1.Path, ".agents", "AGENTS.md"), []byte("# node 1\n"), 0o644))
+	require.NoError(t, gitCommitPaths(ctx, wt1.Path, []string{".agents/AGENTS.md"}, "node 1"))
+
+	wt2, err := w.siftCreateWorktree("HEAD")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(wt2.Path, ".agents"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wt2.Path, ".agents", "AGENTS.md"), []byte("# node 2\n"), 0o644))
+	require.NoError(t, gitCommitPaths(ctx, wt2.Path, []string{".agents/AGENTS.md"}, "node 2"))
+
+	cp := sift.Checkpoint{
+		RunID:      "si-retain-branches",
+		Workspace:  w.Dir(),
+		Target:     "habits",
+		Mode:       sift.ModeHarness,
+		Status:     sift.StatusCompleted,
+		AllowPaths: config.DefaultSelfImproveAllowPaths,
+		BestNodeID: 1,
+		Nodes: []sift.Node{
+			{ID: 0, ParentID: -1, Summary: "root"},
+			{ID: 1, ParentID: 0, Branch: wt1.Branch, Worktree: wt1.Path, Summary: "winner"},
+			{ID: 2, ParentID: 0, Branch: wt2.Branch, Worktree: wt2.Path, Summary: "runner-up"},
+			{ID: 3, ParentID: 0, Branch: "blitz/si-pruned-123", Summary: "pruned"},
+		},
+	}
+	require.NoError(t, sift.SaveCheckpoint(w.siftCheckpointDir(), cp))
+
+	// Removing worktree with deleteBranch=false (as CleanupNode does for admitted nodes)
+	// removes disk checkout while preserving diff inspection for runner-up node 2.
+	w.siftRemoveWorktree(wt2.Path, false)
+	assert.NoDirExists(t, wt2.Path)
+
+	diff2, err := w.GetSelfImproveDiff(ctx, cp.RunID, 2)
+	require.NoError(t, err)
+	assert.Contains(t, diff2.Diff, "+# node 2")
+
+	// Pruned/missing branch yields a friendly message instead of raw git exit 128.
+	_, err = w.GetSelfImproveDiff(ctx, cp.RunID, 3)
+	assert.ErrorContains(t, err, "was already cleaned up")
+
+	// Applying node 1 removes non-applied branch wt2.Branch even though wt2.Path was already gone.
+	_, err = w.ApplySelfImproveNode(ctx, cp.RunID, 1)
+	require.NoError(t, err)
+	_, err = w.GetSelfImproveDiff(ctx, cp.RunID, 2)
+	assert.ErrorContains(t, err, "was already cleaned up")
+}
+
+func TestSiftDiffAndApplyIgnoreSubsequentHeadCommits(t *testing.T) {
+	ctx := context.Background()
+	w, _ := remoteRepos(t)
+
+	wt, err := w.siftCreateWorktree("HEAD")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(wt.Path, ".agents", "agents"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wt.Path, ".agents", "agents", "my-agent.md"), []byte("---\nname: my-agent\ndescription: Improved\n---\nUpdated.\n"), 0o644))
+	require.NoError(t, gitCommitPaths(ctx, wt.Path, []string{".agents/agents/my-agent.md"}, "improve my-agent"))
+
+	// Advance HEAD in the main workspace with an unrelated commit after wt branched.
+	commitIn(t, w.Dir(), "unrelated.txt", "newer commit on HEAD\n", "unrelated commit", false)
+
+	cp := sift.Checkpoint{
+		RunID:      "si-head-moved",
+		Workspace:  w.Dir(),
+		Target:     "agent:my-agent",
+		Mode:       sift.ModeHarness,
+		Status:     sift.StatusCompleted,
+		AllowPaths: []string{".agents/agents/my-agent.md"},
+		BestNodeID: 1,
+		Nodes: []sift.Node{
+			{ID: 0, ParentID: -1, Summary: "root"},
+			{ID: 1, ParentID: 0, Branch: wt.Branch, Worktree: wt.Path, Summary: "improve my-agent", ChangedFiles: []string{".agents/agents/my-agent.md"}},
+		},
+	}
+	require.NoError(t, sift.SaveCheckpoint(w.siftCheckpointDir(), cp))
+
+	diff, err := w.GetSelfImproveDiff(ctx, cp.RunID, 1)
+	require.NoError(t, err)
+	assert.Contains(t, diff.Diff, ".agents/agents/my-agent.md")
+	assert.NotContains(t, diff.Diff, "unrelated.txt")
+
+	applied, err := w.ApplySelfImproveNode(ctx, cp.RunID, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{".agents/agents/my-agent.md"}, applied.ChangedFiles)
+	assert.FileExists(t, filepath.Join(w.Dir(), "unrelated.txt"))
+	assert.FileExists(t, filepath.Join(w.Dir(), ".agents", "agents", "my-agent.md"))
 }

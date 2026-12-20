@@ -34,13 +34,15 @@ type SelfImproveSettings struct {
 	MaxWallTime        string
 }
 
-// SelfImproveRecommendRequest asks the engine for model resolution and USD
-// cost projections for a target (.agents/specs/016 SIFT-12).
+// SelfImproveRecommendRequest asks the engine for model resolution, target
+// introspection metadata, and USD cost projections for a target
+// (.agents/specs/016 SIFT-12; Implements: SIFTA-01, SIFTA-04).
 type SelfImproveRecommendRequest struct {
-	SessionID string
-	Target    string
-	Mode      string
-	Overrides SelfImproveSettings
+	SessionID           string
+	Target              string
+	Mode                string
+	IncludeSkillScripts bool
+	Overrides           SelfImproveSettings
 }
 
 // SelfImprovePreset describes a budget/depth preset scaled to the target.
@@ -53,8 +55,9 @@ type SelfImprovePreset struct {
 	EstCostUSD        float64
 }
 
-// SelfImproveRecommendation holds resolved role models, pricing status, and
-// phase cost estimates before launching a SIFT run (Implements: SIFT-12).
+// SelfImproveRecommendation holds resolved role models, pricing status, target
+// introspection metadata, and phase cost estimates before launching a SIFT run
+// (Implements: SIFT-12, SIFTA-04).
 type SelfImproveRecommendation struct {
 	Target             string
 	Mode               string
@@ -77,19 +80,37 @@ type SelfImproveRecommendation struct {
 	Warnings           []string
 	Presets            []SelfImprovePreset
 	Command            string
+	ArtifactKind       string
+	DefaultAllowPaths  []string
+	EvalSource         string
+	RequiresEvalCmd    bool
 }
 
 // SelfImproveStartRequest starts a disaggregated SIFT run in background
-// worktrees (Implements: SIFT-03, SIFT-04, SIFT-05).
+// worktrees (Implements: SIFT-03, SIFT-04, SIFT-05, SIFTA-01, SIFTU-01).
 type SelfImproveStartRequest struct {
-	SessionID   string
-	Target      string
-	Mode        string
-	Settings    SelfImproveSettings
-	AllowPaths  []string
-	EasyCmd     string
-	EvalCmd     string
-	ScoreFormat string
+	SessionID           string
+	Target              string
+	Mode                string
+	Settings            SelfImproveSettings
+	AllowPaths          []string
+	EasyCmd             string
+	EvalCmd             string
+	ScoreFormat         string
+	IncludeSkillScripts bool
+	// Background keeps the run executing in the daemon after the starter's
+	// stream disconnects (Implements: SIFTU-01).
+	Background bool
+}
+
+// SelfImproveEvent carries structured progress metadata emitted on
+// StartSelfImprove and WatchSelfImproveRun streams and attached to active runs
+// (Implements: SIFTU-02).
+type SelfImproveEvent struct {
+	Phase             string
+	ActiveNodes       int
+	ElapsedSeconds    float64
+	LatestNodeSummary string
 }
 
 // SelfImproveNode describes one candidate node in a SIFT search archive.
@@ -123,7 +144,8 @@ type SelfImproveCost struct {
 	UnpricedCalls int
 }
 
-// SelfImproveRun is a snapshot of an active or completed SIFT run.
+// SelfImproveRun is a snapshot of an active or completed SIFT run
+// (Implements: SIFTU-01, SIFTU-02).
 type SelfImproveRun struct {
 	RunID       string
 	Workspace   string
@@ -139,6 +161,9 @@ type SelfImproveRun struct {
 	Cost        SelfImproveCost
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	Active      bool
+	Background  bool
+	Progress    *SelfImproveEvent
 }
 
 // SelfImproveDiff is the reviewable unified diff for a candidate node.

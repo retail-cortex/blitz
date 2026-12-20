@@ -94,6 +94,29 @@ func (h workspaceService) DeleteSkillScenario(ctx context.Context, r req[pb.Dele
 	return ok(&pb.DeleteSkillScenarioResponse{})
 }
 
+// DraftSkillScenarios drafts positive-trigger, negative-trigger, and outcome
+// scenarios for a skill's .agents/skills/<name>/scenarios/*.md without saving
+// them (Implements: SKEV-02).
+func (h workspaceService) DraftSkillScenarios(ctx context.Context, r req[pb.DraftSkillScenariosRequest]) (*connect.Response[pb.DraftSkillScenariosResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	existing := make([]skills.Scenario, 0, len(r.Msg.Existing))
+	for _, sc := range r.Msg.Existing {
+		existing = append(existing, scenarioOf(sc))
+	}
+	d, err := w.DraftSkillScenarios(ctx, r.Msg.Skill, r.Msg.Request, existing)
+	if err != nil {
+		return nil, scenarioErr(err)
+	}
+	out := &pb.DraftSkillScenariosResponse{Problem: d.Problem}
+	for _, sc := range d.Scenarios {
+		out.Scenarios = append(out.Scenarios, scenarioMsg(sc))
+	}
+	return ok(out)
+}
+
 func (h workspaceService) TrySkill(ctx context.Context, r req[pb.TrySkillRequest]) (*connect.Response[pb.TrySkillResponse], error) {
 	w, err := h.s.workspace(ctx, r.Msg.Workspace)
 	if err != nil {

@@ -21,7 +21,7 @@ import { mdiCodeBraces, mdiMagnify, mdiFileTreeOutline, mdiMessageTextOutline } 
 import { ChangesDrawer, type ChangesSource } from "./Changes";
 import { CommitDialog } from "./CommitDialog";
 import { Conversation } from "./Conversation";
-import { changesAfter, filesTouchedEvent, goToFile, historyEvent, openFileEvent, openTerminalEvent, openWebEvent, revealInTreeEvent, takePendingView, viewEvent, type HistoryDetail, type OpenFileDetail, type OpenTerminalDetail, type OpenWebDetail, type ViewDetail } from "./events";
+import { changesAfter, filesTouchedEvent, goToFile, historyEvent, openFileEvent, openSiftConfigEvent, openTerminalEvent, openWebEvent, revealInTreeEvent, takePendingView, viewEvent, type HistoryDetail, type OpenFileDetail, type OpenSiftConfigDetail, type OpenTerminalDetail, type OpenWebDetail, type ViewDetail } from "./events";
 import { HistoryDrawer } from "./files/HistoryDrawer";
 import { EditorPane } from "./files/EditorPane"; // .agents/specs/007 DESK-02
 import { FilesShelf } from "./files/FilesShelf";
@@ -52,7 +52,9 @@ import { panelWidth, useWindowWidth } from "@blitz/webui";
 import { ResizeHandle } from "@blitz/webui";
 import { Brand, MenuBar } from "./MenuBar";
 import { WorktreesDrawer } from "./WorktreesDrawer";
+import { SiftConfigPanel } from "./studio/SiftConfigPanel";
 import { isStudioKind, StudioDrawer, type StudioKind, type StudioOpen } from "./studio/StudioDrawer";
+import { useSiftRunAlerts } from "./siftRuns";
 import type { SessionInfo } from "./gen/blitz/v1/session_pb";
 import { intent as newIntent } from "./intent";
 import type { Section } from "./SettingsDrawer";
@@ -96,6 +98,7 @@ export function Workspace({
   // the one it replaces). Agents open in Studio.
   const [drawer, setDrawer] = useState<{ kind: "changes"; source: ChangesSource } | { kind: "history"; path: string; folder: boolean } | { kind: "processes"; process?: number; processIn?: string } | { kind: "pictures"; start?: PicturesStart; n: number } | { kind: "worktrees" } | null>(null);
   const [studio, setStudio] = useState<StudioOpen | null>(null);
+  const [siftConfig, setSiftConfig] = useState<OpenSiftConfigDetail | null>(null);
   // The menu's Close Studio closes it as its ✕ does; its kinds, picked
   // while it's open, show in it (the kind shown is ticked).
   const [studioClose, setStudioClose] = useState(0);
@@ -154,7 +157,7 @@ export function Workspace({
       else setStudio({ kind: "workers", intent: newIntent("show", d?.worker ?? "") });
     }
     else if (v === "workflows") setStudio({ kind: "workflows", intent: newIntent("show", d?.workflow ?? ""), run: d?.run });
-    else if (v === "studio" && d?.studio && isStudioKind(d.studio)) setStudio({ kind: d.studio });
+    else if (v === "studio" && d?.studio && isStudioKind(d.studio)) setStudio({ kind: d.studio, run: d.run });
     else {
       setDrawer(null);
       setStudio(null);
@@ -175,6 +178,17 @@ export function Workspace({
     return () => window.removeEventListener(viewEvent, f);
   }, [dir, effectiveDir, showView]);
 
+  // Listen for SiftConfigPanel launch events from chat cards or slash commands (Implements: SIFTU-05, SIFTU-08).
+  useEffect(() => {
+    const f = (e: Event) => {
+      const d = (e as CustomEvent<OpenSiftConfigDetail>).detail;
+      if (d.dir !== dir && d.dir !== effectiveDir) return;
+      setSiftConfig(d);
+    };
+    window.addEventListener(openSiftConfigEvent, f);
+    return () => window.removeEventListener(openSiftConfigEvent, f);
+  }, [dir, effectiveDir]);
+
   // The agent's browser in the app (spec_050_agent_browser): this
   // workspace's views, relayed while it's open; a watched one is a tab.
   useEffect(() => {
@@ -192,6 +206,8 @@ export function Workspace({
 
   // Files (spec_029_files): the shelf, the editor, Go to file.
   const snack = useSnackbar();
+  // Subscribe to workspace SIFT runs for completion/budget-cap snackbar alerts (Implements: SIFTU-06).
+  useSiftRunAlerts(dir, snack);
   // Protect against committing keys (spec_051_secret_hooks SH-03): the
   // hook goes in the repository, or the snack says why not.
   const protectRepository = () =>
@@ -458,7 +474,17 @@ export function Workspace({
       {visible && drawer?.kind === "processes" && <ProcessesDrawer key={`${drawer.processIn ?? ""}#${drawer.process ?? ""}`} dir={dir} expand={drawer.process} expandIn={drawer.processIn} onClose={() => setDrawer(null)} />}
       {visible && drawer?.kind === "changes" && <ChangesDrawer key={`${effectiveDir}#${drawer.source}`} dir={effectiveDir} initial={drawer.source} onClose={() => setDrawer(null)} />}
       {visible && drawer?.kind === "worktrees" && <WorktreesDrawer dir={dir} onClose={() => setDrawer(null)} />}
-      {visible && studio && <StudioDrawer key={studio.kind === "workflows" ? studio.kind : `${studio.kind}-${studio.intent?.n ?? 0}`} dir={dir} initial={studio} onClose={() => setStudio(null)} onWorkers={seeWorkers} closeRequest={studioClose} ask={studioAsk} onKind={setStudioKind} />}
+      {visible && studio && <StudioDrawer key={studio.kind === "workflows" || studio.kind === "sift" ? studio.kind : `${studio.kind}-${studio.intent?.n ?? 0}`} dir={dir} initial={studio} onClose={() => setStudio(null)} onWorkers={seeWorkers} closeRequest={studioClose} ask={studioAsk} onKind={setStudioKind} />}
+      {visible && siftConfig && (
+        <SiftConfigPanel
+          workspace={dir}
+          sessionId={siftConfig.sessionId ?? activeSession?.id ?? ""}
+          target={siftConfig.target}
+          mode={siftConfig.mode}
+          onClose={() => setSiftConfig(null)}
+          onStarted={(run) => setStudio({ kind: "sift", run: run.runId })}
+        />
+      )}
       {reviewing && visible && <ProjectDialog dir={dir} onClose={() => setReviewing(false)} onDecided={refreshSettings} />}
     </section>
   );

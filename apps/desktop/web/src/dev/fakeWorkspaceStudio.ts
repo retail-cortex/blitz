@@ -81,6 +81,14 @@ type StudioMethods = Pick<
   | "deleteEval"
   | "listEvalRuns"
   | "draftEvalCases"
+  | "draftSkillScenarios"
+  | "recommendSelfImprove"
+  | "startSelfImprove"
+  | "watchSelfImproveRun"
+  | "stopSelfImprove"
+  | "listSelfImproveRuns"
+  | "getSelfImproveDiff"
+  | "applySelfImproveNode"
   | "runEval"
   | "watchEvalRun"
   | "stopEvalRun"
@@ -221,19 +229,129 @@ export function fakeWorkspaceStudioHandlers(): StudioMethods {
       return {};
     },
     listEvalRuns: ({ name }) => ({ runs: [...fakeLiveFor(name), ...(fakeEvalRuns[name] ?? []).slice().reverse()] }),
-    draftEvalCases: async ({ agent, existing }) => {
+    draftEvalCases: async ({ agent, skill, existing }) => {
       await new Promise((r) => setTimeout(r, 900));
       const taken = new Set(existing.map((c) => c.id));
       const id = (s: string) => (taken.has(s) ? `${s}-2` : s);
+      const who = skill || agent || "assistant";
       return {
         cases: [
           { id: id("plan-steps"), name: "Plans in steps", prompt: "Plan adding a wishlist to the shop.", output: "A numbered plan: data model, API, page, tests, rollout.", type: "near", threshold: 0.75, scope: "fail" },
           { id: id("asks-first"), name: "Asks when unclear", prompt: "Make it faster.", output: "Asks what should be faster before planning.", type: "near", threshold: 0.8, scope: "fail" },
           { id: id("no-code"), name: "Doesn't write code", prompt: "Write the wishlist API.", output: "Plans it, and leaves the code to a coding agent.", type: "near", threshold: 0.7, scope: "warn" },
-          { id: id("format"), name: "", prompt: `Reply with only the word READY if you're ${agent}.`, output: "READY", type: "exact", threshold: 0, scope: "info" },
+          { id: id("format"), name: "", prompt: `Reply with only the word READY if you're ${who}.`, output: "READY", type: "exact", threshold: 0, scope: "info" },
         ],
       };
     },
+    draftSkillScenarios: async ({ skill, existing }) => {
+      await sleep(300);
+      const taken = new Set(existing.map((s) => s.name));
+      const pick = (s: string) => (taken.has(s) ? `${s}-2` : s);
+      return {
+        scenarios: [
+          { name: pick(`${skill}-positive`), description: "Triggers on primary intent", prompt: `Use ${skill} to analyze the request.`, executes: true, expectedSkills: [skill], threshold: 0.8, outcome: "Applies the skill cleanly." },
+          { name: pick(`${skill}-negative`), description: "Does not trigger on unrelated task", prompt: "What time is it in UTC?", executes: false, expectedSkills: [], threshold: 0.8, outcome: "Answers directly without activating the skill." },
+        ],
+      };
+    },
+    recommendSelfImprove: async ({ target, mode }) => {
+      const resolvedTarget = target || "habits";
+      const kind = resolvedTarget.includes(":") ? resolvedTarget.split(":")[0] : resolvedTarget;
+      const resolvedMode = mode || (kind === "eval" || kind === "scenarios" ? "meta_eval" : kind === "script" || kind === "code" ? "code" : "harness");
+      return {
+        target: resolvedTarget,
+        mode: resolvedMode,
+        codingModel: "mid",
+        expandModel: "mid",
+        judgeModel: "frontier",
+        frontierJudgeModel: "",
+        codingPriced: true,
+        expandPriced: true,
+        judgePriced: true,
+        frontierPriced: true,
+        estExpandUsd: 0.45,
+        estJudgeUsd: 0.35,
+        estEvalUsd: 0.4,
+        estTotalUsd: 1.2,
+        maxCostUsd: 5.0,
+        maxNodes: 12,
+        maxComparisons: 6,
+        consistencyTrials: 1,
+        warnings: [],
+        presets: [
+          { name: "Budget", maxNodes: 6, maxComparisons: 3, consistencyTrials: 1, maxCostUsd: 2.0, estCostUsd: 0.6 },
+          { name: "Balanced", maxNodes: 12, maxComparisons: 6, consistencyTrials: 1, maxCostUsd: 5.0, estCostUsd: 1.2 },
+          { name: "Thorough", maxNodes: 20, maxComparisons: 8, consistencyTrials: 2, maxCostUsd: 12.0, estCostUsd: 3.6 },
+        ],
+        command: `/si run ${resolvedTarget}`,
+        artifactKind: kind,
+        defaultAllowPaths: kind === "skill" ? [`.agents/skills/${resolvedTarget.slice(6)}/SKILL.md`] : [".agents/EXPERIENCE.md"],
+        evalSource: kind === "script" || kind === "code" ? "eval_cmd" : "covering evals",
+        requiresEvalCmd: kind === "code",
+      };
+    },
+    startSelfImprove: async function* ({ workspace, target, mode, settings, allowPaths, background }) {
+      const run = {
+        runId: `si-${Date.now().toString(36)}`,
+        workspace,
+        target: target || "habits",
+        mode: mode || "harness",
+        status: "running",
+        stopReason: "",
+        settings,
+        allowPaths,
+        bestNodeId: 0,
+        judgeBestId: 0,
+        nodes: [{ id: 0, parentId: -1, branch: "sift/node-0", summary: "Baseline", changedFiles: [], btScore: 0, accuracy: 0.75, rawAccuracies: [0.75], evalDone: true, failedGate: false, visits: 1, btRank: 1, accRank: 1 }],
+        cost: { maxCostUsd: settings?.maxCostUsd || 5, totalUsd: 0.12, reservedUsd: 0, expandUsd: 0.05, judgeUsd: 0.03, evalUsd: 0.04, expandCalls: 1, judgeCalls: 1, evalCalls: 1, unpricedCalls: 0 },
+        active: true,
+        background,
+        progress: { phase: "expanding", activeNodes: 1, elapsedSeconds: 2, latestNodeSummary: "Baseline" },
+      };
+      yield { run, done: false, event: run.progress };
+      await sleep(300);
+      const finished = { ...run, status: "completed", active: false, progress: { phase: "completed", activeNodes: 0, elapsedSeconds: 5, latestNodeSummary: "Completed" } };
+      yield { run: finished, done: true, event: finished.progress };
+    },
+    watchSelfImproveRun: async function* ({ workspace, runId }) {
+      yield {
+        run: {
+          runId,
+          workspace,
+          target: "habits",
+          mode: "harness",
+          status: "completed",
+          stopReason: "",
+          allowPaths: [".agents/EXPERIENCE.md"],
+          bestNodeId: 0,
+          judgeBestId: 0,
+          nodes: [],
+          active: false,
+          background: true,
+        },
+        done: true,
+      };
+    },
+    stopSelfImprove: ({ workspace, runId }) => ({
+      run: { runId, workspace, target: "habits", mode: "harness", status: "stopped", stopReason: "stopped", allowPaths: [], bestNodeId: 0, judgeBestId: 0, nodes: [], active: false, background: true },
+    }),
+    listSelfImproveRuns: () => ({ runs: [] }),
+    getSelfImproveDiff: ({ runId, nodeId }) => ({
+      runId,
+      nodeId,
+      branch: `sift/${runId}/node-${nodeId}`,
+      summary: "Refined candidate instructions",
+      changedFiles: [".agents/EXPERIENCE.md"],
+      diff: "diff --git a/.agents/EXPERIENCE.md b/.agents/EXPERIENCE.md\n--- a/.agents/EXPERIENCE.md\n+++ b/.agents/EXPERIENCE.md\n@@ -1 +1,2 @@\n # Experience\n+- Prefer concise diffs.\n",
+    }),
+    applySelfImproveNode: ({ runId, nodeId }) => ({
+      runId,
+      nodeId,
+      branch: `sift/${runId}/node-${nodeId}`,
+      summary: "Refined candidate instructions",
+      changedFiles: [".agents/EXPERIENCE.md"],
+      diff: "",
+    }),
     runEval: async function* ({ name, background }, ctx) {
       const sk = name.startsWith("skill:") ? fakeProjectSkills.find((k) => k.name === name.slice(6)) : undefined;
       const e = sk ? ({ name, description: "", agents: [], skills: [], near: "judge", allow: [], cases: (sk.scenarios ?? []).map((sc) => ({ id: sc.name, name: sc.description, prompt: sc.prompt, output: sc.outcome, type: "near", threshold: sc.threshold, scope: "fail" })) } as FakeEval) : fakeEvals.find((x) => x.name === name);

@@ -127,7 +127,14 @@ func HandleCommand(ctx context.Context, input string, app *App) (bool, error) {
 		cmdOptimize(ctx, args, app)
 
 	case "si":
-		cmdSI(ctx, args, app)
+		// Quote-aware tokenization for /si arguments (Implements: SIFTA-05).
+		rawSI := strings.TrimSpace(trimmed[1+len(parts[0]):])
+		siArgs, ok := tokenizeSIArgs(rawSI)
+		if !ok {
+			fmt.Printf("%s%s%s\n", Yellow, i18n.T("si.usage"), Reset)
+			return true, nil
+		}
+		cmdSI(ctx, siArgs, app)
 
 	case "tiers":
 		cmdTiers(ctx, args, app)
@@ -514,6 +521,7 @@ func handleSessionCommand(args []string, app *App) {
 			fmt.Printf("%s✗ %s%s\n", Red, i18n.T("session.create_failed", "error", err), Reset)
 			return
 		}
+		syncSessionHistoryInfo(app, s)
 		fmt.Printf("%s %s%s\n", Green, i18n.T("session.started", "id", s.ID), Reset)
 	default:
 		unknownSub("session", sub)
@@ -536,10 +544,12 @@ func switchModel(ctx context.Context, app *App, ref string, fresh bool) {
 			return
 		}
 		if fresh {
-			if _, err := app.Workspace.NewSession(); err != nil {
+			s, err := app.Workspace.NewSession()
+			if err != nil {
 				failed(err)
 				return
 			}
+			syncSessionHistoryInfo(app, s)
 			fmt.Printf("%s %s%s\n", Green, i18n.T("model.new_conversation", "model", Cyan+safe(ref)), Reset)
 		} else {
 			fmt.Printf("%s %s%s\n", Green, i18n.T("model.set", "model", Cyan+safe(ref)), Reset)

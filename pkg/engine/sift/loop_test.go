@@ -622,3 +622,220 @@ func TestOrchestratorCancelInsideJudge(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, StatusStopped, res2.Checkpoint.Status)
 }
+
+// TestOrchestratorProgressPhasesAndBaselineCancel proves SIFTU-02 structured
+// phase emissions and SIFTU-03 clean stopped-checkpoint persistence on baseline
+// cancellation.
+func TestOrchestratorProgressPhasesAndBaselineCancel(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	t.Run("emits structured phases through completion", func(t *testing.T) {
+		var phases []string
+		orch := NewOrchestrator(RunConfig{
+			RunID: "si-phases", CheckpointDir: t.TempDir(),
+			ExpandConcurrency: 1, EvalConcurrency: 1,
+			CodingPriced: true, ExpandPriced: true, JudgePriced: true, Seed: 21,
+			StartedAt: time.Now().UTC().Add(-time.Second),
+			Settings:  Settings{MaxCostUSD: 5.0, MaxNodes: 2, MaxComparisons: 1, JudgeModel: "j"},
+		}, Callbacks{
+			EvaluateEasy: func(_ context.Context, _ Node) (EvalOutcome, error) {
+				return EvalOutcome{Passed: true, Score: 1}, nil
+			},
+			EvaluateFull: func(_ context.Context, nd Node) (EvalOutcome, error) {
+				score := 0.4
+				if nd.ID > 0 {
+					score = 0.9
+				}
+				return EvalOutcome{Passed: true, Score: score, Usage: api.Usage{Calls: 1, CostUSD: 0.01}}, nil
+			},
+			Expand: func(_ context.Context, _ Node, _ string) (CandidatePatch, error) {
+				return CandidatePatch{Summary: "candidate-1", Files: map[string]string{"a.md": "v1"}, Usage: api.Usage{Calls: 1, CostUSD: 0.01}}, nil
+			},
+			Judge: func(_ context.Context, _ string, _, _ map[string]string) (int, string, api.Usage, error) {
+				return 1, "better", api.Usage{Calls: 1, CostUSD: 0.01}, nil
+			},
+			OnProgress: func(cp Checkpoint) {
+				if cp.Progress != nil {
+					phases = append(phases, cp.Progress.Phase)
+				}
+			},
+		})
+		res, err := orch.Run(context.Background())
+		require.NoError(t, err)
+		require.NotNil(t, res.Checkpoint.Progress)
+		assert.Equal(t, ProgressCompleted, res.Checkpoint.Progress.Phase)
+		assert.Greater(t, res.Checkpoint.Progress.ElapsedSeconds, 0.0)
+		assert.Equal(t, "candidate-1", res.Checkpoint.Progress.LatestNodeSummary)
+		for _, want := range []string{ProgressEvaluating, ProgressCheckpointed, ProgressExpanding, ProgressEasyGate, ProgressJudging, ProgressCompleted} {
+			assert.Contains(t, phases, want)
+		}
+	})
+
+	t.Run("cancel during baseline persists stopped checkpoint", func(t *testing.T) {
+		dir := t.TempDir()
+		ctx, cancel := context.WithCancel(context.Background())
+		orch := NewOrchestrator(RunConfig{
+			RunID: "si-base-cancel", CheckpointDir: dir,
+			CodingPriced: true, ExpandPriced: true, JudgePriced: true, Seed: 22,
+			Settings: Settings{MaxCostUSD: 5.0, MaxNodes: 2},
+		}, Callbacks{
+			EvaluateFull: func(ectx context.Context, _ Node) (EvalOutcome, error) {
+				cancel()
+				return EvalOutcome{}, ectx.Err()
+			},
+		})
+		res, err := orch.Run(ctx)
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, StatusStopped, res.Checkpoint.Status)
+		require.NotNil(t, res.Checkpoint.Progress)
+		assert.Equal(t, ProgressStopped, res.Checkpoint.Progress.Phase)
+		loaded, lerr := LoadCheckpoint(dir, "si-base-cancel")
+		require.NoError(t, lerr)
+		assert.Equal(t, StatusStopped, loaded.Status)
+	})
+}
+
+func recordMaxConcurrency(cur *atomic.Int32, peak *atomic.Int32) func() {
+	n := cur.Add(1)
+	for {
+		prev := peak.Load()
+		if n <= prev || peak.CompareAndSwap(prev, n) {
+			break
+		}
+	}
+	return func() { cur.Add(-1) }
+}
+
+func TestOrchestratorConcurrentJudging(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	t.Run("bounded concurrent incumbent and frontier judging", func(t *testing.T) {
+		var seq atomic.Int32
+		var inFlight, peakAll, incInFlight, peakInc, frInFlight, peakFr atomic.Int32
+		var incOnce, frOnce sync.Once
+		twoInc := make(chan struct{})
+		twoFr := make(chan struct{})
+
+		orch := NewOrchestrator(RunConfig{
+			RunID: "si-concurrent-judge", ExpandConcurrency: 1, EvalConcurrency: 1,
+			EstExpandUSD: 0.01, EstJudgeUSD: 0.01, EstEvalUSD: 0.01,
+			CodingPriced: true, ExpandPriced: true, JudgePriced: true, FrontierPriced: true, Seed: 31,
+			Settings: Settings{
+				MaxCostUSD: 10.0, MaxNodes: 6, MaxComparisons: 5,
+				JudgeModel: "j", FrontierJudgeModel: "fj", MaxWallTime: "1m",
+			},
+		}, Callbacks{
+			Expand: func(_ context.Context, parent Node, _ string) (CandidatePatch, error) {
+				n := int(seq.Add(1))
+				return CandidatePatch{
+					Summary: fmt.Sprintf("cand-%d", n),
+					Files:   map[string]string{"a.md": fmt.Sprintf("v%d-from-%d", n, parent.ID)},
+					Usage:   api.Usage{Calls: 1, CostUSD: 0.01, Priced: true},
+				}, nil
+			},
+			Judge: func(_ context.Context, model string, candA, candB map[string]string) (int, string, api.Usage, error) {
+				doneAll := recordMaxConcurrency(&inFlight, &peakAll)
+				defer doneAll()
+				if model == "fj" {
+					doneFr := recordMaxConcurrency(&frInFlight, &peakFr)
+					defer doneFr()
+					if frInFlight.Load() >= 2 {
+						frOnce.Do(func() { close(twoFr) })
+					}
+					select {
+					case <-twoFr:
+					case <-time.After(2 * time.Second):
+					}
+				} else {
+					doneInc := recordMaxConcurrency(&incInFlight, &peakInc)
+					defer doneInc()
+					if incInFlight.Load() >= 2 {
+						incOnce.Do(func() { close(twoInc) })
+					}
+					select {
+					case <-twoInc:
+					case <-time.After(50 * time.Millisecond):
+					}
+				}
+				if candA["a.md"] >= candB["a.md"] {
+					return 1, "A wins", api.Usage{Calls: 1, CostUSD: 0.01, Priced: true}, nil
+				}
+				return 2, "B wins", api.Usage{Calls: 1, CostUSD: 0.01, Priced: true}, nil
+			},
+		})
+
+		res, err := orch.Run(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, StatusCompleted, res.Checkpoint.Status)
+		assert.Len(t, res.Checkpoint.Nodes, 6)
+		// 1+2+3+4+5 = 15 incumbent comparisons + C(5,2) = 10 frontier pairs = 25 total.
+		assert.Equal(t, 25, res.Checkpoint.Cost.JudgeCalls)
+		assert.Zero(t, res.Checkpoint.Cost.ReservedUSD)
+		assert.GreaterOrEqual(t, int(peakInc.Load()), 2, "incumbent comparisons should run concurrently")
+		assert.LessOrEqual(t, int(peakInc.Load()), maxJudgeConcurrency)
+		assert.GreaterOrEqual(t, int(peakFr.Load()), 2, "frontier pairs should run concurrently")
+		assert.LessOrEqual(t, int(peakFr.Load()), maxJudgeConcurrency)
+		assert.LessOrEqual(t, int(peakAll.Load()), maxJudgeConcurrency)
+
+		var totalWins float64
+		for _, row := range res.Checkpoint.Wins {
+			for _, w := range row {
+				totalWins += w
+			}
+		}
+		assert.InDelta(t, 25.0, totalWins, 1e-6)
+	})
+
+	t.Run("cancel while frontier judge jobs are queued releases reserved tokens", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var judgeCalls atomic.Int32
+		orch := NewOrchestrator(RunConfig{
+			RunID: "si-frontier-queued-cancel", ExpandConcurrency: 1, EvalConcurrency: 1,
+			EstExpandUSD: 0.01, EstJudgeUSD: 0.01, ExpandPriced: true, FrontierPriced: true, Seed: 32,
+			Settings: Settings{MaxCostUSD: 10.0, MaxNodes: 6, MaxComparisons: 0, FrontierJudgeModel: "fj"},
+		}, Callbacks{
+			Expand: func(_ context.Context, _ Node, _ string) (CandidatePatch, error) {
+				return CandidatePatch{Files: map[string]string{"a.md": "x"}, Usage: api.Usage{Calls: 1, CostUSD: 0.01, Priced: true}}, nil
+			},
+			Judge: func(_ context.Context, _ string, _, _ map[string]string) (int, string, api.Usage, error) {
+				if judgeCalls.Add(1) == 1 {
+					cancel()
+				}
+				time.Sleep(15 * time.Millisecond)
+				return 1, "ok", api.Usage{Calls: 1, CostUSD: 0.01, Priced: true}, nil
+			},
+		})
+
+		res, err := orch.Run(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, StatusStopped, res.Checkpoint.Status)
+		assert.Zero(t, res.Checkpoint.Cost.ReservedUSD)
+		assert.Less(t, int(judgeCalls.Load()), 10, "queued judge jobs should skip after cancellation")
+	})
+
+	t.Run("frontier judge reserves sequentially up to budget cap", func(t *testing.T) {
+		var judgeCalls atomic.Int32
+		orch := NewOrchestrator(RunConfig{
+			RunID: "si-frontier-partial-cap", ExpandConcurrency: 1, EvalConcurrency: 1,
+			EstExpandUSD: 0.01, EstJudgeUSD: 0.10, ExpandPriced: true, FrontierPriced: true, Seed: 33,
+			Settings: Settings{MaxCostUSD: 0.25, MaxNodes: 5, MaxComparisons: 0, FrontierJudgeModel: "fj"},
+		}, Callbacks{
+			Expand: func(_ context.Context, _ Node, _ string) (CandidatePatch, error) {
+				return CandidatePatch{Files: map[string]string{"a.md": "x"}, Usage: api.Usage{Calls: 1, CostUSD: 0.01, Priced: true}}, nil
+			},
+			Judge: func(_ context.Context, _ string, _, _ map[string]string) (int, string, api.Usage, error) {
+				judgeCalls.Add(1)
+				return 1, "ok", api.Usage{Calls: 1, CostUSD: 0.05, Priced: true}, nil
+			},
+		})
+
+		res, err := orch.Run(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, StatusCompleted, res.Checkpoint.Status)
+		assert.Contains(t, res.Checkpoint.StopReason, ErrBudgetExceeded.Error())
+		assert.Equal(t, int32(2), judgeCalls.Load())
+		assert.Zero(t, res.Checkpoint.Cost.ReservedUSD)
+	})
+}
