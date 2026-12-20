@@ -203,15 +203,41 @@ export function SiftConfigPanel({
   ]);
 
   const effectiveMode = cfg.mode || rec?.mode || "harness";
+  const wizardType = effectiveMode === "code" ? "code" : "workspace";
   const artifactKind = rec?.artifactKind || (cfg.target.includes(":") ? cfg.target.split(":")[0] : cfg.target || "habits");
-  const showCodeFields = Boolean(rec?.requiresEvalCmd) || effectiveMode === "code" || artifactKind === "script" || artifactKind === "code";
+  const showCodeFields = wizardType === "code" || Boolean(rec?.requiresEvalCmd) || artifactKind === "script" || artifactKind === "code";
+  const switchWizard = (next: string) => {
+    setPathsTouched(false);
+    if (next === "code") {
+      setCfg((c) => ({
+        ...c,
+        mode: "code",
+        target: !c.target.trim() || c.target === "habits" || c.target === "prompts" ? "code" : c.target,
+      }));
+      return;
+    }
+    setCfg((c) => ({
+      ...c,
+      mode: c.mode === "meta_eval" ? "meta_eval" : "harness",
+      target: !c.target.trim() || c.target === "code" ? "habits" : c.target,
+    }));
+  };
+  const workspaceQuickTargets = ["habits", "prompts", "skill:", "agent:", "rule:", "guardrail:"] as const;
   const presets = rec?.presets.length ? rec.presets : defaultPresets;
   const unpriced = Boolean(rec && (!rec.codingPriced || !rec.expandPriced || !rec.judgePriced || (rec.frontierJudgeModel && !rec.frontierPriced)));
   const warnings = useMemo(() => {
-    const list = [...(rec?.warnings ?? [])];
+    const hasEvalCmd = Boolean(cfg.evalCmd.trim());
+    const list: string[] = [];
+    for (const w of rec?.warnings ?? []) {
+      if (w.includes("requires eval_cmd")) {
+        if (!hasEvalCmd) list.push(t("desktop.sift.eval_cmd_needed_warning"));
+        continue;
+      }
+      list.push(w);
+    }
     if (unpriced) list.push(t("desktop.sift.unpriced_warning"));
     return list;
-  }, [rec?.warnings, unpriced]);
+  }, [rec?.warnings, cfg.evalCmd, unpriced]);
   const modelSuggestions = useMemo(
     () => [...new Set([...siftTierAliases, ...modelOptions(catalog, [cfg.codingModel, cfg.expandModel, cfg.judgeModel, cfg.frontierJudgeModel])])],
     [catalog, cfg.codingModel, cfg.expandModel, cfg.judgeModel, cfg.frontierJudgeModel],
@@ -303,6 +329,22 @@ export function SiftConfigPanel({
       }
     >
       <div className="stack sift-config" style={{ gap: 14 }}>
+        <div className="stack" style={{ gap: 6 }}>
+          <span className="t-label">{t("desktop.sift.wizard_type")}</span>
+          <Segmented
+            label={t("desktop.sift.wizard_type")}
+            value={wizardType}
+            options={[
+              { value: "workspace", label: t("desktop.sift.wizard_workspace") },
+              { value: "code", label: t("desktop.sift.wizard_code") },
+            ]}
+            onChange={switchWizard}
+          />
+          <span className="t-body-sm muted">
+            {t(wizardType === "code" ? "desktop.sift.wizard_code_hint" : "desktop.sift.wizard_workspace_hint")}
+          </span>
+        </div>
+
         <div className="row wrap" style={{ gap: 8 }}>
           <span className="badge mono">{cfg.target || "habits"}</span>
           <span className="badge">{t(modeLabelKey)}</span>
@@ -326,21 +368,39 @@ export function SiftConfigPanel({
               />
             )}
           </Field>
-          <div className="stack" style={{ gap: 4 }}>
-            <span className="t-label">{t("desktop.sift.mode")}</span>
-            <Segmented
-              small
-              label={t("desktop.sift.mode")}
-              value={effectiveMode}
-              options={[
-                { value: "harness", label: t("desktop.sift.mode_harness") },
-                { value: "meta_eval", label: t("desktop.sift.mode_meta_eval") },
-                { value: "code", label: t("desktop.sift.mode_code") },
-              ]}
-              onChange={(v) => set("mode", v)}
-            />
-          </div>
+          {wizardType === "workspace" && (
+            <div className="stack" style={{ gap: 4 }}>
+              <span className="t-label">{t("desktop.sift.mode")}</span>
+              <Segmented
+                small
+                label={t("desktop.sift.mode")}
+                value={effectiveMode === "meta_eval" ? "meta_eval" : "harness"}
+                options={[
+                  { value: "harness", label: t("desktop.sift.mode_harness") },
+                  { value: "meta_eval", label: t("desktop.sift.mode_meta_eval") },
+                ]}
+                onChange={(v) => set("mode", v)}
+              />
+            </div>
+          )}
         </div>
+
+        {wizardType === "workspace" && (
+          <div className="row wrap" style={{ gap: 6 }} aria-label={t("desktop.sift.quick_targets")}>
+            {workspaceQuickTargets.map((qt) => (
+              <Chip
+                key={qt}
+                selected={cfg.target === qt || (qt.endsWith(":") && cfg.target.startsWith(qt))}
+                onClick={() => {
+                  setPathsTouched(false);
+                  set("target", qt);
+                }}
+              >
+                <span className="mono">{qt}</span>
+              </Chip>
+            ))}
+          </div>
+        )}
 
         <div className="stack" style={{ gap: 6 }}>
           <span className="t-label">{t("desktop.sift.allow_paths")}</span>
@@ -362,7 +422,7 @@ export function SiftConfigPanel({
               className="input mono"
               style={{ flex: 1, minWidth: 200 }}
               aria-label={t("desktop.sift.allow_paths_add")}
-              placeholder={t("desktop.sift.allow_paths_placeholder")}
+              placeholder={t(wizardType === "code" ? "desktop.sift.code_allow_paths_placeholder" : "desktop.sift.allow_paths_placeholder")}
               value={newPath}
               onChange={(e) => setNewPath(e.target.value)}
               onKeyDown={(e) => {

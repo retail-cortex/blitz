@@ -20,8 +20,31 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 )
+
+const maxJudgeConcurrency = 4
+
+type judgePair struct {
+	aIdx int
+	bIdx int
+}
+
+type judgeJob struct {
+	aIdx   int
+	bIdx   int
+	tok    int64
+	filesA map[string]string
+	filesB map[string]string
+}
+
+type judgeOutcome struct {
+	aIdx   int
+	bIdx   int
+	winner int
+	err    error
+}
 
 func (s *siftRunState) chargeInitialUsage() (bool, error) {
 	phase := cmp.Or(s.o.cfg.InitialUsagePhase, PhaseExpand)
@@ -264,25 +287,74 @@ func (s *siftRunState) compareWithIncumbents(childIdx int) {
 		// Emit judging phase before pairwise comparisons (Implements: SIFTU-02).
 		s.emitPhase(ProgressJudging, s.expandInFlight+s.evalInFlight+1, s.nodes[childIdx].Summary, false)
 	}
-	childID := s.nodes[childIdx].ID
-	for _, tIdx := range targets {
+	pairs := make([]judgePair, len(targets))
+	for i, tIdx := range targets {
+		pairs[i] = judgePair{aIdx: childIdx, bIdx: tIdx}
+	}
+	s.runJudgePairs(pairs, s.o.cfg.Settings.JudgeModel, s.o.cfg.JudgePriced)
+	s.refitBradleyTerry()
+}
+
+func (s *siftRunState) runJudgePairs(pairs []judgePair, model string, priced bool) {
+	if len(pairs) == 0 {
+		return
+	}
+	jobs := make([]judgeJob, 0, len(pairs))
+	for _, p := range pairs {
 		if s.runCtx.Err() != nil {
 			break
 		}
-		tok, rerr := s.o.budget.Reserve(PhaseJudge, s.o.cfg.EstJudgeUSD, s.o.cfg.JudgePriced)
+		tok, rerr := s.o.budget.Reserve(PhaseJudge, s.o.cfg.EstJudgeUSD, priced)
 		if rerr != nil {
 			if errors.Is(rerr, ErrBudgetExceeded) {
 				s.stepBudgetErr = rerr
 			}
 			break
 		}
-		winner, _, usage, jerr := s.o.cb.Judge(s.runCtx, s.o.cfg.Settings.JudgeModel, s.nodeFiles[childID], s.nodeFiles[s.nodes[tIdx].ID])
-		_ = s.o.budget.Record(tok, PhaseJudge, usage)
-		if jerr == nil {
-			s.recordWin(childIdx, tIdx, winner)
+		jobs = append(jobs, judgeJob{
+			aIdx:   p.aIdx,
+			bIdx:   p.bIdx,
+			tok:    tok,
+			filesA: s.nodeFiles[s.nodes[p.aIdx].ID],
+			filesB: s.nodeFiles[s.nodes[p.bIdx].ID],
+		})
+	}
+	if len(jobs) == 0 {
+		return
+	}
+
+	sem := make(chan struct{}, maxJudgeConcurrency)
+	outcomes := make([]judgeOutcome, len(jobs))
+	var wg sync.WaitGroup
+	for idx, job := range jobs {
+		wg.Add(1)
+		go func(idx int, job judgeJob) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-s.runCtx.Done():
+				s.o.budget.Release(job.tok)
+				outcomes[idx] = judgeOutcome{aIdx: job.aIdx, bIdx: job.bIdx, err: s.runCtx.Err()}
+				return
+			}
+			if s.runCtx.Err() != nil {
+				s.o.budget.Release(job.tok)
+				outcomes[idx] = judgeOutcome{aIdx: job.aIdx, bIdx: job.bIdx, err: s.runCtx.Err()}
+				return
+			}
+			winner, _, usage, jerr := s.o.cb.Judge(s.runCtx, model, job.filesA, job.filesB)
+			_ = s.o.budget.Record(job.tok, PhaseJudge, usage)
+			outcomes[idx] = judgeOutcome{aIdx: job.aIdx, bIdx: job.bIdx, winner: winner, err: jerr}
+		}(idx, job)
+	}
+	wg.Wait()
+
+	for _, out := range outcomes {
+		if out.err == nil {
+			s.recordWin(out.aIdx, out.bIdx, out.winner)
 		}
 	}
-	s.refitBradleyTerry()
 }
 
 func (s *siftRunState) recordWin(aIdx, bIdx, winner int) {
@@ -342,35 +414,15 @@ func (s *siftRunState) runFrontierJudge() {
 	if len(top) >= 2 {
 		s.emitPhase(ProgressJudging, 0, s.latestNodeSummary(), false)
 	}
+	pairs := make([]judgePair, 0, len(top)*(len(top)-1)/2)
 	for i := 0; i < len(top); i++ {
-		if !s.runFrontierPairsFrom(top, i) {
-			break
+		for j := i + 1; j < len(top); j++ {
+			pairs = append(pairs, judgePair{aIdx: top[i], bIdx: top[j]})
 		}
 	}
+	s.runJudgePairs(pairs, s.o.cfg.Settings.FrontierJudgeModel, s.o.cfg.FrontierPriced)
 	s.refitBradleyTerry()
 	s.recomputeRanks()
-}
-
-func (s *siftRunState) runFrontierPairsFrom(top []int, i int) bool {
-	for j := i + 1; j < len(top); j++ {
-		if s.runCtx.Err() != nil {
-			return false
-		}
-		tok, rerr := s.o.budget.Reserve(PhaseJudge, s.o.cfg.EstJudgeUSD, s.o.cfg.FrontierPriced)
-		if rerr != nil {
-			if errors.Is(rerr, ErrBudgetExceeded) {
-				s.stepBudgetErr = rerr
-			}
-			return false
-		}
-		aIdx, bIdx := top[i], top[j]
-		winner, _, usage, jerr := s.o.cb.Judge(s.runCtx, s.o.cfg.Settings.FrontierJudgeModel, s.nodeFiles[s.nodes[aIdx].ID], s.nodeFiles[s.nodes[bIdx].ID])
-		_ = s.o.budget.Record(tok, PhaseJudge, usage)
-		if jerr == nil {
-			s.recordWin(aIdx, bIdx, winner)
-		}
-	}
-	return true
 }
 
 func (s *siftRunState) budgetStopErr() error {

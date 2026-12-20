@@ -6482,6 +6482,14 @@
     "desktop.sift.nodes_empty": "No candidate nodes recorded yet.",
     "desktop.sift.compare_best": "Inspect Best Accuracy (#{node})",
     "desktop.sift.compare_judge": "Inspect Judge #1 (#{node})",
-    "desktop.sift.select_node_hint": "Select a candidate node above to inspect its diff against HEAD."
+    "desktop.sift.select_node_hint": "Select a candidate node above to inspect its diff against HEAD.",
+    "desktop.sift.wizard_type": "Improvement focus",
+    "desktop.sift.wizard_workspace": "Workspace (.agents/*)",
+    "desktop.sift.wizard_code": "Improve Code",
+    "desktop.sift.wizard_workspace_hint": "Tunes prompts, habits, skills, agents, rules, or evals under .agents/* using eval suites or synthesized cases.",
+    "desktop.sift.wizard_code_hint": "Optimizes source code or scripts inside allowed paths against a benchmark or test command.",
+    "desktop.sift.quick_targets": "Quick workspace targets",
+    "desktop.sift.code_allow_paths_placeholder": "pkg/engine/** or src/app.ts",
+    "desktop.sift.eval_cmd_needed_warning": "Enter an Evaluation command above (e.g. pytest -q or go test ./...) to score code candidates."
   }
 }

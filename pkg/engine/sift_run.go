@@ -91,6 +91,25 @@ func (w *Workspace) StartSelfImprove(ctx context.Context, req api.SelfImproveSta
 	defer unregister()
 
 	startedAt := time.Now().UTC()
+	initialCP := sift.Checkpoint{
+		RunID:      runID,
+		Workspace:  w.Dir(),
+		Target:     rec.Target,
+		Mode:       rt.mode,
+		Status:     sift.StatusRunning,
+		Settings:   settings,
+		AllowPaths: slices.Clone(opts.allowPaths),
+		Cost:       sift.CostSnapshot{MaxCostUSD: settings.MaxCostUSD},
+		Progress: &sift.ProgressEvent{
+			Phase:          sift.ProgressSynthesizing,
+			ActiveNodes:    0,
+			ElapsedSeconds: 0,
+		},
+		CreatedAt: startedAt,
+		UpdatedAt: startedAt,
+	}
+	_ = sift.SaveCheckpoint(w.siftCheckpointDir(), initialCP)
+
 	synthesized := false
 	onSynthesizing := func() {
 		synthesized = true
@@ -98,49 +117,28 @@ func (w *Workspace) StartSelfImprove(ctx context.Context, req api.SelfImproveSta
 			return
 		}
 		// Emit structured synthesizing phase before case synthesis LLM call (Implements: SIFTU-02).
-		on(api.SelfImproveRun{
-			RunID:      runID,
-			Workspace:  w.Dir(),
-			Target:     rec.Target,
-			Mode:       rt.mode,
-			Status:     string(sift.StatusRunning),
-			Settings:   siftAPI(settings, w.siftBase()),
-			AllowPaths: slices.Clone(opts.allowPaths),
-			Cost:       api.SelfImproveCost{MaxCostUSD: settings.MaxCostUSD},
-			CreatedAt:  startedAt,
-			UpdatedAt:  startedAt,
-			Progress: &api.SelfImproveEvent{
-				Phase:          sift.ProgressSynthesizing,
-				ActiveNodes:    0,
-				ElapsedSeconds: 0,
-			},
-		})
+		on(checkpointToAPI(initialCP))
 	}
 
 	habitProfile := w.buildHabitProfile()
 	ht, err := w.prepareHarnessTarget(runCtx, rt, opts, settings, habitProfile, onSynthesizing)
 	if err != nil {
+		status := sift.StatusFailed
+		if errors.Is(err, context.Canceled) {
+			status = sift.StatusStopped
+		}
+		// Persist terminal checkpoint if setup/synthesis fails or is cancelled (Implements: SIFTU-03).
+		cp := initialCP
+		cp.Status = status
+		cp.StopReason = err.Error()
+		cp.Progress = &sift.ProgressEvent{
+			Phase:          sift.ProgressStopped,
+			ActiveNodes:    0,
+			ElapsedSeconds: max(0, time.Since(startedAt).Seconds()),
+		}
+		cp.UpdatedAt = time.Now().UTC()
+		_ = sift.SaveCheckpoint(w.siftCheckpointDir(), cp)
 		if synthesized && errors.Is(err, context.Canceled) {
-			// Persist stopped checkpoint if cancelled during synthesis (Implements: SIFTU-03).
-			cp := sift.Checkpoint{
-				RunID:      runID,
-				Workspace:  w.Dir(),
-				Target:     rec.Target,
-				Mode:       rt.mode,
-				Status:     sift.StatusStopped,
-				StopReason: err.Error(),
-				Settings:   settings,
-				AllowPaths: slices.Clone(opts.allowPaths),
-				Cost:       sift.CostSnapshot{MaxCostUSD: settings.MaxCostUSD},
-				Progress: &sift.ProgressEvent{
-					Phase:          sift.ProgressStopped,
-					ActiveNodes:    0,
-					ElapsedSeconds: max(0, time.Since(startedAt).Seconds()),
-				},
-				CreatedAt: startedAt,
-				UpdatedAt: time.Now().UTC(),
-			}
-			_ = sift.SaveCheckpoint(w.siftCheckpointDir(), cp)
 			return checkpointToAPI(cp), err
 		}
 		return api.SelfImproveRun{}, err
@@ -310,9 +308,9 @@ func (w *Workspace) synthesizeArtifactTarget(ctx context.Context, at sift.Artifa
 	if err := w.checkSiftSynthBudget(settings); err != nil {
 		return siftHarnessTarget{}, err
 	}
-	files := collectArtifactFiles(w.Dir(), at)
+	files := w.collectTargetArtifactFiles(w.Dir(), at)
 	if len(files) == 0 {
-		return siftHarnessTarget{}, fmt.Errorf("sift: target %q has no workspace files to evaluate", at.Raw)
+		return siftHarnessTarget{}, fmt.Errorf("sift: target %q has no files to evaluate", at.Raw)
 	}
 	if onSynthesizing != nil {
 		onSynthesizing()
@@ -596,7 +594,10 @@ func (w *Workspace) findSiftNode(runID string, nodeID int) (sift.Checkpoint, sif
 	}
 	cp, err := sift.LoadCheckpoint(w.siftCheckpointDir(), runID)
 	if err != nil {
-		return sift.Checkpoint{}, sift.Node{}, err
+		if os.IsNotExist(err) {
+			return sift.Checkpoint{}, sift.Node{}, fmt.Errorf("SIFT run %q has no checkpoint on disk yet", runID)
+		}
+		return sift.Checkpoint{}, sift.Node{}, fmt.Errorf("load SIFT run %q: %w", runID, err)
 	}
 	if nodeID < 0 {
 		nodeID = cp.BestNodeID

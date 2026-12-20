@@ -6482,6 +6482,14 @@
     "desktop.sift.nodes_empty": "Aucun nœud candidat enregistré pour l'instant.",
     "desktop.sift.compare_best": "Voir meilleure précision (#{node})",
     "desktop.sift.compare_judge": "Voir Juge #1 (#{node})",
-    "desktop.sift.select_node_hint": "Sélectionnez un nœud candidat ci-dessus pour inspecter son diff par rapport à HEAD."
+    "desktop.sift.select_node_hint": "Sélectionnez un nœud candidat ci-dessus pour inspecter son diff par rapport à HEAD.",
+    "desktop.sift.wizard_type": "Type d'amélioration",
+    "desktop.sift.wizard_workspace": "Espace de travail (.agents/*)",
+    "desktop.sift.wizard_code": "Améliorer le code",
+    "desktop.sift.wizard_workspace_hint": "Ajuste les prompts, habitudes, compétences, agents, règles ou évals dans .agents/* via des suites ou des cas synthétisés.",
+    "desktop.sift.wizard_code_hint": "Optimise le code source ou les scripts dans les chemins autorisés selon une commande de test ou de benchmark.",
+    "desktop.sift.quick_targets": "Cibles rapides de l'espace de travail",
+    "desktop.sift.code_allow_paths_placeholder": "pkg/engine/** ou src/app.ts",
+    "desktop.sift.eval_cmd_needed_warning": "Saisissez ci-dessus une commande d'évaluation (p. ex. pytest -q ou go test ./...) pour noter les candidats de code."
   }
 }

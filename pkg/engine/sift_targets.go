@@ -308,6 +308,52 @@ func collectArtifactFiles(rootDir string, at sift.ArtifactTarget) map[string]str
 	return out
 }
 
+// collectTargetArtifactFiles reads artifact files from rootDir and falls back
+// to loaded user/external artifact locations when the artifact lives outside
+// the workspace root (e.g. ~/.blitz/ or external directories).
+func (w *Workspace) collectTargetArtifactFiles(rootDir string, at sift.ArtifactTarget) map[string]string {
+	out := collectArtifactFiles(rootDir, at)
+	if len(out) > 0 || w == nil {
+		return out
+	}
+	switch at.Kind {
+	case sift.KindSkill:
+		if w.skills != nil {
+			if sk, ok := w.skills.Get(at.Name); ok && sk.Path != "" && !strings.HasPrefix(sk.Path, "builtin://") {
+				if data, err := os.ReadFile(sk.Path); err == nil {
+					out[sk.Path] = string(data)
+				}
+				refDir := filepath.Join(filepath.Dir(sk.Path), "references")
+				if entries, err := os.ReadDir(refDir); err == nil {
+					for _, e := range entries {
+						if !e.IsDir() {
+							p := filepath.Join(refDir, e.Name())
+							if data, err := os.ReadFile(p); err == nil {
+								out[p] = string(data)
+							}
+						}
+					}
+				}
+			}
+		}
+	case sift.KindAgent:
+		if w.agents != nil {
+			if spec, ok := w.agents.Get(at.Name); ok && spec.Path != "" {
+				if data, err := os.ReadFile(spec.Path); err == nil {
+					out[spec.Path] = string(data)
+				}
+			}
+		}
+	case sift.KindEval:
+		if e, _, err := w.eval(at.Name); err == nil && e.Path != "" {
+			if data, err := os.ReadFile(e.Path); err == nil {
+				out[e.Path] = string(data)
+			}
+		}
+	}
+	return out
+}
+
 // validateArtifactEasyGate runs the schema/parse/graph/cron/check validator
 // for a typed artifact target in dir (Implements: SIFTA-01, SIFTA-02).
 func (w *Workspace) validateArtifactEasyGate(dir string, at sift.ArtifactTarget) sift.EvalOutcome {

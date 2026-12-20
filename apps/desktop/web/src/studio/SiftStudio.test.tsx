@@ -152,7 +152,7 @@ describe("SiftConfigPanel (SIFTU-08, SIFTU-09)", () => {
         maxNodes: 12,
         maxComparisons: 6,
         consistencyTrials: 1,
-        warnings: ["Policy cap is $5.00"],
+        warnings: ["Policy cap is $5.00", 'target "script:sql/check.py" requires eval_cmd to evaluate candidates'],
         presets: [
           create(SelfImprovePresetSchema, { name: "Budget", maxNodes: 6, maxComparisons: 3, consistencyTrials: 1, maxCostUsd: 2.0, estCostUsd: 0.6 }),
           create(SelfImprovePresetSchema, { name: "Balanced", maxNodes: 12, maxComparisons: 6, consistencyTrials: 1, maxCostUsd: 5.0, estCostUsd: 1.2 }),
@@ -184,6 +184,8 @@ describe("SiftConfigPanel (SIFTU-08, SIFTU-09)", () => {
 
     await vi.waitFor(() => expect(document.body.textContent).toContain(".agents/skills/sql/scripts/check.py"));
     expect(document.body.textContent).toContain("Policy cap is $5.00");
+    expect(document.body.textContent).toContain("Enter an Evaluation command above");
+    expect(document.body.textContent).not.toContain("requires eval_cmd");
     expect(document.body.textContent).toContain("unpriced");
     expect(document.body.textContent).toContain(".agents/specs/**");
 
@@ -199,6 +201,7 @@ describe("SiftConfigPanel (SIFTU-08, SIFTU-09)", () => {
       evalInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(startBtn.disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("Enter an Evaluation command above");
 
     const copyBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>(".dialog button")).find((b) => b.textContent?.includes("Copy /si Command"))!;
     await act(async () => {
@@ -212,6 +215,49 @@ describe("SiftConfigPanel (SIFTU-08, SIFTU-09)", () => {
     expect(startMock).toHaveBeenCalledWith(expect.objectContaining({ workspace: "/ws", target: "script:sql/check.py", evalCmd: "pytest -q", background: true }));
     expect(started).toEqual(["si-cfg-1"]);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("switches between Workspace (.agents/*) and Improve Code wizards cleanly", async () => {
+    recommendMock.mockResolvedValue(
+      create(RecommendSelfImproveResponseSchema, {
+        target: "habits",
+        mode: "harness",
+        codingModel: "mid",
+        expandModel: "mid",
+        judgeModel: "frontier",
+        codingPriced: true,
+        expandPriced: true,
+        judgePriced: true,
+        frontierPriced: true,
+        presets: [],
+        artifactKind: "habits",
+        defaultAllowPaths: [".agents/AGENTS.md"],
+        evalSource: "synthesized",
+        requiresEvalCmd: false,
+      }),
+    );
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <SnackbarProvider>
+          <SiftConfigPanel workspace="/ws" target="habits" onClose={() => {}} />
+        </SnackbarProvider>,
+      );
+    });
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Workspace (.agents/*)"));
+    expect(document.body.textContent).toContain("Improve Code");
+    expect(document.body.querySelector('input[placeholder*="pytest"]')).toBeNull();
+
+    const codeBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>(".dialog button")).find((b) => b.textContent?.includes("Improve Code"))!;
+    await act(async () => {
+      codeBtn.click();
+    });
+
+    expect(document.body.querySelector('input[placeholder*="pytest"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Optimizes source code");
   });
 });
 
