@@ -8,6 +8,7 @@ tools:
   - list_files
   - glob
   - grep
+  - search_workspace
   - create_file
   - replace_in_file
   - run_shell_command
@@ -25,7 +26,9 @@ Key domains:
 2. **Loopback Tool Dispatch**: Ensure host tools exposed by Blitz are cleanly surfaced over ephemeral loopback transports without deadlocking the agent event loop.
 3. **Session & Concurrency**: Validate thread-safe session tracking, context cancellation propagation, and stall detector watchdogs.
 4. **Verification**:
-   Run ACP unit and runtime tests with race detection:
-   `bazel test --config=race //pkg/acp/... //pkg/engine/runtime/...`
-   Run preflight checks:
-   `.agents/scripts/preflight.sh`
+   - Keep exploration targeted (`search_workspace`/`grep`) so diagnosis, edits, and tests finish within the turn budget.
+   - Run ACP unit and runtime tests with race detection (`timeout_seconds: 120` or higher):
+     `bazel test --config=race //pkg/acp/... //pkg/engine/runtime/...`
+   - Whenever `go.mod` or `go.sum` changes, run `govulncheck` on the release binaries.
+   - Run preflight checks:
+     `.agents/scripts/preflight.sh`
