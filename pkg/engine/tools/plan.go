@@ -45,11 +45,13 @@ type PlanInlineComment struct {
 
 // PlanReviewResponse is a structured user response to exit_plan_mode carrying
 // an action ("execute", "execute_edits", "keep", or "revise") alongside
-// optional general feedback and inline plan comments (Implements: REV-02).
+// optional general feedback, inline plan comments, and an inline-edited plan
+// (Implements: REV-02).
 type PlanReviewResponse struct {
 	Action   string              `json:"action"`
 	Feedback string              `json:"feedback,omitempty"`
 	Comments []PlanInlineComment `json:"comments,omitempty"`
+	Plan     string              `json:"plan,omitempty"`
 }
 
 // EncodePlanReviewAnswer encodes resp as JSON for passing through UserPromptFunc
@@ -73,6 +75,7 @@ func ParsePlanReviewAnswer(answer string) (PlanReviewResponse, bool) {
 	}
 	resp.Action = strings.TrimSpace(resp.Action)
 	resp.Feedback = strings.TrimSpace(resp.Feedback)
+	resp.Plan = strings.TrimSpace(resp.Plan)
 	var clean []PlanInlineComment
 	for _, c := range resp.Comments {
 		c.Comment = strings.TrimSpace(c.Comment)
@@ -91,16 +94,20 @@ func ParsePlanReviewAnswer(answer string) (PlanReviewResponse, bool) {
 		clean = append(clean, c)
 	}
 	resp.Comments = clean
-	if resp.Action == "" && resp.Feedback == "" && len(resp.Comments) == 0 {
+	if resp.Action == "" && resp.Feedback == "" && len(resp.Comments) == 0 && resp.Plan == "" {
 		return PlanReviewResponse{}, false
 	}
 	return resp, true
 }
 
-// formatPlanReviewFeedback renders general feedback and line-anchored inline
-// comments into a clear text block for the planning agent (Implements: REV-02).
-func formatPlanReviewFeedback(feedback string, comments []PlanInlineComment) string {
+// formatPlanReviewFeedback renders general feedback, inline-edit notices, and
+// line-anchored inline comments into a clear text block for the planning agent
+// (Implements: REV-02).
+func formatPlanReviewFeedback(feedback string, comments []PlanInlineComment, edited bool) string {
 	var parts []string
+	if edited {
+		parts = append(parts, "The user edited the plan inline (see edited_plan); build on their edits alongside any feedback or inline comments.")
+	}
 	if fb := strings.TrimSpace(feedback); fb != "" {
 		parts = append(parts, fb)
 	}
@@ -266,69 +273,83 @@ func NewExitPlanModeTool(ws *Workspace, hooks *Hooks) (tool.Tool, error) {
 }
 
 // handlePlanReviewAnswer interprets both plain-text and structured JSON plan
-// review responses (with inline comments alongside keep/revise actions) so
-// CarryOutPrompt only runs after the plan is approved without pending inline
-// revision comments (Implements: REV-02).
+// review responses (with inline edits and inline comments alongside
+// keep/revise/execute actions) so CarryOutPrompt only runs after the plan is
+// approved without pending inline revision comments (Implements: REV-02).
 func handlePlanReviewAnswer(ws *Workspace, sessionID string, g *PlanGate, plan, answer, execute, executeEdits, keep string) map[string]any {
-	approvePlan := func(mode api.PermissionMode) map[string]any {
-		path, err := savePlan(ws, sessionID, plan)
+	approvePlan := func(mode api.PermissionMode, approvedPlan string, edited bool) map[string]any {
+		path, err := savePlan(ws, sessionID, approvedPlan)
 		g.mu.Lock()
-		g.approved, g.planning, g.mode, g.plan, g.path, g.comments = true, false, mode, plan, path, nil
+		g.approved, g.planning, g.mode, g.plan, g.path, g.comments = true, false, mode, approvedPlan, path, nil
 		g.mu.Unlock()
-		out := map[string]any{"approved": true, "message": "The user approved the plan. End your turn now with one short sentence; you'll be asked to carry it out next."}
+		msg := "The user approved the plan. End your turn now with one short sentence; you'll be asked to carry it out next."
+		if edited {
+			msg = "The user edited and approved the plan. End your turn now with one short sentence; when asked to carry it out next, follow the updated_plan (never the earlier draft)."
+		}
+		out := map[string]any{"approved": true, "message": msg}
+		if edited {
+			out["plan_edited"] = true
+			out["updated_plan"] = approvedPlan
+		}
 		if err == nil {
 			out["plan_file"] = path
 		}
 		return out
 	}
 
-	if resp, ok := ParsePlanReviewAnswer(answer); ok {
-		action := strings.ToLower(resp.Action)
-		switch {
-		case resp.Action == execute || action == "execute":
-			if len(resp.Comments) == 0 && resp.Feedback == "" {
-				return approvePlan(api.ModeDefault)
-			}
-			action = "revise"
-		case resp.Action == executeEdits || action == "execute_edits":
-			if len(resp.Comments) == 0 && resp.Feedback == "" {
-				return approvePlan(api.ModeAcceptEdits)
-			}
-			action = "revise"
-		case resp.Action == keep || action == "keep":
-			g.mu.Lock()
-			g.comments = slices.Clone(resp.Comments)
-			g.mu.Unlock()
-			out := map[string]any{
-				"approved": false,
-				"action":   "keep",
-				"message":  "The user wants to keep planning. End your turn and wait for their next message.",
-			}
-			if len(resp.Comments) > 0 {
-				out["comments"] = resp.Comments
-			}
-			if fb := formatPlanReviewFeedback(resp.Feedback, resp.Comments); fb != "" {
-				out["feedback"] = fb
-			}
-			return out
-		default:
-			action = "revise"
-		}
+	revisionResponse := func(action, msg string, resp PlanReviewResponse, effectivePlan string, edited bool) map[string]any {
 		g.mu.Lock()
 		g.comments = slices.Clone(resp.Comments)
 		g.mu.Unlock()
 		out := map[string]any{
 			"approved": false,
 			"action":   action,
-			"message":  "The user wants changes: revise the plan to address this feedback and inline comments, then call exit_plan_mode again.",
+			"message":  msg,
 		}
 		if len(resp.Comments) > 0 {
 			out["comments"] = resp.Comments
 		}
-		if fb := formatPlanReviewFeedback(resp.Feedback, resp.Comments); fb != "" {
+		if edited {
+			out["edited_plan"] = effectivePlan
+		}
+		if fb := formatPlanReviewFeedback(resp.Feedback, resp.Comments, edited); fb != "" {
 			out["feedback"] = fb
 		}
 		return out
+	}
+
+	if resp, ok := ParsePlanReviewAnswer(answer); ok {
+		effectivePlan := plan
+		edited := resp.Plan != "" && resp.Plan != strings.TrimSpace(plan)
+		if edited {
+			effectivePlan = resp.Plan
+		}
+		action := strings.ToLower(resp.Action)
+		switch {
+		case resp.Action == execute || action == "execute":
+			if len(resp.Comments) == 0 && resp.Feedback == "" {
+				return approvePlan(api.ModeDefault, effectivePlan, edited)
+			}
+			action = "revise"
+		case resp.Action == executeEdits || action == "execute_edits":
+			if len(resp.Comments) == 0 && resp.Feedback == "" {
+				return approvePlan(api.ModeAcceptEdits, effectivePlan, edited)
+			}
+			action = "revise"
+		case resp.Action == keep || action == "keep":
+			msg := "The user wants to keep planning. End your turn and wait for their next message."
+			if edited {
+				msg = "The user edited the plan inline and wants to keep planning. Build on their inline edits (edited_plan) alongside any feedback and inline comments; end your turn and wait for their next message."
+			}
+			return revisionResponse("keep", msg, resp, effectivePlan, edited)
+		default:
+			action = "revise"
+		}
+		msg := "The user wants changes: revise the plan to address this feedback and inline comments, then call exit_plan_mode again."
+		if edited {
+			msg = "The user edited the plan inline and wants changes: build on their inline edits (edited_plan) and address any feedback and inline comments, then call exit_plan_mode again."
+		}
+		return revisionResponse(action, msg, resp, effectivePlan, edited)
 	}
 
 	switch answer = strings.TrimSpace(answer); answer {
@@ -337,7 +358,7 @@ func handlePlanReviewAnswer(ws *Workspace, sessionID string, g *PlanGate, plan, 
 		if answer == executeEdits {
 			mode = api.ModeAcceptEdits
 		}
-		return approvePlan(mode)
+		return approvePlan(mode, plan, false)
 	case keep, "":
 		g.mu.Lock()
 		g.comments = nil

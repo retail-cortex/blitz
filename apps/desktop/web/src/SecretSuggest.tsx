@@ -112,8 +112,14 @@ export function SuggestTextarea({
   value,
   onValue,
   workspace,
+  textareaRef,
   ...rest
-}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & { value: string; onValue: (v: string) => void; workspace: string }) {
+}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> & {
+  value: string;
+  onValue: (v: string) => void;
+  workspace: string;
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+}) {
   const [el, setEl] = useState<HTMLTextAreaElement | null>(null);
   const ref = { current: el };
   const s = useSecretSuggest(value, onValue, ref, workspace);
@@ -122,13 +128,19 @@ export function SuggestTextarea({
     <div className="suggest-field">
       <textarea
         {...rest}
-        ref={setEl}
+        ref={(node) => {
+          setEl(node);
+          if (textareaRef) textareaRef.current = node;
+        }}
         value={value}
         onChange={(e) => {
           onValue(e.target.value);
           s.trackCaret(e);
         }}
-        onSelect={s.trackCaret}
+        onSelect={(e) => {
+          s.trackCaret(e);
+          rest.onSelect?.(e);
+        }}
         onKeyDown={(e) => {
           if (s.onKeyDown(e)) return;
           rest.onKeyDown?.(e);

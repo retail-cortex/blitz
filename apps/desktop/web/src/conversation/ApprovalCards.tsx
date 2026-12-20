@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { mdiChevronUp, mdiFileCompare, mdiHelpCircleOutline, mdiInformationOutline, mdiShieldAlertOutline } from "@mdi/js";
 import { Button, Icon, IconButton } from "@blitz/webui";
 import { DiffView } from "../Changes";
@@ -71,12 +71,13 @@ export function ApprovalCard({ req, onDecide, who, autoFocus = true }: { req: Ap
 }
 
 /** A question card presented to the user (choices, multi-select, free text, or secret). */
-export function QuestionCard({ q, onAnswer, who, autoFocus = true }: { q: Question; onAnswer: (a: string) => void; who?: string; autoFocus?: boolean }) {
+export function QuestionCard({ q, onAnswer, dir, who, autoFocus = true }: { q: Question; onAnswer: (a: string) => void; dir?: string; who?: string; autoFocus?: boolean }) {
   const [text, setText] = useState("");
   // A multi-select question: the options chosen, sent together (one per line).
   const [chosen, setChosen] = useState<string[]>([]);
   const toggle = (o: string) => setChosen((c) => (c.includes(o) ? c.filter((x) => x !== o) : [...c, o]));
   const planReview = extractPlanReview(q);
+  const planSubmitRef = useRef<((feedback: string) => boolean) | null>(null);
   // A plan review lists "carry it out" first: make that the primary choice.
   return (
     <div className={`card question ${who ? "task-request" : ""}`} role="alertdialog" aria-label={t("desktop.question.title")}>
@@ -88,7 +89,7 @@ export function QuestionCard({ q, onAnswer, who, autoFocus = true }: { q: Questi
         </div>
       </div>
       {planReview ? (
-        <PlanReviewBox review={planReview} feedback={text} onAnswer={onAnswer} />
+        <PlanReviewBox review={planReview} feedback={text} onAnswer={onAnswer} dir={dir} submitFeedbackRef={planSubmitRef} />
       ) : (
         <>
           <div className="question-text">
@@ -141,7 +142,10 @@ export function QuestionCard({ q, onAnswer, who, autoFocus = true }: { q: Questi
         className="row"
         onSubmit={(e) => {
           e.preventDefault();
-          if (text.trim()) onAnswer(text.trim());
+          const trimmed = text.trim();
+          if (!trimmed) return;
+          if (planReview && planSubmitRef.current?.(trimmed)) return;
+          onAnswer(trimmed);
         }}
       >
         {/* A secret's value: typed hidden, sent to Blitz's secret store, never shown or given to the model (spec_060 DRV-05). */}

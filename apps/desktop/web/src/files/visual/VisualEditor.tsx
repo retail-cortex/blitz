@@ -209,6 +209,8 @@ interface Props {
   onResolveComment?: (id: string, resolved: boolean, resolution: string) => Promise<void> | void;
   /** Attaches an inline spec review comment to the chat composer. */
   onAttachComment?: (c: SpecReviewComment) => void;
+  /** Deletes an inline review comment (e.g. a pending plan review comment). */
+  onDeleteComment?: (id: string) => void;
 }
 
 /** A Markdown file, edited in its rendered form. */
@@ -229,6 +231,7 @@ export function VisualEditor({
   comments = [],
   onResolveComment,
   onAttachComment,
+  onDeleteComment,
 }: Props) {
   const snack = useSnackbar();
   const parsed = useRef<Parsed | null>(null);
@@ -278,6 +281,7 @@ export function VisualEditor({
     },
     onResolve: onResolveComment,
     onAttach: onAttachComment,
+    onDelete: onDeleteComment,
     onReply: (pos, startLine, requirementId, snippet) => {
       setCommenting({ startLine, endLine: startLine, snippet, requirementId, from: pos });
     },
@@ -538,8 +542,9 @@ export function VisualEditor({
     inlineCommentsRef.current.parsed = parsed.current;
     inlineCommentsRef.current.comments = comments;
     inlineCommentsRef.current.expanded = expandedComments;
+    inlineCommentsRef.current.onDelete = onDeleteComment;
     editor.view.dispatch(editor.state.tr.setMeta(inlineCommentsKey, true).setMeta("addToHistory", false));
-  }, [editor, comments, expandedComments, text]);
+  }, [editor, comments, expandedComments, text, onDeleteComment]);
 
   if (!editor || editor.isDestroyed) return null;
   const open: Openers = {

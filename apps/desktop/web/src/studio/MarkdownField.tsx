@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { lazy, Suspense, useId, useState, type ReactNode } from "react";
+import { lazy, Suspense, useId, useState, type ReactNode, type RefObject } from "react";
 import { Segmented } from "@blitz/webui";
 import { t } from "../i18n";
 import type { VisualReviewComment } from "../files/visual/reviewComment";
@@ -45,20 +45,28 @@ export function MarkdownField({
   error,
   value,
   onValue,
-  dir,
+  dir = "",
   path = "prompt.md",
-  workspace,
+  workspace = "",
   placeholder,
   rows = 8,
   height,
   disabled,
   tools,
+  headerTools,
+  defaultView,
+  view: controlledView,
+  onViewChange,
+  textareaRef,
+  textareaClassName,
+  visualFallback = null,
   onSave,
   onComment,
   allowBlocking,
   comments,
   onResolveComment,
   onAttachComment,
+  onDeleteComment,
 }: {
   label: string;
   supporting?: ReactNode;
@@ -66,10 +74,10 @@ export function MarkdownField({
   value: string;
   onValue: (v: string) => void;
   /** The workspace's folder: links and pictures are relative to path in it. */
-  dir: string;
+  dir?: string;
   path?: string;
   /** The workspace whose secrets Source suggests ("" for none). */
-  workspace: string;
+  workspace?: string;
   placeholder?: string;
   rows?: number;
   /** Visual's height, in pixels (else from rows). */
@@ -77,6 +85,20 @@ export function MarkdownField({
   disabled?: boolean;
   /** Under the field, on the right: Redraft and the like. */
   tools?: ReactNode;
+  /** In the header row, beside the Visual | Source toggle (e.g. Edited / Reset). */
+  headerTools?: ReactNode;
+  /** Initial view when isolated from Studio's shared lastView. */
+  defaultView?: MarkdownView;
+  /** Controlled Visual | Source view (does not overwrite Studio's shared lastView). */
+  view?: MarkdownView;
+  /** Called whenever the user switches between Visual and Source. */
+  onViewChange?: (v: MarkdownView) => void;
+  /** Ref to the Source-mode textarea element (e.g. to read selection offsets). */
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  /** Extra class name(s) applied to the Source-mode textarea. */
+  textareaClassName?: string;
+  /** Fallback shown while the lazy VisualEditor chunk loads. */
+  visualFallback?: ReactNode;
   /** ⌘S in Visual. */
   onSave?: () => void;
   /** Handles an inline review comment from VisualEditor (Implements: REV-01). */
@@ -89,17 +111,30 @@ export function MarkdownField({
   onResolveComment?: (id: string, resolved: boolean, resolution: string) => Promise<void> | void;
   /** Attaches an inline spec review comment to the chat composer. */
   onAttachComment?: (c: SpecReviewComment) => void;
+  /** Deletes an inline review comment inside VisualEditor. */
+  onDeleteComment?: (id: string) => void;
 }) {
   const id = useId();
-  const [view, setView] = useState<MarkdownView>(lastView);
-  const visual = view === "visual" && !disabled && !!dir;
+  const controlled = controlledView !== undefined;
+  const isolated = controlled || onViewChange !== undefined || defaultView !== undefined;
+  const [innerView, setInnerView] = useState<MarkdownView>(defaultView ?? lastView);
+  const view = controlled ? controlledView : innerView;
+  const canVisual = !disabled && (!!dir || isolated);
+  const visual = view === "visual" && canVisual;
+  const switchView = (v: MarkdownView) => {
+    if (!isolated) lastView = v;
+    if (!controlled) setInnerView(v);
+    onViewChange?.(v);
+  };
+  const sourceClass = textareaClassName ? `input agent-prompt ${textareaClassName}` : "input agent-prompt";
   return (
     <div className="field markdown-field">
       <div className="row markdown-field-head">
         <label htmlFor={id} className="spacer">
           {label}
         </label>
-        {!disabled && !!dir && (
+        {headerTools}
+        {canVisual && (
           <Segmented<MarkdownView>
             small
             label={t("desktop.files.view_as")}
@@ -108,16 +143,13 @@ export function MarkdownField({
               { value: "visual", label: t("desktop.files.visual") },
               { value: "source", label: t("desktop.files.source") },
             ]}
-            onChange={(v) => {
-              lastView = v;
-              setView(v);
-            }}
+            onChange={switchView}
           />
         )}
       </div>
       {visual ? (
         <div id={id} className="preview preview-markdown visual-host markdown-field-visual" style={{ height: height ?? Math.max(200, rows * 26 + 64), ["--placeholder" as string]: JSON.stringify(placeholder ?? "") }}>
-          <Suspense fallback={null}>
+          <Suspense fallback={visualFallback}>
             <VisualEditor
               dir={dir}
               path={path}
@@ -130,11 +162,23 @@ export function MarkdownField({
               comments={comments}
               onResolveComment={onResolveComment}
               onAttachComment={onAttachComment}
+              onDeleteComment={onDeleteComment}
             />
           </Suspense>
         </div>
       ) : (
-        <SuggestTextarea id={id} className="input agent-prompt" value={value} rows={rows} spellCheck={false} placeholder={placeholder} disabled={disabled} onValue={onValue} workspace={workspace} />
+        <SuggestTextarea
+          id={id}
+          textareaRef={textareaRef}
+          className={sourceClass}
+          value={value}
+          rows={rows}
+          spellCheck={false}
+          placeholder={placeholder}
+          disabled={disabled}
+          onValue={onValue}
+          workspace={workspace}
+        />
       )}
       {error ? <span className="supporting error-text">{error}</span> : supporting && <span className="supporting">{supporting}</span>}
       {tools && <div className="row markdown-field-tools">{tools}</div>}

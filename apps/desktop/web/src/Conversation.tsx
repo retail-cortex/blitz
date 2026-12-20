@@ -826,12 +826,12 @@ export function Conversation({
                 )}
                 <div className="pending" ref={pendingRef}>
                   {pending?.kind === "approval" && <ApprovalCard req={pending.req} onDecide={decide} />}
-                  {pending?.kind === "question" && <QuestionCard q={pending.q} onAnswer={answer} />}
+                  {pending?.kind === "question" && <QuestionCard dir={dir} q={pending.q} onAnswer={answer} />}
                   {taskRequests.map((r) =>
                     r.approval ? (
                       <ApprovalCard key={r.id} who={r.who} req={r.approval} autoFocus={false} onDecide={(decision) => answerTask(r, { decision })} />
                     ) : (
-                      <QuestionCard key={r.id} who={r.who} q={r.question!} autoFocus={false} onAnswer={(text) => answerTask(r, { text })} />
+                      <QuestionCard key={r.id} dir={dir} who={r.who} q={r.question!} autoFocus={false} onAnswer={(text) => answerTask(r, { text })} />
                     ),
                   )}
                 </div>

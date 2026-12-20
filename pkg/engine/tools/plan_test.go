@@ -259,3 +259,253 @@ func TestExitPlanModeStructuredComments(t *testing.T) {
 	assert.True(t, approved)
 	assert.Equal(t, api.ModeDefault, mode)
 }
+
+func TestParsePlanReviewAnswerPlanField(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      string
+		wantOK   bool
+		wantPlan string
+	}{
+		{
+			name:     "plan only payload is valid and trimmed",
+			raw:      `{"plan":"  # Edited Plan\n1. Step A  \n"}`,
+			wantOK:   true,
+			wantPlan: "# Edited Plan\n1. Step A",
+		},
+		{
+			name:     "action with edited plan trims plan",
+			raw:      `{"action":"execute","plan":"\n1. Keep A\n2. Change B\n"}`,
+			wantOK:   true,
+			wantPlan: "1. Keep A\n2. Change B",
+		},
+		{
+			name:   "whitespace-only plan with empty fields is rejected",
+			raw:    `{"action":"  ","feedback":" ","plan":"  \n\t  "}`,
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ParsePlanReviewAnswer(tc.raw)
+			require.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.wantPlan, got.Plan)
+		})
+	}
+}
+
+// Proves REV-02: inline-edited plans are saved, stored on PlanGate, and
+// surfaced in exit_plan_mode tool outputs on approval, revision, and keep,
+// while unedited plans and plain-text answers remain backwards-compatible.
+func TestExitPlanModeInlineEditedPlan(t *testing.T) {
+	const origPlan = "1. Add RPCs\n2. Wire UI\n3. Run tests"
+	const editedPlan = "1. Add RPCs\n2. Wire Visual Editor\n3. Run race tests"
+
+	t.Run("approve with edited plan", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			action   string
+			wantMode api.PermissionMode
+		}{
+			{name: "execute", action: "execute", wantMode: api.ModeDefault},
+			{name: "execute_edits", action: "execute_edits", wantMode: api.ModeAcceptEdits},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ws, dir := newTestWorkspace(t)
+				hooks := NewHooks(Policy{})
+				hooks.SetUserPrompter(func(_ context.Context, _ string, _ []string) (string, error) {
+					return EncodePlanReviewAnswer(PlanReviewResponse{
+						Action: tc.action,
+						Plan:   "  " + editedPlan + "\n",
+					}), nil
+				})
+				exit := toolOf(t)(NewExitPlanModeTool(ws, hooks))
+				g := NewPlanGate(true)
+
+				out, err := exit.Run(planContext(context.Background(), g), map[string]any{"plan": origPlan})
+				require.NoError(t, err)
+
+				assert.Equal(t, true, out["approved"])
+				assert.Equal(t, true, out["plan_edited"])
+				assert.Equal(t, editedPlan, out["updated_plan"])
+				assert.Contains(t, out["message"], "edited and approved")
+				assert.Contains(t, out["message"], "updated_plan")
+				assert.False(t, g.Planning())
+				assert.Empty(t, g.Comments())
+
+				planFile, ok := out["plan_file"].(string)
+				require.True(t, ok)
+				require.NotEmpty(t, planFile)
+
+				saved, readErr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(planFile)))
+				require.NoError(t, readErr)
+				assert.Equal(t, editedPlan+"\n", string(saved))
+
+				gotPlan, gotPath, gotMode, approved := g.Take()
+				assert.True(t, approved)
+				assert.Equal(t, editedPlan, gotPlan)
+				assert.Equal(t, planFile, gotPath)
+				assert.Equal(t, tc.wantMode, gotMode)
+			})
+		}
+	})
+
+	t.Run("revise or keep with edited plan and comments", func(t *testing.T) {
+		cases := []struct {
+			name         string
+			resp         PlanReviewResponse
+			wantAction   string
+			wantComments int
+			wantSubstr   []string
+		}{
+			{
+				name: "revise with edited plan and comments",
+				resp: PlanReviewResponse{
+					Action:   "revise",
+					Feedback: "Also verify mobile width",
+					Plan:     editedPlan,
+					Comments: []PlanInlineComment{
+						{StartLine: 2, Snippet: "2. Wire Visual Editor", Comment: "Include Source toggle"},
+					},
+				},
+				wantAction:   "revise",
+				wantComments: 1,
+				wantSubstr:   []string{"edited_plan", "Also verify mobile width", "Line 2:", "Include Source toggle"},
+			},
+			{
+				name: "keep with edited plan and comments",
+				resp: PlanReviewResponse{
+					Action: "keep",
+					Plan:   editedPlan,
+					Comments: []PlanInlineComment{
+						{StartLine: 1, EndLine: 2, Comment: "Check RPC schema first"},
+					},
+				},
+				wantAction:   "keep",
+				wantComments: 1,
+				wantSubstr:   []string{"edited_plan", "Lines 1-2:", "Check RPC schema first"},
+			},
+			{
+				name: "execute with edited plan and comment coerces to revise",
+				resp: PlanReviewResponse{
+					Action: "execute",
+					Plan:   editedPlan,
+					Comments: []PlanInlineComment{
+						{StartLine: 3, Comment: "Add preflight step"},
+					},
+				},
+				wantAction:   "revise",
+				wantComments: 1,
+				wantSubstr:   []string{"edited_plan", "Line 3:", "Add preflight step"},
+			},
+			{
+				name: "plan-only payload without action routes to revise",
+				resp: PlanReviewResponse{
+					Plan: editedPlan,
+				},
+				wantAction:   "revise",
+				wantComments: 0,
+				wantSubstr:   []string{"edited_plan"},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ws, _ := newTestWorkspace(t)
+				hooks := NewHooks(Policy{})
+				hooks.SetUserPrompter(func(_ context.Context, _ string, _ []string) (string, error) {
+					return EncodePlanReviewAnswer(tc.resp), nil
+				})
+				exit := toolOf(t)(NewExitPlanModeTool(ws, hooks))
+				g := NewPlanGate(true)
+
+				out, err := exit.Run(planContext(context.Background(), g), map[string]any{"plan": origPlan})
+				require.NoError(t, err)
+
+				assert.Equal(t, false, out["approved"])
+				assert.Equal(t, tc.wantAction, out["action"])
+				assert.Equal(t, editedPlan, out["edited_plan"])
+				assert.Contains(t, out["message"], "edited_plan")
+				assert.True(t, g.Planning())
+				assert.Len(t, g.Comments(), tc.wantComments)
+
+				_, _, _, approved := g.Take()
+				assert.False(t, approved)
+
+				fb, ok := out["feedback"].(string)
+				require.True(t, ok)
+				for _, sub := range tc.wantSubstr {
+					assert.Contains(t, fb, sub)
+				}
+			})
+		}
+	})
+
+	t.Run("unedited plan and plain text remain backwards-compatible", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			answerFn func(options []string) string
+			wantMode api.PermissionMode
+		}{
+			{
+				name: "structured execute with whitespace-only diff is not marked edited",
+				answerFn: func(_ []string) string {
+					return EncodePlanReviewAnswer(PlanReviewResponse{
+						Action: "execute",
+						Plan:   "\n  " + origPlan + "  \n\n",
+					})
+				},
+				wantMode: api.ModeDefault,
+			},
+			{
+				name: "plain-text execute option",
+				answerFn: func(options []string) string {
+					return options[0]
+				},
+				wantMode: api.ModeDefault,
+			},
+			{
+				name: "plain-text execute_edits option",
+				answerFn: func(options []string) string {
+					return options[1]
+				},
+				wantMode: api.ModeAcceptEdits,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ws, dir := newTestWorkspace(t)
+				hooks := NewHooks(Policy{})
+				hooks.SetUserPrompter(func(_ context.Context, _ string, options []string) (string, error) {
+					return tc.answerFn(options), nil
+				})
+				exit := toolOf(t)(NewExitPlanModeTool(ws, hooks))
+				g := NewPlanGate(true)
+
+				out, err := exit.Run(planContext(context.Background(), g), map[string]any{"plan": origPlan})
+				require.NoError(t, err)
+
+				assert.Equal(t, true, out["approved"])
+				assert.NotContains(t, out, "plan_edited")
+				assert.NotContains(t, out, "updated_plan")
+				assert.Equal(t, "The user approved the plan. End your turn now with one short sentence; you'll be asked to carry it out next.", out["message"])
+
+				planFile, ok := out["plan_file"].(string)
+				require.True(t, ok)
+				saved, readErr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(planFile)))
+				require.NoError(t, readErr)
+				assert.Equal(t, origPlan+"\n", string(saved))
+
+				gotPlan, gotPath, gotMode, approved := g.Take()
+				assert.True(t, approved)
+				assert.Equal(t, origPlan, gotPlan)
+				assert.Equal(t, planFile, gotPath)
+				assert.Equal(t, tc.wantMode, gotMode)
+			})
+		}
+	})
+}

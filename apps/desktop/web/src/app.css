@@ -533,13 +533,22 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 .inline-comment-badge.is-resolved { background: var(--md-tertiary-container, var(--md-secondary-container)); color: var(--md-on-tertiary-container, var(--md-on-secondary-container)); }
 .inline-comment-icon-btn, .inline-comment-action-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: none; border-radius: 6px; background: transparent; color: var(--md-on-surface-variant); cursor: pointer; font: 500 12px/18px var(--md-font); }
 .inline-comment-icon-btn:hover, .inline-comment-action-btn:hover { background: var(--md-surface-container-high); color: var(--md-on-surface); }
+.plan-review-box { min-width: 0; }
+.plan-review-box .markdown-field { gap: 6px; }
+.plan-review-box .diff-comment-box { margin: 0; }
+.plan-review-box .inline-comment-thread { margin: 0; }
+.plan-review-source { min-height: 220px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--md-mono); font-size: 13px; line-height: 1.55; }
+.plan-review-fallback { margin: 0; padding: 12px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--md-font); font-size: 13px; line-height: 1.55; }
+.plan-review-comments { display: flex; flex-direction: column; gap: 6px; }
+.plan-review-collapsed-thread { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--md-primary) 28%, var(--md-outline-variant)); border-radius: var(--md-shape-full); background: var(--md-surface-container-low); color: var(--md-on-surface-variant); cursor: pointer; font: 500 12px/18px var(--md-font); }
+.plan-review-collapsed-thread:hover { background: var(--md-surface-container-high); color: var(--md-on-surface); }
+.plan-review-edited { font-size: 11px; }
 .plan-review-footer { align-items: center; padding-top: 4px; }
 .spec-comment-form { margin: 0; }
 .spec-comment-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--md-shape-sm); border: 1px solid var(--md-outline-variant); background: var(--md-surface-container-low); }
 .spec-comment-item.is-blocking { border-color: var(--md-error); }
 .spec-comment-item.is-resolved { opacity: 0.72; }
 .spec-comment-item p { margin: 0; }
-.plan-review-lines { max-height: 320px; overflow: auto; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-md); }
 .add-count { color: var(--md-diff-add-fg); font-family: var(--md-mono); font-size: 12px; }
 .del-count { color: var(--md-diff-del-fg); font-family: var(--md-mono); font-size: 12px; margin-left: 4px; }
 
@@ -814,6 +823,7 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 .markdown-field-head { gap: 8px; align-items: center; }
 .markdown-field .markdown-field-visual { flex: none; border: 1px solid var(--md-outline); border-radius: var(--field-radius); background: var(--md-surface-container-lowest); resize: vertical; min-height: 160px; }
 .markdown-field .markdown-field-visual:focus-within { border-color: var(--accent-a); box-shadow: 0 0 0 3px var(--focus-ring); }
+.markdown-field .agent-prompt { white-space: pre-wrap; overflow-wrap: anywhere; }
 .markdown-field-tools { justify-content: flex-end; gap: 8px; }
 /* In a field the document takes the box's width and height, not a page's
    reading column, and an empty one shows the field's placeholder. */
