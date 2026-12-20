@@ -446,6 +446,89 @@ func TestParseSIRunArgs_Invalid(t *testing.T) {
 	}
 }
 
+// TestTokenizeSIArgsAndQuotedRunArgs verifies shell-style quote-aware
+// tokenization for /si run so quoted multi-word eval "..." and easy "..."
+// commands parse cleanly without usage errors (Implements: SIFTA-05).
+func TestTokenizeSIArgsAndQuotedRunArgs(t *testing.T) {
+	tests := []struct {
+		name  string
+		line  string
+		check func(t *testing.T, req api.SelfImproveStartRequest)
+	}{
+		{
+			name: "double-quoted multi-word eval and easy commands",
+			line: `script:.agents/scripts/check.py eval "pytest -q --maxfail=1" easy "python3 -m py_compile check.py" budget 3.00`,
+			check: func(t *testing.T, req api.SelfImproveStartRequest) {
+				assert.Equal(t, "script:.agents/scripts/check.py", req.Target)
+				assert.Equal(t, "code", req.Mode)
+				assert.Equal(t, "pytest -q --maxfail=1", req.EvalCmd)
+				assert.Equal(t, "python3 -m py_compile check.py", req.EasyCmd)
+				assert.InDelta(t, 3.00, req.Settings.MaxCostUSD, 1e-6)
+			},
+		},
+		{
+			name: "single-quoted and escaped double-quoted values",
+			line: `code allow pkg/*.go easy_cmd 'go vet ./...' eval_cmd "go test -run \"TestFoo bar\" ./..."`,
+			check: func(t *testing.T, req api.SelfImproveStartRequest) {
+				assert.Equal(t, "code", req.Target)
+				assert.Equal(t, []string{"pkg/*.go"}, req.AllowPaths)
+				assert.Equal(t, "go vet ./...", req.EasyCmd)
+				assert.Equal(t, `go test -run "TestFoo bar" ./...`, req.EvalCmd)
+			},
+		},
+		{
+			name: "backslash-escaped spaces and include-scripts flag",
+			line: `skill:go-style include-scripts easy go\ vet\ ./...`,
+			check: func(t *testing.T, req api.SelfImproveStartRequest) {
+				assert.Equal(t, "skill:go-style", req.Target)
+				assert.True(t, req.IncludeSkillScripts)
+				assert.Equal(t, "go vet ./...", req.EasyCmd)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, ok := parseSIRunLine(tc.line)
+			require.True(t, ok)
+			tc.check(t, req)
+		})
+	}
+
+	// Whitespace-split raw quoted tokens also rejoin cleanly.
+	req, ok := parseSIRunArgs([]string{"code", "eval", `"pytest`, `-q`, `-k`, `smoke"`, "easy", `'python3`, `check.py'`})
+	require.True(t, ok)
+	assert.Equal(t, "pytest -q -k smoke", req.EvalCmd)
+	assert.Equal(t, "python3 check.py", req.EasyCmd)
+
+	// Invalid quoting returns ok=false.
+	for _, bad := range []string{`code eval "unclosed`, `code easy 'unclosed`, `code eval trailing\`} {
+		_, ok := parseSIRunLine(bad)
+		assert.False(t, ok, "expected parse failure for %q", bad)
+	}
+	_, ok = parseSIRunArgs([]string{"code", "eval", `"unclosed`})
+	assert.False(t, ok)
+
+	// End-to-end HandleCommand parses quoted /si run arguments cleanly (SIFTA-05).
+	b := &siBackend{session: true}
+	out := captureStdout(t, func() {
+		handled, err := HandleCommand(context.Background(), `/si run script:.agents/scripts/check.py eval "pytest -q --maxfail=1" easy 'python3 -m py_compile check.py'`, &App{Workspace: b})
+		require.NoError(t, err)
+		assert.True(t, handled)
+	})
+	assert.NotContains(t, out, "Usage: /si")
+	assert.Equal(t, "script:.agents/scripts/check.py", b.lastStartReq.Target)
+	assert.Equal(t, "pytest -q --maxfail=1", b.lastStartReq.EvalCmd)
+	assert.Equal(t, "python3 -m py_compile check.py", b.lastStartReq.EasyCmd)
+
+	badOut := captureStdout(t, func() {
+		handled, err := HandleCommand(context.Background(), `/si run code eval "unclosed`, &App{Workspace: b})
+		require.NoError(t, err)
+		assert.True(t, handled)
+	})
+	assert.Contains(t, badOut, "Usage: /si")
+}
+
 func TestCmdSI_Settings(t *testing.T) {
 	tests := []struct {
 		name     string

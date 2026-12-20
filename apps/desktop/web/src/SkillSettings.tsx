@@ -15,28 +15,39 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { mdiDeleteOutline, mdiDownload, mdiKeyOutline, mdiMagnify, mdiPlus, mdiRefresh, mdiShieldAlertOutline } from "@mdi/js";
-import { config } from "./api";
+import { mdiDeleteOutline, mdiDownload, mdiFlaskOutline, mdiKeyOutline, mdiMagnify, mdiPlus, mdiRefresh, mdiShieldAlertOutline } from "@mdi/js";
+import { config, workspaces } from "./api";
 import { message } from "./errors";
 import type { BuiltinSkill, InstalledSkill, RegistrySkill, SkillRegistry } from "./gen/blitz/v1/config_pb";
+import type { EvalFile } from "./gen/blitz/v1/workspace_pb";
 import { t, tn } from "./i18n";
 import { SkillReviewDialog } from "./SkillReview";
 import { useApp } from "./state";
+import { evalsForSkill } from "./studio/evalCoverage";
 import { Button, Icon, IconButton, useSnackbar } from "@blitz/webui";
 
 /**
- * Settings › Resources › Skills (spec_013_skills SK-96): the skill registries, such as
+ * Settings › Resources › Skills (spec_013_skills SK-96, EV-40, SKEV-04): the skill registries, such as
  * Castor, the skills they offer, and those installed from them; then the
  * skills Blitz ships with. A skill installs for the user or into the
  * active workspace; open sessions see it at once.
  */
-export function SkillSettings() {
+export function SkillSettings({
+  onEvals,
+  evalsIn = "",
+}: {
+  /** Opens Global Evals scoped to a skill (Implements: SKEV-04, EV-40). */
+  onEvals?: (skill: string) => void;
+  /** Home workspace directory whose global evals cover these skills (Implements: SKEV-04, EV-40). */
+  evalsIn?: string;
+} = {}) {
   const snack = useSnackbar();
   const { prefs } = useApp();
   const active = prefs.workspaces.find((w) => w.dir === prefs.active && w.open)?.dir ?? "";
   const [registries, setRegistries] = useState<SkillRegistry[]>([]);
   const [installed, setInstalled] = useState<InstalledSkill[]>([]);
   const [builtins, setBuiltins] = useState<BuiltinSkill[]>([]);
+  const [evals, setEvals] = useState<EvalFile[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState("");
@@ -63,6 +74,13 @@ export function SkillSettings() {
       () => {}, // the rest of the section works without them
     );
   }, []);
+  useEffect(() => {
+    if (!onEvals || !evalsIn) return;
+    workspaces.listEvals({ workspace: evalsIn }).then(
+      (r) => setEvals(r.evals),
+      () => {},
+    );
+  }, [onEvals, evalsIn]);
 
   // A skill whose scripts wait for review (just installed, or Review scripts).
   const [reviewing, setReviewing] = useState<InstalledSkill | null>(null);
@@ -239,6 +257,12 @@ export function SkillSettings() {
                     {i.dir}
                   </code>
                 </div>
+                {onEvals && (
+                  /* Global skill eval coverage badge & one-click action (Implements: SKEV-04, EV-40). */
+                  <Button small variant="text" icon={mdiFlaskOutline} onClick={() => onEvals(i.name)}>
+                    {evalsForSkill(evals, i.name).length > 0 ? tn("desktop.skills.evals_count", evalsForSkill(evals, i.name).length) : t("desktop.skills.evals_none")}
+                  </Button>
+                )}
                 {i.review && (
                   <Button small icon={mdiShieldAlertOutline} onClick={() => setReviewing(i)}>
                     {t("desktop.review.open")}

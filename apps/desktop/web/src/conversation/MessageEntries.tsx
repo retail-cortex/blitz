@@ -114,9 +114,10 @@ export const EntryView = memo(function EntryView({
         </div>
       );
     case "reflect":
+    case "selfImprove":
     case "shell":
     case "file":
-      return null; // a ReflectCard, a ShellCard or a ModelFile, drawn with the workspace
+      return null; // a ReflectCard, SelfImproveCard, ShellCard or ModelFile, drawn with the workspace (Implements: SIFTU-04, SIFTU-05)
     case "notice":
       return entry.markdown ? (
         <div className={`notice card ${entry.tone}`}>

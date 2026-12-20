@@ -46,6 +46,19 @@ export type Entry =
   | { kind: "notice"; text: string; tone: "info" | "error"; markdown?: boolean }
   // Time to /reflect, said at a chat turn's end (spec_048_harness_learning HE-63).
   | { kind: "reflect"; patterns: number }
+  // Structured SIFT self-improvement nudge card, transient UI-only and never persisted to LLM history (Implements: SIFTU-04, SIFTU-05).
+  | {
+      kind: "selfImprove";
+      target: string;
+      reason: string;
+      patterns: number;
+      codingModel: string;
+      expandModel: string;
+      judgeModel: string;
+      estCostUsd: number;
+      maxCostUsd: number;
+      command: string;
+    }
   // A file the model made: an image it drew, audio (spec_056 CA-71).
   | { kind: "file"; uri: string; name: string; mime: string; size: number }
   // A ! command the user ran from the composer (WorkspaceService.RunShell):
@@ -246,18 +259,21 @@ export function applyEvent(entries: Entry[], ev: TurnEvent): Entry[] {
     case "reflectDue":
       return [...close(entries), { kind: "reflect", patterns: k.value.patterns }];
     case "selfImproveDue": {
+      // Transient structured card in chat; never persisted to LLM message history (Implements: SIFTU-04, SIFTU-05).
       const si = k.value;
       return [
         ...close(entries),
         {
-          kind: "notice",
-          text: t("repl.si_hint", {
-            reason: si.reason,
-            command: si.command,
-            est: si.estCostUsd.toFixed(2),
-            budget: si.maxCostUsd.toFixed(2),
-          }),
-          tone: "info",
+          kind: "selfImprove",
+          target: si.target || "habits",
+          reason: si.reason,
+          patterns: si.patterns,
+          codingModel: si.codingModel,
+          expandModel: si.expandModel,
+          judgeModel: si.judgeModel,
+          estCostUsd: si.estCostUsd,
+          maxCostUsd: si.maxCostUsd,
+          command: si.command,
         },
       ];
     }

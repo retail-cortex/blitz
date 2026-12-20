@@ -20,7 +20,7 @@
 
 import { workspaces } from "../api";
 import { message } from "../errors";
-import type { EvalFile, EvalResult } from "../gen/blitz/v1/workspace_pb";
+import type { EvalFile, EvalResult, SkillInfo } from "../gen/blitz/v1/workspace_pb";
 import { t, tn } from "../i18n";
 
 /** The evals that name agent among their agents. */
@@ -29,7 +29,20 @@ export const evalsForAgent = (evals: EvalFile[], agent: string) => evals.filter(
 /** The evals that give their cases skill. */
 export const evalsForSkill = (evals: EvalFile[], skill: string) => evals.filter((e) => e.skills.includes(skill));
 
-/** A name for an agent's first eval: its own, or with "-evals" when that's taken. */
+/**
+ * Project skills that have neither a covering eval nor any skill scenarios (Implements: SKEV-04, SKEV-05).
+ */
+export function uncoveredSkills(
+  skills: Pick<SkillInfo, "name" | "scenarios" | "project">[],
+  evals: EvalFile[],
+  includeNonProject = false,
+): string[] {
+  return skills
+    .filter((s) => (includeNonProject || s.project) && (s.scenarios ?? 0) === 0 && evalsForSkill(evals, s.name).length === 0)
+    .map((s) => s.name);
+}
+
+/** A name for an agent's or skill's first eval: its own, or with "-evals" when that's taken. */
 export function evalNameFor(agent: string, taken: string[]): string {
   if (!taken.includes(agent)) return agent;
   let name = `${agent}-evals`;
@@ -50,6 +63,35 @@ export function refineRequest(results: EvalResult[], agent: string): string {
 
 /** The agents with results that didn't pass (an error isn't the agent's doing). */
 export const agentsToRefine = (results: EvalResult[]) => [...new Set(results.filter((r) => r.status !== "pass" && r.status !== "error").map((r) => r.agent))];
+
+/**
+ * The skills associated with missed (fail/warn) eval cases or scenarios (Implements: SKEV-07).
+ * Combines explicit eval-level skills with skills observed in failed results.
+ */
+export function skillsToRefine(results: EvalResult[], evalSkills: string[] = []): string[] {
+  const missed = results.filter((r) => r.status !== "pass" && r.status !== "error");
+  if (!missed.length) return [];
+  const names = new Set<string>();
+  for (const s of evalSkills) if (s) names.add(s);
+  for (const r of missed) {
+    for (const s of r.skillsUsed ?? []) if (s) names.add(s);
+  }
+  return [...names];
+}
+
+/**
+ * Builds the instruction-refinement prompt for a skill from missed eval cases or scenarios (Implements: SKEV-07).
+ */
+export function refineSkillRequest(results: EvalResult[], skill: string): string {
+  const missed = results.filter((r) => r.status !== "pass" && r.status !== "error");
+  if (!missed.length) return "";
+  const lines = missed.map((r) => {
+    const why = r.reason ? `\n  Why: ${r.reason}` : "";
+    const used = r.skillsUsed?.length ? `\n  Skills used: ${r.skillsUsed.join(", ")}` : "";
+    return `- Prompt: ${r.prompt}\n  Expected: ${r.expected}\n  It answered: ${r.output || "(nothing)"}${used}${why}`;
+  });
+  return `Improve the instructions and triggers for skill "${skill}" so these missed eval cases/scenarios pass, without regressing existing behavior:\n${lines.join("\n")}`;
+}
 
 /** Runs evals one after another in the background, then says how they went. */
 export async function runInBackground(workspace: string, names: string[], snack: (text: string, opts?: { error?: boolean }) => void) {

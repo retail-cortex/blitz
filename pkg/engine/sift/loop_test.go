@@ -622,3 +622,75 @@ func TestOrchestratorCancelInsideJudge(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, StatusStopped, res2.Checkpoint.Status)
 }
+
+// TestOrchestratorProgressPhasesAndBaselineCancel proves SIFTU-02 structured
+// phase emissions and SIFTU-03 clean stopped-checkpoint persistence on baseline
+// cancellation.
+func TestOrchestratorProgressPhasesAndBaselineCancel(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	t.Run("emits structured phases through completion", func(t *testing.T) {
+		var phases []string
+		orch := NewOrchestrator(RunConfig{
+			RunID: "si-phases", CheckpointDir: t.TempDir(),
+			ExpandConcurrency: 1, EvalConcurrency: 1,
+			CodingPriced: true, ExpandPriced: true, JudgePriced: true, Seed: 21,
+			StartedAt: time.Now().UTC().Add(-time.Second),
+			Settings:  Settings{MaxCostUSD: 5.0, MaxNodes: 2, MaxComparisons: 1, JudgeModel: "j"},
+		}, Callbacks{
+			EvaluateEasy: func(_ context.Context, _ Node) (EvalOutcome, error) {
+				return EvalOutcome{Passed: true, Score: 1}, nil
+			},
+			EvaluateFull: func(_ context.Context, nd Node) (EvalOutcome, error) {
+				score := 0.4
+				if nd.ID > 0 {
+					score = 0.9
+				}
+				return EvalOutcome{Passed: true, Score: score, Usage: api.Usage{Calls: 1, CostUSD: 0.01}}, nil
+			},
+			Expand: func(_ context.Context, _ Node, _ string) (CandidatePatch, error) {
+				return CandidatePatch{Summary: "candidate-1", Files: map[string]string{"a.md": "v1"}, Usage: api.Usage{Calls: 1, CostUSD: 0.01}}, nil
+			},
+			Judge: func(_ context.Context, _ string, _, _ map[string]string) (int, string, api.Usage, error) {
+				return 1, "better", api.Usage{Calls: 1, CostUSD: 0.01}, nil
+			},
+			OnProgress: func(cp Checkpoint) {
+				if cp.Progress != nil {
+					phases = append(phases, cp.Progress.Phase)
+				}
+			},
+		})
+		res, err := orch.Run(context.Background())
+		require.NoError(t, err)
+		require.NotNil(t, res.Checkpoint.Progress)
+		assert.Equal(t, ProgressCompleted, res.Checkpoint.Progress.Phase)
+		assert.Greater(t, res.Checkpoint.Progress.ElapsedSeconds, 0.0)
+		assert.Equal(t, "candidate-1", res.Checkpoint.Progress.LatestNodeSummary)
+		for _, want := range []string{ProgressEvaluating, ProgressCheckpointed, ProgressExpanding, ProgressEasyGate, ProgressJudging, ProgressCompleted} {
+			assert.Contains(t, phases, want)
+		}
+	})
+
+	t.Run("cancel during baseline persists stopped checkpoint", func(t *testing.T) {
+		dir := t.TempDir()
+		ctx, cancel := context.WithCancel(context.Background())
+		orch := NewOrchestrator(RunConfig{
+			RunID: "si-base-cancel", CheckpointDir: dir,
+			CodingPriced: true, ExpandPriced: true, JudgePriced: true, Seed: 22,
+			Settings: Settings{MaxCostUSD: 5.0, MaxNodes: 2},
+		}, Callbacks{
+			EvaluateFull: func(ectx context.Context, _ Node) (EvalOutcome, error) {
+				cancel()
+				return EvalOutcome{}, ectx.Err()
+			},
+		})
+		res, err := orch.Run(ctx)
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, StatusStopped, res.Checkpoint.Status)
+		require.NotNil(t, res.Checkpoint.Progress)
+		assert.Equal(t, ProgressStopped, res.Checkpoint.Progress.Phase)
+		loaded, lerr := LoadCheckpoint(dir, "si-base-cancel")
+		require.NoError(t, lerr)
+		assert.Equal(t, StatusStopped, loaded.Status)
+	})
+}

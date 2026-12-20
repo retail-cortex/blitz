@@ -1,0 +1,413 @@
+{
+  "spec": "017-skill-evals-parity.md",
+  "items": {
+    "SKEV-01": {
+      "text": "`Workspace.DraftEvalCases` (`pkg/engine/evaldraft.go`) and `DraftEvalCasesRequest` (`proto/blitz/v1/workspace.proto`) MUST accept an additive optional `skill` field (preserving `buf breaking` compatibility) to draft `.agents/evals/*.md` cases from a skill's `SKILL.md`, triggers, tools, references, and scripts (with secrets redacted), populating `skills: [\u003cname\u003e]` on the drafted eval.",
+      "fingerprint": "6f150e89896b",
+      "verified_at": "2026-12-19T20:26:26.898428-06:00",
+      "verified_fingerprint": "6f150e89896b",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 33,
+          "kind": "code",
+          "text": "// Implements: SKEV-01, SKEV-02): the suggestions model proposes cases or"
+        },
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 39,
+          "kind": "code",
+          "text": "// skillEvalDraftBrief is the brief for drafting .agents/evals/*.md cases for a skill (Implements: SKEV-01)."
+        },
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 56,
+          "kind": "code",
+          "text": "// skill, Skills is populated with [skill] (Implements: SKEV-01)."
+        },
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 75,
+          "kind": "code",
+          "text": "// [skill] (Implements: SKEV-01). An unknown agent or skill is an error; a"
+        },
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 172,
+          "kind": "code",
+          "text": "// DraftEvalCases and DraftSkillScenarios (Implements: SKEV-01, SKEV-02)."
+        },
+        {
+          "path": "pkg/engine/evals_test.go",
+          "line": 229,
+          "kind": "test",
+          "text": "// redacted and Skills populated (Implements: SKEV-01)."
+        },
+        {
+          "path": "pkg/service/server/evals.go",
+          "line": 272,
+          "kind": "code",
+          "text": "// DraftEvalCases drafts cases for an agent or a skill (Implements: SKEV-01)."
+        },
+        {
+          "path": "pkg/service/server/skillscenarios_test.go",
+          "line": 93,
+          "kind": "test",
+          "text": "// TestSkillEvalParityRPCs verifies DraftEvalCases(skill=...) (SKEV-01),"
+        }
+      ]
+    },
+    "SKEV-02": {
+      "text": "`pkg/engine` and `WorkspaceService` (`proto/blitz/v1/workspace.proto`) MUST provide `DraftSkillScenarios` to draft positive-trigger (`executes: true`), negative-trigger (`executes: false`), and outcome scenarios directly for `.agents/skills/\u003cname\u003e/scenarios/*.md`.",
+      "fingerprint": "22af3c393533",
+      "verified_at": "2026-12-19T20:26:26.898428-06:00",
+      "verified_fingerprint": "22af3c393533",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 33,
+          "kind": "code",
+          "text": "// Implements: SKEV-01, SKEV-02): the suggestions model proposes cases or"
+        },
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 42,
+          "kind": "code",
+          "text": "// skillScenarioDraftBrief is the brief for drafting .agents/skills/\u003cname\u003e/scenarios/*.md (Implements: SKEV-02)."
+        },
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 64,
+          "kind": "code",
+          "text": "// none (Implements: SKEV-02)."
+        },
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 133,
+          "kind": "code",
+          "text": "// and as request asks, saving nothing (Implements: SKEV-02)."
+        },
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 172,
+          "kind": "code",
+          "text": "// DraftEvalCases and DraftSkillScenarios (Implements: SKEV-01, SKEV-02)."
+        },
+        {
+          "path": "pkg/engine/evaldraft.go",
+          "line": 250,
+          "kind": "code",
+          "text": "// (Implements: SKEV-02)."
+        },
+        {
+          "path": "pkg/engine/evals_test.go",
+          "line": 284,
+          "kind": "test",
+          "text": "// (Implements: SKEV-02)."
+        },
+        {
+          "path": "pkg/service/server/skillscenarios.go",
+          "line": 99,
+          "kind": "code",
+          "text": "// them (Implements: SKEV-02)."
+        }
+      ]
+    },
+    "SKEV-03": {
+      "text": "`Workspace.EvalRuns` (`pkg/engine/evals.go`) and `blitz eval --skill \u003cname\u003e` MUST support running and listing covering `.agents/evals/*.md` alongside `skill:\u003cname\u003e` scenario runs.",
+      "fingerprint": "a06231f91dc7",
+      "verified_at": "2026-12-19T20:26:26.898428-06:00",
+      "verified_fingerprint": "a06231f91dc7",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/eval.go",
+          "line": 51,
+          "kind": "code",
+          "text": "any covering .agents/evals/*.md evals targeting that skill (SKEV-03): each"
+        },
+        {
+          "path": "apps/cli/eval.go",
+          "line": 61,
+          "kind": "code",
+          "text": "// SKEV-03: skill:\u003cname\u003e runs both scenarios/*.md and covering .agents/evals/*.md."
+        },
+        {
+          "path": "apps/cli/eval_test.go",
+          "line": 65,
+          "kind": "test",
+          "text": "// SKEV-03: blitz eval --skill \u003cname\u003e runs covering .agents/evals/*.md"
+        },
+        {
+          "path": "pkg/engine/evals.go",
+          "line": 93,
+          "kind": "code",
+          "text": "// (Implements: SKEV-03)."
+        },
+        {
+          "path": "pkg/engine/evals.go",
+          "line": 106,
+          "kind": "code",
+          "text": "// Implements: SKEV-03)."
+        },
+        {
+          "path": "pkg/engine/evals_test.go",
+          "line": 333,
+          "kind": "test",
+          "text": "// .agents/evals/*.md alongside skill:\u003cname\u003e scenario runs (Implements: SKEV-03)."
+        },
+        {
+          "path": "pkg/engine/skillscenarios.go",
+          "line": 162,
+          "kind": "code",
+          "text": "// skill, optionally filtered by caseIDs (Implements: SKEV-03)."
+        },
+        {
+          "path": "pkg/engine/skillscenarios.go",
+          "line": 189,
+          "kind": "code",
+          "text": "// records the run (Implements: SKEV-03)."
+        }
+      ]
+    },
+    "SKEV-04": {
+      "text": "`SkillsPane.tsx` MUST display eval/scenario coverage badges and one-click **Evals** / **Draft evals** actions on skill list rows and detail headers (matching `AgentEditor.tsx` `onEvals`), including global skill eval parity (`EV-40`).",
+      "fingerprint": "cd5e2d9b7055",
+      "verified_at": "2026-12-19T20:26:26.898428-06:00",
+      "verified_fingerprint": "cd5e2d9b7055",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SKEV-04, SKEV-05, SKEV-06, SKEV-07, SKEV-08, and SIFTU-09:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 123,
+          "kind": "test",
+          "text": "describe(\"Skill Evals Parity (SKEV-04..SKEV-08, SIFTU-09)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 124,
+          "kind": "test",
+          "text": "it(\"SkillsPane shows eval/scenario coverage badges, Evals/Draft actions, and Self-Improve trigger (SKEV-04, SIFTU-09)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/SettingsDrawer.tsx",
+          "line": 163,
+          "kind": "code",
+          "text": "// The global agent or skill Evals opens for (from its form; Implements: SKEV-04, EV-40)."
+        },
+        {
+          "path": "apps/desktop/web/src/SettingsDrawer.tsx",
+          "line": 339,
+          "kind": "code",
+          "text": "// The user's global skills (~/.blitz/skills), wired to Global Evals (Implements: SKEV-04, EV-40)."
+        },
+        {
+          "path": "apps/desktop/web/src/SkillSettings.tsx",
+          "line": 30,
+          "kind": "code",
+          "text": "* Settings › Resources › Skills (spec_013_skills SK-96, EV-40, SKEV-04): the skill registries, such as"
+        },
+        {
+          "path": "apps/desktop/web/src/SkillSettings.tsx",
+          "line": 39,
+          "kind": "code",
+          "text": "/** Opens Global Evals scoped to a skill (Implements: SKEV-04, EV-40). */"
+        },
+        {
+          "path": "apps/desktop/web/src/SkillSettings.tsx",
+          "line": 41,
+          "kind": "code",
+          "text": "/** Home workspace directory whose global evals cover these skills (Implements: SKEV-04, EV-40). */"
+        }
+      ]
+    },
+    "SKEV-05": {
+      "text": "`EvalsPane.tsx` and `evalCoverage.ts` MUST expand the uncovered list (`Agents without evals`) to include **Skills without evals or scenarios**, with one-click **Draft evals** targeting the skill; `EvalsPane.tsx` MUST allow filtering evals by agent or skill and toggling `DraftCases` target between Agent and Skill.",
+      "fingerprint": "605cdc65a3cc",
+      "verified_at": "2026-12-19T20:26:26.898428-06:00",
+      "verified_fingerprint": "605cdc65a3cc",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SKEV-04, SKEV-05, SKEV-06, SKEV-07, SKEV-08, and SIFTU-09:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 233,
+          "kind": "test",
+          "text": "it(\"EvalsPane lists uncovered skills, filters by skill, drafts for skill, and offers post-run skill Refine + SIFT (SKEV-05, SKEV-07, SIFTU-09)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/EvalsPane.tsx",
+          "line": 107,
+          "kind": "code",
+          "text": "/** Opens EvalsPane scoped to a skill's eval or drafts one for it (Implements: SKEV-04, SKEV-05). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/EvalsPane.tsx",
+          "line": 128,
+          "kind": "code",
+          "text": "// Filter state for slicing evals by agent or skill (Implements: SKEV-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/EvalsPane.tsx",
+          "line": 136,
+          "kind": "code",
+          "text": "// The draft dialog: for which agent or skill, and whether its cases go into the open eval (Implements: SKEV-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/EvalsPane.tsx",
+          "line": 192,
+          "kind": "code",
+          "text": "// Opened for a skill (from SkillsPane or global SkillSettings): its eval, or a draft of one (Implements: SKEV-04, SKEV-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/EvalsPane.tsx",
+          "line": 329,
+          "kind": "code",
+          "text": "// Skills without covering evals or scenarios (Implements: SKEV-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/EvalsPane.tsx",
+          "line": 336,
+          "kind": "code",
+          "text": "// Drafted cases: a new eval for the agent or skill, or more cases in the open one (Implements: SKEV-05)."
+        }
+      ]
+    },
+    "SKEV-06": {
+      "text": "`SkillScenarios.tsx` MUST provide a **Draft scenarios** button alongside the existing `Try it` and `Keep it` flows.",
+      "fingerprint": "4641d4bb0917",
+      "verified_at": "2026-12-19T20:26:26.898428-06:00",
+      "verified_fingerprint": "4641d4bb0917",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SKEV-04, SKEV-05, SKEV-06, SKEV-07, SKEV-08, and SIFTU-09:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 170,
+          "kind": "test",
+          "text": "it(\"SkillScenarios drafts scenarios via DraftSkillScenarios and surfaces Refine + SIFT on failed runs (SKEV-06, SKEV-07)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillScenarios.tsx",
+          "line": 236,
+          "kind": "code",
+          "text": "/* Draft scenarios with AI alongside Try it / Keep it (Implements: SKEV-06). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillScenarios.tsx",
+          "line": 407,
+          "kind": "code",
+          "text": "/** Dialog to draft positive, negative, and outcome skill scenarios via DraftSkillScenarios (Implements: SKEV-06). */"
+        }
+      ]
+    },
+    "SKEV-07": {
+      "text": "Post-run `Refine` in both `EvalsPane.tsx` and `SkillScenarios.tsx` MUST detect failed skill-scoped cases/scenarios (`skillsToRefine`) and offer **Refine skill instructions** (`DraftButton` with `kind=\"skill\"`) alongside a **Self-Improve with SIFT** CTA (`skill:\u003cname\u003e`).",
+      "fingerprint": "2c820997ad35",
+      "verified_at": "2026-12-19T20:26:26.898428-06:00",
+      "verified_fingerprint": "2c820997ad35",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SKEV-04, SKEV-05, SKEV-06, SKEV-07, SKEV-08, and SIFTU-09:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 170,
+          "kind": "test",
+          "text": "it(\"SkillScenarios drafts scenarios via DraftSkillScenarios and surfaces Refine + SIFT on failed runs (SKEV-06, SKEV-07)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 233,
+          "kind": "test",
+          "text": "it(\"EvalsPane lists uncovered skills, filters by skill, drafts for skill, and offers post-run skill Refine + SIFT (SKEV-05, SKEV-07, SIFTU-09)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/EvalsPane.tsx",
+          "line": 110,
+          "kind": "code",
+          "text": "/** Opens the SIFT Configuration Panel for an artifact target (Implements: SKEV-07, SIFTU-09). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/EvalsPane.tsx",
+          "line": 941,
+          "kind": "code",
+          "text": "* with SIFT CTAs (Implements: SKEV-07, SIFTU-09)."
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillScenarios.tsx",
+          "line": 282,
+          "kind": "code",
+          "text": "/* Post-run skill refinement and SIFT CTA for failed scenarios (Implements: SKEV-07, SIFTU-09). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/evalCoverage.test.ts",
+          "line": 22,
+          "kind": "test",
+          "text": "describe(\"eval coverage (SKEV-04, SKEV-05, SKEV-07)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/evalCoverage.test.ts",
+          "line": 48,
+          "kind": "test",
+          "text": "it(\"asks to refine agents and skills from missed cases (SKEV-07)\", () =\u003e {"
+        }
+      ]
+    },
+    "SKEV-08": {
+      "text": "All new Studio UI strings MUST have full i18n coverage (`desktop.evals.*`, `desktop.scenarios.*`, `desktop.skills.*`), and `apps/desktop` MUST remain isolated from `pkg/engine` (`bazel run //tools:check_deps`).",
+      "fingerprint": "960a7aade067",
+      "verified_at": "2026-12-19T20:26:26.898428-06:00",
+      "verified_fingerprint": "960a7aade067",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SKEV-04, SKEV-05, SKEV-06, SKEV-07, SKEV-08, and SIFTU-09:"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillEvalsParity.test.tsx",
+          "line": 123,
+          "kind": "test",
+          "text": "describe(\"Skill Evals Parity (SKEV-04..SKEV-08, SIFTU-09)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/EvalsPane.tsx",
+          "line": 484,
+          "kind": "code",
+          "text": "/* Skills without evals or scenarios, with one-click Draft evals targeting the skill and i18n copy (Implements: SKEV-05, SKEV-08). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SkillsPane.tsx",
+          "line": 273,
+          "kind": "code",
+          "text": "{/* Skill eval/scenario coverage badge and one-click Evals / Draft evals action using catalog strings (Implements: SKEV-04, SKEV-08). */}"
+        }
+      ]
+    }
+  }
+}

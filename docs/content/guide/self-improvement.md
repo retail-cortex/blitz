@@ -1,0 +1,63 @@
+---
+title: Self-Improvement (SIFT)
+weight: 58
+---
+
+**SIFT** (`/si`) runs a bounded, worktree-isolated self-improvement search over your workspace's harness (habits, prompts, skills, agents) or targeted code. Every run is opt-in, budget-capped, wall-time-capped, and human-gated before any change touches your checkout.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `/si` | Show current session SIFT settings |
+| `/si on` / `/si off` | Enable or disable SIFT for the current session |
+| `/si nudge on\|off` | Toggle automatic recurring-pattern suggestions |
+| `/si recommend [target]` | Preview resolved models, presets, and estimated cost before running |
+| `/si run [target] [flags]` | Start a SIFT run in an isolated git worktree |
+| `/si stop [run-id]` | Stop an active SIFT run |
+| `/si results [run-id]` | List runs and compare candidate nodes (accuracy, Bradley–Terry score, visits) |
+| `/si diff [run-id] <node>` | Inspect the git diff for a candidate node |
+| `/si apply [run-id] <node>` | Apply a chosen candidate node's changes to your workspace |
+
+## Common Flags
+
+- `budget <usd>` — Hard spend cap in USD (default `5.00`).
+- `nodes <n>` — Maximum candidate nodes to explore (default `12`).
+- `targets <n>` — Maximum pairwise judge comparisons (default `6`).
+- `trials <n>` — Consistency trials per evaluation (default `1`).
+- `timeout <duration>` — Hard wall-clock limit (default `30m`), e.g. `/si timeout 15m`.
+- `coding <model>`, `expand <model>`, `judge <model>`, `frontier-judge <model>` — Override per-role models.
+- `allow <path1,path2>` — Restrict which workspace paths SIFT may edit.
+- `eval "<cmd>"` / `easy "<cmd>"` — Verification command(s) for `code` mode.
+
+## Recommendations for Large Workspaces
+
+When a workspace has many agents, skills, and build targets, scope each `/si` run to a single surface:
+
+1. **Target one skill at a time (`skill:<name>`):**
+   ```text
+   /si recommend skill:go
+   /si run skill:go budget 3.00 nodes 8
+   ```
+   Evaluates and refines that skill's `SKILL.md` against its scenarios without touching other skills.
+
+2. **Use `habits` for recurring session friction:**
+   ```text
+   /si run habits budget 5.00 nodes 12
+   ```
+   `habits` mode synthesizes concise regression cases from session patterns and evaluates harness edits (`.agents/AGENTS.md`, `.agents/EXPERIENCE.md`, rules) with LLM judges—it does **not** build or test the whole repository.
+
+3. **Constrain edits with `allow`:**
+   ```text
+   /si run habits allow .agents/agents/coder.md,.agents/skills/go/SKILL.md budget 4.00
+   ```
+
+4. **Keep `code` mode `eval` commands narrow:**
+   In `code` mode, your `eval` command runs in a worktree for each node. Because `/si` splits arguments on whitespace, pass a single-token script (or define a named target in config with `eval_cmd`) rather than a quoted multi-word command, and point it at a specific package rather than the entire monorepo:
+   ```text
+   /si run pkg-sift eval ./tools/test-sift.sh allow pkg/engine/sift/ budget 5.00 nodes 6
+   ```
+
+5. **Always review before applying:**
+   - If a run hits its `budget` or `timeout` cap, check `/si results` first—the best accuracy node and the `judge #1` node may differ.
+   - Inspect both with `/si diff <node>` before running `/si apply <node>`.

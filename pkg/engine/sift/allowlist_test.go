@@ -266,3 +266,132 @@ func TestValidateGitSymlinkModes(t *testing.T) {
 		assert.Contains(t, err.Error(), "120000")
 	})
 }
+
+// TestValidatePatchPaths_MetaEvalAndImmutableSecrets proves the anti-reward-hacking
+// boundary (SIFTA-02) and immutable exclusions including secrets/keychain files
+// and specs (SIFTA-03, SIFTA-06).
+func TestValidatePatchPaths_MetaEvalAndImmutableSecrets(t *testing.T) {
+	isBuiltin := func(name string) bool { return name == "coder" }
+	tests := []struct {
+		name    string
+		mode    string
+		changed []string
+		allow   []string
+		wantErr string
+	}{
+		{
+			name:    "harness mode blocks skill scenarios tampering (SIFTA-02)",
+			mode:    ModeHarness,
+			changed: []string{".agents/skills/notes/scenarios/trigger.md"},
+			allow:   []string{".agents/skills/notes/**"},
+			wantErr: "cannot be modified in harness mode",
+		},
+		{
+			name:    "meta_eval allows targeted eval file (SIFTA-02)",
+			mode:    ModeMetaEval,
+			changed: []string{".agents/evals/basics.md"},
+			allow:   []string{".agents/evals/basics.md"},
+		},
+		{
+			name:    "meta_eval allows targeted skill scenario file (SIFTA-02)",
+			mode:    ModeMetaEval,
+			changed: []string{".agents/skills/notes/scenarios/pos.md"},
+			allow:   []string{".agents/skills/notes/scenarios/*.md"},
+		},
+		{
+			name:    "meta_eval blocks modifying skill SKILL.md even with wide allow (SIFTA-02)",
+			mode:    ModeMetaEval,
+			changed: []string{".agents/skills/notes/SKILL.md"},
+			allow:   []string{"**"},
+			wantErr: "cannot be modified in meta_eval mode",
+		},
+		{
+			name:    "meta_eval blocks modifying agent under test (SIFTA-02)",
+			mode:    ModeMetaEval,
+			changed: []string{".agents/agents/reviewer.md"},
+			allow:   []string{"**"},
+			wantErr: "cannot be modified in meta_eval mode",
+		},
+		{
+			name:    "meta_eval blocks modifying code under test (SIFTA-02)",
+			mode:    ModeMetaEval,
+			changed: []string{"pkg/engine/sift.go"},
+			allow:   []string{"**"},
+			wantErr: "cannot be modified in meta_eval mode",
+		},
+		{
+			name:    "meta_eval respects scoped allow_paths for other evals (SIFTA-02)",
+			mode:    ModeMetaEval,
+			changed: []string{".agents/evals/other.md"},
+			allow:   []string{".agents/evals/basics.md"},
+			wantErr: "outside allow_paths",
+		},
+		{
+			name:    "immutable blocks .env in code mode (SIFTA-03)",
+			mode:    ModeCode,
+			changed: []string{".env"},
+			allow:   []string{"**"},
+			wantErr: "immutable deny-list",
+		},
+		{
+			name:    "immutable blocks nested .env.local (SIFTA-03)",
+			mode:    ModeCode,
+			changed: []string{"apps/web/.env.local"},
+			allow:   []string{"**"},
+			wantErr: "immutable deny-list",
+		},
+		{
+			name:    "immutable blocks private key and keychain files (SIFTA-03)",
+			mode:    ModeCode,
+			changed: []string{"certs/server.key"},
+			allow:   []string{"**"},
+			wantErr: "immutable deny-list",
+		},
+		{
+			name:    "immutable blocks keychain-db (SIFTA-03)",
+			mode:    ModeCode,
+			changed: []string{"local/login.keychain-db"},
+			allow:   []string{"**"},
+			wantErr: "immutable deny-list",
+		},
+		{
+			name:    "immutable blocks .agents/.ledger (SIFTA-03)",
+			mode:    ModeHarness,
+			changed: []string{".agents/.ledger/events.jsonl"},
+			allow:   []string{".agents/**"},
+			wantErr: "immutable deny-list",
+		},
+		{
+			name:    "immutable blocks .blitz (SIFTA-03)",
+			mode:    ModeCode,
+			changed: []string{".blitz/config.toml"},
+			allow:   []string{"**"},
+			wantErr: "immutable deny-list",
+		},
+		{
+			name:    "immutable blocks .git (SIFTA-03)",
+			mode:    ModeCode,
+			changed: []string{".git/config"},
+			allow:   []string{"**"},
+			wantErr: "immutable deny-list",
+		},
+		{
+			name:    "guardrail named secrets.md remains editable when targeted (SIFTA-01, SIFTA-03)",
+			mode:    ModeHarness,
+			changed: []string{".agents/guardrails/secrets.md"},
+			allow:   []string{".agents/guardrails/secrets.md"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidatePatchPaths(tc.mode, tc.changed, tc.allow, nil, isBuiltin)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}

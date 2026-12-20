@@ -16,12 +16,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { mdiCheckCircleOutline, mdiCloseCircleOutline, mdiContentSaveOutline, mdiDeleteOutline, mdiPencilOutline, mdiPlay, mdiPlus, mdiStop, mdiTestTube } from "@mdi/js";
+import { mdiAutoFix, mdiCheckCircleOutline, mdiCloseCircleOutline, mdiContentSaveOutline, mdiCreationOutline, mdiDeleteOutline, mdiLoading, mdiPencilOutline, mdiPlay, mdiPlus, mdiStop, mdiTestTube } from "@mdi/js";
 import { workspaces } from "../api";
 import { message } from "../errors";
 import { t, tn } from "../i18n";
 import type { SkillFile, SkillScenario, TrySkillResponse } from "../gen/blitz/v1/workspace_pb";
 import { Button, Dialog, Field, Icon, IconButton, Switch, useSnackbar } from "@blitz/webui";
+import { DraftButton } from "./Draft";
+import { refineSkillRequest, skillsToRefine } from "./evalCoverage";
 import { defaultThreshold, money, resultsCost } from "./evalForm";
 import { useEvalFollow } from "./evalFollow";
 import { ConfirmDialog } from "./paneParts";
@@ -47,7 +49,21 @@ interface ScenarioForm {
  * listed with **Run all**, which runs them in the background as the eval
  * "skill:<name>" and follows the run (again when the tab opens).
  */
-export function SkillScenarios({ workspace, file, agents, changed, onChanged }: { workspace: string; file: SkillFile; agents: string[]; changed: boolean; onChanged: () => void }) {
+export function SkillScenarios({
+  workspace,
+  file,
+  agents,
+  changed,
+  onChanged,
+  onSelfImprove,
+}: {
+  workspace: string;
+  file: SkillFile;
+  agents: string[];
+  changed: boolean;
+  onChanged: () => void;
+  onSelfImprove?: (target: string) => void;
+}) {
   const snack = useSnackbar();
   const skill = file.skill?.name ?? "";
   const editable = file.editable;
@@ -59,6 +75,7 @@ export function SkillScenarios({ workspace, file, agents, changed, onChanged }: 
   const [trying, setTrying] = useState(false);
   const [tried, setTried] = useState<TrySkillResponse | null>(null);
   const [editing, setEditing] = useState<{ form: ScenarioForm; previous: string } | null>(null);
+  const [drafting, setDrafting] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [deleting, setDeleting] = useState("");
 
@@ -215,6 +232,12 @@ export function SkillScenarios({ workspace, file, agents, changed, onChanged }: 
       <section className="stack" style={{ gap: 6 }}>
         <div className="row" style={{ gap: 8 }}>
           <span className="t-title-sm spacer">{tn("desktop.scenarios.count", list.length)}</span>
+          {editable && (
+            /* Draft scenarios with AI alongside Try it / Keep it (Implements: SKEV-06). */
+            <Button small icon={mdiCreationOutline} onClick={() => setDrafting(true)}>
+              {t("desktop.scenarios.draft")}
+            </Button>
+          )}
           {editable && <IconButton icon={mdiPlus} label={t("desktop.scenarios.new")} small onClick={startNew} />}
           {running ? (
             <Button icon={mdiStop} disabled={!live?.run?.id} onClick={() => void stop()}>
@@ -255,10 +278,65 @@ export function SkillScenarios({ workspace, file, agents, changed, onChanged }: 
               {live.results.length > 0 && <span className="t-body-sm muted">{t(running ? "desktop.evals.cost_so_far" : "desktop.evals.cost", { cost: money(resultsCost(live.results)) })}</span>}
             </div>
             {running && <progress className="eval-progress" max={live.total} value={live.results.length} aria-label={t("desktop.evals.progress")} />}
+            {!running && skillsToRefine(live.results, [skill]).length > 0 && (
+              /* Post-run skill refinement and SIFT CTA for failed scenarios (Implements: SKEV-07, SIFTU-09). */
+              <div className="row wrap" style={{ gap: 8 }}>
+                {editable && file.spec && (
+                  <DraftButton
+                    workspace={workspace}
+                    kind="skill"
+                    name={skill}
+                    description={file.spec.description}
+                    current={file.spec.instructions}
+                    request={refineSkillRequest(live.results, skill)}
+                    label={t("desktop.scenarios.refine_skill", { skill })}
+                    onUse={(text) => {
+                      void (async () => {
+                        try {
+                          const r = await workspaces.saveSkill({
+                            workspace,
+                            previousName: skill,
+                            hash: file.hash,
+                            skill: { ...file.spec!, instructions: text },
+                          });
+                          if (r.problems.length) return snack(r.problems.join("; "), { error: true });
+                          snack(t("desktop.evals.refined_skill", { skill }));
+                          onChanged();
+                        } catch (e) {
+                          snack(message(e), { error: true });
+                        }
+                      })();
+                    }}
+                  />
+                )}
+                {onSelfImprove && (
+                  <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`skill:${skill}`)}>
+                    {t("desktop.scenarios.sift_skill")}
+                  </Button>
+                )}
+              </div>
+            )}
             <Results results={live.results} />
           </section>
         )}
       </section>
+
+      {drafting &&
+        createPortal(
+          <DraftScenariosDialog
+            workspace={workspace}
+            skill={skill}
+            existing={list}
+            onClose={() => setDrafting(false)}
+            onSaved={async (count) => {
+              setDrafting(false);
+              snack(tn("desktop.scenarios.drafted", count));
+              await load();
+              onChanged();
+            }}
+          />,
+          document.body,
+        )}
 
       {editing &&
         createPortal(
@@ -323,5 +401,150 @@ export function SkillScenarios({ workspace, file, agents, changed, onChanged }: 
         </ConfirmDialog>
       )}
     </div>
+  );
+}
+
+/** Dialog to draft positive, negative, and outcome skill scenarios via DraftSkillScenarios (Implements: SKEV-06). */
+function DraftScenariosDialog({
+  workspace,
+  skill,
+  existing,
+  onClose,
+  onSaved,
+}: {
+  workspace: string;
+  skill: string;
+  existing: SkillScenario[];
+  onClose: () => void;
+  onSaved: (count: number) => Promise<void> | void;
+}) {
+  const [request, setRequest] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [drafted, setDrafted] = useState<SkillScenario[] | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  const draft = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await workspaces.draftSkillScenarios({ workspace, skill, request: request.trim(), existing });
+      if (r.problem) {
+        setError(r.problem);
+        return;
+      }
+      if (r.scenarios.length === 0) {
+        setError(t("desktop.scenarios.draft_empty"));
+        return;
+      }
+      setDrafted(r.scenarios);
+      setSelected(new Set(r.scenarios.map((s) => s.name)));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggle = (name: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  const saveAll = async () => {
+    if (!drafted || saving) return;
+    const chosen = drafted.filter((s) => selected.has(s.name));
+    if (!chosen.length) return;
+    setSaving(true);
+    setError("");
+    try {
+      let saved = 0;
+      for (const sc of chosen) {
+        const r = await workspaces.saveSkillScenario({
+          workspace,
+          skill,
+          previousName: "",
+          scenario: {
+            name: sc.name,
+            description: sc.description,
+            prompt: sc.prompt,
+            executes: sc.executes,
+            expectedSkills: sc.executes ? sc.expectedSkills : [],
+            threshold: sc.threshold || defaultThreshold,
+            outcome: sc.outcome,
+          },
+        });
+        if (r.problems.length) {
+          setError(r.problems.join("; "));
+          return;
+        }
+        saved++;
+      }
+      await onSaved(saved);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={t("desktop.scenarios.draft_title", { skill })}
+      icon={mdiCreationOutline}
+      wide={Boolean(drafted)}
+      onClose={onClose}
+      footer={
+        drafted ? (
+          <>
+            <Button onClick={() => setDrafted(null)} disabled={saving}>
+              {t("desktop.draft.again")}
+            </Button>
+            <Button variant="filled" icon={mdiContentSaveOutline} disabled={saving || selected.size === 0} onClick={() => void saveAll()}>
+              {t("desktop.scenarios.draft_save")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={onClose}>{t("desktop.cancel")}</Button>
+            <Button variant="filled" icon={busy ? mdiLoading : mdiCreationOutline} iconSpin={busy} disabled={busy} onClick={() => void draft()}>
+              {busy ? t("desktop.draft.drafting") : t("desktop.scenarios.draft_go")}
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="stack" style={{ gap: 12 }}>
+        <p className="t-body-sm muted">{t("desktop.scenarios.draft_hint")}</p>
+        {!drafted ? (
+          <Field label={t("desktop.scenarios.draft_request")}>
+            {(id) => <textarea id={id} className="input" rows={3} value={request} placeholder={t("desktop.scenarios.draft_request_placeholder")} onChange={(e) => setRequest(e.target.value)} />}
+          </Field>
+        ) : (
+          <div className="list">
+            {drafted.map((sc) => (
+              <label key={sc.name} className="list-item">
+                <input type="checkbox" checked={selected.has(sc.name)} onChange={() => toggle(sc.name)} />
+                <span className="lines spacer">
+                  <span className="ellipsis">
+                    <span className="mono">{sc.name}</span>
+                    {sc.description && ` · ${sc.description}`}
+                  </span>
+                  <small className="ellipsis">
+                    {[t(sc.executes ? "desktop.scenarios.should_use" : "desktop.scenarios.should_not_use"), sc.prompt.split("\n")[0]].filter(Boolean).join(" · ")}
+                  </small>
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+        {error && <p className="error-text">{error}</p>}
+      </div>
+    </Dialog>
   );
 }

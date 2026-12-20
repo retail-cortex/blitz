@@ -1,0 +1,347 @@
+{
+  "spec": "018-sift-artifact-targets.md",
+  "items": {
+    "SIFTA-01": {
+      "text": "SIFT MUST resolve typed artifact targets (`\u003ckind\u003e:\u003cname\u003e`) and auto-scope default `AllowPaths` strictly to the targeted artifact's files so runs never drift across unrelated workspace artifacts:",
+      "fingerprint": "c8733ba496e7",
+      "verified_at": "2026-12-19T20:26:26.898459-06:00",
+      "verified_fingerprint": "c8733ba496e7",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 29,
+          "kind": "code",
+          "text": "// Artifact target kinds for SIFT self-improvement (Implements: SIFTA-01, SIFTA-02, SIFTA-04)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 52,
+          "kind": "code",
+          "text": "// (Implements: SIFTA-01, SIFTA-02, SIFTA-04)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 92,
+          "kind": "code",
+          "text": "// DefaultAllowPaths (Implements: SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 209,
+          "kind": "code",
+          "text": "// (Implements: SIFTA-01)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 319,
+          "kind": "code",
+          "text": "// failure/edge-case handling, and habit alignment; Implements: SIFTA-01)."
+        },
+        {
+          "path": "pkg/engine/sift/targets_test.go",
+          "line": 28,
+          "kind": "test",
+          "text": "// SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/targets_test.go",
+          "line": 218,
+          "kind": "test",
+          "text": "// dry-run rubric scoring (SIFTA-01), artifact case synthesis (SIFTA-01), and"
+        },
+        {
+          "path": "pkg/engine/sift/targets_test.go",
+          "line": 253,
+          "kind": "test",
+          "text": "// ScoreDryRunRubric (SIFTA-01): workflow/worker/command evaluation."
+        }
+      ]
+    },
+    "SIFTA-02": {
+      "text": "**Meta-Eval Improvement Mode (`eval:\u003cname\u003e` and `scenarios:\u003cskill\u003e`)**:",
+      "fingerprint": "32fd48b646fc",
+      "verified_at": "2026-12-19T20:26:26.898459-06:00",
+      "verified_fingerprint": "32fd48b646fc",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 29,
+          "kind": "code",
+          "text": "// Artifact target kinds for SIFT self-improvement (Implements: SIFTA-01, SIFTA-02, SIFTA-04)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 52,
+          "kind": "code",
+          "text": "// (Implements: SIFTA-01, SIFTA-02, SIFTA-04)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 66,
+          "kind": "code",
+          "text": "// scenarios in opt-in ModeMetaEval (Implements: SIFTA-02)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 92,
+          "kind": "code",
+          "text": "// DefaultAllowPaths (Implements: SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 194,
+          "kind": "code",
+          "text": "// boundaries (Implements: SIFTA-02)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 246,
+          "kind": "code",
+          "text": "// naive pass-rate (Implements: SIFTA-02)."
+        },
+        {
+          "path": "pkg/engine/sift/targets_test.go",
+          "line": 28,
+          "kind": "test",
+          "text": "// SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/targets_test.go",
+          "line": 182,
+          "kind": "test",
+          "text": "// mode constraints (Implements: SIFTA-02)."
+        }
+      ]
+    },
+    "SIFTA-03": {
+      "text": "**Immutable Exclusions**: `.git/**`, `.blitz/**`, `.agents/.ledger/**`, secrets/keychain files, and `.agents/specs/**` MUST remain strictly immutable (specs remain human-authored and reviewed via `/spec review`).",
+      "fingerprint": "22036e41c48c",
+      "verified_at": "2026-12-19T20:26:26.898459-06:00",
+      "verified_fingerprint": "22036e41c48c",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 92,
+          "kind": "code",
+          "text": "// DefaultAllowPaths (Implements: SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/targets_test.go",
+          "line": 28,
+          "kind": "test",
+          "text": "// SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift_targets_test.go",
+          "line": 314,
+          "kind": "test",
+          "text": "// (Implements: SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/allowlist.go",
+          "line": 25,
+          "kind": "code",
+          "text": "// mode or allow_paths (Implements: SIFT-11, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/allowlist.go",
+          "line": 74,
+          "kind": "code",
+          "text": "// collide with built-in agent names (Implements: SIFT-11, SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/allowlist_test.go",
+          "line": 272,
+          "kind": "test",
+          "text": "// and specs (SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/allowlist_test.go",
+          "line": 330,
+          "kind": "test",
+          "text": "name:    \"immutable blocks .env in code mode (SIFTA-03)\","
+        },
+        {
+          "path": "pkg/engine/sift/allowlist_test.go",
+          "line": 337,
+          "kind": "test",
+          "text": "name:    \"immutable blocks nested .env.local (SIFTA-03)\","
+        }
+      ]
+    },
+    "SIFTA-04": {
+      "text": "`RecommendSelfImproveResponse` (`proto/blitz/v1/workspace.proto`) MUST include additive metadata (`artifact_kind`, `default_allow_paths`, `eval_source`, `requires_eval_cmd`) so UI configuration panels can pre-fill exact scopes and detect missing evals/scripts before launch.",
+      "fingerprint": "dcdbbb0c2a67",
+      "verified_at": "2026-12-19T20:26:26.898459-06:00",
+      "verified_fingerprint": "dcdbbb0c2a67",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 29,
+          "kind": "code",
+          "text": "// Artifact target kinds for SIFT self-improvement (Implements: SIFTA-01, SIFTA-02, SIFTA-04)."
+        },
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 52,
+          "kind": "code",
+          "text": "// (Implements: SIFTA-01, SIFTA-02, SIFTA-04)."
+        },
+        {
+          "path": "pkg/engine/sift_targets.go",
+          "line": 41,
+          "kind": "code",
+          "text": "// metadata, and optional custom config target (Implements: SIFTA-01, SIFTA-02, SIFTA-04)."
+        },
+        {
+          "path": "pkg/engine/sift_targets.go",
+          "line": 58,
+          "kind": "code",
+          "text": "// scenarios (Implements: SIFTA-01, SIFTA-02, SIFTA-04, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift_targets_test.go",
+          "line": 36,
+          "kind": "test",
+          "text": "// requires_eval_cmd across every artifact kind (Implements: SIFTA-01, SIFTA-02, SIFTA-04)."
+        },
+        {
+          "path": "pkg/api/sift.go",
+          "line": 39,
+          "kind": "code",
+          "text": "// (.agents/specs/016 SIFT-12; Implements: SIFTA-01, SIFTA-04)."
+        },
+        {
+          "path": "pkg/api/sift.go",
+          "line": 60,
+          "kind": "code",
+          "text": "// (Implements: SIFT-12, SIFTA-04)."
+        },
+        {
+          "path": "pkg/client/sift.go",
+          "line": 95,
+          "kind": "code",
+          "text": "// Target introspection metadata (Implements: SIFTA-04)."
+        }
+      ]
+    },
+    "SIFTA-05": {
+      "text": "Both CLI (`apps/cli/internal/tui/sift.go`) and Desktop (`apps/desktop/web/src/siftCommands.ts`) `/si run` parsers MUST use shell-style quote-aware tokenization so quoted multi-word command flag values (`eval` and `easy_cmd`) parse cleanly without usage errors.",
+      "fingerprint": "267201ff2d77",
+      "verified_at": "2026-12-19T20:26:26.898459-06:00",
+      "verified_fingerprint": "267201ff2d77",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/siftCommands.test.ts",
+          "line": 17,
+          "kind": "test",
+          "text": "// Proves SIFTA-05 and SIFTU-07: quote-aware /si argument tokenization and"
+        },
+        {
+          "path": "apps/desktop/web/src/siftCommands.test.ts",
+          "line": 84,
+          "kind": "test",
+          "text": "describe(\"quote-aware /si parsing (SIFTA-05)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftCommands.test.ts",
+          "line": 106,
+          "kind": "test",
+          "text": "it(\"rejects unclosed quotes and trailing backslashes (SIFTA-05)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftCommands.test.ts",
+          "line": 113,
+          "kind": "test",
+          "text": "it(\"parses multi-word quoted eval and easy flags cleanly (SIFTA-05)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftCommands.test.ts",
+          "line": 129,
+          "kind": "test",
+          "text": "describe(\"non-blocking /si run (SIFTA-05, SIFTU-07)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/siftCommands.test.ts",
+          "line": 162,
+          "kind": "test",
+          "text": "it(\"reports usage error on malformed quotes in /si run (SIFTA-05)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftConfigPanel.tsx",
+          "line": 68,
+          "kind": "code",
+          "text": "/** Builds a copyable quote-safe `/si run ...` command from configuration state (Implements: SIFTA-05, SIFTU-08). */"
+        },
+        {
+          "path": "apps/desktop/web/src/studio/SiftStudio.test.tsx",
+          "line": 110,
+          "kind": "test",
+          "text": "it(\"builds quote-safe /si run commands with multi-word eval and easy commands (SIFTA-05, SIFTU-08)\", () =\u003e {"
+        }
+      ]
+    },
+    "SIFTA-06": {
+      "text": "All `SIFT-09`–`SIFT-11` security invariants MUST be preserved (opt-in only, `neverFromProject` for `[self_improve]`, budget/wall-time caps, symlink rejection, OS sandbox `AllowNetwork: false` for `script:`/`code` execution, and human-gated apply).",
+      "fingerprint": "51d85d981833",
+      "verified_at": "2026-12-19T20:26:26.898459-06:00",
+      "verified_fingerprint": "51d85d981833",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/sift/targets.go",
+          "line": 92,
+          "kind": "code",
+          "text": "// DefaultAllowPaths (Implements: SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/targets_test.go",
+          "line": 28,
+          "kind": "test",
+          "text": "// SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift_targets.go",
+          "line": 58,
+          "kind": "code",
+          "text": "// scenarios (Implements: SIFTA-01, SIFTA-02, SIFTA-04, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift_targets_test.go",
+          "line": 314,
+          "kind": "test",
+          "text": "// (Implements: SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift_targets_test.go",
+          "line": 338,
+          "kind": "test",
+          "text": "// 1. Security \u0026 anti-reward-hacking guards (SIFTA-01, SIFTA-02, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/allowlist.go",
+          "line": 25,
+          "kind": "code",
+          "text": "// mode or allow_paths (Implements: SIFT-11, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/allowlist.go",
+          "line": 74,
+          "kind": "code",
+          "text": "// collide with built-in agent names (Implements: SIFT-11, SIFTA-01, SIFTA-02, SIFTA-03, SIFTA-06)."
+        },
+        {
+          "path": "pkg/engine/sift/allowlist_test.go",
+          "line": 272,
+          "kind": "test",
+          "text": "// and specs (SIFTA-03, SIFTA-06)."
+        }
+      ]
+    }
+  }
+}

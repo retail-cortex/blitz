@@ -265,6 +265,12 @@ service WorkspaceService {
   rpc SaveSkillScenario(SaveSkillScenarioRequest) returns (SaveSkillScenarioResponse);
   // Deletes one of a workspace skill's scenarios (SCENARIO_NOT_FOUND).
   rpc DeleteSkillScenario(DeleteSkillScenarioRequest) returns (DeleteSkillScenarioResponse);
+  // Drafts positive-trigger, negative-trigger, and outcome scenarios for a
+  // skill's .agents/skills/<name>/scenarios/*.md from its SKILL.md, tools,
+  // references, and scripts, beside existing scenarios, saving nothing
+  // (SKEV-02). An unknown skill is SKILL_NOT_FOUND; a model failure returns
+  // problem.
+  rpc DraftSkillScenarios(DraftSkillScenariosRequest) returns (DraftSkillScenariosResponse);
   // Tries a prompt once with a skill, as a scenario runs (unattended, in
   // a session of its own): the skill only offered, to see whether the
   // agent uses it, or forced. Saves nothing; costs one agent turn.
@@ -327,9 +333,10 @@ service WorkspaceService {
   // Returns an eval's runs, newest first: the one going on, if any, with
   // its results so far, then those recorded.
   rpc ListEvalRuns(ListEvalRunsRequest) returns (ListEvalRunsResponse);
-  // Drafts cases for an agent from its description and instructions,
-  // beside the cases given, saving nothing. An unknown agent is
-  // INVALID_ARGUMENT; a model that fails gives problem.
+  // Drafts cases for an agent or a skill from its description and instructions
+  // (and for skills, its triggers, tools, references, and scripts), beside the
+  // cases given, saving nothing (SKEV-01). An unknown agent or skill is
+  // INVALID_ARGUMENT (or SKILL_NOT_FOUND); a model that fails gives problem.
   rpc DraftEvalCases(DraftEvalCasesRequest) returns (DraftEvalCasesResponse);
   // Returns the workspace's workflows (spec_043_workflows), by name. Run
   // one as a turn ("/name input"), in a session or in the background.
@@ -701,15 +708,23 @@ service WorkspaceService {
   // PLUGIN_ORG_DISABLED).
   rpc ApplyPluginChanges(ApplyPluginChangesRequest) returns (ApplyPluginChangesResponse);
 
-  // Computes resolved role models and phase USD cost estimates for a SIFT
-  // self-improvement target (.agents/specs/016 SIFT-12).
+  // Computes resolved role models, target metadata, and phase USD cost
+  // estimates for a SIFT self-improvement target (.agents/specs/016 SIFT-12;
+  // SIFTA-04).
   rpc RecommendSelfImprove(RecommendSelfImproveRequest) returns (RecommendSelfImproveResponse);
   // Runs a budget-constrained disaggregated SIFT search in isolated git
-  // worktrees and streams progress updates (.agents/specs/016 SIFT-03, SIFT-16).
+  // worktrees and streams progress updates (.agents/specs/016 SIFT-03, SIFT-16;
+  // SIFTU-01, SIFTU-02). With background, the run continues in the daemon when
+  // the stream ends (WatchSelfImproveRun follows it, StopSelfImprove stops it).
   rpc StartSelfImprove(StartSelfImproveRequest) returns (stream StartSelfImproveResponse);
+  // Follows an active or completed SIFT run, streaming snapshots and structured
+  // progress events until completion (SIFTU-01, SIFTU-02). An unknown run is
+  // NOT_FOUND.
+  rpc WatchSelfImproveRun(WatchSelfImproveRunRequest) returns (stream WatchSelfImproveRunResponse);
   // Cancels an active SIFT run (or all active runs when run_id is empty).
   rpc StopSelfImprove(StopSelfImproveRequest) returns (StopSelfImproveResponse);
-  // Lists saved SIFT checkpoints newest first.
+  // Lists active background SIFT runs and saved checkpoints newest first
+  // (SIFTU-01).
   rpc ListSelfImproveRuns(ListSelfImproveRunsRequest) returns (ListSelfImproveRunsResponse);
   // Returns the unified diff of a candidate node against HEAD.
   rpc GetSelfImproveDiff(GetSelfImproveDiffRequest) returns (GetSelfImproveDiffResponse);
@@ -1729,6 +1744,22 @@ message DeleteSkillScenarioRequest {
 
 // Response message for WorkspaceService.DeleteSkillScenario.
 message DeleteSkillScenarioResponse {}
+
+// Request message for WorkspaceService.DraftSkillScenarios (SKEV-02).
+message DraftSkillScenariosRequest {
+  string workspace = 1;
+  string skill = 2;
+  // What to draft scenarios for (optional).
+  string request = 3;
+  // Scenarios the skill already has, not to repeat.
+  repeated SkillScenario existing = 4;
+}
+
+// Response message for WorkspaceService.DraftSkillScenarios (SKEV-02).
+message DraftSkillScenariosResponse {
+  repeated SkillScenario scenarios = 1;
+  string problem = 2;
+}
 
 // Request message for WorkspaceService.TrySkill.
 message TrySkillRequest {
@@ -4260,7 +4291,7 @@ message ListEvalRunsResponse {
   repeated EvalRun runs = 1;
 }
 
-// Request message for WorkspaceService.DraftEvalCases.
+// Request message for WorkspaceService.DraftEvalCases (SKEV-01).
 message DraftEvalCasesRequest {
   string workspace = 1;
   string agent = 2;
@@ -4268,6 +4299,8 @@ message DraftEvalCasesRequest {
   string request = 3;
   // The cases the eval has, not to repeat.
   repeated EvalCase existing = 4;
+  // Optional skill name to draft eval cases for instead of an agent (SKEV-01).
+  string skill = 5;
 }
 
 // Response message for WorkspaceService.DraftEvalCases.
@@ -5807,6 +5840,17 @@ message RecommendSelfImproveResponse {
   repeated string warnings = 19;
   repeated SelfImprovePreset presets = 20;
   string command = 21;
+  // Resolved artifact kind (e.g. habits, agent, skill, script, eval,
+  // scenarios, rule, guardrail, workflow, worker, command, code; SIFTA-04).
+  string artifact_kind = 22;
+  // Default allow-listed workspace-relative paths scoped to this target
+  // (SIFTA-04).
+  repeated string default_allow_paths = 23;
+  // How candidates for this target will be evaluated (e.g. covering evals,
+  // skill scenarios, synthesized cases, or external eval_cmd; SIFTA-04).
+  string eval_source = 24;
+  // True when this target requires an explicit eval_cmd to run (SIFTA-04).
+  bool requires_eval_cmd = 25;
 }
 
 // One candidate node in a SIFT search archive.
@@ -5840,7 +5884,21 @@ message SelfImproveCost {
   int32 unpriced_calls = 10;
 }
 
-// Snapshot of an active or completed SIFT run.
+// Structured progress payload emitted on StartSelfImprove and
+// WatchSelfImproveRun streams and attached to active runs (SIFTU-02).
+message SelfImproveEvent {
+  // Current phase: synthesizing, expanding, easy_gate, judging, evaluating,
+  // checkpointed, completed, stopped, or budget_reached.
+  string phase = 1;
+  // Number of nodes currently active/in-flight in the search.
+  int32 active_nodes = 2;
+  // Elapsed wall-clock seconds since the run started.
+  double elapsed_seconds = 3;
+  // Short summary of the latest candidate node created or updated.
+  string latest_node_summary = 4;
+}
+
+// Snapshot of an active or completed SIFT run (SIFTU-01, SIFTU-02).
 message SelfImproveRun {
   string run_id = 1;
   string workspace = 2;
@@ -5856,9 +5914,17 @@ message SelfImproveRun {
   SelfImproveCost cost = 12;
   google.protobuf.Timestamp created_at = 13;
   google.protobuf.Timestamp updated_at = 14;
+  // True when this run is currently active in the daemon's live registry
+  // (SIFTU-01).
+  bool active = 15;
+  // True when this run was launched as a daemon-owned background run
+  // (SIFTU-01).
+  bool background = 16;
+  // Latest structured progress snapshot for this run (SIFTU-02).
+  SelfImproveEvent progress = 17;
 }
 
-// Request message for WorkspaceService.StartSelfImprove.
+// Request message for WorkspaceService.StartSelfImprove (SIFTU-01).
 message StartSelfImproveRequest {
   string workspace = 1;
   string session_id = 2;
@@ -5869,12 +5935,33 @@ message StartSelfImproveRequest {
   string easy_cmd = 7;
   string eval_cmd = 8;
   string score_format = 9;
+  // Keep running in the daemon when this stream ends; without, the run stops
+  // when the client disconnects (SIFTU-01).
+  bool background = 10;
 }
 
-// Streamed progress/result message for WorkspaceService.StartSelfImprove.
+// Streamed progress/result message for WorkspaceService.StartSelfImprove
+// (SIFTU-02).
 message StartSelfImproveResponse {
   SelfImproveRun run = 1;
   bool done = 2;
+  // Structured progress payload for this stream event (SIFTU-02).
+  SelfImproveEvent event = 3;
+}
+
+// Request message for WorkspaceService.WatchSelfImproveRun (SIFTU-01).
+message WatchSelfImproveRunRequest {
+  string workspace = 1;
+  string run_id = 2;
+}
+
+// Streamed progress/result message for WorkspaceService.WatchSelfImproveRun
+// (SIFTU-01, SIFTU-02).
+message WatchSelfImproveRunResponse {
+  SelfImproveRun run = 1;
+  bool done = 2;
+  // Structured progress payload for this stream event (SIFTU-02).
+  SelfImproveEvent event = 3;
 }
 
 // Request message for WorkspaceService.StopSelfImprove.

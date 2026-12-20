@@ -20,6 +20,7 @@ import { createPortal } from "react-dom";
 import {
   mdiAlertCircleOutline,
   mdiArrowLeft,
+  mdiAutoFix,
   mdiBookOpenVariant,
   mdiClose,
   mdiCodeBraces,
@@ -27,6 +28,7 @@ import {
   mdiContentSaveOutline,
   mdiDeleteOutline,
   mdiFileDocumentMultipleOutline,
+  mdiFlaskOutline,
   mdiLinkVariant,
   mdiPlus,
   mdiPuzzleOutline,
@@ -38,7 +40,7 @@ import { ToolPicker } from "../AgentEditor";
 import { workspaces } from "../api";
 import { message } from "../errors";
 import { t, tn } from "../i18n";
-import type { SkillFile, SkillInfo } from "../gen/blitz/v1/workspace_pb";
+import type { EvalFile, SkillFile, SkillInfo } from "../gen/blitz/v1/workspace_pb";
 import { SkillReviewDialog } from "../SkillReview";
 import { forgetSkills } from "../skillMention";
 import { Button, Chip, Dialog, Field, Icon, IconButton, Tabs, useSnackbar, MultiSelect } from "@blitz/webui";
@@ -69,9 +71,25 @@ type Tab = "general" | "references" | "scripts" | "scenarios";
  * works, run them: SkillScenarios). Back, Cancel and Save return to the list; with unsaved edits,
  * leaving asks first (onDirty tells the drawer too).
  */
-export function SkillsPane({ workspace, onDirty }: { workspace: string; onDirty?: (dirty: boolean) => void }) {
+export function SkillsPane({
+  workspace,
+  onDirty,
+  onEvals,
+  evalsIn = workspace,
+  onSelfImprove,
+}: {
+  workspace: string;
+  onDirty?: (dirty: boolean) => void;
+  /** Opens Studio › Evals (or Settings › Global Evals) scoped to a skill (Implements: SKEV-04). */
+  onEvals?: (skill: string) => void;
+  /** Workspace whose evals cover these skills (home workspace for global skills; EV-40, SKEV-04). */
+  evalsIn?: string;
+  /** Opens the SIFT Configuration Panel pre-scoped to an artifact target (Implements: SIFTU-09). */
+  onSelfImprove?: (target: string) => void;
+}) {
   const snack = useSnackbar();
   const [all, setAll] = useState<SkillInfo[]>([]);
+  const [evals, setEvals] = useState<EvalFile[]>([]);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Open>(null);
   const [file, setFile] = useState<SkillFile | null>(null);
@@ -100,7 +118,13 @@ export function SkillsPane({ workspace, onDirty }: { workspace: string; onDirty?
     } catch (e) {
       setError(message(e));
     }
-  }, [workspace]);
+    if (evalsIn) {
+      workspaces.listEvals({ workspace: evalsIn }).then(
+        (r) => setEvals(r.evals),
+        () => {},
+      );
+    }
+  }, [workspace, evalsIn]);
   useEffect(() => {
     void refresh();
     workspaces.listTools({ workspace, all: true }).then(
@@ -226,16 +250,35 @@ export function SkillsPane({ workspace, onDirty }: { workspace: string; onDirty?
           {own.map((s) => {
             const k = kindOf(s);
             const broken = s.blocked.length > 0 && s.scripts.length > 0;
+            const covering = evalsForSkill(evals, s.name);
+            const coverageLabel =
+              covering.length > 0
+                ? tn("desktop.skills.evals_count", covering.length)
+                : s.scenarios > 0
+                  ? tn("desktop.skills.scenarios_count", s.scenarios)
+                  : t("desktop.skills.evals_none");
             return (
-              <button key={s.name} className="list-item" title={s.dir} onClick={() => show(s.name)}>
-                <Icon path={broken ? mdiAlertCircleOutline : s.needsReview ? mdiShieldAlertOutline : kindIcons[k]} className={broken ? "error-text" : s.needsReview ? "warn-text" : undefined} />
-                <span className="lines">
-                  <span className="ellipsis">
-                    {s.name} <GradeBadge kind="skill" name={s.name} />
+              <div key={s.name} className="list-item agent-row">
+                <button type="button" className="row-open" title={s.dir} onClick={() => show(s.name)}>
+                  <Icon path={broken ? mdiAlertCircleOutline : s.needsReview ? mdiShieldAlertOutline : kindIcons[k]} className={broken ? "error-text" : s.needsReview ? "warn-text" : undefined} />
+                  <span className="lines">
+                    <span className="ellipsis">
+                      {s.name} <GradeBadge kind="skill" name={s.name} />
+                    </span>
+                    <small className="ellipsis">
+                      {[s.needsReview ? t("desktop.review.pending") : "", t(`desktop.skills.kind.${k}`), s.scenarios > 0 ? tn("desktop.skills.scenarios_count", s.scenarios) : "", s.description].filter(Boolean).join(" · ")}
+                    </small>
                   </span>
-                  <small className="ellipsis">{[s.needsReview ? t("desktop.review.pending") : "", t(`desktop.skills.kind.${k}`), s.description].filter(Boolean).join(" · ")}</small>
-                </span>
-              </button>
+                </button>
+                {/* Skill eval/scenario coverage badge and one-click Evals / Draft evals action using catalog strings (Implements: SKEV-04, SKEV-08). */}
+                {onEvals && (
+                  <span className="trailing">
+                    <Button small variant="text" icon={mdiFlaskOutline} onClick={() => onEvals(s.name)}>
+                      {coverageLabel}
+                    </Button>
+                  </span>
+                )}
+              </div>
             );
           })}
         </div>
@@ -247,6 +290,18 @@ export function SkillsPane({ workspace, onDirty }: { workspace: string; onDirty?
               <IconButton icon={mdiArrowLeft} label={t("desktop.skills.back")} onClick={close} />
               <h2 className="t-headline spacer ellipsis">{title}</h2>
               {dirty && <span className="t-body-sm muted">{t("desktop.agents.unsaved")}</span>}
+              {saved && onEvals && (
+                /* Detail header eval/scenario action matching AgentEditor onEvals (Implements: SKEV-04). */
+                <Button small icon={mdiFlaskOutline} onClick={() => onEvals(open.name)}>
+                  {evalsForSkill(evals, open.name).length > 0 ? t("desktop.skills.evals_open") : t("desktop.skills.evals_draft")}
+                </Button>
+              )}
+              {saved && onSelfImprove && (
+                /* Self-Improve trigger for skill:<name> (Implements: SIFTU-09). */
+                <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`skill:${open.name}`)}>
+                  {t("desktop.skills.sift_improve")}
+                </Button>
+              )}
             </div>
             <Tabs
               value={tab}
@@ -395,8 +450,30 @@ export function SkillsPane({ workspace, onDirty }: { workspace: string; onDirty?
                 <Icon path={mdiFileDocumentMultipleOutline} size="sm" /> {t("desktop.skills.save_first")}
               </p>
             )}
-            {tab === "scenarios" && saved && file && <SkillScenarios key={file.skill?.name} workspace={workspace} file={file} agents={agents} changed={!sameSkillForm(form, base)} onChanged={() => void workspaces.getSkillFile({ workspace, name: file.skill?.name ?? "" }).then((r) => r.file && setFile(r.file), () => {})} />}
-            {(tab === "references" || tab === "scripts") && saved && file && <SkillFiles key={tab} workspace={workspace} file={file} folder={tab} onFile={setFile} onDirty={setFilesDirty} onOpen={setFileOpen} onReview={() => setReviewing(true)} />}
+            {tab === "scenarios" && saved && file && (
+              <SkillScenarios
+                key={file.skill?.name}
+                workspace={workspace}
+                file={file}
+                agents={agents}
+                changed={!sameSkillForm(form, base)}
+                onChanged={() => void workspaces.getSkillFile({ workspace, name: file.skill?.name ?? "" }).then((r) => r.file && setFile(r.file), () => {})}
+                onSelfImprove={onSelfImprove}
+              />
+            )}
+            {(tab === "references" || tab === "scripts") && saved && file && (
+              <SkillFiles
+                key={tab}
+                workspace={workspace}
+                file={file}
+                folder={tab}
+                onFile={setFile}
+                onDirty={setFilesDirty}
+                onOpen={setFileOpen}
+                onReview={() => setReviewing(true)}
+                onSelfImprove={onSelfImprove}
+              />
+            )}
             {!(tab !== "general" && fileOpen) && (
             <div className="row wrap agent-actions slide-actions">
               <span className="t-body-sm muted spacer ellipsis" title={where}>

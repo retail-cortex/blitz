@@ -127,7 +127,14 @@ func HandleCommand(ctx context.Context, input string, app *App) (bool, error) {
 		cmdOptimize(ctx, args, app)
 
 	case "si":
-		cmdSI(ctx, args, app)
+		// Quote-aware tokenization for /si arguments (Implements: SIFTA-05).
+		rawSI := strings.TrimSpace(trimmed[1+len(parts[0]):])
+		siArgs, ok := tokenizeSIArgs(rawSI)
+		if !ok {
+			fmt.Printf("%s%s%s\n", Yellow, i18n.T("si.usage"), Reset)
+			return true, nil
+		}
+		cmdSI(ctx, siArgs, app)
 
 	case "tiers":
 		cmdTiers(ctx, args, app)

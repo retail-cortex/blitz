@@ -17,7 +17,7 @@
 import { GradeBadge } from "./studio/GradeBadge";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { mdiAlertCircleOutline, mdiArrowLeft, mdiChevronDown, mdiChevronRight, mdiClose, mdiContentSaveOutline, mdiDeleteOutline, mdiFlaskOutline, mdiPlus, mdiRefresh, mdiRobotOutline, mdiUndoVariant } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiArrowLeft, mdiAutoFix, mdiChevronDown, mdiChevronRight, mdiClose, mdiContentSaveOutline, mdiDeleteOutline, mdiFlaskOutline, mdiPlus, mdiRefresh, mdiRobotOutline, mdiUndoVariant } from "@mdi/js";
 import { workspaces } from "./api";
 import { message } from "./errors";
 import { t, tn } from "./i18n";
@@ -59,6 +59,7 @@ export function AgentEditor({
   onDirty,
   onEvals,
   evalsIn = workspace,
+  onSelfImprove,
   listFooter,
 }: {
   workspace: string;
@@ -75,6 +76,8 @@ export function AgentEditor({
   onEvals?: (agent: string) => void;
   /** The workspace whose evals cover the agents: this one, or for the global agents the home workspace (EV-40). */
   evalsIn?: string;
+  /** Opens the SIFT Configuration Panel pre-scoped to agent:<name> (Implements: SIFTU-09). */
+  onSelfImprove?: (target: string) => void;
   /** Shown under the list: in Studio, the global agents with their switches for this workspace (STU-15). */
   listFooter?: ReactNode;
 }) {
@@ -345,6 +348,12 @@ export function AgentEditor({
             <IconButton icon={mdiArrowLeft} label={t("desktop.agents.back")} onClick={close} />
             <h2 className="t-headline spacer ellipsis">{form.displayName.trim() || form.name.trim() || (open.path ? fileName(open.path) : t("desktop.agents.new"))}</h2>
             {dirty && <span className="t-body-sm muted">{t("desktop.agents.unsaved")}</span>}
+            {onSelfImprove && previous && (
+              /* Self-Improve trigger for agent:<name> (Implements: SIFTU-09). */
+              <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`agent:${previous}`)}>
+                {t("desktop.sift.improve_action")}
+              </Button>
+            )}
           </div>
         )}
         {!listed && error && (

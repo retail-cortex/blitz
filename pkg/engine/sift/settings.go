@@ -26,10 +26,11 @@ import (
 	"github.com/retail-cortex/blitz/pkg/config"
 )
 
-// Target modes for SIFT self-improvement runs (Implements: SIFT-04, SIFT-05).
+// Target modes for SIFT self-improvement runs (Implements: SIFT-04, SIFT-05, SIFTA-02).
 const (
-	ModeHarness = "harness"
-	ModeCode    = "code"
+	ModeHarness  = "harness"
+	ModeCode     = "code"
+	ModeMetaEval = "meta_eval"
 )
 
 // Per-session /si setting keys (Implements: SIFT-13).

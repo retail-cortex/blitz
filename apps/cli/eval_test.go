@@ -61,6 +61,15 @@ func TestEvalCommand(t *testing.T) {
 	assert.Equal(t, exitUsage, exitCodeFor(err), "an unknown skill: %v", err)
 	_, err = runCLI(t, "-d", dir, "eval", "sums", "--skill", "notes")
 	assert.Error(t, err, "an eval and --skill both")
+
+	// SKEV-03: blitz eval --skill <name> runs covering .agents/evals/*.md
+	// alongside scenarios/*.md (and even when no scenarios exist).
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".agents", "evals", "notes-cover.md"),
+		[]byte("---\nskills: [notes]\n---\n| ID | Name | Prompt | Output | Type |\n|-|-|-|-|-|\n| cover-case | Cover | 2+2? | 4 | exact |\n"), 0o644))
+	out, err = runCLI(t, "-d", dir, "eval", "--skill", "notes")
+	assert.Equal(t, exitFailure, exitCodeFor(err), "%v\n%s", err, out)
+	assert.Contains(t, out, "since-tag")
+	assert.Contains(t, out, "cover-case")
 }
 
 // An eval with no cases can't run (a usage error); a broken settings file

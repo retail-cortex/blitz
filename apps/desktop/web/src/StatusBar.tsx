@@ -63,6 +63,7 @@ import {
 import { config, workspaces } from "./api";
 import { inboxCounts, useRuns } from "./backgroundRuns";
 import { FlowRunsItem } from "./FlowRunAlerts";
+import { useSiftRuns } from "./siftRuns";
 import { showTasks, useTasks } from "./humanTasks";
 import { message, reason } from "./errors";
 import { configChanged, configChangedEvent, type ConfigChangedDetail, filesTouchedEvent, openTerminal, showPending, showUsage, showView } from "./events";
@@ -136,6 +137,7 @@ export function StatusBar({ serviceUp, version, onWorkspaceSettings }: { service
       {serviceUp && <ApprovalsItem dir={dir} />}
       {serviceUp && <RunsItem />}
       {serviceUp && <FlowRunsItem />}
+      {serviceUp && dir && <SiftStatusItem dir={dir} />}
       {ws && <FailedItem dir={dir} />}
       {ws && serviceUp && <WorkspaceItems dir={dir} onWorkspaceSettings={() => onWorkspaceSettings(dir)} />}
     </footer>
@@ -846,5 +848,34 @@ function WorkspaceItems({ dir, onWorkspaceSettings }: { dir: string; onWorkspace
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+/**
+ * Clickable Status Bar pill shown while a SIFT run is active in dir, displaying target,
+ * nodes completed/max, and `$spent/$cap` and opening Studio › Self-Improve (Implements: SIFTU-06).
+ */
+export function SiftStatusItem({ dir }: { dir: string }) {
+  const { activeRuns } = useSiftRuns(dir);
+  const run = activeRuns[0];
+  if (!run) return null;
+  const target = run.target || "habits";
+  const nodes = run.nodes.length;
+  const maxNodes = run.settings?.maxNodes || 12;
+  const spent = (run.cost?.totalUsd ?? 0).toFixed(2);
+  const cap = (run.cost?.maxCostUsd ?? run.settings?.maxCostUsd ?? 5).toFixed(2);
+  const title = t("desktop.sift.pill_title", { target, nodes, maxNodes, spent, cap });
+  const label = t("desktop.sift.pill_label", { target, nodes, maxNodes, spent, cap });
+  return (
+    <button
+      type="button"
+      className="sb-item sb-button sb-sift"
+      title={title}
+      aria-label={title}
+      onClick={() => showView({ dir, view: "studio", studio: "sift", run: run.runId })}
+    >
+      <Icon path={mdiLoading} spin size="sm" />
+      <span className="ellipsis">{label}</span>
+    </button>
   );
 }

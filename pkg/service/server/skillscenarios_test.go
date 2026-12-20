@@ -90,6 +90,74 @@ func TestSkillScenariosOverTheAPI(t *testing.T) {
 	assert.Equal(t, "SCENARIO_NOT_FOUND", reason(t, unary(w.DeleteSkillScenario, &pb.DeleteSkillScenarioRequest{Workspace: dir, Skill: "notes", Name: "since-tag"})))
 }
 
+// TestSkillEvalParityRPCs verifies DraftEvalCases(skill=...) (SKEV-01),
+// DraftSkillScenarios (SKEV-02), and ListEvalRuns merging covering eval runs
+// with skill:<name> scenario runs (SKEV-03).
+func TestSkillEvalParityRPCs(t *testing.T) {
+	c, _ := serve(t, nil, genai.NewContentFromText("4", genai.RoleModel), genai.NewContentFromText("4", genai.RoleModel))
+	w := c.workspaces
+	ctx := context.Background()
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+
+	_, err := w.SaveSkill(ctx, connect.NewRequest(&pb.SaveSkillRequest{
+		Workspace: dir,
+		Skill:     &pb.SkillSpec{Name: "notes", Description: "Write release notes", Instructions: "Summarize git log.", Triggers: []string{"release notes"}},
+	}))
+	require.NoError(t, err)
+
+	// SKEV-01: DraftEvalCases with skill field; unknown skill returns SKILL_NOT_FOUND.
+	assert.Equal(t, "SKILL_NOT_FOUND", reason(t, unary(w.DraftEvalCases, &pb.DraftEvalCasesRequest{Workspace: dir, Skill: "nope"})))
+	draftedCases, err := w.DraftEvalCases(ctx, connect.NewRequest(&pb.DraftEvalCasesRequest{Workspace: dir, Skill: "notes", Request: "check formatting"}))
+	require.NoError(t, err)
+	assert.NotEmpty(t, draftedCases.Msg.Problem, "mock model drafts nothing")
+
+	// SKEV-02: DraftSkillScenarios replaces Unimplemented stub; unknown skill is SKILL_NOT_FOUND.
+	assert.Equal(t, "SKILL_NOT_FOUND", reason(t, unary(w.DraftSkillScenarios, &pb.DraftSkillScenariosRequest{Workspace: dir, Skill: "nope"})))
+	draftedSc, err := w.DraftSkillScenarios(ctx, connect.NewRequest(&pb.DraftSkillScenariosRequest{
+		Workspace: dir,
+		Skill:     "notes",
+		Request:   "positive and negative triggers",
+		Existing:  []*pb.SkillScenario{{Name: "old", Prompt: "old prompt", Executes: true, Outcome: "old"}},
+	}))
+	require.NoError(t, err)
+	assert.NotEmpty(t, draftedSc.Msg.Problem, "mock model drafts nothing")
+
+	// SKEV-03: Covering .agents/evals/*.md runs and lists alongside skill:<name>.
+	_, err = w.SaveEval(ctx, connect.NewRequest(&pb.SaveEvalRequest{
+		Workspace: dir,
+		Eval: &pb.EvalSpec{
+			Name:   "notes-eval",
+			Skills: []string{"notes"},
+			Cases:  []*pb.EvalCase{{Id: "exact-sum", Prompt: "2+2?", Output: "4", Type: "exact"}},
+		},
+	}))
+	require.NoError(t, err)
+
+	stream, err := w.RunEval(ctx, connect.NewRequest(&pb.RunEvalRequest{Workspace: dir, Name: "notes-eval"}))
+	require.NoError(t, err)
+	for stream.Receive() {
+	}
+	require.NoError(t, stream.Err())
+
+	skillStream, err := w.RunEval(ctx, connect.NewRequest(&pb.RunEvalRequest{Workspace: dir, Name: "skill:notes"}))
+	require.NoError(t, err)
+	var finished *pb.EvalRun
+	for skillStream.Receive() {
+		if f := skillStream.Msg().GetFinished(); f != nil {
+			finished = f
+		}
+	}
+	require.NoError(t, skillStream.Err())
+	require.NotNil(t, finished)
+	assert.Equal(t, "passed", finished.Status)
+	require.Len(t, finished.Results, 1)
+	assert.Equal(t, "exact-sum", finished.Results[0].Case)
+
+	runs, err := w.ListEvalRuns(ctx, connect.NewRequest(&pb.ListEvalRunsRequest{Workspace: dir, Name: "skill:notes"}))
+	require.NoError(t, err)
+	require.Len(t, runs.Msg.Runs, 2, "lists both skill:notes and covering notes-eval runs")
+}
+
 // reasonCode is a failed call's Connect code, written as its name.
 func reasonCode(t *testing.T, err error) string {
 	t.Helper()

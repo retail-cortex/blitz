@@ -39,24 +39,48 @@ const (
 	StatusFailed RunStatus = "failed"
 )
 
+// Structured SIFT progress phases emitted during run execution
+// (Implements: SIFTU-02).
+const (
+	ProgressSynthesizing  = "synthesizing"
+	ProgressExpanding     = "expanding"
+	ProgressEasyGate      = "easy_gate"
+	ProgressJudging       = "judging"
+	ProgressEvaluating    = "evaluating"
+	ProgressCheckpointed  = "checkpointed"
+	ProgressCompleted     = "completed"
+	ProgressStopped       = "stopped"
+	ProgressBudgetReached = "budget_reached"
+)
+
+// ProgressEvent captures structured phase progress for a SIFT run snapshot
+// (Implements: SIFTU-02).
+type ProgressEvent struct {
+	Phase             string  `json:"phase,omitempty"`
+	ActiveNodes       int     `json:"active_nodes,omitempty"`
+	ElapsedSeconds    float64 `json:"elapsed_seconds,omitempty"`
+	LatestNodeSummary string  `json:"latest_node_summary,omitempty"`
+}
+
 // Checkpoint stores full resumable/inspectable SIFT run state on disk
-// (Implements: SIFT-03).
+// (Implements: SIFT-03, SIFTU-02).
 type Checkpoint struct {
-	RunID       string       `json:"run_id"`
-	Workspace   string       `json:"workspace"`
-	Target      string       `json:"target"`
-	Mode        string       `json:"mode"`
-	Status      RunStatus    `json:"status"`
-	StopReason  string       `json:"stop_reason,omitempty"`
-	Settings    Settings     `json:"settings"`
-	AllowPaths  []string     `json:"allow_paths,omitempty"`
-	BestNodeID  int          `json:"best_node_id"`
-	JudgeBestID int          `json:"judge_best_id"`
-	Nodes       []Node       `json:"nodes"`
-	Wins        [][]float64  `json:"wins"`
-	Cost        CostSnapshot `json:"cost"`
-	CreatedAt   time.Time    `json:"created_at"`
-	UpdatedAt   time.Time    `json:"updated_at"`
+	RunID       string         `json:"run_id"`
+	Workspace   string         `json:"workspace"`
+	Target      string         `json:"target"`
+	Mode        string         `json:"mode"`
+	Status      RunStatus      `json:"status"`
+	StopReason  string         `json:"stop_reason,omitempty"`
+	Settings    Settings       `json:"settings"`
+	AllowPaths  []string       `json:"allow_paths,omitempty"`
+	BestNodeID  int            `json:"best_node_id"`
+	JudgeBestID int            `json:"judge_best_id"`
+	Nodes       []Node         `json:"nodes"`
+	Wins        [][]float64    `json:"wins"`
+	Cost        CostSnapshot   `json:"cost"`
+	Progress    *ProgressEvent `json:"progress,omitempty"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
 }
 
 // SaveCheckpoint writes cp atomically to dir/<runID>/checkpoint.json.

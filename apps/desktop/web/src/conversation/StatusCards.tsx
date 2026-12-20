@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import {
+  mdiAutoFix,
   mdiCalendarClock,
   mdiCheckboxBlankOutline,
   mdiCheckboxMarked,
@@ -29,16 +30,19 @@ import {
   mdiRobotOutline,
 } from "@mdi/js";
 import { Button, Icon, IconButton, useSnackbar } from "@blitz/webui";
-import { workers, workspaces } from "../api";
+import { sessions, workers, workspaces } from "../api";
 import { clock } from "../attachments";
 import { message } from "../errors";
-import { showView, startReflect } from "../events";
+import { openSiftConfig, showView, startReflect } from "../events";
 import type { Task } from "../gen/blitz/v1/turn_pb";
 import { WorkerState, type Worker } from "../gen/blitz/v1/worker_pb";
 import type { BackgroundTask } from "../gen/blitz/v1/workspace_pb";
 import { t, tn } from "../i18n";
 import { Markdown } from "../Markdown";
+import { siOf } from "../siftCommands";
+import { startSiftRun } from "../siftRuns";
 import { taskTimes, useNow, type TaskTime } from "../taskTimes";
+import type { Entry } from "../turns";
 
 /**
  * A background task (invoke_agent with background: true): its agent,
@@ -151,6 +155,93 @@ export function ReflectCard({ dir, patterns }: { dir: string; patterns: number }
           }}
         >
           {t("desktop.reflectcard.reflect")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Structured chat card for a SIFT self-improvement nudge (Implements: SIFTU-04, SIFTU-05).
+ * Transient UI only — never persisted into LLM message history.
+ */
+export function SelfImproveCard({
+  dir,
+  sessionId,
+  due,
+}: {
+  dir: string;
+  sessionId: string;
+  due: Extract<Entry, { kind: "selfImprove" }>;
+}) {
+  const snack = useSnackbar();
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (done) return null;
+  const target = due.target || "habits";
+  const configure = () => {
+    openSiftConfig({ dir, sessionId, target });
+  };
+  const runNow = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const run = await startSiftRun({ workspace: dir, sessionId, target });
+      setDone(true);
+      const runId = run?.runId ?? "";
+      snack(t("desktop.sift.card_started", { run: runId, target }), {
+        action: {
+          label: t("desktop.sift.open_monitor"),
+          run: () => showView({ dir, view: "studio", studio: "sift", run: runId }),
+        },
+      });
+    } catch (e) {
+      snack(message(e), { error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const mute = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const cur = sessionId ? siOf((await sessions.getSessionSelfImprove({ workspace: dir, sessionId })).settings) : siOf();
+      if (sessionId) {
+        await sessions.setSessionSelfImprove({ workspace: dir, sessionId, settings: { ...cur, nudge: false } });
+      }
+      setDone(true);
+      snack(t("desktop.sift.card_muted"));
+    } catch (e) {
+      snack(message(e), { error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card task-card sift-due-card">
+      <div className="row wrap" style={{ gap: 8 }}>
+        <Icon path={mdiAutoFix} size="sm" />
+        <span className="stack spacer" style={{ gap: 2, minWidth: 0 }}>
+          <span>
+            <b>{t("desktop.sift.card_title")}</b>
+            <span className="t-body-sm muted">
+              {" · "}
+              {t("desktop.sift.card_target", { target })}
+              {due.patterns > 0 ? ` · ${tn("desktop.sift.card_patterns", due.patterns)}` : ""}
+            </span>
+          </span>
+          <span className="t-body-sm muted">
+            {[due.reason, t("desktop.sift.card_budget", { est: due.estCostUsd.toFixed(2), budget: due.maxCostUsd.toFixed(2) })].filter(Boolean).join(" · ")}
+          </span>
+        </span>
+        <Button small disabled={busy} onClick={() => void mute()}>
+          {t("desktop.sift.card_mute")}
+        </Button>
+        <Button small variant="tonal" disabled={busy} onClick={configure}>
+          {t("desktop.sift.card_configure")}
+        </Button>
+        <Button small variant="filled" disabled={busy} onClick={() => void runNow()}>
+          {t("desktop.sift.card_run_now")}
         </Button>
       </div>
     </div>

@@ -107,6 +107,8 @@ func skillsForPathExt(ext string) []string {
 		return []string{"typescript"}
 	case ".sql":
 		return []string{"sql"}
+	case ".sh", ".bash", ".zsh":
+		return []string{"shell"}
 	default:
 		return nil
 	}
@@ -365,17 +367,36 @@ func (w *Workspace) runSiftSkillTrial(ctx context.Context, evalWS *Workspace, sk
 		sk = csk
 	}
 	list := skills.Scenarios(sk)
-	if len(list) == 0 {
-		return nil, fmt.Errorf("%w: skill %q has no scenarios", api.ErrEvalNotRunnable, skillTarget)
-	}
-	scorerFn, err := evalWS.evalScorer(ctx, evals.Eval{Near: evals.Judge})
-	if err != nil {
-		return nil, err
+	covering := evalWS.runnableSkillEvals(skillTarget)
+	if len(list) == 0 && len(covering) == 0 {
+		return nil, fmt.Errorf("%w: skill %q has no scenarios or covering evals", api.ErrEvalNotRunnable, skillTarget)
 	}
 	agent, _ := evalWS.skillAgent(sk, "")
 	results := make([]api.EvalResult, 0, len(list))
-	for _, sc := range list {
-		results = append(results, evalWS.runScenario(ctx, sk, sc, agent, scorerFn))
+	if len(list) > 0 {
+		scorerFn, err := evalWS.evalScorer(ctx, evals.Eval{Near: evals.Judge})
+		if err != nil {
+			return nil, err
+		}
+		for _, sc := range list {
+			results = append(results, evalWS.runScenario(ctx, sk, sc, agent, scorerFn))
+		}
+	}
+	for _, ce := range covering {
+		scorerFn, err := evalWS.evalScorer(ctx, ce)
+		if err != nil {
+			return nil, err
+		}
+		agents := ce.Agents
+		if len(agents) == 0 {
+			agents = []string{agent}
+		}
+		note := evalWS.evalSkillNote(ce.Skills)
+		for _, c := range ce.Cases {
+			for _, ag := range agents {
+				results = append(results, evalWS.runEvalCase(ctx, ce, c, ag, note, scorerFn))
+			}
+		}
 	}
 	return results, nil
 }
@@ -448,7 +469,12 @@ func buildSiftExpandPrompt(mode, target string, allowPaths []string, profile sif
 	if strings.TrimSpace(failures) != "" {
 		b.WriteString("\nParent Evaluation Failures / Traces:\n" + failures + "\n")
 	}
-	b.WriteString("\nMake one minimal, high-leverage improvement targeting the root cause or template inconsistency. Do not touch eval suites, specs, or files outside the allow-list. End with a 1-sentence summary of your edit.")
+	if mode == sift.ModeMetaEval {
+		// Meta-Eval expansion instructions (Implements: SIFTA-02).
+		b.WriteString("\nImprove the eval suite or skill scenarios strictly within the allow-list to increase instruction/edge-case coverage, discriminative power against known failure modes, non-redundancy, and unambiguous expected outputs. Do NOT make tests trivially passable and do NOT modify the agent, skill, or code under test. End with a 1-sentence summary of your edit.")
+	} else {
+		b.WriteString("\nMake one minimal, high-leverage improvement targeting the root cause or template inconsistency. Do not touch eval suites, skill scenarios, specs, or files outside the allow-list. End with a 1-sentence summary of your edit.")
+	}
 	return b.String()
 }
 

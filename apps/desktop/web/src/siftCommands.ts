@@ -15,13 +15,97 @@
  */
 
 // SIFT self-improvement (/si) slash command handlers and parsers
-// (.agents/specs/016 SIFT-12..SIFT-16).
+// (.agents/specs/016 SIFT-12..SIFT-16, .agents/specs/018 SIFTA-05, .agents/specs/019 SIFTU-07).
 import { sessions, workspaces } from "./api";
+import { showView } from "./events";
 import { t } from "./i18n";
+import { startSiftRun } from "./siftRuns";
 import type { CommandContext } from "./slashCommands";
 
-const words = (s: string) => s.split(/\s+/).filter(Boolean);
 const diffFence = (body: string) => ["```diff", body, "```"].join("\n");
+
+/**
+ * Performs shell-style quote-aware tokenization so quoted multi-word command flag values
+ * (`eval "..."` and `easy "..."`) parse cleanly without usage errors, matching CLI
+ * `apps/cli/internal/tui/sift.go` (Implements: SIFTA-05).
+ */
+export function tokenizeSIArgs(input: string): string[] | undefined {
+  const tokens: string[] = [];
+  let cur = "";
+  let inToken = false;
+  let quote: "" | "'" | '"' = "";
+  const flush = () => {
+    if (inToken) {
+      tokens.push(cur);
+      cur = "";
+      inToken = false;
+    }
+  };
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote === "'") {
+      if (ch === "'") quote = "";
+      else cur += ch;
+    } else if (quote === '"') {
+      if (ch === '"') quote = "";
+      else if (ch === "\\" && i + 1 < input.length) {
+        const next = input[i + 1];
+        if (next === '"' || next === "\\") {
+          cur += next;
+          i++;
+        } else {
+          cur += ch;
+        }
+      } else {
+        cur += ch;
+      }
+    } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      flush();
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      inToken = true;
+    } else if (ch === "\\") {
+      if (i + 1 >= input.length) return undefined;
+      i++;
+      cur += input[i];
+      inToken = true;
+    } else {
+      cur += ch;
+      inToken = true;
+    }
+  }
+  if (quote !== "") return undefined;
+  flush();
+  return tokens;
+}
+
+/**
+ * Normalizes whitespace-split argument arrays that still carry raw shell quotes, matching CLI
+ * `rejoinQuotedTokens` (Implements: SIFTA-05).
+ */
+export function rejoinQuotedTokens(args: string[]): string[] | undefined {
+  if (!args.some((a) => a.startsWith('"') || a.startsWith("'"))) return args;
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i];
+    if (!tok || (tok[0] !== '"' && tok[0] !== "'")) {
+      out.push(tok);
+      continue;
+    }
+    let joined = tok;
+    while (true) {
+      const parsed = tokenizeSIArgs(joined);
+      if (parsed && parsed.length === 1) {
+        out.push(parsed[0]);
+        break;
+      }
+      i++;
+      if (i >= args.length) return undefined;
+      joined += " " + args[i];
+    }
+  }
+  return out;
+}
 
 /** A conversation's resolved SIFT self-improvement settings (.agents/specs/016 SIFT-13). */
 export interface SelfImprove {
@@ -173,8 +257,10 @@ export interface ParsedSIRunArgs {
   evalCmd: string;
 }
 
-/** Parses `/si recommend` and `/si run` arguments, matching apps/cli/internal/tui/sift.go. */
-export function parseSIRunArgs(args: string[]): ParsedSIRunArgs | undefined {
+/** Parses `/si recommend` and `/si run` arguments, matching apps/cli/internal/tui/sift.go (Implements: SIFTA-05). */
+export function parseSIRunArgs(rawArgs: string[]): ParsedSIRunArgs | undefined {
+  const args = rejoinQuotedTokens(rawArgs);
+  if (!args) return undefined;
   const settings: Partial<SelfImprove> = {};
   const allowPaths: string[] = [];
   let target = "";
@@ -206,6 +292,12 @@ export function parseSIRunArgs(args: string[]): ParsedSIRunArgs | undefined {
     }
   }
   return { target, mode, settings, allowPaths, easyCmd, evalCmd };
+}
+
+/** Tokenizes a raw `/si run ...` line with shell-style quotes before parsing options (Implements: SIFTA-05). */
+export function parseSIRunLine(line: string): ParsedSIRunArgs | undefined {
+  const tokens = tokenizeSIArgs(line);
+  return tokens ? parseSIRunArgs(tokens) : undefined;
 }
 
 /** Parses optional run ID and node ID (with or without `#`) in either order, matching CLI siDiff/siApply. */
@@ -249,11 +341,11 @@ async function runSIRecommend(c: CommandContext, args: string[]) {
   return c.say(lines.join("\n"), "info", true);
 }
 
+// Starts a daemon-owned background SIFT run and immediately surfaces live status + Studio link (Implements: SIFTU-04, SIFTU-07).
 async function runSIRun(c: CommandContext, args: string[]) {
   const parsed = parseSIRunArgs(args);
   if (!parsed) return c.say(t("si.usage"), "error");
-  let last: Awaited<ReturnType<typeof workspaces.listSelfImproveRuns>>["runs"][number] | undefined;
-  for await (const ev of workspaces.startSelfImprove({
+  const run = await startSiftRun({
     workspace: c.dir,
     sessionId: c.sessionId ?? "",
     target: parsed.target,
@@ -262,19 +354,24 @@ async function runSIRun(c: CommandContext, args: string[]) {
     allowPaths: parsed.allowPaths,
     easyCmd: parsed.easyCmd,
     evalCmd: parsed.evalCmd,
-  })) {
-    if (ev.run) last = ev.run;
-  }
-  if (!last) return;
+  });
+  if (!run) return;
+  const openMonitor = () => showView({ dir: c.dir, view: "studio", studio: "sift", run: run.runId });
+  c.snack(t("desktop.sift.started_toast", { run: run.runId, target: run.target || parsed.target || "habits" }), {
+    action: { label: t("desktop.sift.open_monitor"), run: openMonitor },
+  });
   return c.say(
-    t("si.done", {
-      run: last.runId,
-      status: last.status,
-      best: last.bestNodeId,
-      judge_best: last.judgeBestId,
-      spent: (last.cost?.totalUsd ?? 0).toFixed(2),
-      budget: (last.cost?.maxCostUsd ?? 5).toFixed(2),
+    t("desktop.sift.started_notice", {
+      run: run.runId,
+      target: run.target || parsed.target || "habits",
+      mode: run.mode || parsed.mode || "harness",
+      nodes: run.nodes.length,
+      maxNodes: run.settings?.maxNodes || parsed.settings.maxNodes || 12,
+      spent: (run.cost?.totalUsd ?? 0).toFixed(2),
+      cap: (run.cost?.maxCostUsd ?? parsed.settings.maxCostUsd ?? 5).toFixed(2),
     }),
+    "info",
+    true,
   );
 }
 
@@ -316,9 +413,10 @@ async function runSISettings(c: CommandContext, args: string[]) {
   c.say(siStatus(now));
 }
 
-/** Executes the `/si` slash command and its subcommands (Implements: SIFT-12..SIFT-16). */
+/** Executes the `/si` slash command and its subcommands (Implements: SIFT-12..SIFT-16, SIFTA-05, SIFTU-07). */
 export async function runSICommand(c: CommandContext): Promise<void> {
-  const w = words(c.args);
+  const w = tokenizeSIArgs(c.args);
+  if (!w) return c.say(t("si.usage"), "error");
   const sub = w[0]?.toLowerCase();
   const rest = w.slice(1);
   if (sub === "recommend") return runSIRecommend(c, rest);

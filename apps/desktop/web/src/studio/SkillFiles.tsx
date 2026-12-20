@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   mdiAlertCircleOutline,
   mdiArrowLeft,
+  mdiAutoFix,
   mdiBash,
   mdiCheckCircleOutline,
   mdiChevronDown,
@@ -88,7 +89,25 @@ interface RunResult {
  * unsaved edits; onOpen whether a file is open (the skill's buttons step
  * aside for the file's).
  */
-export function SkillFiles({ workspace, file, folder, onFile, onDirty, onOpen, onReview }: { workspace: string; file: SkillFile; folder: "references" | "scripts"; onFile: (f: SkillFile) => void; onDirty: (dirty: boolean) => void; onOpen: (open: boolean) => void; onReview?: () => void }) {
+export function SkillFiles({
+  workspace,
+  file,
+  folder,
+  onFile,
+  onDirty,
+  onOpen,
+  onReview,
+  onSelfImprove,
+}: {
+  workspace: string;
+  file: SkillFile;
+  folder: "references" | "scripts";
+  onFile: (f: SkillFile) => void;
+  onDirty: (dirty: boolean) => void;
+  onOpen: (open: boolean) => void;
+  onReview?: () => void;
+  onSelfImprove?: (target: string) => void;
+}) {
   const snack = useSnackbar();
   const skill = file.skill!;
   const name = skill.name;
@@ -260,6 +279,12 @@ export function SkillFiles({ workspace, file, folder, onFile, onDirty, onOpen, o
             />
           )}
           {script && <DraftButton workspace={workspace} kind="script" name={script.name} description={skill.description} current={text} language={script.language || languageOfScript(open)} onUse={(v) => (setText(v), setView("source"), setRevision((n) => n + 1))} />}
+          {folder === "scripts" && onSelfImprove && (
+            /* Self-Improve trigger for script:<skill>/<file> (Implements: SIFTU-09). */
+            <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`script:${name}/${open.replace(/^scripts\//, "")}`)}>
+              {t("desktop.skills.sift_script")}
+            </Button>
+          )}
           {binary && (
             <Button small icon={mdiUpload} onClick={() => upload.current?.click()}>
               {t("desktop.skills.replace")}
@@ -402,6 +427,15 @@ export function SkillFiles({ workspace, file, folder, onFile, onDirty, onOpen, o
                 </span>
                 </button>
                 <span className="trailing">
+                  {editable && onSelfImprove && (
+                    /* Self-Improve trigger on script list row for script:<skill>/<file> (Implements: SIFTU-09). */
+                    <IconButton
+                      icon={mdiAutoFix}
+                      label={t("desktop.skills.sift_script")}
+                      small
+                      onClick={() => onSelfImprove(`script:${name}/${s.source.replace(/^scripts\//, "")}`)}
+                    />
+                  )}
                   <Icon path={s.allowed ? mdiCheckCircleOutline : mdiAlertCircleOutline} size="sm" className={s.allowed ? "muted" : "error-text"} />
                   {editable && <IconButton icon={mdiDeleteOutline} label={t("desktop.skills.delete_file", { path: s.source })} small className="hover-only" onClick={() => setDeleting(s.source)} />}
                 </span>

@@ -679,3 +679,55 @@ func TestSiftGitPromptAndSummaryHelpers(t *testing.T) {
 		})
 	}
 }
+
+// TestSiftGetRunAndSynthesisCancelCheckpoint proves SIFTU-01 checkpoint lookup
+// and SIFTU-02/SIFTU-03 synthesizing phase + stopped checkpoint persistence on
+// cancellation.
+func TestSiftGetRunAndSynthesisCancelCheckpoint(t *testing.T) {
+	w, _ := remoteRepos(t)
+	ctx := context.Background()
+	commitIn(t, w.Dir(), ".agents/AGENTS.md", "# Base\n", "base agents", false)
+
+	w.setSettings(func(c *config.Config) {
+		c.LLM.Provider = "anthropic"
+		c.LLM.Anthropic.Model = "claude-opus-5"
+		c.SelfImprove.Enabled = true
+		c.SelfImprove.CodingModel = "claude-haiku-4-5"
+		c.SelfImprove.ExpandModel = "claude-sonnet-5"
+		c.SelfImprove.JudgeModel = "claude-opus-5"
+	})
+
+	_, found, err := w.GetSelfImproveRun(ctx, "")
+	require.NoError(t, err)
+	assert.False(t, found)
+	_, found, err = w.GetSelfImproveRun(ctx, "si-missing")
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	runCtx, cancel := context.WithCancel(ctx)
+	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) {
+		cancel()
+		return nil, context.Canceled
+	}
+	var sawSynth string
+	res, err := w.StartSelfImprove(runCtx, api.SelfImproveStartRequest{
+		Target: "habits",
+		Mode:   sift.ModeHarness,
+	}, func(u api.SelfImproveRun) {
+		if u.Progress != nil && u.Progress.Phase == sift.ProgressSynthesizing {
+			sawSynth = u.RunID
+		}
+	})
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.NotEmpty(t, sawSynth)
+	assert.Equal(t, sawSynth, res.RunID)
+	assert.Equal(t, string(sift.StatusStopped), res.Status)
+
+	loaded, found, err := w.GetSelfImproveRun(ctx, sawSynth)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, sawSynth, loaded.RunID)
+	assert.Equal(t, string(sift.StatusStopped), loaded.Status)
+	require.NotNil(t, loaded.Progress)
+	assert.Equal(t, sift.ProgressStopped, loaded.Progress.Phase)
+}

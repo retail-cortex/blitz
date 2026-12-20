@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { mdiViewDashboardOutline, mdiTextBoxCheckOutline, mdiBookOpenPageVariantOutline, mdiCalendarClock, mdiRefresh, mdiFlaskOutline, mdiKeyVariant, mdiConnection, mdiPuzzleOutline, mdiRobotOutline, mdiScaleBalance, mdiShieldLockOutline, mdiSitemapOutline, mdiBookshelf, mdiTuneVariant } from "@mdi/js";
+import { mdiAutoFix, mdiViewDashboardOutline, mdiTextBoxCheckOutline, mdiBookOpenPageVariantOutline, mdiCalendarClock, mdiRefresh, mdiFlaskOutline, mdiKeyVariant, mdiConnection, mdiPuzzleOutline, mdiRobotOutline, mdiScaleBalance, mdiShieldLockOutline, mdiSitemapOutline, mdiBookshelf, mdiTuneVariant } from "@mdi/js";
 import { AgentEditor } from "../AgentEditor";
 import { workspaces } from "../api";
 import { message } from "../errors";
@@ -36,6 +36,8 @@ import { ConnectorsPane } from "./ConnectorsPane";
 import { EvalsPane } from "./EvalsPane";
 import { GuardrailsPane } from "./GuardrailsPane";
 import { RulesPane } from "./RulesPane";
+import { SiftConfigPanel } from "./SiftConfigPanel";
+import { SiftRunsPane } from "./SiftRunsPane";
 import { SkillsPane } from "./SkillsPane";
 import { SpecsPane } from "./SpecsPane";
 import { WorkersPane } from "./WorkersPane";
@@ -46,13 +48,13 @@ import { cost } from "../workflowRuns";
 import { OverviewPane } from "./OverviewPane";
 
 /**
- * Studio's side list (spec_040_studio STU-02): the Overview of it all
+ * Studio's side list (spec_040_studio STU-02, .agents/specs/019 SIFTU-10): the Overview of it all
  * (spec_044_health), the workspace's own Settings (STU-12) and its
  * specification (STU-90); its Resources, then what runs, simple to
- * complex (Jobs, Workflows); and what its agents follow (rules,
+ * complex (Jobs, Workflows, Self-Improve); and what its agents follow (rules,
  * guardrails).
  */
-const studioEntries = ["overview", "settings", "specs", "resources", "workers", "workflows", "rules", "guardrails"] as const;
+const studioEntries = ["overview", "settings", "specs", "resources", "workers", "workflows", "sift", "rules", "guardrails"] as const;
 /** An entry of Studio's side list. */
 export type StudioEntry = (typeof studioEntries)[number];
 /** What Studio can open on: an entry, one of Resources' tabs (agents, skills, connectors, secrets), or the evals (Agents' second tab). */
@@ -64,20 +66,25 @@ const isResourceTab = (k: StudioKind): k is StudioTab => (studioTabs as readonly
 const resourceTabOf = (k: StudioKind): StudioTab | undefined => (k === "evals" ? "agents" : isResourceTab(k) ? k : undefined);
 /** The side list's entry a kind shows under: Resources for its tabs (and the evals). */
 export const studioEntryOf = (k: StudioKind): StudioEntry => (resourceTabOf(k) ? "resources" : (k as StudioEntry));
-/** Studio's entries in groups, a line between each (the menu's and the side list's): the workspace; what it has and what runs; what it follows. */
-export const studioGroups: readonly (readonly StudioEntry[])[] = [["overview", "settings", "specs"], ["resources", "workers", "workflows"], ["rules", "guardrails"]];
+/** Studio's entries in groups, a line between each (the menu's and the side list's): the workspace; what it has and what runs (including Self-Improve); what it follows (Implements: SIFTU-10). */
+export const studioGroups: readonly (readonly StudioEntry[])[] = [["overview", "settings", "specs"], ["resources", "workers", "workflows", "sift"], ["rules", "guardrails"]];
 
 /**
  * The entries shown: all of them with advanced settings; a newcomer, who
  * opens Studio from the Workspaces menu's pencil or the status bar, gets
- * the workspace's Settings and its Resources (simpleMode.ts).
+ * the workspace's Settings and its Resources (simpleMode.ts, SIFTU-10).
  */
 export function studioEntriesShown(advanced: boolean): StudioEntry[] {
   return advanced ? [...studioEntries] : ["settings", "resources"];
 }
 
-/** The kind to show for one asked for: Resources is its first tab shown; one hidden, the workspace's Settings. */
+/**
+ * The kind to show for one asked for: Resources is its first tab shown; Self-Improve ("sift")
+ * remains reachable from Status Bar pill, completion alerts, and Overview even in simple mode
+ * (Implements: SIFTU-10); other hidden entries fall back to Settings.
+ */
 export function studioKindShown(asked: StudioKind, advanced: boolean): StudioKind {
+  if (asked === "sift") return "sift";
   const tabs = studioResourceTabs(advanced);
   if (asked === "resources") return tabs[0] ?? "settings";
   const tab = resourceTabOf(asked);
@@ -89,7 +96,7 @@ export function studioKindShown(asked: StudioKind, advanced: boolean): StudioKin
 export interface StudioOpen {
   kind: StudioKind;
   intent?: ItemIntent;
-  /** For workflows (an intent showing one): the run to show on its canvas. */
+  /** For workflows (an intent showing one) or Self-Improve: the run to show. */
   run?: string;
 }
 
@@ -106,6 +113,7 @@ export const studioIcons: Record<StudioKind, string> = {
   connectors: mdiConnection,
   secrets: mdiKeyVariant,
   workflows: mdiSitemapOutline,
+  sift: mdiAutoFix,
   rules: mdiScaleBalance,
   guardrails: mdiShieldLockOutline,
 };
@@ -144,8 +152,13 @@ export function StudioDrawer({
   const tabs = studioResourceTabs(advanced);
   // Whether the kind's form holds unsaved changes: closing asks first.
   const [dirty, setDirty] = useState(false);
-  // The agent Studio › Resources › Agents › Evals opens for (from an agent's form).
+  // The agent or skill Studio › Resources › Agents › Evals opens for (Implements: SKEV-04, SKEV-05).
   const [evalsFor, setEvalsFor] = useState("");
+  const [evalsForSkill, setEvalsForSkill] = useState("");
+  // Shared SIFT Configuration Panel target and focused Self-Improve run (Implements: SIFTU-08..SIFTU-10).
+  const [siftConfig, setSiftConfig] = useState<{ target: string; mode?: string } | null>(null);
+  const [siftRunId, setSiftRunId] = useState(initial.kind === "sift" ? (initial.run ?? "") : "");
+  const openSelfImprove = (target: string, mode?: string) => setSiftConfig({ target, mode });
   // Showing the workers sees their failed runs (BL-WK-11).
   useEffect(() => {
     if (kind === "workers") onWorkers?.();
@@ -174,6 +187,12 @@ export function StudioDrawer({
   useEffect(() => {
     if (asked && initial.kind === "workflows") setKind("workflows");
   }, [asked, initial.kind]);
+  useEffect(() => {
+    if (initial.kind === "sift") {
+      setKind("sift");
+      if (initial.run) setSiftRunId(initial.run);
+    }
+  }, [initial.kind, initial.run]);
   // The dashboard, followed while Studio is open: the Overview's, and
   // each list's grade badges (spec_044_health).
   const { health, refresh: refreshHealth } = useWorkspaceHealth(dir);
@@ -254,7 +273,17 @@ export function StudioDrawer({
             </div>
           )}
           {kind === "settings" && <SettingsPane workspace={dir} />}
-          {kind === "overview" && <OverviewPane workspace={dir} health={health} onOpen={openItem} onClose={onClose} onStarted={refreshHealth} />}
+          {kind === "overview" && (
+            <OverviewPane
+              workspace={dir}
+              health={health}
+              onOpen={openItem}
+              onClose={onClose}
+              onStarted={refreshHealth}
+              onSelfImprove={openSelfImprove}
+              onOpenSift={() => choose("sift")}
+            />
+          )}
           {kind === "agents" && (
             <AgentEditor
               workspace={dir}
@@ -263,16 +292,29 @@ export function StudioDrawer({
               intent={intentFor("agents")}
               onDirty={setDirty}
               onEvals={(agent) => {
+                setEvalsForSkill("");
                 setEvalsFor(agent);
                 choose("evals");
               }}
+              onSelfImprove={openSelfImprove}
               listFooter={<GlobalAgents workspace={dir} />}
             />
           )}
           {kind === "specs" && <SpecsPane workspace={dir} onDirty={setDirty} onLeave={onClose} />}
-          {kind === "skills" && <SkillsPane workspace={dir} onDirty={setDirty} />}
-          {kind === "rules" && <RulesPane workspace={dir} onDirty={setDirty} onGuardrails={() => choose("guardrails")} />}
-          {kind === "workers" && <WorkersPane dir={dir} intent={intentFor("workers")} onLeave={onClose} onDirty={setDirty} />}
+          {kind === "skills" && (
+            <SkillsPane
+              workspace={dir}
+              onDirty={setDirty}
+              onEvals={(skill) => {
+                setEvalsFor("");
+                setEvalsForSkill(skill);
+                choose("evals");
+              }}
+              onSelfImprove={openSelfImprove}
+            />
+          )}
+          {kind === "rules" && <RulesPane workspace={dir} onDirty={setDirty} onGuardrails={() => choose("guardrails")} onSelfImprove={openSelfImprove} />}
+          {kind === "workers" && <WorkersPane dir={dir} intent={intentFor("workers")} onLeave={onClose} onDirty={setDirty} onSelfImprove={openSelfImprove} />}
           {kind === "secrets" && (
             <div className="studio-secrets">
               <div className="row side-head">
@@ -284,12 +326,44 @@ export function StudioDrawer({
             </div>
           )}
           {kind === "connectors" && <ConnectorsPane workspace={dir} onDirty={setDirty} extra={<McpSettings embedded workspace={dir} />} />}
-          {kind === "guardrails" && <GuardrailsPane workspace={dir} onDirty={setDirty} onRules={() => choose("rules")} />}
-          {kind === "evals" && <EvalsPane workspace={dir} onDirty={setDirty} forAgent={evalsFor} onHandled={() => setEvalsFor("")} />}
-          {kind === "workflows" && <WorkflowsPane workspace={dir} onDirty={setDirty} onCanvas={setCompact} intent={intentFor("workflows")} run={initial.run} />}
+          {kind === "guardrails" && <GuardrailsPane workspace={dir} onDirty={setDirty} onRules={() => choose("rules")} onSelfImprove={openSelfImprove} />}
+          {kind === "evals" && (
+            <EvalsPane
+              workspace={dir}
+              onDirty={setDirty}
+              forAgent={evalsFor}
+              forSkill={evalsForSkill}
+              onHandled={() => {
+                setEvalsFor("");
+                setEvalsForSkill("");
+              }}
+              onSelfImprove={openSelfImprove}
+            />
+          )}
+          {kind === "workflows" && <WorkflowsPane workspace={dir} onDirty={setDirty} onCanvas={setCompact} intent={intentFor("workflows")} run={initial.run} onSelfImprove={openSelfImprove} />}
+          {kind === "sift" && (
+            <SiftRunsPane
+              workspace={dir}
+              initialRunId={siftRunId}
+              onConfigure={(target) => openSelfImprove(target)}
+              onApplied={() => setListed((n) => n + 1)}
+            />
+          )}
         </div>
         </GradesContext.Provider>
       </div>
+      {siftConfig && (
+        <SiftConfigPanel
+          workspace={dir}
+          target={siftConfig.target}
+          mode={siftConfig.mode}
+          onClose={() => setSiftConfig(null)}
+          onStarted={(run) => {
+            setSiftRunId(run.runId);
+            choose("sift");
+          }}
+        />
+      )}
       {discard(t(`desktop.studio.${entry}`))}
     </Drawer>
   );

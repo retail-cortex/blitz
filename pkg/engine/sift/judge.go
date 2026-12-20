@@ -142,13 +142,22 @@ func buildJudgeSystemPrompt(mode string, rubric SkillRubric) string {
 	var b strings.Builder
 	b.WriteString("You are an impartial pairwise code & agent-harness judge.\n")
 	b.WriteString("Compare Candidate A and Candidate B based strictly on their final implementations and decide which candidate will generalize better with fewer regressions.\n")
-	if mode == ModeHarness {
+	switch mode {
+	case ModeMetaEval:
+		// Meta-Eval Rubric (Implements: SIFTA-02): never optimize naive pass-rate.
+		b.WriteString(`Evaluation criteria (Meta-Eval Mode — DO NOT reward trivial or easy-to-pass tests):
+1. Instruction & edge-case coverage: exercises key behaviors, boundaries, refusal/negative triggers, and tool/reference/script constraints of the target artifact.
+2. Discriminative power: distinguishes a strong implementation from known failure modes, regressions, or naive baseline behavior; reject trivially passable or overly broad expected outputs.
+3. Non-redundancy: each case or scenario tests a distinct capability or failure mode without duplicate prompts.
+4. Unambiguous expected outputs: clear, verifiable expected outputs and well-calibrated thresholds/scopes so scoring is deterministic and fair.
+`)
+	case ModeHarness:
 		b.WriteString(`Evaluation criteria (Harness & Prompt-Template Mode):
-1. Cross-template consistency: no contradictions, shadowed rules, or conflicting directives across AGENTS.md, EXPERIENCE.md, .agents/rules/*.md, .agents/skills/*/SKILL.md, .agents/agents/*.md, and .agents/commands/*.md.
+1. Cross-template consistency: no contradictions, shadowed rules, or conflicting directives across AGENTS.md, EXPERIENCE.md, .agents/rules/*.md, .agents/guardrails/*.md, .agents/skills/*/SKILL.md, .agents/agents/*.md, .agents/workflows/*, .agents/workers/*, and .agents/commands/*.md.
 2. Habit & language alignment: clearly encodes workspace stack idioms, user preferences, and fixes for recurring failures/review findings.
 3. Conciseness & active-path precision: prefer sharp, minimal, verifiable directives over bloated machinery or vague prose.
 `)
-	} else {
+	default:
 		b.WriteString(`Evaluation criteria (Code-Benchmark Mode):
 1. Correctness & edge-case safety on the real execution path (no dead flags, fake persistence, or brittle hacks).
 2. Engineering quality: modularity, DRY, KISS/YAGNI, clean error handling, concurrency/race safety, and resource cleanup.

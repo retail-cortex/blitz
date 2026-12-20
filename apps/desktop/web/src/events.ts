@@ -404,3 +404,19 @@ export const talkEvent = "blitz:talk";
 export function talk(detail: { dir: string }) {
   window.dispatchEvent(new CustomEvent(talkEvent, { detail }));
 }
+
+/** Event that opens the reusable SIFT configuration panel for a workspace artifact (Implements: SIFTU-05, SIFTU-08, SIFTU-09). */
+export const openSiftConfigEvent = "blitz:open-sift-config";
+
+/** Payload to open the SIFT configuration panel pre-scoped to an artifact target. */
+export interface OpenSiftConfigDetail {
+  dir: string;
+  target: string;
+  sessionId?: string;
+  mode?: string;
+}
+
+/** Opens the SIFT configuration panel for an artifact target in dir (Implements: SIFTU-05, SIFTU-08, SIFTU-09). */
+export function openSiftConfig(detail: OpenSiftConfigDetail) {
+  window.dispatchEvent(new CustomEvent(openSiftConfigEvent, { detail }));
+}

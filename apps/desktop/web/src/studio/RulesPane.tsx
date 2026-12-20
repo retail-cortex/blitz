@@ -21,6 +21,7 @@ import {
   mdiArrowDown,
   mdiArrowLeft,
   mdiArrowUp,
+  mdiAutoFix,
   mdiCancel,
   mdiCheckCircleOutline,
   mdiCloseCircleOutline,
@@ -64,7 +65,18 @@ type Open = { name: string } | null;
  * outside .agents/rules (another rule folder, the global one) open
  * read-only.
  */
-export function RulesPane({ workspace, onDirty, onGuardrails }: { workspace: string; onDirty?: (dirty: boolean) => void; onGuardrails?: () => void }) {
+export function RulesPane({
+  workspace,
+  onDirty,
+  onGuardrails,
+  onSelfImprove,
+}: {
+  workspace: string;
+  onDirty?: (dirty: boolean) => void;
+  onGuardrails?: () => void;
+  /** Opens the SIFT Configuration Panel pre-scoped to rule:<name> (Implements: SIFTU-09). */
+  onSelfImprove?: (target: string) => void;
+}) {
   const snack = useSnackbar();
   const [rules, setRules] = useState<RuleFile[]>([]);
   const [error, setError] = useState("");
@@ -308,6 +320,12 @@ export function RulesPane({ workspace, onDirty, onGuardrails }: { workspace: str
               <IconButton icon={mdiArrowLeft} label={t("desktop.rules.back")} onClick={close} />
               <h2 className="t-headline spacer ellipsis">{form.name || t("desktop.rules.new")}</h2>
               {dirty && <span className="t-body-sm muted">{t("desktop.agents.unsaved")}</span>}
+              {onSelfImprove && open.name && editable && (
+                /* Self-Improve trigger for rule:<name> (Implements: SIFTU-09). */
+                <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`rule:${open.name}`)}>
+                  {t("desktop.sift.improve_action")}
+                </Button>
+              )}
             </div>
             <p className="t-body-sm muted rule-form-intro">{t(form.when ? "desktop.rules.form_intro_gate" : "desktop.rules.form_intro_instruction")}</p>
             {!editable && current && (

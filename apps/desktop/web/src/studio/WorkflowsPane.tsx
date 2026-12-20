@@ -20,6 +20,7 @@ import "@xyflow/react/dist/style.css";
 import {
   mdiAlertCircleOutline,
   mdiArrowLeft,
+  mdiAutoFix,
   mdiContentSaveOutline,
   mdiDeleteOutline,
   mdiHistory,
@@ -65,6 +66,7 @@ export function WorkflowsPane({
   onCanvas,
   intent,
   run: runToShow,
+  onSelfImprove,
 }: {
   workspace: string;
   onDirty?: (dirty: boolean) => void;
@@ -74,6 +76,8 @@ export function WorkflowsPane({
   intent?: ItemIntent;
   /** With intent: the run to show on its canvas. */
   run?: string;
+  /** Opens the SIFT Configuration Panel pre-scoped to workflow:<name> (Implements: SIFTU-09). */
+  onSelfImprove?: (target: string) => void;
 }) {
   const snack = useSnackbar();
   const [list, setList] = useState<WorkflowFile[]>([]);
@@ -338,6 +342,12 @@ export function WorkflowsPane({
               <IconButton icon={mdiArrowLeft} label={t("desktop.flows.back")} onClick={close} />
               <h2 className="t-headline spacer ellipsis">{title}</h2>
               {dirty && <span className="t-body-sm muted">{t("desktop.agents.unsaved")}</span>}
+              {file && onSelfImprove && (
+                /* Self-Improve trigger for workflow:<name> (Implements: SIFTU-09). */
+                <Button small variant="tonal" icon={mdiAutoFix} onClick={() => onSelfImprove(`workflow:${file.name}`)}>
+                  {t("desktop.sift.improve_action")}
+                </Button>
+              )}
               {file && (
                 <Menu
                   placement="down end"

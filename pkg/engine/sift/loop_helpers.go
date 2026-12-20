@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 )
 
 func (s *siftRunState) chargeInitialUsage() (bool, error) {
@@ -40,6 +41,8 @@ func (s *siftRunState) evalBaseline() (bool, error) {
 	if err != nil {
 		return s.abortEarly(err)
 	}
+	// Emit evaluating phase before baseline evaluation (Implements: SIFTU-02).
+	s.emitPhase(ProgressEvaluating, 1, s.nodes[0].Summary, false)
 	out, evalErr := s.o.cb.EvaluateFull(s.runCtx, s.nodes[0])
 	_ = s.o.budget.Record(tok, PhaseEval, out.Usage)
 	if evalErr != nil {
@@ -57,14 +60,31 @@ func (s *siftRunState) abortEarly(err error) (bool, error) {
 	s.cp.Wins = cloneMatrix(s.wins)
 	s.cp.Cost = s.o.budget.Snapshot()
 	s.cp.StopReason = err.Error()
-	if errors.Is(err, ErrBudgetExceeded) {
+	s.cp.UpdatedAt = time.Now().UTC()
+	switch {
+	case errors.Is(err, ErrBudgetExceeded):
 		s.cp.Status = StatusCompleted
+		s.cp.Progress = s.makeProgress(ProgressBudgetReached, 0, s.latestNodeSummary())
 		_ = SaveCheckpoint(s.o.cfg.CheckpointDir, s.cp)
+		if s.o.cb.OnProgress != nil {
+			s.o.cb.OnProgress(s.cp)
+		}
 		return true, nil
+	case errors.Is(err, context.Canceled):
+		// Persist a stopped checkpoint when cancelled during early setup/baseline (Implements: SIFTU-02, SIFTU-03).
+		s.cp.Status = StatusStopped
+		s.cp.Progress = s.makeProgress(ProgressStopped, 0, s.latestNodeSummary())
+		_ = SaveCheckpoint(s.o.cfg.CheckpointDir, s.cp)
+		if s.o.cb.OnProgress != nil {
+			s.o.cb.OnProgress(s.cp)
+		}
+		return true, err
+	default:
+		s.cp.Status = StatusFailed
+		s.cp.Progress = s.makeProgress(ProgressStopped, 0, s.latestNodeSummary())
+		_ = SaveCheckpoint(s.o.cfg.CheckpointDir, s.cp)
+		return true, err
 	}
-	s.cp.Status = StatusFailed
-	_ = SaveCheckpoint(s.o.cfg.CheckpointDir, s.cp)
-	return true, err
 }
 
 func (s *siftRunState) runSearchLoop() {
@@ -123,6 +143,8 @@ func (s *siftRunState) spawnExpansion() bool {
 	parentTrace := s.failureTraces[parent.ID]
 	s.attempted++
 	s.expandInFlight++
+	// Emit expanding phase as a new candidate worker is dispatched (Implements: SIFTU-02).
+	s.emitPhase(ProgressExpanding, s.expandInFlight+s.evalInFlight, parent.Summary, false)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -149,6 +171,8 @@ func (s *siftRunState) spawnEval() bool {
 	s.evalBudgetErr = nil
 	node := s.nodes[item.nodeIdx]
 	s.evalInFlight++
+	// Emit evaluating phase as a candidate full-evaluation worker is dispatched (Implements: SIFTU-02).
+	s.emitPhase(ProgressEvaluating, s.expandInFlight+s.evalInFlight, node.Summary, false)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -195,6 +219,8 @@ func (s *siftRunState) passEasyGate(child *Node) bool {
 		}
 		return false
 	}
+	// Emit easy_gate phase before smoke-gating the candidate (Implements: SIFTU-02).
+	s.emitPhase(ProgressEasyGate, s.expandInFlight+s.evalInFlight+1, child.Summary, false)
 	gateOut, gateErr := s.o.cb.EvaluateEasy(s.runCtx, *child)
 	_ = s.o.budget.Record(tok, PhaseEval, gateOut.Usage)
 	if gateErr == nil && gateOut.Passed {
@@ -234,6 +260,10 @@ func (s *siftRunState) admitAndJudgeChild(child Node, files map[string]string) {
 
 func (s *siftRunState) compareWithIncumbents(childIdx int) {
 	targets := SelectTargets(s.nodes, childIdx, s.o.cfg.Settings.MaxComparisons, s.o.cfg.BTAlpha, s.o.cfg.BTBeta)
+	if len(targets) > 0 {
+		// Emit judging phase before pairwise comparisons (Implements: SIFTU-02).
+		s.emitPhase(ProgressJudging, s.expandInFlight+s.evalInFlight+1, s.nodes[childIdx].Summary, false)
+	}
 	childID := s.nodes[childIdx].ID
 	for _, tIdx := range targets {
 		if s.runCtx.Err() != nil {
@@ -281,7 +311,7 @@ func (s *siftRunState) handleEvalResult(ev evalResult) {
 	s.nodes[ev.nodeIdx].EvalDone = true
 	s.failureTraces[s.nodes[ev.nodeIdx].ID] = ev.outcome.FailureText
 	s.recomputeRanks()
-	s.emitProgress()
+	s.emitPhase(ProgressCheckpointed, s.expandInFlight+s.evalInFlight, s.nodes[ev.nodeIdx].Summary, true)
 }
 
 func (s *siftRunState) drainWorkers() {
@@ -309,6 +339,9 @@ func (s *siftRunState) runFrontierJudge() {
 		return
 	}
 	top := SelectTargets(s.nodes, -1, 5, 1.0, 0.0)
+	if len(top) >= 2 {
+		s.emitPhase(ProgressJudging, 0, s.latestNodeSummary(), false)
+	}
 	for i := 0; i < len(top); i++ {
 		if !s.runFrontierPairsFrom(top, i) {
 			break
@@ -351,17 +384,35 @@ func (s *siftRunState) budgetStopErr() error {
 }
 
 func (s *siftRunState) finalizeAndCleanup() {
-	s.cp.Nodes = s.nodes
-	s.cp.Wins = s.wins
+	s.cp.Nodes = slices.Clone(s.nodes)
+	s.cp.Wins = cloneMatrix(s.wins)
 	s.cp.Cost = s.o.budget.Snapshot()
 	s.cp.BestNodeID, s.cp.JudgeBestID = bestNodeIDs(s.nodes)
 	s.cp.Status, s.cp.StopReason = s.terminalStatus()
+	s.cp.UpdatedAt = time.Now().UTC()
+	// Record terminal structured progress phase on final checkpoint (Implements: SIFTU-02, SIFTU-03).
+	s.cp.Progress = s.makeProgress(s.terminalPhase(), 0, s.latestNodeSummary())
 
 	_ = SaveCheckpoint(s.o.cfg.CheckpointDir, s.cp)
 	if s.o.cb.OnProgress != nil {
 		s.o.cb.OnProgress(s.cp)
 	}
 	s.cleanupNonWinningWorktrees()
+}
+
+func (s *siftRunState) terminalPhase() string {
+	switch s.cp.Status {
+	case StatusStopped:
+		return ProgressStopped
+	case StatusCompleted:
+		cause := context.Cause(s.runCtx)
+		if errors.Is(cause, ErrBudgetExceeded) || errors.Is(cause, ErrWallTimeout) || s.budgetStopErr() != nil {
+			return ProgressBudgetReached
+		}
+		return ProgressCompleted
+	default:
+		return ProgressStopped
+	}
 }
 
 func (s *siftRunState) terminalStatus() (RunStatus, string) {
@@ -420,12 +471,39 @@ func (s *siftRunState) recomputeRanks() {
 }
 
 func (s *siftRunState) emitProgress() {
+	s.emitPhase(ProgressCheckpointed, s.expandInFlight+s.evalInFlight, "", true)
+}
+
+func (s *siftRunState) emitPhase(phase string, activeNodes int, summary string, save bool) {
 	s.cp.Nodes = slices.Clone(s.nodes)
 	s.cp.Wins = cloneMatrix(s.wins)
 	s.cp.Cost = s.o.budget.Snapshot()
 	s.cp.BestNodeID, s.cp.JudgeBestID = bestNodeIDs(s.nodes)
-	_ = SaveCheckpoint(s.o.cfg.CheckpointDir, s.cp)
+	s.cp.UpdatedAt = time.Now().UTC()
+	if summary == "" {
+		summary = s.latestNodeSummary()
+	}
+	s.cp.Progress = s.makeProgress(phase, activeNodes, summary)
+	if save {
+		_ = SaveCheckpoint(s.o.cfg.CheckpointDir, s.cp)
+	}
 	if s.o.cb.OnProgress != nil {
 		s.o.cb.OnProgress(s.cp)
 	}
+}
+
+func (s *siftRunState) makeProgress(phase string, activeNodes int, summary string) *ProgressEvent {
+	return &ProgressEvent{
+		Phase:             phase,
+		ActiveNodes:       activeNodes,
+		ElapsedSeconds:    max(0, time.Since(s.cp.CreatedAt).Seconds()),
+		LatestNodeSummary: summary,
+	}
+}
+
+func (s *siftRunState) latestNodeSummary() string {
+	if len(s.nodes) == 0 {
+		return ""
+	}
+	return s.nodes[len(s.nodes)-1].Summary
 }

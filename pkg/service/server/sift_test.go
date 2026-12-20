@@ -78,8 +78,35 @@ func TestServerSelfImproveRPCs(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, "habits", rec.Msg.Target)
+	assert.Equal(t, "habits", rec.Msg.ArtifactKind)
+	assert.NotEmpty(t, rec.Msg.DefaultAllowPaths)
+	assert.Equal(t, "synthesized habit cases", rec.Msg.EvalSource)
+	assert.False(t, rec.Msg.RequiresEvalCmd)
 	assert.Equal(t, "claude-haiku-4-5", rec.Msg.CodingModel)
 	assert.Greater(t, rec.Msg.EstTotalUsd, 0.0)
+
+	// SIFTA-04: RecommendSelfImproveResponse returns artifact metadata for typed targets.
+	scriptRec, err := c.workspaces.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
+		Workspace: dir,
+		SessionId: sessID,
+		Target:    "script:.agents/scripts/check.py",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "script", scriptRec.Msg.ArtifactKind)
+	assert.Equal(t, []string{".agents/scripts/check.py"}, scriptRec.Msg.DefaultAllowPaths)
+	assert.Equal(t, "eval_cmd", scriptRec.Msg.EvalSource)
+	assert.True(t, scriptRec.Msg.RequiresEvalCmd)
+
+	metaRec, err := c.workspaces.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
+		Workspace: dir,
+		SessionId: sessID,
+		Target:    "eval:basics",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "eval", metaRec.Msg.ArtifactKind)
+	assert.Equal(t, "meta_eval", metaRec.Msg.Mode)
+	assert.Equal(t, []string{".agents/evals/basics.md"}, metaRec.Msg.DefaultAllowPaths)
+	assert.False(t, metaRec.Msg.RequiresEvalCmd)
 
 	runs, err := c.workspaces.ListSelfImproveRuns(ctx, connect.NewRequest(&pb.ListSelfImproveRunsRequest{Workspace: dir, Limit: 5}))
 	require.NoError(t, err)
@@ -122,7 +149,9 @@ func initSiftGitRepo(t *testing.T, fileName, content string) string {
 		require.NoError(t, err, "git %v: %s", args, string(out))
 	}
 	run("init")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, fileName), []byte(content), 0o644))
+	fullPath := filepath.Join(dir, fileName)
+	require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
+	require.NoError(t, os.WriteFile(fullPath, []byte(content), 0o644))
 	run("add", fileName)
 	run("commit", "-m", "initial")
 	return dir
@@ -188,6 +217,10 @@ func TestServerSelfImproveInvalidWorkspaceErrors(t *testing.T) {
 		}},
 		{"StartSelfImprove", func() error {
 			stream, err := c.workspaces.StartSelfImprove(ctx, connect.NewRequest(&pb.StartSelfImproveRequest{Workspace: "relative/dir"}))
+			return streamErr(stream, err)
+		}},
+		{"WatchSelfImproveRun", func() error {
+			stream, err := c.workspaces.WatchSelfImproveRun(ctx, connect.NewRequest(&pb.WatchSelfImproveRunRequest{Workspace: "relative/dir", RunId: "r1"}))
 			return streamErr(stream, err)
 		}},
 		{"StopSelfImprove", func() error {
