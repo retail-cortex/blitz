@@ -11,11 +11,11 @@ Spec: [evals](../about/specs/spec_042_evals.md).
 
 Evals belong with making an agent, so in Studio they're **Agents**' second tab, and each agent's row says how many evals cover it:
 
-1. **Write the agent** (or let another agent write it).
-2. **Draft its evals.** The agent's form has **Write evals**, and Studio › Resources › Agents › Evals lists your agents without evals (not Blitz's built-in ones) with **Draft evals**: a model reads what the agent is for and its instructions and proposes cases (typical asks, edge cases, what it should decline). Edit them, then save.
-3. **Run them.** A run goes on in the background: leave the eval, or close Studio, and it carries on. Open the eval again to follow it, or **Stop** it.
-4. **Refine.** When the agent misses cases, **Refine its instructions** has the model rewrite them with those cases in hand; you review the change, and it's saved to the agent.
-5. **Run again.** Later, saving the agent (or a skill its evals use) offers to run its evals again.
+1. **Write the agent or skill** (or let another agent write it).
+2. **Draft its evals and scenarios.** Studio › Resources › Agents › Evals lists your agents and skills without evals or scenarios with **Draft evals**: a model reads the instructions and triggers and proposes cases. In a skill's **Scenarios** tab, **Draft scenarios** synthesizes positive and negative triggers and expected outcomes. Edit them, then save.
+3. **Run them.** A run goes on in the background: leave the eval or scenario list, or close Studio, and it carries on. Open the eval or skill again to follow it, or **Stop** it.
+4. **Refine.** When cases or scenarios fail, choose **Refine instructions** to have the model rewrite them with failed cases in hand, or launch **Self-Improve with SIFT** (`skill:<name>` or `agent:<name>`) directly.
+5. **Run again.** Later, saving an agent or skill offers to run its evals and scenarios again.
 
 Evals run when you make or change an agent, never during a conversation: checking each answer as it happens is what [rules and guardrails](extending.md) are for.
 
@@ -61,6 +61,7 @@ From the shell, for CI:
 ```text
 blitz eval returns              # each result as it's scored, then a summary
 blitz eval returns --case window
+blitz eval --skill release-notes # runs skill scenarios and covering evals
 blitz eval returns --json       # the whole run as JSON
 ```
 

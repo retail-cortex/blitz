@@ -265,6 +265,7 @@ go_library(
         "content/releases/blitz-1.6.0.md",
         "content/releases/blitz-1.6.1.md",
         "content/releases/blitz-1.6.2.md",
+        "content/releases/blitz-1.6.3.md",
         "content/guide/self-improvement.md",
     ],
     importpath = "github.com/retail-cortex/blitz/docs",

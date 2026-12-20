@@ -12,12 +12,37 @@ weight: 58
 | `/si` | Show current session SIFT settings |
 | `/si on` / `/si off` | Enable or disable SIFT for the current session |
 | `/si nudge on\|off` | Toggle automatic recurring-pattern suggestions |
-| `/si recommend [target]` | Preview resolved models, presets, and estimated cost before running |
-| `/si run [target] [flags]` | Start a SIFT run in an isolated git worktree |
+| `/si recommend [target]` | Preview resolved models, presets, target kind, default allow paths, and estimated cost before running |
+| `/si run [target] [flags]` | Start a SIFT run in an isolated git worktree (quoted flags supported, e.g. `eval "go test ./..."`) |
 | `/si stop [run-id]` | Stop an active SIFT run |
 | `/si results [run-id]` | List runs and compare candidate nodes (accuracy, Bradley–Terry score, visits) |
-| `/si diff [run-id] <node>` | Inspect the git diff for a candidate node |
+| `/si diff [run-id] <node>` | Inspect the 3-dot merge-base git diff (`HEAD...<branch>`) for a candidate node |
 | `/si apply [run-id] <node>` | Apply a chosen candidate node's changes to your workspace |
+
+## Typed Artifact Targets
+
+SIFT auto-scopes edits strictly to the targeted artifact's files, preventing drift across unrelated workspace components:
+
+- **Harness & Config**:
+  - `habits` — Session friction, stack preferences, and `.agents/EXPERIENCE.md`.
+  - `prompts` — Workspace prompt templates and prompt consistency.
+  - `agent:<name>` — `.agents/agents/<name>.md` against covering evals or synthesized cases.
+  - `skill:<name>` — `.agents/skills/<name>/SKILL.md` and references against scenarios and covering evals.
+  - `script:<path>` — Dedicated skill or workspace script (`.agents/skills/<skill>/scripts/<file>` or `.agents/scripts/<file>`).
+  - `rule:<name>` / `guardrail:<name>` — Permission rules and safety guardrails.
+  - `workflow:<name>` / `worker:<name>` / `command:<name>` — Workflows, scheduled workers, and custom commands.
+- **Meta-Eval Optimization**:
+  - `eval:<name>` / `scenarios:<skill>` — Evolve test cases without modifying code under test. Uses multi-criteria scoring (edge cases, discriminative power, non-redundancy) to prevent reward-hacking.
+- **Code Optimization**:
+  - `code` (or named target) — User-specified source code scoped via `allow <paths>` and verified by `eval "<cmd>"` and optional `easy "<cmd>"`.
+
+## Studio Integration
+
+In Desktop Studio, open **Studio › Self-Improve** (or click the **Self-Improve** button beside any agent, skill, rule, or eval in Studio › Resources) to configure runs visually:
+
+- **Two-Mode Wizard**: Select between **Workspace (`.agents/*`)** mode and **Improve Code** mode.
+- **Live Eventing**: Monitor background runs with a live node tree, spend vs. cap meters, and real-time phase updates. Active runs display a clickable pill in the Status Bar.
+- **Safe Diff Review & Apply**: Review 3-dot merge-base diffs (`HEAD...<branch>`) against candidate branches and apply approved changes with a single click. Studio automatically reloads modified artifacts.
 
 ## Common Flags
 
