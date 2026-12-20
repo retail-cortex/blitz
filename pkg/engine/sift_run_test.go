@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -775,13 +776,21 @@ func TestSiftParallelEvalTrialOrderingAndConcurrency(t *testing.T) {
 		loaded, _, err := w.eval("exact6")
 		require.NoError(t, err)
 
-		var inFlight, peak atomic.Int32
+		var inFlight, peak, entered atomic.Int32
+		twoActive := make(chan struct{})
+		var once sync.Once
 		llm := &routingLLM{
 			name: "concurrent-exact",
 			onReq: func(req *model.LLMRequest) string {
 				done := trackPeak(&inFlight, &peak)
 				defer done()
-				time.Sleep(15 * time.Millisecond)
+				if entered.Add(1) >= 2 {
+					once.Do(func() { close(twoActive) })
+				}
+				select {
+				case <-twoActive:
+				case <-time.After(2 * time.Second):
+				}
 				return firstPromptLine(req)
 			},
 		}
@@ -816,13 +825,21 @@ func TestSiftParallelEvalTrialOrderingAndConcurrency(t *testing.T) {
 			"| e3 | ev-3 | ev-3 | Exact |\n")
 		w.reloadSkills()
 
-		var inFlight, peak atomic.Int32
+		var inFlight, peak, entered atomic.Int32
+		twoActive := make(chan struct{})
+		var once sync.Once
 		llm := &routingLLM{
 			name: "concurrent-skill",
 			onReq: func(req *model.LLMRequest) string {
 				done := trackPeak(&inFlight, &peak)
 				defer done()
-				time.Sleep(15 * time.Millisecond)
+				if entered.Add(1) >= 2 {
+					once.Do(func() { close(twoActive) })
+				}
+				select {
+				case <-twoActive:
+				case <-time.After(2 * time.Second):
+				}
 				return firstPromptLine(req)
 			},
 		}

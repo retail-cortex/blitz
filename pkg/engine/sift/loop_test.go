@@ -712,6 +712,9 @@ func TestOrchestratorConcurrentJudging(t *testing.T) {
 	t.Run("bounded concurrent incumbent and frontier judging", func(t *testing.T) {
 		var seq atomic.Int32
 		var inFlight, peakAll, incInFlight, peakInc, frInFlight, peakFr atomic.Int32
+		var incOnce, frOnce sync.Once
+		twoInc := make(chan struct{})
+		twoFr := make(chan struct{})
 
 		orch := NewOrchestrator(RunConfig{
 			RunID: "si-concurrent-judge", ExpandConcurrency: 1, EvalConcurrency: 1,
@@ -736,11 +739,24 @@ func TestOrchestratorConcurrentJudging(t *testing.T) {
 				if model == "fj" {
 					doneFr := recordMaxConcurrency(&frInFlight, &peakFr)
 					defer doneFr()
+					if frInFlight.Load() >= 2 {
+						frOnce.Do(func() { close(twoFr) })
+					}
+					select {
+					case <-twoFr:
+					case <-time.After(2 * time.Second):
+					}
 				} else {
 					doneInc := recordMaxConcurrency(&incInFlight, &peakInc)
 					defer doneInc()
+					if incInFlight.Load() >= 2 {
+						incOnce.Do(func() { close(twoInc) })
+					}
+					select {
+					case <-twoInc:
+					case <-time.After(50 * time.Millisecond):
+					}
 				}
-				time.Sleep(10 * time.Millisecond)
 				if candA["a.md"] >= candB["a.md"] {
 					return 1, "A wins", api.Usage{Calls: 1, CostUSD: 0.01, Priced: true}, nil
 				}
