@@ -329,6 +329,11 @@ export function SiftConfigPanel({
       }
     >
       <div className="stack sift-config" style={{ gap: 14 }}>
+        <div className="card outlined row warn-text t-body-sm" role="note" style={{ gap: 8, alignItems: "flex-start" }}>
+          <Icon path={mdiAlertOutline} />
+          <span>{t("desktop.sift.processing_time_warning")}</span>
+        </div>
+
         <div className="stack" style={{ gap: 6 }}>
           <span className="t-label">{t("desktop.sift.wizard_type")}</span>
           <Segmented

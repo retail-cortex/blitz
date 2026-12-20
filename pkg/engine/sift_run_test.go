@@ -926,3 +926,96 @@ func TestSiftCandidatePermissionsAndExternalDirs(t *testing.T) {
 	files := w.collectTargetArtifactFiles(w.Dir(), sift.ArtifactTarget{Raw: "skill:ext-skill", Kind: sift.KindSkill, Name: "ext-skill"})
 	assert.NotEmpty(t, files)
 }
+
+func TestSiftRetainsAdmittedBranchesAfterCleanupAndFriendlyMissingDiff(t *testing.T) {
+	ctx := context.Background()
+	w, _ := remoteRepos(t)
+
+	wt1, err := w.siftCreateWorktree("HEAD")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(wt1.Path, ".agents"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wt1.Path, ".agents", "AGENTS.md"), []byte("# node 1\n"), 0o644))
+	require.NoError(t, gitCommitPaths(ctx, wt1.Path, []string{".agents/AGENTS.md"}, "node 1"))
+
+	wt2, err := w.siftCreateWorktree("HEAD")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(wt2.Path, ".agents"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wt2.Path, ".agents", "AGENTS.md"), []byte("# node 2\n"), 0o644))
+	require.NoError(t, gitCommitPaths(ctx, wt2.Path, []string{".agents/AGENTS.md"}, "node 2"))
+
+	cp := sift.Checkpoint{
+		RunID:      "si-retain-branches",
+		Workspace:  w.Dir(),
+		Target:     "habits",
+		Mode:       sift.ModeHarness,
+		Status:     sift.StatusCompleted,
+		AllowPaths: config.DefaultSelfImproveAllowPaths,
+		BestNodeID: 1,
+		Nodes: []sift.Node{
+			{ID: 0, ParentID: -1, Summary: "root"},
+			{ID: 1, ParentID: 0, Branch: wt1.Branch, Worktree: wt1.Path, Summary: "winner"},
+			{ID: 2, ParentID: 0, Branch: wt2.Branch, Worktree: wt2.Path, Summary: "runner-up"},
+			{ID: 3, ParentID: 0, Branch: "blitz/si-pruned-123", Summary: "pruned"},
+		},
+	}
+	require.NoError(t, sift.SaveCheckpoint(w.siftCheckpointDir(), cp))
+
+	// Removing worktree with deleteBranch=false (as CleanupNode does for admitted nodes)
+	// removes disk checkout while preserving diff inspection for runner-up node 2.
+	w.siftRemoveWorktree(wt2.Path, false)
+	assert.NoDirExists(t, wt2.Path)
+
+	diff2, err := w.GetSelfImproveDiff(ctx, cp.RunID, 2)
+	require.NoError(t, err)
+	assert.Contains(t, diff2.Diff, "+# node 2")
+
+	// Pruned/missing branch yields a friendly message instead of raw git exit 128.
+	_, err = w.GetSelfImproveDiff(ctx, cp.RunID, 3)
+	assert.ErrorContains(t, err, "was already cleaned up")
+
+	// Applying node 1 removes non-applied branch wt2.Branch even though wt2.Path was already gone.
+	_, err = w.ApplySelfImproveNode(ctx, cp.RunID, 1)
+	require.NoError(t, err)
+	_, err = w.GetSelfImproveDiff(ctx, cp.RunID, 2)
+	assert.ErrorContains(t, err, "was already cleaned up")
+}
+
+func TestSiftDiffAndApplyIgnoreSubsequentHeadCommits(t *testing.T) {
+	ctx := context.Background()
+	w, _ := remoteRepos(t)
+
+	wt, err := w.siftCreateWorktree("HEAD")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(wt.Path, ".agents", "agents"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wt.Path, ".agents", "agents", "my-agent.md"), []byte("---\nname: my-agent\ndescription: Improved\n---\nUpdated.\n"), 0o644))
+	require.NoError(t, gitCommitPaths(ctx, wt.Path, []string{".agents/agents/my-agent.md"}, "improve my-agent"))
+
+	// Advance HEAD in the main workspace with an unrelated commit after wt branched.
+	commitIn(t, w.Dir(), "unrelated.txt", "newer commit on HEAD\n", "unrelated commit", false)
+
+	cp := sift.Checkpoint{
+		RunID:      "si-head-moved",
+		Workspace:  w.Dir(),
+		Target:     "agent:my-agent",
+		Mode:       sift.ModeHarness,
+		Status:     sift.StatusCompleted,
+		AllowPaths: []string{".agents/agents/my-agent.md"},
+		BestNodeID: 1,
+		Nodes: []sift.Node{
+			{ID: 0, ParentID: -1, Summary: "root"},
+			{ID: 1, ParentID: 0, Branch: wt.Branch, Worktree: wt.Path, Summary: "improve my-agent", ChangedFiles: []string{".agents/agents/my-agent.md"}},
+		},
+	}
+	require.NoError(t, sift.SaveCheckpoint(w.siftCheckpointDir(), cp))
+
+	diff, err := w.GetSelfImproveDiff(ctx, cp.RunID, 1)
+	require.NoError(t, err)
+	assert.Contains(t, diff.Diff, ".agents/agents/my-agent.md")
+	assert.NotContains(t, diff.Diff, "unrelated.txt")
+
+	applied, err := w.ApplySelfImproveNode(ctx, cp.RunID, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{".agents/agents/my-agent.md"}, applied.ChangedFiles)
+	assert.FileExists(t, filepath.Join(w.Dir(), "unrelated.txt"))
+	assert.FileExists(t, filepath.Join(w.Dir(), ".agents", "agents", "my-agent.md"))
+}

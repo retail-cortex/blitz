@@ -120,7 +120,7 @@ func gitCommitPaths(ctx context.Context, dir string, paths []string, msg string)
 }
 
 func collectApplyChanges(ctx context.Context, dir, branch string) ([]string, map[string]bool, error) {
-	rawOut, err := gitOutput(ctx, dir, "-c", "core.quotepath=false", "diff", "--raw", "--no-renames", "HEAD.."+branch)
+	rawOut, err := gitOutput(ctx, dir, "-c", "core.quotepath=false", "diff", "--raw", "--no-renames", "HEAD..."+branch)
 	if err != nil {
 		return nil, nil, fmt.Errorf("diffing %s: %w", branch, err)
 	}

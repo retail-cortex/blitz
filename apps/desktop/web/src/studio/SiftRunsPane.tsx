@@ -22,6 +22,7 @@ import {
   mdiAutoFix,
   mdiCheck,
   mdiCheckCircleOutline,
+  mdiClockOutline,
   mdiCloseCircleOutline,
   mdiFileCompare,
   mdiLoading,
@@ -202,6 +203,10 @@ export function SiftRunsPane({
           )}
         </div>
         <p className="t-body-sm muted">{t("desktop.sift.runs_intro")}</p>
+        <div className="card outlined row warn-text t-body-sm" role="note" style={{ gap: 8, alignItems: "flex-start" }}>
+          <Icon path={mdiClockOutline} />
+          <span>{t("desktop.sift.processing_time_warning")}</span>
+        </div>
         {runs.length === 0 && <p className="t-body-sm muted">{t("desktop.sift.runs_none")}</p>}
         <div className="list">
           {runs.map((r) => {

@@ -237,6 +237,7 @@ func (s *siftRunState) passEasyGate(child *Node) bool {
 		if errors.Is(rerr, ErrBudgetExceeded) {
 			s.stepBudgetErr = rerr
 		}
+		child.FailedGate = true
 		if s.o.cb.CleanupNode != nil {
 			s.o.cb.CleanupNode(*child)
 		}

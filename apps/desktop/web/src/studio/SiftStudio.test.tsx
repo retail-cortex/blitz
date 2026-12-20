@@ -183,6 +183,7 @@ describe("SiftConfigPanel (SIFTU-08, SIFTU-09)", () => {
     });
 
     await vi.waitFor(() => expect(document.body.textContent).toContain(".agents/skills/sql/scripts/check.py"));
+    expect(document.body.textContent).toContain("typically take several minutes");
     expect(document.body.textContent).toContain("Policy cap is $5.00");
     expect(document.body.textContent).toContain("Enter an Evaluation command above");
     expect(document.body.textContent).not.toContain("requires eval_cmd");
@@ -308,6 +309,7 @@ describe("SiftRunsPane monitor, diff review & human-gated apply (SIFTU-10, SIFTU
     });
 
     await vi.waitFor(() => expect(host?.textContent).toContain("Best Accuracy"));
+    expect(host.textContent).toContain("typically take several minutes");
     expect(host.textContent).toContain("Judge #1");
     expect(host.textContent).toContain("95.0% (2x)");
     expect(host.textContent).toContain("Always use named CTEs.");

@@ -154,7 +154,10 @@ func (w *Workspace) StartSelfImprove(ctx context.Context, req api.SelfImproveSta
 		EvaluateFull: w.buildSiftFullEval(rt, settings, opts, ht, habitProfile),
 		Judge:        w.buildSiftJudgeCallback(rt.mode, settings, habitProfile),
 		CleanupNode: func(node sift.Node) {
-			w.siftRemoveWorktree(node.Worktree, true)
+			// Remove the worktree checkout to free disk space, but keep admitted
+			// candidate branches until ApplySelfImproveNode so Studio can inspect
+			// diffs for any node after the run finishes.
+			w.siftRemoveWorktree(node.Worktree, node.ID == 0 || node.FailedGate)
 		},
 		OnProgress: func(cp sift.Checkpoint) {
 			if on != nil {
@@ -523,7 +526,10 @@ func (w *Workspace) GetSelfImproveDiff(ctx context.Context, runID string, nodeID
 	if nd.Branch == "" {
 		return api.SelfImproveDiff{RunID: cp.RunID, NodeID: nd.ID, Summary: nd.Summary}, nil
 	}
-	diff, err := gitOutput(ctx, w.Dir(), "diff", "HEAD.."+nd.Branch)
+	if _, revErr := gitOutput(ctx, w.Dir(), "rev-parse", "--verify", "--quiet", nd.Branch+"^{commit}"); revErr != nil {
+		return api.SelfImproveDiff{}, fmt.Errorf("git diff unavailable: candidate branch %q for node #%d was already cleaned up", nd.Branch, nd.ID)
+	}
+	diff, err := gitOutput(ctx, w.Dir(), "diff", "HEAD..."+nd.Branch)
 	if err != nil {
 		return api.SelfImproveDiff{}, fmt.Errorf("git diff %s: %w", nd.Branch, err)
 	}
@@ -556,7 +562,7 @@ func (w *Workspace) ApplySelfImproveNode(ctx context.Context, runID string, node
 	if err := sift.ValidatePatchPaths(cp.Mode, changed, cp.AllowPaths, nil, w.agents.IsBuiltin); err != nil {
 		return api.SelfImproveDiff{}, err
 	}
-	diff, err := gitOutput(ctx, w.Dir(), "diff", "HEAD.."+nd.Branch)
+	diff, err := gitOutput(ctx, w.Dir(), "diff", "HEAD..."+nd.Branch)
 	if err != nil {
 		return api.SelfImproveDiff{}, fmt.Errorf("git diff %s: %w", nd.Branch, err)
 	}
@@ -572,6 +578,9 @@ func (w *Workspace) ApplySelfImproveNode(ctx context.Context, runID string, node
 	for _, n := range cp.Nodes {
 		if n.Worktree != "" {
 			w.siftRemoveWorktree(n.Worktree, n.ID != nd.ID)
+		}
+		if n.ID != nd.ID && n.Branch != "" {
+			_, _ = gitOutput(ctx, w.Dir(), "branch", "-D", n.Branch)
 		}
 	}
 	return api.SelfImproveDiff{

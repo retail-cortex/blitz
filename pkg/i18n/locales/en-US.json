@@ -6490,6 +6490,7 @@
     "desktop.sift.wizard_code_hint": "Optimizes source code or scripts inside allowed paths against a benchmark or test command.",
     "desktop.sift.quick_targets": "Quick workspace targets",
     "desktop.sift.code_allow_paths_placeholder": "pkg/engine/** or src/app.ts",
-    "desktop.sift.eval_cmd_needed_warning": "Enter an Evaluation command above (e.g. pytest -q or go test ./...) to score code candidates."
+    "desktop.sift.eval_cmd_needed_warning": "Enter an Evaluation command above (e.g. pytest -q or go test ./...) to score code candidates.",
+    "desktop.sift.processing_time_warning": "Self-improvement runs evaluate multiple candidates and pairwise judge comparisons in the background; runs typically take several minutes (bounded by your budget and wall-time caps)."
   }
 }
