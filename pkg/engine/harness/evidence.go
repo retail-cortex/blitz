@@ -47,6 +47,7 @@ const (
 	Limited    Kind = "limited"     // a turn that reached a limit (Target: steps, cost or time)
 	Skill      Kind = "skill"       // a skill used in turns that went wrong
 	Agent      Kind = "agent"       // an agent invoked in turns that went wrong
+	Review     Kind = "review"      // a Frontier code-review finding from /tiers verify (SIFT-08)
 	// ScratchRemade is a file under .agents/scratch written again in
 	// another session; ScratchScript a script there run again in another
 	// session (HE-61). Each counts sessions, not writes or runs.
@@ -211,7 +212,7 @@ func (e Evidence) About(about string) Evidence {
 	case "skills":
 		kinds, prefix = []Kind{Skill}, "skill/"
 	case "agents":
-		kinds, prefix = []Kind{Agent, Steered, Corrected, Undone, Stopped, Limited, Denied}, "agent/"
+		kinds, prefix = []Kind{Agent, Steered, Corrected, Undone, Stopped, Limited, Denied, Review}, "agent/"
 	case "rules":
 		kinds, prefix = []Kind{Revised, Blocked, Denied}, "-"
 	default:
@@ -411,6 +412,11 @@ func Build(in Inputs) Evidence {
 			}
 		case audit.KindTaskOutcome:
 			b.addTaskOutcome(e)
+		case audit.KindReview:
+			if e.Decision != "" && !strings.EqualFold(e.Decision, "clean") {
+				t.troubled = true
+				b.add(t, Review, cmp.Or(e.Agent, b.agent(e.Session)), e.Tool, e.Time, e.Detail, false)
+			}
 		}
 	}
 	for _, t := range turns {
@@ -605,7 +611,7 @@ func fixKey(kind Kind, subject string) string {
 	switch kind {
 	case Skill:
 		return "skill/" + subject
-	case Agent, Steered, Corrected, Undone, Stopped, Limited:
+	case Agent, Steered, Corrected, Undone, Stopped, Limited, Review:
 		return "agent/" + subject
 	case Revised:
 		return "rule/" + subject

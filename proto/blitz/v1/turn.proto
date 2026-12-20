@@ -125,6 +125,9 @@ message TurnEvent {
     // The sources the answer before it cites, from the provider's own
     // search or fetch (spec_056_conversation_adapters CA-84).
     Citations citations = 14;
+    // At a chat turn's end when /si is enabled with nudges on: recommends a
+    // /si run with models and budget (.agents/specs/016 SIFT-14).
+    SelfImproveDue self_improve_due = 15;
   }
 }
 
@@ -159,6 +162,19 @@ message ReflectDue {
   // Its patterns, and its score (the costly ones twice).
   int32 patterns = 1;
   int32 score = 2;
+}
+
+// A non-spending /si suggestion with recommended models and budget (SIFT-14).
+message SelfImproveDue {
+  string target = 1;
+  string reason = 2;
+  int32 patterns = 3;
+  string coding_model = 4;
+  string expand_model = 5;
+  string judge_model = 6;
+  double est_cost_usd = 7;
+  double max_cost_usd = 8;
+  string command = 9;
 }
 
 // A workflow's step starting, or how it ended.

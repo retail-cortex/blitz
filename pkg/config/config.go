@@ -122,6 +122,9 @@ type Config struct {
 	// Tiers configures opt-in complexity-based model tiering and
 	// Hub-and-Spoke escalation (.agents/specs/009 TIER-01).
 	Tiers TiersConfig `toml:"tiers"`
+	// SelfImprove configures opt-in SIFT recursive self-improvement
+	// (.agents/specs/016 SIFT-09). Only user settings may set it.
+	SelfImprove SelfImproveConfig `toml:"self_improve"`
 	// ModelSettings are per-model generation settings, keyed by model name
 	// (a "provider/" prefix is ignored). They win over the global
 	// temperature and max_tokens. Set with /model_settings.
@@ -222,6 +225,22 @@ func DefaultConfig() *Config {
 			EdgeCompress:          false,
 			EdgeCompressBytes:     DefaultEdgeCompressBytes,
 			VerifyDiff:            false,
+		},
+		SelfImprove: SelfImproveConfig{
+			Enabled:           false,
+			MaxCostUSD:        DefaultSelfImproveMaxCostUSD,
+			MaxNodes:          DefaultSelfImproveMaxNodes,
+			MaxComparisons:    DefaultSelfImproveMaxComparisons,
+			ConsistencyTrials: DefaultSelfImproveConsistencyTrials,
+			MaxWallTime:       DefaultSelfImproveMaxWallTime,
+			ExpandConcurrency: DefaultSelfImproveExpandConcurrency,
+			EvalConcurrency:   DefaultSelfImproveEvalConcurrency,
+			EasyGateCases:     DefaultSelfImproveEasyGateCases,
+			BTAlpha:           DefaultSelfImproveBTAlpha,
+			BTBeta:            DefaultSelfImproveBTBeta,
+			BTEta:             DefaultSelfImproveBTEta,
+			BTLambda:          DefaultSelfImproveBTLambda,
+			AllowPaths:        slices.Clone(DefaultSelfImproveAllowPaths),
 		},
 		Git:   GitConfig{AutoAdd: true},
 		Usage: UsageConfig{Count: true},

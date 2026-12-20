@@ -175,7 +175,15 @@ type Workspace struct {
 	// for the chat's suggestion to reflect (offerReflect), guarded by
 	// evidenceMu.
 	reflectChecked time.Time
-	evidenceCache  map[string]harness.Evidence
+	// siftChecked is when the end of a turn last weighed the evidence for
+	// the chat's /si suggestion (offerSelfImprove), guarded by evidenceMu.
+	siftChecked   time.Time
+	evidenceCache map[string]harness.Evidence
+	// siftMu guards active SIFT run cancellation handles; siftWorktreeMu
+	// serializes git worktree create/remove calls across concurrent workers.
+	siftMu         sync.Mutex
+	siftRuns       map[string]context.CancelFunc
+	siftWorktreeMu sync.Mutex
 	locales        *i18n.Bundle
 	// project are the project settings as the workspace opened.
 	project api.ProjectSettings

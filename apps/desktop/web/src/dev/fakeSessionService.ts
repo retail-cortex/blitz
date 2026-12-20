@@ -22,10 +22,12 @@ import { backgroundRuns, driveFlow, fakeFlowRuns, fakeFlows, runStopped, watchRu
 import { active, msg, notFound, now, state } from "./fakeHelpers";
 import { runTurn } from "./fakeTurn";
 import { fakeReasoning } from "./fakeReasoning";
+import { siOf, type SelfImprove } from "../slashCommands";
 import { tiersOf, type Tiers } from "../status";
 
 let fakeGoal: { condition: string; continues: number; max: number; last: string } | undefined;
 const fakeTiers = new Map<string, Tiers>();
+const fakeSI = new Map<string, SelfImprove>();
 
 /** Returns the fake ConnectRPC handler implementation for SessionService. */
 export function fakeSessionService(): ServiceImpl<typeof SessionService> {
@@ -107,6 +109,12 @@ export function fakeSessionService(): ServiceImpl<typeof SessionService> {
     setSessionTiers: ({ sessionId, settings }) => {
       const next = tiersOf(settings);
       fakeTiers.set(sessionId, next);
+      return { settings: next };
+    },
+    getSessionSelfImprove: ({ sessionId }) => ({ settings: fakeSI.get(sessionId) ?? siOf() }),
+    setSessionSelfImprove: ({ sessionId, settings }) => {
+      const next = siOf(settings);
+      fakeSI.set(sessionId, next);
       return { settings: next };
     },
     renameSession: ({ workspace, title }) => {

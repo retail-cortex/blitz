@@ -199,7 +199,7 @@ var neverFromProject = []string{
 	// Plugin trust and installed.toml global preferences are never settable from a project (PAR-CFG-03; Implements: PLG-52).
 	"plugins.review_writes", "plugins.allow_agent_tools", "plugins.trusted_hashes", "plugins.trust", "plugins.dirs",
 	"workers.policy.max_concurrent", "workers.paths", "workers.notify", "workers.notify_on", "skills.paths",
-	"health", "harness", "suggestions.model", "search.embedding_model", "search.enrich", "search.enrich_model", "search.enrich_daily_limit",
+	"health", "harness", "self_improve", "suggestions.model", "search.embedding_model", "search.enrich", "search.enrich_model", "search.enrich_daily_limit",
 }
 
 // LoadProject reads workspace's project files. A file that can't be read

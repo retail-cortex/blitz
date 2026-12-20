@@ -33,6 +33,8 @@ import type { ModelPreview } from "./gen/blitz/v1/session_pb";
 import { formatPluginHelp, formatPluginList, splitPluginArgs } from "./pluginComplete";
 import { publishStatus, statusOf, tiersOf, tokens, type Tiers } from "./status";
 export type { Tiers };
+import { parseSIRunArgs, parseSISettings, runSICommand, siOf, siStatus, type SelfImprove } from "./siftCommands";
+export { parseSIRunArgs, parseSISettings, siOf, siStatus, type SelfImprove };
 import { searchSources, type SearchSource } from "./search";
 
 /** The groups, in /help's order (titles: help.group.<id>, shared with the terminal). */
@@ -574,6 +576,13 @@ export const builtinCommands: Builtin[] = [
       publishStatus(c.dir, { tiers: now });
       c.say(tiersStatus(now));
     },
+  },
+  {
+    name: "si",
+    args: "[status|on|off|nudge on|off|skills on|off|budget <usd>|coding <model>|expand <model>|judge <model>|recommend [target]|run <target>|stop|results|diff|apply <node>]",
+    group: "agents",
+    describe: "help.si",
+    run: runSICommand,
   },
   {
     name: "model_settings",

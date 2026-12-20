@@ -18,3 +18,5 @@ Blitz is a zero-gimmick, high-performance Go coding agent (kind: software) compr
 - [012-knowledge-distillation.md](012-knowledge-distillation.md) — Automatic background cross-session knowledge distillation at compaction/session end with human-gated `.agents/EXPERIENCE.md` proposals.
 - [013-remote-control-bridge.md](013-remote-control-bridge.md) — Scoped remote control over Slack Socket Mode and mTLS/org-relay (no Tailscale) with connectivity- and sleep-aware exponential backoff.
 - [014-jetbrains-plugin.md](014-jetbrains-plugin.md) — Thin Kotlin/JVM JetBrains IDE plugin (`apps/jetbrains/`) hosting `apps/desktop/web` in JCEF and talking to `blitzd` over Connect RPC / ACP.
+- [015-tabular-data-viz.md](015-tabular-data-viz.md) — Tabular data display, inline editing, Excel export, and Vega-Lite data visualization across engine, RPC, Desktop, and CLI.
+- [016-sift-self-improvement.md](016-sift-self-improvement.md) — SIFT recursive self-improvement (`/si`), prompt/habit optimization, `code-review` skill & `verifyDiff` bridge, budget controls, and disaggregated worktree event loop.

@@ -125,6 +125,9 @@ type Event struct {
 	// reflection hit enough problems to /reflect on
 	// (spec_048_harness_learning HE-63).
 	Reflect *ReflectDue
+	// SelfImprove, at a chat turn's end when /si is enabled with nudges
+	// on, suggests a /si run with recommended models and budget (SIFT-14).
+	SelfImprove *SelfImproveDue
 	// Citations are the sources the answer before it cites, from the
 	// provider's own search or fetch (spec_056 CA-84).
 	Citations []Citation

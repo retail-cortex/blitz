@@ -101,6 +101,7 @@ func (s *Server) StartScheduler(ctx context.Context) {
 			s.resumeDueTimers(sc.base)
 			s.healthDue()
 			s.reflectDue()
+			s.siDue()
 			select {
 			case <-sc.base.Done():
 				return

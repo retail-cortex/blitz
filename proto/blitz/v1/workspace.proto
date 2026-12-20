@@ -700,6 +700,22 @@ service WorkspaceService {
   // Workspace.Reload when requested (SRV-09, PLG-53; PLUGIN_APPLY_EXPIRED,
   // PLUGIN_ORG_DISABLED).
   rpc ApplyPluginChanges(ApplyPluginChangesRequest) returns (ApplyPluginChangesResponse);
+
+  // Computes resolved role models and phase USD cost estimates for a SIFT
+  // self-improvement target (.agents/specs/016 SIFT-12).
+  rpc RecommendSelfImprove(RecommendSelfImproveRequest) returns (RecommendSelfImproveResponse);
+  // Runs a budget-constrained disaggregated SIFT search in isolated git
+  // worktrees and streams progress updates (.agents/specs/016 SIFT-03, SIFT-16).
+  rpc StartSelfImprove(StartSelfImproveRequest) returns (stream StartSelfImproveResponse);
+  // Cancels an active SIFT run (or all active runs when run_id is empty).
+  rpc StopSelfImprove(StopSelfImproveRequest) returns (StopSelfImproveResponse);
+  // Lists saved SIFT checkpoints newest first.
+  rpc ListSelfImproveRuns(ListSelfImproveRunsRequest) returns (ListSelfImproveRunsResponse);
+  // Returns the unified diff of a candidate node against HEAD.
+  rpc GetSelfImproveDiff(GetSelfImproveDiffRequest) returns (GetSelfImproveDiffResponse);
+  // Applies a reviewed candidate node's allow-listed changes into the
+  // workspace upon explicit user approval (SIFT-15).
+  rpc ApplySelfImproveNode(ApplySelfImproveNodeRequest) returns (ApplySelfImproveNodeResponse);
 }
 
 // Saved reports where a change was written in the config file. The change
@@ -5747,4 +5763,172 @@ message ApplyPluginChangesResponse {
   repeated string deleted_files = 3;
   string reloaded_summary = 4;
   PluginReloadResult reloaded = 5;
+}
+
+// Preset profile returned by RecommendSelfImprove.
+message SelfImprovePreset {
+  string name = 1;
+  int32 max_nodes = 2;
+  int32 max_comparisons = 3;
+  int32 consistency_trials = 4;
+  double max_cost_usd = 5;
+  double est_cost_usd = 6;
+}
+
+// Request message for WorkspaceService.RecommendSelfImprove.
+message RecommendSelfImproveRequest {
+  string workspace = 1;
+  string session_id = 2;
+  string target = 3;
+  string mode = 4;
+  SelfImproveSettings overrides = 5;
+}
+
+// Response message for WorkspaceService.RecommendSelfImprove.
+message RecommendSelfImproveResponse {
+  string target = 1;
+  string mode = 2;
+  string coding_model = 3;
+  string expand_model = 4;
+  string judge_model = 5;
+  string frontier_judge_model = 6;
+  bool coding_priced = 7;
+  bool expand_priced = 8;
+  bool judge_priced = 9;
+  bool frontier_priced = 10;
+  double est_expand_usd = 11;
+  double est_judge_usd = 12;
+  double est_eval_usd = 13;
+  double est_total_usd = 14;
+  double max_cost_usd = 15;
+  int32 max_nodes = 16;
+  int32 max_comparisons = 17;
+  int32 consistency_trials = 18;
+  repeated string warnings = 19;
+  repeated SelfImprovePreset presets = 20;
+  string command = 21;
+}
+
+// One candidate node in a SIFT search archive.
+message SelfImproveNode {
+  int32 id = 1;
+  int32 parent_id = 2;
+  string branch = 3;
+  string summary = 4;
+  repeated string changed_files = 5;
+  double bt_score = 6;
+  double accuracy = 7;
+  repeated double raw_accuracies = 8;
+  bool eval_done = 9;
+  bool failed_gate = 10;
+  int32 visits = 11;
+  int32 bt_rank = 12;
+  int32 acc_rank = 13;
+}
+
+// Spend across SIFT's three cost phases.
+message SelfImproveCost {
+  double max_cost_usd = 1;
+  double total_usd = 2;
+  double reserved_usd = 3;
+  double expand_usd = 4;
+  double judge_usd = 5;
+  double eval_usd = 6;
+  int32 expand_calls = 7;
+  int32 judge_calls = 8;
+  int32 eval_calls = 9;
+  int32 unpriced_calls = 10;
+}
+
+// Snapshot of an active or completed SIFT run.
+message SelfImproveRun {
+  string run_id = 1;
+  string workspace = 2;
+  string target = 3;
+  string mode = 4;
+  string status = 5;
+  string stop_reason = 6;
+  SelfImproveSettings settings = 7;
+  repeated string allow_paths = 8;
+  int32 best_node_id = 9;
+  int32 judge_best_id = 10;
+  repeated SelfImproveNode nodes = 11;
+  SelfImproveCost cost = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+}
+
+// Request message for WorkspaceService.StartSelfImprove.
+message StartSelfImproveRequest {
+  string workspace = 1;
+  string session_id = 2;
+  string target = 3;
+  string mode = 4;
+  SelfImproveSettings settings = 5;
+  repeated string allow_paths = 6;
+  string easy_cmd = 7;
+  string eval_cmd = 8;
+  string score_format = 9;
+}
+
+// Streamed progress/result message for WorkspaceService.StartSelfImprove.
+message StartSelfImproveResponse {
+  SelfImproveRun run = 1;
+  bool done = 2;
+}
+
+// Request message for WorkspaceService.StopSelfImprove.
+message StopSelfImproveRequest {
+  string workspace = 1;
+  string run_id = 2;
+}
+
+// Response message for WorkspaceService.StopSelfImprove.
+message StopSelfImproveResponse {
+  SelfImproveRun run = 1;
+}
+
+// Request message for WorkspaceService.ListSelfImproveRuns.
+message ListSelfImproveRunsRequest {
+  string workspace = 1;
+  int32 limit = 2;
+}
+
+// Response message for WorkspaceService.ListSelfImproveRuns.
+message ListSelfImproveRunsResponse {
+  repeated SelfImproveRun runs = 1;
+}
+
+// Request message for WorkspaceService.GetSelfImproveDiff.
+message GetSelfImproveDiffRequest {
+  string workspace = 1;
+  string run_id = 2;
+  int32 node_id = 3;
+}
+
+// Response message for WorkspaceService.GetSelfImproveDiff.
+message GetSelfImproveDiffResponse {
+  string run_id = 1;
+  int32 node_id = 2;
+  string branch = 3;
+  string summary = 4;
+  repeated string changed_files = 5;
+  string diff = 6;
+}
+
+// Request message for WorkspaceService.ApplySelfImproveNode.
+message ApplySelfImproveNodeRequest {
+  string workspace = 1;
+  string run_id = 2;
+  int32 node_id = 3;
+}
+
+// Response message for WorkspaceService.ApplySelfImproveNode.
+message ApplySelfImproveNodeResponse {
+  string run_id = 1;
+  int32 node_id = 2;
+  string branch = 3;
+  string summary = 4;
+  repeated string changed_files = 5;
+  string diff = 6;
 }

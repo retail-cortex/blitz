@@ -92,6 +92,11 @@ func TestBuildEachSource(t *testing.T) {
 			kind:  Revised, subject: "cite-sources", excerpt: "no sources",
 		},
 		{
+			name:  "a Frontier diff verification finding",
+			audit: []audit.Entry{prompt(0, "s", "x"), {Time: at(1), Session: "s", Kind: audit.KindReview, Tool: "verify_diff", Agent: "coder", Decision: "issues", Detail: "data race on map"}},
+			kind:  Review, subject: "coder", target: "verify_diff", excerpt: "data race on map",
+		},
+		{
 			name:  "a steer, about the session's agent",
 			audit: []audit.Entry{prompt(0, "s", "x"), {Time: at(1), Session: "s", Kind: audit.KindPrompt, Decision: audit.DecisionSteer, Detail: "use pnpm, not npm"}},
 			kind:  Steered, subject: "blitz", excerpt: "use pnpm, not npm",

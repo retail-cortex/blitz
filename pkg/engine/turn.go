@@ -78,7 +78,9 @@ func (w *Workspace) Run(ctx context.Context, sessionID string, t api.Turn, on fu
 	}
 	if err == nil && !tt.Command && !tt.Aside && tools.Attended(ctx) {
 		// Time to learn from the runs? Said in the chat (HE-63).
-		w.offerReflect(on, time.Now())
+		now := time.Now()
+		w.offerReflect(on, now)
+		w.offerSelfImprove(sessionID, on, now)
 	}
 	observability.RecordTurn(ctx, w.engine.ActiveAgent(), turnOutcome(err))
 	w.auditTurnEnd(sessionID, err)

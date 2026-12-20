@@ -237,6 +237,15 @@ func (p *Printer) Handle(ev api.Event) {
 		p.flushText()
 		fmt.Fprintf(p.out, "%s%s%s\n", Dim, i18n.N("repl.reflect_hint", ev.Reflect.Patterns), Reset)
 		p.spin.Start(i18n.T("spinner.working"))
+	case ev.SelfImprove != nil:
+		p.spin.Stop()
+		p.flushText()
+		fmt.Fprintf(p.out, "%s%s%s\n", Dim, safe(i18n.T("repl.si_hint",
+			"reason", ev.SelfImprove.Reason,
+			"command", ev.SelfImprove.Command,
+			"est", fmt.Sprintf("%.2f", ev.SelfImprove.EstCostUSD),
+			"budget", fmt.Sprintf("%.2f", ev.SelfImprove.MaxCostUSD))), Reset)
+		p.spin.Start(i18n.T("spinner.working"))
 	case ev.File != nil:
 		// A file the model made: where it's kept (spec_056 CA-71).
 		p.spin.Stop()
