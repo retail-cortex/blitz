@@ -30,25 +30,26 @@ const (
 )
 
 type composerConfig struct {
-	in         io.Reader
-	out        io.Writer
-	ready      func(time.Duration) (bool, error)
-	enterRaw   func() error
-	leaveRaw   func() error
-	isTTY      func() bool
-	getSize    func() (width, height int)
-	getenv     func(string) string
-	now        func() time.Time
-	prompt     string
-	prefill    string
-	kind       readKind
-	vim        bool
-	bindings   KeyBindings
-	promptKeys PromptKeys
-	completer  AutoCompleter
-	suggest    suggester
-	history    *historyStore
-	onStart    func()
+	in            io.Reader
+	out           io.Writer
+	ready         func(time.Duration) (bool, error)
+	enterRaw      func() error
+	leaveRaw      func() error
+	isTTY         func() bool
+	getSize       func() (width, height int)
+	getenv        func(string) string
+	now           func() time.Time
+	prompt        string
+	prefill       string
+	kind          readKind
+	vim           bool
+	bindings      KeyBindings
+	promptKeys    PromptKeys
+	completer     AutoCompleter
+	suggest       suggester
+	history       *historyStore
+	searchHistory *historyStore
+	onStart       func()
 }
 
 type composerResult struct {
@@ -76,23 +77,25 @@ type completionMenu struct {
 }
 
 type composerSession struct {
-	cfg        composerConfig
-	dec        *keyDecoder
-	buf        *composerBuffer
-	vimState   *vimState
-	renderer   *composerRenderer
-	prompt     string
-	kind       readKind
-	vim        bool
-	bindings   KeyBindings
-	promptKeys PromptKeys
-	completer  AutoCompleter
-	suggest    suggester
-	history    *historyStore
-	now        func() time.Time
-	lastEsc    time.Time
-	search     searchState
-	menu       completionMenu
+	cfg           composerConfig
+	dec           *keyDecoder
+	buf           *composerBuffer
+	vimState      *vimState
+	renderer      *composerRenderer
+	prompt        string
+	kind          readKind
+	vim           bool
+	bindings      KeyBindings
+	promptKeys    PromptKeys
+	completer     AutoCompleter
+	suggest       suggester
+	history       *historyStore
+	searchHistory *historyStore
+	historyNav    bool
+	now           func() time.Time
+	lastEsc       time.Time
+	search        searchState
+	menu          completionMenu
 }
 
 func newComposerSession(cfg composerConfig) *composerSession {
@@ -111,21 +114,26 @@ func newComposerSession(cfg composerConfig) *composerSession {
 	if cfg.history != nil {
 		cfg.history.ResetNav()
 	}
+	searchHist := cfg.searchHistory
+	if searchHist == nil {
+		searchHist = cfg.history
+	}
 	return &composerSession{
-		cfg:        cfg,
-		dec:        newKeyDecoder(cfg.in, cfg.ready),
-		buf:        buf,
-		vimState:   newVimState(),
-		renderer:   newComposerRenderer(cfg.out, dumb, cfg.getSize),
-		prompt:     cfg.prompt,
-		kind:       cfg.kind,
-		vim:        cfg.vim,
-		bindings:   cfg.bindings,
-		promptKeys: cfg.promptKeys,
-		completer:  cfg.completer,
-		suggest:    cfg.suggest,
-		history:    cfg.history,
-		now:        cfg.now,
+		cfg:           cfg,
+		dec:           newKeyDecoder(cfg.in, cfg.ready),
+		buf:           buf,
+		vimState:      newVimState(),
+		renderer:      newComposerRenderer(cfg.out, dumb, cfg.getSize),
+		prompt:        cfg.prompt,
+		kind:          cfg.kind,
+		vim:           cfg.vim,
+		bindings:      cfg.bindings,
+		promptKeys:    cfg.promptKeys,
+		completer:     cfg.completer,
+		suggest:       cfg.suggest,
+		history:       cfg.history,
+		searchHistory: searchHist,
+		now:           cfg.now,
 	}
 }
 
@@ -301,9 +309,13 @@ func (s *composerSession) handleEvent(ev keyEvent) (bool, composerResult) {
 		s.lastEsc = time.Time{}
 	}
 	if s.menu.open {
+		s.historyNav = false
 		if consumed := s.handleMenuEvent(ev); consumed {
 			return false, composerResult{}
 		}
+	}
+	if !isHistoryNavEvent(ev) {
+		s.historyNav = false
 	}
 	if ev.kind == keyCtrl && ev.r == 'c' {
 		return true, composerResult{interrupted: true}
@@ -487,10 +499,20 @@ func (s *composerSession) acceptGhost() bool {
 	return true
 }
 
+func isHistoryNavEvent(ev keyEvent) bool {
+	if ev.kind == keyUp || ev.kind == keyDown {
+		return true
+	}
+	return ev.kind == keyCtrl && (ev.r == 'p' || ev.r == 'n')
+}
+
 func (s *composerSession) handleUp() {
-	cw := s.renderer.contentWidth(s.prompt)
-	if s.buf.MoveUpVisual(cw, composerChipLabel) {
-		return
+	if !(s.historyNav && s.buf.onFirstLogicalLine()) {
+		cw := s.renderer.contentWidth(s.prompt)
+		if s.buf.MoveUpVisual(cw, composerChipLabel) {
+			s.historyNav = false
+			return
+		}
 	}
 	if s.history == nil {
 		return
@@ -499,19 +521,30 @@ func (s *composerSession) handleUp() {
 		s.buf.SetText(entry)
 		_, firstEnd := s.buf.lineBounds(0)
 		s.buf.SetCursor(firstEnd)
+		if s.vimEnabled() && s.vimState.Mode() == vimNormal {
+			clampNormalCursor(s.buf)
+		}
+		s.historyNav = true
 	}
 }
 
 func (s *composerSession) handleDown() {
-	cw := s.renderer.contentWidth(s.prompt)
-	if s.buf.MoveDownVisual(cw, composerChipLabel) {
-		return
+	if !(s.historyNav && !s.buf.hasNewline()) {
+		cw := s.renderer.contentWidth(s.prompt)
+		if s.buf.MoveDownVisual(cw, composerChipLabel) {
+			s.historyNav = false
+			return
+		}
 	}
 	if s.history == nil {
 		return
 	}
 	if entry, ok := s.history.Next(); ok {
 		s.buf.SetText(entry)
+		if s.vimEnabled() && s.vimState.Mode() == vimNormal {
+			clampNormalCursor(s.buf)
+		}
+		s.historyNav = s.history.Browsing()
 	}
 }
 

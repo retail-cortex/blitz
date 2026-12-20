@@ -40,6 +40,7 @@ import { ConversationStream } from "./conversation/ConversationStream";
 import { useConversationRun, type SessionRunState } from "./conversation/useConversationRun";
 import { useConversationShell } from "./conversation/useConversationShell";
 import { useConversationVoice } from "./conversation/useConversationVoice";
+import { usePromptHistory } from "./conversation/usePromptHistory";
 import { usePromptQueue, type QueuedPrompt } from "./conversation/usePromptQueue";
 import { usePromptStash } from "./conversation/usePromptStash";
 import { useSessionOps } from "./conversation/useSessionOps";
@@ -213,10 +214,13 @@ export function Conversation({
     [dir],
   );
 
+  const history = usePromptHistory(dir, session?.id ?? "");
+
   const show = useCallback(
     (s: SessionInfo) => {
       setSession(s);
       shownId.current = s.id;
+      history.seed(s.id, s.messages);
       const targetDir = s.worktreePath || dir;
       const live = syncSessionRef.current(s.id);
       if (!live) {
@@ -236,7 +240,7 @@ export function Conversation({
         if (u && live) live.total = u;
       });
     },
-    [dir, refreshTotal],
+    [dir, refreshTotal, history.seed],
   );
 
   // Reloads the active session's messages (after a rewind, say).
@@ -378,6 +382,7 @@ export function Conversation({
   const steerText = useCallback(
     async (text: string) => {
       if (!session) return;
+      history.record(text);
       try {
         await sessions.steer({ workspace: sessionDir, sessionId: session.id, text });
         recordSteer(session.id, text);
@@ -388,7 +393,7 @@ export function Conversation({
         if (!recordSteer(session.id, text, true)) void run(text, { accepted: true });
       }
     },
-    [session, sessionDir, recordSteer, fail, run],
+    [session, sessionDir, recordSteer, fail, run, history.record],
   );
 
   // Implements: DESK-08, DSK-113 — queue a follow-up prompt (with its attachments/context) while running.
@@ -417,6 +422,7 @@ export function Conversation({
   const stashCurrent = useCallback(() => {
     const saved = stash.stash(draft, attachments);
     if (!saved) return;
+    history.reset();
     setDraft("");
     setAttachments([]);
     snack(t("desktop.stash.saved"), {
@@ -425,24 +431,27 @@ export function Conversation({
         run: () => {
           const restored = stash.pop(saved.id);
           if (!restored) return;
+          history.reset();
           setDraft(restored.text);
           setAttachments(restored.attachments);
         },
       },
     });
-  }, [stash, draft, attachments, setAttachments, snack]);
+  }, [stash, draft, attachments, setAttachments, snack, history.reset]);
 
   const restoreStashed = useCallback(
     (id: string) => {
       const restored = stash.pop(id);
       if (!restored) return;
+      history.reset();
       setDraft(restored.text);
       setAttachments(restored.attachments);
     },
-    [stash, setAttachments],
+    [stash, setAttachments, history.reset],
   );
 
   const submit = async (text: string) => {
+    history.record(text);
     const sh = shellLine(text);
     if (sh.shell) return void runShell(sh.command);
     if (parseCommand(text) && (await execute(text))) return;
@@ -657,6 +666,10 @@ export function Conversation({
         onRestoreStashed={restoreStashed}
         onRemoveStashed={(id) => stash.remove(id)}
         onClearStashed={() => stash.clear()}
+        onHistoryPrev={history.prev}
+        onHistoryNext={history.next}
+        onHistoryReset={history.reset}
+        historyBrowsing={history.isBrowsing}
         voice={<VoiceButton state={voiceState} hold={myVoice?.listen === "hold"} onToggle={toggleVoice} onHold={voice.hold} />}
       />
     </div>

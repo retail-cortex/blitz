@@ -386,6 +386,7 @@ func cmdFork(ctx context.Context, args []string, app *App) {
 		fmt.Printf("%s✗ %v%s\n", Red, err, Reset)
 		return
 	}
+	syncSessionHistoryInfo(app, s)
 	fmt.Printf("%s✓ %s%s\n", Green, i18n.T("fork.done", "id", s.ID, "messages", s.MessageCount), Reset)
 }
 
@@ -750,6 +751,7 @@ func cmdSessionLoad(args []string, app *App) {
 		fmt.Printf("%s✗ %v%s\n", Red, err, Reset)
 		return
 	}
+	syncSessionHistoryInfo(app, s)
 	if branched {
 		fmt.Printf("%s%s%s\n", Green, i18n.T("snapshot.branched", "id", safe(s.ID), "name", safe(args[0]), "messages", i18n.N("session.messages", s.MessageCount)), Reset)
 		PrintRecap(s.Messages, 3)

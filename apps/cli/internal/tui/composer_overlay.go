@@ -114,20 +114,21 @@ func (s *composerSession) closeMenu() {
 }
 
 func (s *composerSession) startSearch() {
-	if s.history == nil {
+	if s.searchHistory == nil {
 		return
 	}
+	s.historyNav = false
 	s.closeMenu()
 	s.search = searchState{
 		active:   true,
 		draft:    s.buf.Expand(),
-		matchIdx: s.history.Len(),
+		matchIdx: s.searchHistory.Len(),
 	}
-	s.runSearchFrom(s.history.Len() - 1)
+	s.runSearchFrom(s.searchHistory.Len() - 1)
 }
 
 func (s *composerSession) runSearchFrom(startIdx int) {
-	idx, entry, ok := s.history.Search(string(s.search.query), startIdx)
+	idx, entry, ok := s.searchHistory.Search(string(s.search.query), startIdx)
 	if ok {
 		s.search.matchIdx = idx
 		s.search.match = entry
@@ -169,11 +170,11 @@ func (s *composerSession) handleSearchEvent(ev keyEvent) (bool, composerResult) 
 	case keyBackspace:
 		if len(s.search.query) > 0 {
 			s.search.query = s.search.query[:len(s.search.query)-1]
-			s.runSearchFrom(s.history.Len() - 1)
+			s.runSearchFrom(s.searchHistory.Len() - 1)
 		}
 	case keyRune:
 		s.search.query = append(s.search.query, ev.r)
-		s.runSearchFrom(s.history.Len() - 1)
+		s.runSearchFrom(s.searchHistory.Len() - 1)
 	}
 	return false, composerResult{}
 }
@@ -185,7 +186,7 @@ func (s *composerSession) handleSearchCtrl(r rune) (bool, composerResult) {
 		return true, composerResult{interrupted: true}
 	case 'r':
 		if s.search.matchIdx > 0 {
-			if idx, entry, ok := s.history.Search(string(s.search.query), s.search.matchIdx-1); ok {
+			if idx, entry, ok := s.searchHistory.Search(string(s.search.query), s.search.matchIdx-1); ok {
 				s.search.matchIdx = idx
 				s.search.match = entry
 				s.search.found = true

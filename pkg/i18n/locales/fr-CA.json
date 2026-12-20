@@ -1812,6 +1812,7 @@
     "desktop.composer.effort_set": "Effort : {effort}",
     "desktop.composer.effort_title": "L'effort de réflexion du modèle",
     "desktop.composer.plan_hint": "/plan pour planifier d'abord",
+    "desktop.composer.history_hint": "↑/↓ pour l'historique",
     "desktop.composer.message": "Message",
     "desktop.composer.mode": "Mode de permissions",
     "desktop.composer.steer": "Orientez l'agent : il lit ceci après son étape en cours",

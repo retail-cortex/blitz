@@ -64,15 +64,79 @@ type TerminalInput struct {
 	edit     func(text string) (string, error) // $EDITOR (Ctrl+G); replaced in tests
 	pickTerm func() keyTerm                    // raw keys for pickers; replaced in tests
 
-	mu          sync.Mutex
-	onInterrupt func()
-	keys        *keyWatcher // set while a turn is running (steering)
-	promptKeys  PromptKeys
-	nextInput   string // the next entry's starting text
-	bindings    KeyBindings
-	vim         bool // vi editing: Esc is the editor's
-	completer   AutoCompleter
-	suggest     suggester
+	mu            sync.Mutex
+	onInterrupt   func()
+	keys          *keyWatcher // set while a turn is running (steering)
+	promptKeys    PromptKeys
+	nextInput     string // the next entry's starting text
+	bindings      KeyBindings
+	vim           bool // vi editing: Esc is the editor's
+	completer     AutoCompleter
+	suggest       suggester
+	activeSession string
+	sessions      map[string]*historyStore
+}
+
+// SetSessionHistory activates session-scoped Up/Down prompt history for
+// sessionID, seeding it with prompts from the session transcript while
+// preserving locally recorded entries (such as /slash and !shell commands).
+// Passing an empty sessionID clears the active session and falls back to the
+// global history store.
+func (t *TerminalInput) SetSessionHistory(sessionID string, prompts []string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if sessionID == "" {
+		t.activeSession = ""
+		return
+	}
+	if t.sessions == nil {
+		t.sessions = make(map[string]*historyStore)
+	}
+	store, ok := t.sessions[sessionID]
+	if !ok {
+		limit := defaultHistoryLimit
+		if t.history != nil && t.history.limit > 0 {
+			limit = t.history.limit
+		}
+		store = &historyStore{limit: limit}
+		t.sessions[sessionID] = store
+	}
+	store.Merge(prompts)
+	t.activeSession = sessionID
+}
+
+// RecordHistory appends entry to the global persistent history file and to
+// the active session's history when a session is synced.
+func (t *TerminalInput) RecordHistory(entry string) {
+	if strings.TrimSpace(normalizeNewlines(entry)) == "" {
+		return
+	}
+	t.mu.Lock()
+	var sessHist *historyStore
+	if t.activeSession != "" && t.sessions != nil {
+		sessHist = t.sessions[t.activeSession]
+	}
+	t.mu.Unlock()
+
+	if t.history != nil {
+		_ = t.history.Add(entry)
+	}
+	if sessHist != nil {
+		_ = sessHist.Add(entry)
+	}
+}
+
+// navHistory returns the history store used for Up/Down arrow navigation:
+// the active session's store when a session is synced, else the global store.
+func (t *TerminalInput) navHistory() *historyStore {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.activeSession != "" && t.sessions != nil {
+		if store := t.sessions[t.activeSession]; store != nil {
+			return store
+		}
+	}
+	return t.history
 }
 
 // WatchKeys lets the user steer the running turn: typing (or Ctrl+T) calls
@@ -96,7 +160,14 @@ func (t *TerminalInput) WatchKeys(onKey func(prefill string)) (stop func()) {
 // typed. It is called from the key watcher, which has handed over the
 // terminal, so it doesn't pause the watcher itself.
 func (t *TerminalInput) AskSteer(ctx context.Context, prompt, prefill string) (string, error) {
-	return t.readLine(ctx, prompt, readSteer, prefill)
+	entry, err := t.readLine(ctx, prompt, readSteer, prefill)
+	if err != nil {
+		return "", err
+	}
+	if trimmed := strings.TrimSpace(entry); trimmed != "" {
+		t.RecordHistory(trimmed)
+	}
+	return entry, nil
 }
 
 // interrupt does what Ctrl+C does during a turn (Esc while the agent works).
@@ -390,7 +461,7 @@ func (t *TerminalInput) ReadInput(ctx context.Context, prompt string) (string, e
 		}
 	}
 	if strings.TrimSpace(entry) != "" {
-		_ = t.history.Add(entry)
+		t.RecordHistory(entry)
 	}
 	return entry, nil
 }
@@ -425,30 +496,32 @@ func (t *TerminalInput) readLine(ctx context.Context, text string, kind readKind
 		suggest := t.suggest
 		t.mu.Unlock()
 
-		var hist *historyStore
+		var hist, searchHist *historyStore
 		if kind == readEntry || kind == readContinue {
-			hist = t.history
+			hist = t.navHistory()
+			searchHist = t.history
 		}
 
 		sess := newComposerSession(composerConfig{
-			in:         t.io.stdin,
-			out:        t.io.stdout,
-			ready:      t.io.ready,
-			enterRaw:   t.io.enterRaw,
-			leaveRaw:   t.io.leaveRaw,
-			isTTY:      t.io.isTTY,
-			getSize:    t.io.getSize,
-			getenv:     t.io.getenv,
-			prompt:     prompt,
-			prefill:    prefill,
-			kind:       kind,
-			vim:        vim,
-			bindings:   bindings,
-			promptKeys: promptKeys,
-			completer:  completer,
-			suggest:    suggest,
-			history:    hist,
-			onStart:    t.io.onStart,
+			in:            t.io.stdin,
+			out:           t.io.stdout,
+			ready:         t.io.ready,
+			enterRaw:      t.io.enterRaw,
+			leaveRaw:      t.io.leaveRaw,
+			isTTY:         t.io.isTTY,
+			getSize:       t.io.getSize,
+			getenv:        t.io.getenv,
+			prompt:        prompt,
+			prefill:       prefill,
+			kind:          kind,
+			vim:           vim,
+			bindings:      bindings,
+			promptKeys:    promptKeys,
+			completer:     completer,
+			suggest:       suggest,
+			history:       hist,
+			searchHistory: searchHist,
+			onStart:       t.io.onStart,
 		})
 		res, err := sess.run(ctx)
 		if err != nil {

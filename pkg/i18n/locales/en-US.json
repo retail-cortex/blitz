@@ -1812,6 +1812,7 @@
     "desktop.composer.effort_set": "Effort: {effort}",
     "desktop.composer.effort_title": "How hard the model thinks",
     "desktop.composer.plan_hint": "/plan to plan first",
+    "desktop.composer.history_hint": "↑/↓ for history",
     "desktop.composer.message": "Message",
     "desktop.composer.mode": "Permission mode",
     "desktop.composer.steer": "Steer the agent: it reads this after its current step",

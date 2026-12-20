@@ -17,12 +17,14 @@
 // Implements: DESK-08, DSK-113, DSK-114, DSK-115
 import { createRouterTransport } from "@connectrpc/connect";
 import { Window } from "happy-dom";
-import { act, useState } from "react";
+import { act, useEffect, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setTransport } from "../api";
 import type { Attachment } from "../attachments";
+import { FileService } from "../gen/blitz/v1/file_pb";
 import { WorkspaceService } from "../gen/blitz/v1/workspace_pb";
+import { usePromptHistory } from "./usePromptHistory";
 import { createQueuedPrompt } from "./usePromptQueue";
 import { createStashedPrompt, type StashedPrompt } from "./usePromptStash";
 
@@ -67,6 +69,9 @@ beforeAll(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setTransport(
     createRouterTransport(({ service }) => {
+      service(FileService, {
+        findFiles: () => ({ paths: ["src/app.ts", "src/index.ts"] }),
+      });
       service(WorkspaceService, {
         listConnectors: () => ({ connections: [] }),
         listWorkspacePlugins: () => {
@@ -559,5 +564,319 @@ describe("Composer mid-turn queue, immediate steer, attachments, and stash (DESK
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(host.querySelector(".command-arg-menu")).toBeNull();
+  });
+});
+
+describe("Composer prompt & command history navigation (Up/Down arrows)", () => {
+  function HistoryHarness({
+    initialEntries,
+    initialDraft = "",
+    sessionId = "sess-1",
+    commands = allCommands([]),
+    onSubmit = () => {},
+  }: {
+    initialEntries: string[];
+    initialDraft?: string;
+    sessionId?: string;
+    commands?: ReturnType<typeof allCommands>;
+    onSubmit?: (text: string) => void;
+  }) {
+    const [draft, setDraft] = useState(initialDraft);
+    const history = usePromptHistory("/repo", sessionId);
+    const seededRef = useRef(false);
+    useEffect(() => {
+      if (seededRef.current) return;
+      seededRef.current = true;
+      for (const e of initialEntries) history.record(e);
+    }, [history, initialEntries]);
+    return (
+      <SnackbarProvider>
+        <Composer
+          commands={commands}
+          attachments={[]}
+          onAddFiles={() => {}}
+          onAddImagePath={() => {}}
+          onRemoveAttachment={() => {}}
+          onAddData={() => {}}
+          imagesOn={true}
+          accept=".png"
+          draft={draft}
+          setDraft={setDraft}
+          running={false}
+          dir="/repo"
+          onSubmit={(text) => {
+            history.record(text);
+            onSubmit(text);
+          }}
+          onStop={() => {}}
+          onHistoryPrev={history.prev}
+          onHistoryNext={history.next}
+          onHistoryReset={history.reset}
+          historyBrowsing={history.isBrowsing}
+        />
+      </SnackbarProvider>
+    );
+  }
+
+  it("cycles Up/Down across prompts, /slash commands, and !shell commands, preserves unsent draft, and places caret at end", async () => {
+    const onSubmit = vi.fn();
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <HistoryHarness
+          sessionId="sess-cycle"
+          initialEntries={["explain auth flow", "/help", "!git status"]}
+          initialDraft="unsent thoughts"
+          onSubmit={onSubmit}
+        />,
+      ),
+    );
+
+    // KeyHint exposes the history tooltip string.
+    const hint = host.querySelector<HTMLElement>(".key-hint");
+    expect(hint?.getAttribute("aria-label")).toContain(t("desktop.composer.history_hint"));
+
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+
+    // Cycle backward through !shell -> /slash -> prompt.
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("!git status");
+    expect(textarea.selectionStart).toBe("!git status".length);
+    expect(textarea.selectionEnd).toBe("!git status".length);
+
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("/help");
+
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("explain auth flow");
+
+    // Step forward and restore unsent draft past the newest entry.
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("/help");
+
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("!git status");
+
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("unsent thoughts");
+
+    // Submitting a new prompt appends it so next ArrowUp recalls it.
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(onSubmit).toHaveBeenCalledWith("unsent thoughts");
+    expect(textarea.value).toBe("");
+
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("unsent thoughts");
+  });
+
+  it("does not hijack Up/Down with autocomplete menus when cycling past /help or /si status, and resumes autocomplete on edit", async () => {
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <HistoryHarness sessionId="sess-no-hijack" initialEntries={["plain prompt", "/help", "/si status"]} />,
+      ),
+    );
+
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+
+    // First Up -> /si status (no CommandArgMenu / SlashCommandMenu hijacking).
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("/si status");
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    expect(host.querySelector(".command-arg-menu")).toBeNull();
+
+    // Second Up -> /help (still no SlashCommandMenu hijacking).
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("/help");
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+
+    // Third Up -> plain prompt (proving consecutive ArrowUp kept cycling).
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("plain prompt");
+
+    // Step back down to /help, then manually edit to /hel -> autocomplete resumes immediately.
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(textarea.value).toBe("/help");
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+
+    act(() => setInputValue(textarea, "/hel"));
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+  });
+
+  it("preserves multiline editing within lines and triggers history only at first/last logical line boundaries", async () => {
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <HistoryHarness
+          sessionId="sess-multiline"
+          initialEntries={["oldest entry", "recalled line 1\nrecalled line 2"]}
+          initialDraft={"draft line 1\ndraft line 2"}
+        />,
+      ),
+    );
+
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    // Caret on line 2 of unsent draft -> ArrowUp must NOT trigger history.
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    const upLine2 = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+    act(() => {
+      textarea.dispatchEvent(upLine2);
+    });
+    expect(upLine2.defaultPrevented).toBe(false);
+    expect(textarea.value).toBe("draft line 1\ndraft line 2");
+
+    // Active selection on line 1 -> ArrowUp must NOT trigger history.
+    textarea.setSelectionRange(0, 5);
+    const upSelected = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+    act(() => {
+      textarea.dispatchEvent(upSelected);
+    });
+    expect(upSelected.defaultPrevented).toBe(false);
+    expect(textarea.value).toBe("draft line 1\ndraft line 2");
+
+    // Caret on line 1 with no selection -> ArrowUp triggers history recall.
+    textarea.setSelectionRange(3, 3);
+    const upLine1 = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+    await act(async () => {
+      textarea.dispatchEvent(upLine1);
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(upLine1.defaultPrevented).toBe(true);
+    expect(textarea.value).toBe("recalled line 1\nrecalled line 2");
+
+    // Click inside recalled multiline text (clears historyStepping) and place caret on line 1.
+    act(() => {
+      textarea.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    textarea.setSelectionRange(2, 2);
+
+    // ArrowDown from line 1 of recalled multiline entry must NOT trigger history (moves to line 2 first).
+    const downLine1 = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+    act(() => {
+      textarea.dispatchEvent(downLine1);
+    });
+    expect(downLine1.defaultPrevented).toBe(false);
+    expect(textarea.value).toBe("recalled line 1\nrecalled line 2");
+
+    // Caret on line 2 (last logical line) -> ArrowDown restores unsent multiline draft.
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    const downLine2 = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+    await act(async () => {
+      textarea.dispatchEvent(downLine2);
+      await new Promise<void>((r) => setTimeout(r, 10));
+    });
+    expect(downLine2.defaultPrevented).toBe(true);
+    expect(textarea.value).toBe("draft line 1\ndraft line 2");
+  });
+
+  it("lets active completion menus (SlashCommandMenu, CommandArgMenu, @mention) own Up/Down when open", async () => {
+    const onHistoryPrev = vi.fn(() => "should not recall");
+    const onHistoryNext = vi.fn(() => "should not recall");
+    const cmds = allCommands([]);
+
+    function MenuHarness({ initial }: { initial: string }) {
+      const [draft, setDraft] = useState(initial);
+      return (
+        <SnackbarProvider>
+          <Composer
+            commands={cmds}
+            attachments={[]}
+            onAddFiles={() => {}}
+            onAddImagePath={() => {}}
+            onRemoveAttachment={() => {}}
+            onAddData={() => {}}
+            imagesOn={true}
+            accept=".png"
+            draft={draft}
+            setDraft={setDraft}
+            running={false}
+            dir="/repo"
+            onSubmit={() => {}}
+            onStop={() => {}}
+            onHistoryPrev={onHistoryPrev}
+            onHistoryNext={onHistoryNext}
+            historyBrowsing={true}
+          />
+        </SnackbarProvider>
+      );
+    }
+
+    // 1. SlashCommandMenu open.
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => root!.render(<MenuHarness initial="/mo" />));
+    let textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(onHistoryPrev).not.toHaveBeenCalled();
+    expect(onHistoryNext).not.toHaveBeenCalled();
+
+    // 2. CommandArgMenu open (`/mode `).
+    act(() => setInputValue(textarea, "/mode "));
+    expect(host.querySelector(".command-arg-menu")).not.toBeNull();
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(onHistoryPrev).not.toHaveBeenCalled();
+    expect(onHistoryNext).not.toHaveBeenCalled();
+
+    // 3. @mention menu open (`@src`).
+    await act(async () => {
+      setInputValue(textarea, "@src");
+      textarea.setSelectionRange(4, 4);
+      textarea.dispatchEvent(new Event("select", { bubbles: true }));
+      await new Promise<void>((r) => setTimeout(r, 180));
+    });
+    textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(onHistoryPrev).not.toHaveBeenCalled();
+    expect(onHistoryNext).not.toHaveBeenCalled();
   });
 });

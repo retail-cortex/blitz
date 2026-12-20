@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/i18n"
 )
@@ -65,18 +66,25 @@ func cmdCd(ctx context.Context, args []string, app *App) {
 		fmt.Printf("%s%s%s\n", Red, i18n.T("cd.failed", "dir", here, "error", err), Reset)
 		return
 	}
+	var nextSession api.SessionInfo
 	moved := false
 	if active, ok := app.Workspace.ActiveSession(); ok && active.MessageCount > 0 {
-		if _, err := next.MoveSession(active.ID); err != nil {
+		s, err := next.MoveSession(active.ID)
+		if err != nil {
 			next.Close()
 			fmt.Printf("%s%s%s\n", Red, i18n.T("cd.failed", "dir", here, "error", err), Reset)
 			return
 		}
+		nextSession = s
 		moved = true
-	} else if _, _, err := next.OpenSession("", false); err != nil {
-		next.Close()
-		fmt.Printf("%s%s%s\n", Red, i18n.T("cd.failed", "dir", here, "error", err), Reset)
-		return
+	} else {
+		s, _, err := next.OpenSession("", false)
+		if err != nil {
+			next.Close()
+			fmt.Printf("%s%s%s\n", Red, i18n.T("cd.failed", "dir", here, "error", err), Reset)
+			return
+		}
+		nextSession = s
 	}
 	old := app.Workspace
 	app.Workspace = next
@@ -84,6 +92,7 @@ func cmdCd(ctx context.Context, args []string, app *App) {
 		app.Locales = locales
 	}
 	commit()
+	syncSessionHistoryInfo(app, nextSession)
 	if err := old.Close(); err != nil {
 		fmt.Printf("%s%s%s\n", Dim, safe(err.Error()), Reset)
 	}

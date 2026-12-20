@@ -50,8 +50,10 @@ func followRun(ctx context.Context, app *App, interrupts <-chan os.Signal) {
 		}
 	}
 	if s, ok := app.Workspace.ActiveSession(); ok {
-		if _, _, err := app.Workspace.LoadSession(s.ID); err != nil {
+		if loaded, _, err := app.Workspace.LoadSession(s.ID); err != nil {
 			fmt.Printf("%s✗ %v%s\n", Red, err, Reset)
+		} else {
+			syncSessionHistoryInfo(app, loaded)
 		}
 	}
 }
