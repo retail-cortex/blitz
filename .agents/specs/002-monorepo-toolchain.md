@@ -19,7 +19,7 @@ Blitz is organized as a monorepo containing the CLI, daemon service, desktop fro
 - `TOOL-01`: Build orchestration must be managed through Bazel 9.2 (`.bazelversion`), downloading pinned versions of Go, Node, pnpm, buf, and Hugo.
 - `TOOL-02`: Applications in `apps/` must depend only on shared packages in `pkg/` and must never depend directly on each other (`bazel run //tools:check_deps`).
 - `TOOL-03`: Frontend packages must never depend on `pkg/engine`.
-- `TOOL-04`: Every source file must contain the standard Apache 2.0 license header verified via `bazel run //tools:license_headers`.
+- `TOOL-04`: Every source file must contain the MITNC-1.0 license header (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`) verified via `bazel run //tools:license_headers`.
 - `TOOL-05`: Format checks must be verified prior to commits via `tools/check_format.sh`.
 - `TOOL-06`: Third-party notices and licenses must be generated and tracked via `tools/third_party_notices.sh`.
 

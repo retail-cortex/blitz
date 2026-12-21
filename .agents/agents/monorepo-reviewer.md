@@ -25,6 +25,6 @@ Key review checks:
 2. **Hermetic Bazel Usage**:
    Verify that all build and test workflows use Bazel (`bazel build //...`, `bazel test --config=race //...`). Flag any native tool bypasses (`go run`, `pnpm install`, `buf`).
 3. **Licensing & Headers**:
-   Verify that all new source files (.go, .sh, .proto, .ts, .tsx) have the official Apache 2.0 license header (`bazel run //tools:license_headers -- --check`).
+   Verify that all new source files (.go, .sh, .proto, .ts, .tsx) have the MITNC-1.0 license header (`bazel run //tools:license_headers -- --check`).
 4. **Code Quality**:
    Ensure exported Go types and functions have clear doc comments. Verify tests use Testify with table-driven subtests.

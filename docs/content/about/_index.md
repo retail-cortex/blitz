@@ -28,7 +28,7 @@ A few to start with:
 
 ## License
 
-Blitz is licensed under the [Apache License 2.0](https://github.com/retail-cortex/blitz/blob/main/LICENSE). See [`NOTICE`](https://github.com/retail-cortex/blitz/blob/main/NOTICE), and [`THIRD_PARTY_NOTICES`](https://github.com/retail-cortex/blitz/blob/main/THIRD_PARTY_NOTICES) for the software Blitz includes. Every program shows them: `blitz license [full|third-party]` (and `/license`), `blitzd --license`, and the desktop app's **Settings › About**.
+Blitz is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/retail-cortex/blitz/blob/main/LICENSE). See [`NOTICE`](https://github.com/retail-cortex/blitz/blob/main/NOTICE), and [`THIRD_PARTY_NOTICES`](https://github.com/retail-cortex/blitz/blob/main/THIRD_PARTY_NOTICES) for the software Blitz includes. Every program shows them: `blitz license [full|third-party]` (and `/license`), `blitzd --license`, and the desktop app's **Settings › About**.
 
 Blitz began as a Go port of [Code Puppy](https://github.com/mpfaffenberger/code_puppy) by Mike Pfaffenberger (MIT). The Python implementation was removed after the port and is kept at the `python-final` tag of the former repository, `rmcguinness/code_puppy`; this repository starts from a fresh history.
 

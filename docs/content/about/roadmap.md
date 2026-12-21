@@ -544,7 +544,7 @@ Verified: every test on macOS and Linux (gVisor included), the desktop app on bo
 
 The owner's review found the project not ready to release ([spec_030_release_readiness](specs/spec_030_release_readiness.md)). Done:
 
-1. **Licensing**: the Apache header on every source file (checked in CI), `NOTICE` under Blitz's name with Code Puppy's MIT notice, generated `THIRD_PARTY_NOTICES`, and the license texts in every program (`blitz license`, `/license`, `blitzd --license`, the desktop app's About) and package.
+1. **Licensing**: the MITNC-1.0 license header on every source file (checked in CI), `NOTICE` under Blitz's name with Code Puppy's MIT notice, generated `THIRD_PARTY_NOTICES`, and the license texts in every program (`blitz license`, `/license`, `blitzd --license`, the desktop app's About) and package.
 2. **Comments**: every package and exported name documented, enforced by the `doccomment` analyzer, a lint test for the page, and buf's comment rules.
 3. **Specs** brought up to date and checked in CI (`//tools/specs`); Go tests moved to Testify, table-driven cases as subtests.
 4. **The docs site**: every document moved into `docs/`, built by Hugo (rules_hugo, the Geekdoc theme) through Bazel and published to GitHub Pages: products, guide, architecture, shared packages, development, and about (performance, roadmap, history, specs). A link to a missing page fails the build.

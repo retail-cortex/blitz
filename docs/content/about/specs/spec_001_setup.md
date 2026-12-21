@@ -20,7 +20,7 @@ Blitz is a native Go coding agent built on the Google Agent Development Kit (`go
 
 - **SET-01** Product **Blitz**; binary `blitz` with `blz` as a symlink; module `github.com/retail-cortex/blitz` (repository `github.com/retail-cortex/blitz`); proto package `blitz.v1`; user state in `~/.blitz`; workspace state in `.blitz/`; instruction file `BLITZ.md`; environment variables `BLITZ_*`; config section `[blitz]`; default agent `blitz`; app `Blitz.app` (`dev.blitz.desktop`); login items `dev.blitz.service` / `blitz.service`.
 - **SET-02** Clean break from the former name (Code Puppy): nothing under the old name is read or migrated. `NOTICE` and `docs/content/about/history.md` keep attribution to the original Python project (MIT, Mike Pfaffenberger); the last Python commit is tagged `python-final` in the former repository (`rmcguinness/code_puppy`) — this repository starts from a fresh history (`53f8c53`) — and Python must not be reintroduced.
-- **SET-03** License Apache 2.0; new files need no header.
+- **SET-03** License MITNC-1.0 (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`); source files carry the MITNC-1.0 header.
 
 ## 3. Layout
 

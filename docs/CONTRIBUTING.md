@@ -33,7 +33,7 @@ Plain `go build` and `go test` don't work anyway: the API's generated Go code ex
 ## The rules the code follows
 
 - **Dependencies between parts.** Apps depend on `pkg/`, never on each other; front ends never on the engine. `bazel run //tools:check_deps` checks it. See [architecture](content/architecture/_index.md#the-dependency-rules).
-- **License headers.** Every source file starts with the Apache License header. `bazel run //tools:license_headers` adds it to new files.
+- **License headers.** Every source file starts with the MITNC-1.0 header (`Copyright (c) 2026 Ryan McGuinness`, `SPDX-License-Identifier: LicenseRef-MITNC-1.0`). `bazel run //tools:license_headers` adds it to new files.
 - **Comments.** Every package and exported name has a doc comment that says what it is and why, not how. The build fails without one (the `doccomment` analyzer; `doc.lint.test.ts` for the page; buf's rules for the protos).
 - **Tests.** A bug fix comes with a test that fails without the fix. Go tests use Testify: `require` for what the rest of the test depends on, `assert` for the checks, the most specific assertion there is, and table-driven cases as subtests (`t.Run`). Messages say what the values don't.
 - **Coverage.** CI measures the Go tests' coverage of `apps/` and `pkg/` and fails if it drops below the floor in `tools/coverage/floor.txt`; the [coverage report](content/about/coverage.md) is on the site. New code comes with tests that cover it.
@@ -67,4 +67,4 @@ CI also runs govulncheck, buf's lint and breaking-change checks, the sandbox and
 
 ## License
 
-Blitz is licensed under the [Apache License 2.0](https://github.com/retail-cortex/blitz/blob/main/LICENSE). By contributing, you agree that your contributions are licensed under it too.
+Blitz is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/retail-cortex/blitz/blob/main/LICENSE). By contributing, you agree that your contributions are licensed under it too.

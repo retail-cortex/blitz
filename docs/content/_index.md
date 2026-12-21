@@ -30,7 +30,7 @@ All three run the same engine, so a session started in the terminal can be picke
 - **Safe by default.** Commands run in an OS sandbox, edits need your approval unless you've allowed them, and every turn can be undone. See [the safety model](guide/safety.md).
 - **Works with what you have.** `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` load as project instructions; MCP servers, hooks, custom commands and Agent Skills all work.
 - **Scriptable.** JSON and streaming JSON output, limits on turns, cost and time, and distinct exit codes.
-- **Open.** Apache License 2.0. Every requirement is written down in the [specifications](about/specs/_index.md).
+- **Source-available.** MIT + NO CLAUDE License (MITNC-1.0). Every requirement is written down in the [specifications](about/specs/_index.md).
 
 ## Where to go next
 

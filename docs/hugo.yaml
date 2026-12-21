@@ -32,5 +32,5 @@ params:
   geekdocCollapseSection: false
   geekdocFileTreeSortBy: weight
   geekdocContentLicense:
-    name: Apache License 2.0
-    link: https://www.apache.org/licenses/LICENSE-2.0
+    name: MIT + NO CLAUDE License (MITNC-1.0)
+    link: https://github.com/retail-cortex/blitz/blob/main/LICENSE

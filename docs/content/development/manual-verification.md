@@ -559,7 +559,7 @@ These touch your real keychain and settings: use a test key, or a throwaway `--c
 
 ## 42. Licensing (spec_030_release_readiness §3)
 
-- [ ] `blitz license`: Blitz's NOTICE (Copyright 2026 Retail Cortex, then Code Puppy's MIT notice) and where the rest is; `blitz license full` the Apache License; `blitz license third-party` the notices, in `less` (or `$PAGER`); `/license` in the REPL the same.
+- [ ] `blitz license`: Blitz's NOTICE (Copyright (c) 2026 Ryan McGuinness, then Code Puppy's MIT notice) and where the rest is; `blitz license full` the MITNC-1.0 license; `blitz license third-party` the notices, in `less` (or `$PAGER`); `/license` in the REPL the same.
 - [ ] `blitzd --license`, `--license=full`, `--license=third-party`: the texts, and the service doesn't start.
 - [ ] The desktop app: Settings › System › About › **Licenses** and **Third-party notices**, and `/license` in the composer, open the Licenses dialog; its three tabs show the texts.
 - [ ] A release: each archive has `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`; `Blitz.app/Contents/Resources` has them; after installing the `.deb`, `/usr/share/doc/blitz-desktop/` has `copyright`, `NOTICE` and `THIRD_PARTY_NOTICES`.
