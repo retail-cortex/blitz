@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "description": "The Electron trial of the Blitz desktop app (spec_038_electron): a window over the desktop page, with blitz-tray --serve as its host.",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
     "@types/node": "^22.20.4",
     "electron": "44.5.1",
