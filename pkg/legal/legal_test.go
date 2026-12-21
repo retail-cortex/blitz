@@ -12,8 +12,8 @@ import (
 // The embedded texts are the repository's, whole.
 func TestTexts(t *testing.T) {
 	for name, c := range map[string]struct{ text, want string }{
-		"License":    {License, "Apache License"},
-		"Notice":     {Notice, "Blitz\nCopyright 2026 Retail Cortex"},
+		"License":    {License, "MIT + NO CLAUDE License (MITNC-1.0)"},
+		"Notice":     {Notice, "Blitz\nCopyright (c) 2026 Ryan McGuinness"},
 		"ThirdParty": {ThirdParty, "THIRD-PARTY NOTICES"},
 	} {
 		t.Run(name, func(t *testing.T) {

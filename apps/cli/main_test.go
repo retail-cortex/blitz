@@ -377,7 +377,7 @@ func TestLicenseCommand(t *testing.T) {
 	isolate(t)
 	for args, want := range map[string]string{
 		"license":             "The full license:    blitz license full",
-		"license full":        "Apache License",
+		"license full":        "MIT + NO CLAUDE License (MITNC-1.0)",
 		"license third-party": "THIRD-PARTY NOTICES",
 	} {
 		t.Run(args, func(t *testing.T) {

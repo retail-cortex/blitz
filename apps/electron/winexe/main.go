@@ -121,7 +121,7 @@ func Rewrite(exe io.ReadSeeker, png []byte, ver string, d Details, out io.Writer
 		version.CompanyName:      "Retail Cortex",
 		version.InternalName:     "Blitz",
 		version.OriginalFilename: d.Name,
-		version.LegalCopyright:   "Copyright 2026 Retail Cortex",
+		version.LegalCopyright:   "Copyright (c) 2026 Ryan McGuinness",
 		version.ProductVersion:   ver,
 		version.FileVersion:      ver,
 	} {

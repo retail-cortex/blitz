@@ -36,7 +36,7 @@ for proto in "$@"; do
     printf -- '---\ntitle: "%s.proto"\nweight: %d\ngeekdocEditPath: edit/main\ngeekdocFilePath: proto/blitz/v1/%s.proto\n---\n\n' "$name" "$weight" "$name"
     printf 'Generated from [`proto/blitz/v1/%s.proto`](https://github.com/retail-cortex/blitz/blob/main/proto/blitz/v1/%s.proto) by [proto-gen-md-diagrams](https://github.com/GoogleCloudPlatform/proto-gen-md-diagrams).\n\n' "$name" "$name"
     awk 'NR == 1 && /^# Package:/ { next }
-         /^<div class="comment">/ && /Licensed under the Apache License/ { next }
+         /^<div class="comment">/ && /SPDX-License-Identifier: LicenseRef-MITNC-1\.0/ { next }
          /^```/ { fence = !fence; print; next }
          fence { print; next }
          {

@@ -103,7 +103,7 @@ every login.`,
 		}
 		return nil
 	}
-	cmd.Flags().StringVar(&license, "license", "", "show the license and exit: the NOTICE, or =full (the Apache License) or =third-party (the notices of the software blitzd includes)")
+	cmd.Flags().StringVar(&license, "license", "", "show the license and exit: the NOTICE, or =full (the MITNC-1.0 license) or =third-party (the notices of the software blitzd includes)")
 	cmd.Flags().Lookup("license").NoOptDefVal = "notice"
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return fmt.Errorf("%w: %v", errUsage, err) })
 	cmd.AddCommand(newDoctorCommand(), newGitCredentialCommand(), newRunJobCommand())

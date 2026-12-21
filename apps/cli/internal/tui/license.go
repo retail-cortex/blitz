@@ -15,7 +15,7 @@ import (
 )
 
 // LicenseText is what `license` shows for which: "" (the NOTICE and where
-// to find the rest), "full" (the Apache License) or "third-party" (the
+// to find the rest), "full" (the MITNC-1.0 license) or "third-party" (the
 // notices of the software Blitz includes). command is how the caller is
 // invoked, for the pointers in the summary.
 func LicenseText(which, command string) (string, error) {

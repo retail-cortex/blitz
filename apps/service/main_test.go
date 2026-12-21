@@ -32,12 +32,12 @@ func TestUsageErrors(t *testing.T) {
 	assert.Equal(t, exitFailure, run(context.Background(), []string{"run-job"}), "a service it can't reach")
 }
 
-// --license shows the NOTICE, the Apache License or the third-party
+// --license shows the NOTICE, the MITNC-1.0 license or the third-party
 // notices, and exits without starting the service.
 func TestLicense(t *testing.T) {
 	for arg, want := range map[string]string{
 		"--license":             "Third-party notices: blitzd --license=third-party",
-		"--license=full":        "Apache License",
+		"--license=full":        "MIT + NO CLAUDE License (MITNC-1.0)",
 		"--license=third-party": "THIRD-PARTY NOTICES",
 	} {
 		t.Run(arg, func(t *testing.T) {

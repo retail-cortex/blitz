@@ -256,8 +256,8 @@ func (h Host) installService() error {
 }
 
 // License is one of the license texts the desktop app shows: "notice"
-// (the NOTICE), "full" (the Apache License) or "third-party" (the notices
-// of the software the app includes).
+// (the NOTICE), "full" (the MITNC-1.0 license) or "third-party" (the
+// notices of the software the app includes).
 func License(which string) (string, error) {
 	switch which {
 	case "notice":

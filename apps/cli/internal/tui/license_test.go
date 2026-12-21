@@ -16,8 +16,8 @@ func TestLicenseCommand(t *testing.T) {
 	app := newFullApp(t)
 	ctx := context.Background()
 	for arg, want := range map[string]string{
-		"":             "Copyright 2026 Retail Cortex",
-		" full":        "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",
+		"":             "Copyright (c) 2026 Ryan McGuinness",
+		" full":        "NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS",
 		" third-party": "THIRD-PARTY NOTICES",
 		" bogus":       "unknown license text",
 	} {

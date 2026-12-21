@@ -9,7 +9,7 @@ import (
 )
 
 // newLicenseCommand is `blitz license [full|third-party]`: the NOTICE,
-// the Apache License, or the third-party notices, as /license shows them.
+// the MITNC-1.0 license, or the third-party notices, as /license shows them.
 func newLicenseCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:       "license [full|third-party]",
