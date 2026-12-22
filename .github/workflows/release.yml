@@ -350,7 +350,7 @@ jobs:
           key="$(gpg --show-keys --with-colons apps/electron/packaging/linux/blitz-desktop.asc | awk -F: '/^fpr/{print $10; exit}')"
           gpg --list-secret-keys "$key" >/dev/null
           tools/apt_repo.sh repo "$key" debs/*.deb
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.APT_WIF_PROVIDER }}
           service_account: ${{ vars.APT_SERVICE_ACCOUNT }}
