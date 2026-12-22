@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package tools
 
@@ -550,6 +539,7 @@ func TestBuiltinLanguageSkillsAuditEndToEnd(t *testing.T) {
 		"index.ts":         "export function greet(name: string): string { return name; }\n",
 		"Button.tsx":       "export function Button() { return <button type='button'>Save</button>; }\n",
 		"queries/list.sql": "SELECT id FROM users ORDER BY id LIMIT 10;\n",
+		"R/hello.R":        "hello <- function(name) {\n  paste0('hi ', name)\n}\n",
 	} {
 		p := filepath.Join(wsDir, name)
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
@@ -568,6 +558,7 @@ func TestBuiltinLanguageSkillsAuditEndToEnd(t *testing.T) {
 		"typescript": "typescript.audit",
 		"react":      "react.audit",
 		"sql":        "sql.audit",
+		"r":          "r.audit",
 	} {
 		t.Run(skillName, func(t *testing.T) {
 			out := runner.Run(context.Background(), RunSkillScriptInput{Skill: skillName, Script: "audit"})

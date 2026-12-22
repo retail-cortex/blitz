@@ -1,0 +1,710 @@
+{
+  "spec": "020-scratch-pad.md",
+  "items": {
+    "SCR-01": {
+      "text": "Users can invoke \"New Scratch File\" via menu, Explorer toolbar, Command Palette, or shortcut (`Cmd/Ctrl+Shift+Alt+N`). A filterable type picker lists supported languages/extensions. Defaults to the active workspace; falls back to Global if no workspace is open.",
+      "fingerprint": "5a51b62972f7",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "5a51b62972f7",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "docs/content/releases/blitz-1.7.0.md",
+          "line": 6,
+          "kind": "doc",
+          "text": "Blitz 1.7.0 introduces **Scratch Pad \u0026 Typed Scratch Files** (`SCR-01`–`SCR-13`, Spec 020), **Full R Language Support** across LSP, Knowledge Graph, Desktop ID…"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.7.0.md",
+          "line": 15,
+          "kind": "doc",
+          "text": "- **Scratch Pad \u0026 Typed Scratch Files (`SCR-01`–`SCR-13`, Spec 020).**"
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 25,
+          "kind": "code",
+          "text": "// completion for `blitz scratch new \u003cext\u003e` (Implements: SCR-01, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 34,
+          "kind": "code",
+          "text": "// ScratchService (.agents/specs/020-scratch-pad.md; Implements: SCR-01, SCR-02, SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 57,
+          "kind": "code",
+          "text": "// (Implements: SCR-01, SCR-02, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 98,
+          "kind": "code",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 134,
+          "kind": "code",
+          "text": "// (Implements: SCR-01, SCR-02, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 167,
+          "kind": "code",
+          "text": "// and workspace ID, rejecting invalid directories cleanly (Implements: SCR-01, SCR-02)."
+        }
+      ]
+    },
+    "SCR-02": {
+      "text": "Users can explicitly invoke \"New Global Scratch File\" from the Command Palette or the Global subgroup's `+` button in the Explorer.",
+      "fingerprint": "3972dd04d7a9",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "3972dd04d7a9",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 34,
+          "kind": "code",
+          "text": "// ScratchService (.agents/specs/020-scratch-pad.md; Implements: SCR-01, SCR-02, SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 57,
+          "kind": "code",
+          "text": "// (Implements: SCR-01, SCR-02, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 98,
+          "kind": "code",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 134,
+          "kind": "code",
+          "text": "// (Implements: SCR-01, SCR-02, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 167,
+          "kind": "code",
+          "text": "// and workspace ID, rejecting invalid directories cleanly (Implements: SCR-01, SCR-02)."
+        },
+        {
+          "path": "apps/cli/scratch_test.go",
+          "line": 19,
+          "kind": "test",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch_test.go",
+          "line": 40,
+          "kind": "test",
+          "text": "// scratch.sql in global scope (SCR-01, SCR-02, SCR-03)."
+        },
+        {
+          "path": "apps/cli/scratch_test.go",
+          "line": 140,
+          "kind": "test",
+          "text": "// (Implements: SCR-01, SCR-02, §5.2)."
+        }
+      ]
+    },
+    "SCR-03": {
+      "text": "Selecting a type immediately creates and opens the next available `scratch[_N].\u003cext\u003e` in the target scope without prompting for a filename.",
+      "fingerprint": "ec51a4f47fc0",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "ec51a4f47fc0",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 34,
+          "kind": "code",
+          "text": "// ScratchService (.agents/specs/020-scratch-pad.md; Implements: SCR-01, SCR-02, SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch.go",
+          "line": 98,
+          "kind": "code",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch_test.go",
+          "line": 19,
+          "kind": "test",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch_test.go",
+          "line": 40,
+          "kind": "test",
+          "text": "// scratch.sql in global scope (SCR-01, SCR-02, SCR-03)."
+        },
+        {
+          "path": "apps/cli/scratch_test.go",
+          "line": 89,
+          "kind": "test",
+          "text": "// and VISUAL commands, ensuring edits persist on disk (Implements: SCR-01, SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/cli/scratch_test.go",
+          "line": 220,
+          "kind": "test",
+          "text": "// shell completion, editor fallback, and size formatting (Implements: SCR-01..SCR-03, §5.2)."
+        },
+        {
+          "path": "apps/desktop/web/src/dev/fakeScratchService.ts",
+          "line": 197,
+          "kind": "code",
+          "text": "// Implements: SCR-03 — auto-numbered scratch[_N].\u003cext\u003e."
+        },
+        {
+          "path": "pkg/client/scratch.go",
+          "line": 16,
+          "kind": "code",
+          "text": "// (.agents/specs/020-scratch-pad.md; Implements: SCR-01, SCR-02, SCR-03, §5.2)."
+        }
+      ]
+    },
+    "SCR-04": {
+      "text": "If text is selected in an active editor when \"New Scratch File\" is invoked, the new scratch file is pre-populated with the selection and defaults to the source file's language/extension.",
+      "fingerprint": "82ab341692e7",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "82ab341692e7",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/events.ts",
+          "line": 413,
+          "kind": "code",
+          "text": "/** Event that opens the New Scratch File picker or creates a rotating scratch buffer (Implements: SCR-01, SCR-02, SCR-04, SCR-10). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.test.tsx",
+          "line": 5,
+          "kind": "test",
+          "text": "// LargeScratchAttachDialog (Implements: SCR-01, SCR-04, SCR-06, SCR-07, SCR-10, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.test.tsx",
+          "line": 54,
+          "kind": "test",
+          "text": "it(\"filters languages, supports keyboard navigation and Enter/Esc (SCR-01, SCR-04, SCR-06)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.test.tsx",
+          "line": 68,
+          "kind": "test",
+          "text": "// defaultExt \"sql\" is promoted to the first item (SCR-04)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.tsx",
+          "line": 6,
+          "kind": "code",
+          "text": "// soft warning (Implements: SCR-01, SCR-04, SCR-06, SCR-07, SCR-10, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.tsx",
+          "line": 20,
+          "kind": "code",
+          "text": "* (Implements: SCR-01, SCR-04, SCR-06)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/scratchTabs.test.ts",
+          "line": 5,
+          "kind": "test",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-04, SCR-06, SCR-12, SCR-13)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/scratchTabs.test.ts",
+          "line": 67,
+          "kind": "test",
+          "text": "])(\"extracts extension from $path (SCR-04)\", ({ path, want }) =\u003e {"
+        }
+      ]
+    },
+    "SCR-05": {
+      "text": "Users may create an unlimited number of scratch files across any combination of types in either scope. All scratch files auto-save on debounce (500ms) and persist across app restarts.",
+      "fingerprint": "2e6ba66685bb",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "2e6ba66685bb",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.tsx",
+          "line": 474,
+          "kind": "code",
+          "text": "// Scratch tabs auto-save on debounce/close (SCR-05, SCR-08), so never prompt UnsavedDialog."
+        },
+        {
+          "path": "apps/desktop/web/src/files/GlobalScratchDrawer.tsx",
+          "line": 6,
+          "kind": "code",
+          "text": "// Buffer, and opening/editing global scratches (Implements: SCR-01, SCR-02, SCR-05, SCR-06, SCR-08, SCR-10)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/scratchTabs.ts",
+          "line": 29,
+          "kind": "code",
+          "text": "/** Debounce delay in ms for scratch auto-save (Implements: SCR-05). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/useEditor.test.ts",
+          "line": 236,
+          "kind": "test",
+          "text": "// Implements: SCR-05, SCR-06, SCR-08"
+        },
+        {
+          "path": "apps/desktop/web/src/files/useEditor.test.ts",
+          "line": 254,
+          "kind": "test",
+          "text": "// Open existing scratch and verify 500ms debounced auto-save (SCR-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/useEditor.ts",
+          "line": 39,
+          "kind": "code",
+          "text": "/** Metadata for a scratch file tab (Implements: SCR-01, SCR-02, SCR-05, SCR-08). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/useEditor.ts",
+          "line": 129,
+          "kind": "code",
+          "text": "/** Applies a WatchScratches stream event to open scratch tabs with self-save suppression (Implements: SCR-05). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/useEditor.ts",
+          "line": 233,
+          "kind": "code",
+          "text": "// A new editor state for text; its changes mark the tab dirty (and trigger 500ms auto-save for scratches; SCR-05)."
+        }
+      ]
+    },
+    "SCR-06": {
+      "text": "Users can rename a scratch file or invoke \"Change Language / Type\", updating the file extension on disk and refreshing editor syntax highlighting.",
+      "fingerprint": "3608515bcd55",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "3608515bcd55",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/CommandPalette.tsx",
+          "line": 312,
+          "kind": "code",
+          "text": "// Scratch Pad \u0026 Typed Scratch Files commands (Implements: SCR-01, SCR-02, SCR-06, SCR-08, SCR-10)."
+        },
+        {
+          "path": "apps/desktop/web/src/events.ts",
+          "line": 439,
+          "kind": "code",
+          "text": "/** Event that opens \"Change Language / Type\" for the active scratch tab (Implements: SCR-06). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.test.tsx",
+          "line": 295,
+          "kind": "test",
+          "text": "// Implements: SCR-06, SCR-07, SCR-12, SCR-13"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.tsx",
+          "line": 69,
+          "kind": "code",
+          "text": "/** Invoked when the user clicks \"Change Language / Type\" on a scratch tab (Implements: SCR-06). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.tsx",
+          "line": 96,
+          "kind": "code",
+          "text": "// does when it opens (FIL-54). Scratch files always edit in CodeMirror (SCR-06)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/GlobalScratchDrawer.tsx",
+          "line": 6,
+          "kind": "code",
+          "text": "// Buffer, and opening/editing global scratches (Implements: SCR-01, SCR-02, SCR-05, SCR-06, SCR-08, SCR-10)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.test.tsx",
+          "line": 5,
+          "kind": "test",
+          "text": "// LargeScratchAttachDialog (Implements: SCR-01, SCR-04, SCR-06, SCR-07, SCR-10, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.test.tsx",
+          "line": 54,
+          "kind": "test",
+          "text": "it(\"filters languages, supports keyboard navigation and Enter/Esc (SCR-01, SCR-04, SCR-06)\", () =\u003e {"
+        }
+      ]
+    },
+    "SCR-07": {
+      "text": "Users can move or copy a scratch file between Workspace and Global scopes, or Promote to Workspace (move/copy into the actual Git repository via drag-and-drop or a workspace path picker).",
+      "fingerprint": "17c8a567ea72",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "17c8a567ea72",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.test.tsx",
+          "line": 295,
+          "kind": "test",
+          "text": "// Implements: SCR-06, SCR-07, SCR-12, SCR-13"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.tsx",
+          "line": 71,
+          "kind": "code",
+          "text": "/** Invoked when the user clicks \"Promote to Workspace\" on a scratch tab (Implements: SCR-07). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.test.tsx",
+          "line": 5,
+          "kind": "test",
+          "text": "// LargeScratchAttachDialog (Implements: SCR-01, SCR-04, SCR-06, SCR-07, SCR-10, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.test.tsx",
+          "line": 94,
+          "kind": "test",
+          "text": "it(\"PromoteScratchDialog submits workspace-relative path for Move and Copy (SCR-07)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.tsx",
+          "line": 6,
+          "kind": "code",
+          "text": "// soft warning (Implements: SCR-01, SCR-04, SCR-06, SCR-07, SCR-10, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.tsx",
+          "line": 128,
+          "kind": "code",
+          "text": "* a scratch file into the Git repository (Implements: SCR-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.test.tsx",
+          "line": 6,
+          "kind": "test",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-06, SCR-07, SCR-08, SCR-09, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.test.tsx",
+          "line": 159,
+          "kind": "test",
+          "text": "it(\"opens context menu actions and sets drag payload for folder promotion (SCR-06, SCR-07, SCR-08, SCR-12)\", async () =\u003e {"
+        }
+      ]
+    },
+    "SCR-08": {
+      "text": "Users can delete individual scratch files from the Explorer or Command Palette. Empty, unmodified scratch files are automatically pruned on tab close if never edited.",
+      "fingerprint": "794c82c93ded",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "794c82c93ded",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/CommandPalette.tsx",
+          "line": 312,
+          "kind": "code",
+          "text": "// Scratch Pad \u0026 Typed Scratch Files commands (Implements: SCR-01, SCR-02, SCR-06, SCR-08, SCR-10)."
+        },
+        {
+          "path": "apps/desktop/web/src/events.ts",
+          "line": 446,
+          "kind": "code",
+          "text": "/** Event that deletes the active scratch tab from Command Palette (Implements: SCR-08). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.tsx",
+          "line": 474,
+          "kind": "code",
+          "text": "// Scratch tabs auto-save on debounce/close (SCR-05, SCR-08), so never prompt UnsavedDialog."
+        },
+        {
+          "path": "apps/desktop/web/src/files/GlobalScratchDrawer.tsx",
+          "line": 6,
+          "kind": "code",
+          "text": "// Buffer, and opening/editing global scratches (Implements: SCR-01, SCR-02, SCR-05, SCR-06, SCR-08, SCR-10)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.test.tsx",
+          "line": 6,
+          "kind": "test",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-06, SCR-07, SCR-08, SCR-09, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.test.tsx",
+          "line": 159,
+          "kind": "test",
+          "text": "it(\"opens context menu actions and sets drag payload for folder promotion (SCR-06, SCR-07, SCR-08, SCR-12)\", async () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.tsx",
+          "line": 7,
+          "kind": "code",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-06, SCR-07, SCR-08, SCR-09, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.tsx",
+          "line": 112,
+          "kind": "code",
+          "text": "* (Implements: SCR-01, SCR-02, SCR-06, SCR-07, SCR-08, SCR-09, SCR-12)."
+        }
+      ]
+    },
+    "SCR-09": {
+      "text": "The Explorer's \"Scratches\" section supports sorting by Last Modified or Name, and optional grouping by file type/extension.",
+      "fingerprint": "2b47befa545a",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "2b47befa545a",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/files/FilesShelf.tsx",
+          "line": 111,
+          "kind": "code",
+          "text": "/** Scratch files model rendered in the pinned bottom Scratches section (Implements: SCR-01, SCR-02, SCR-09). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.test.tsx",
+          "line": 6,
+          "kind": "test",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-06, SCR-07, SCR-08, SCR-09, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.test.tsx",
+          "line": 85,
+          "kind": "test",
+          "text": "describe(\"ScratchesSection (SCR-01, SCR-02, SCR-06..SCR-09, SCR-12)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.test.tsx",
+          "line": 86,
+          "kind": "test",
+          "text": "it(\"sorts by Last Modified or Name and groups by file type (SCR-09)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.test.tsx",
+          "line": 99,
+          "kind": "test",
+          "text": "it(\"renders workspace scratches, collapses empty Global subgroup by default, and triggers + buttons (SCR-01, SCR-02, SCR-09)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.tsx",
+          "line": 7,
+          "kind": "code",
+          "text": "// (Implements: SCR-01, SCR-02, SCR-06, SCR-07, SCR-08, SCR-09, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.tsx",
+          "line": 35,
+          "kind": "code",
+          "text": "/** Sort mode for the Explorer Scratches section (Implements: SCR-09). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchesSection.tsx",
+          "line": 42,
+          "kind": "code",
+          "text": "/** Sorts scratch entries by Last Modified (newest first) or Name (A-Z) (Implements: SCR-09). */"
+        }
+      ]
+    },
+    "SCR-10": {
+      "text": "A \"New Scratch Buffer\" command creates a plain-text `buffer_1.txt`..`buffer_5.txt` in the active scope without a type picker; after 5 buffers, it rotates back to `buffer_1.txt` (prompting before clearing if non-empty).",
+      "fingerprint": "5dda8e757ad4",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "5dda8e757ad4",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/CommandPalette.tsx",
+          "line": 312,
+          "kind": "code",
+          "text": "// Scratch Pad \u0026 Typed Scratch Files commands (Implements: SCR-01, SCR-02, SCR-06, SCR-08, SCR-10)."
+        },
+        {
+          "path": "apps/desktop/web/src/api.ts",
+          "line": 88,
+          "kind": "code",
+          "text": "/** ScratchService: workspace-scoped and global persistent scratch files (Implements: SCR-01..SCR-10). */"
+        },
+        {
+          "path": "apps/desktop/web/src/dev/fakeScratchService.ts",
+          "line": 5,
+          "kind": "code",
+          "text": "// (Implements: SCR-01..SCR-10)."
+        },
+        {
+          "path": "apps/desktop/web/src/dev/fakeScratchService.ts",
+          "line": 172,
+          "kind": "code",
+          "text": "// Implements: SCR-10 — rotating buffer_1.txt..buffer_5.txt."
+        },
+        {
+          "path": "apps/desktop/web/src/events.ts",
+          "line": 413,
+          "kind": "code",
+          "text": "/** Event that opens the New Scratch File picker or creates a rotating scratch buffer (Implements: SCR-01, SCR-02, SCR-04, SCR-10). */"
+        },
+        {
+          "path": "apps/desktop/web/src/files/GlobalScratchDrawer.tsx",
+          "line": 6,
+          "kind": "code",
+          "text": "// Buffer, and opening/editing global scratches (Implements: SCR-01, SCR-02, SCR-05, SCR-06, SCR-08, SCR-10)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.test.tsx",
+          "line": 5,
+          "kind": "test",
+          "text": "// LargeScratchAttachDialog (Implements: SCR-01, SCR-04, SCR-06, SCR-07, SCR-10, SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/ScratchTypePicker.test.tsx",
+          "line": 115,
+          "kind": "test",
+          "text": "it(\"BufferOverwriteDialog confirms non-empty buffer_1.txt overwrite (SCR-10)\", () =\u003e {"
+        }
+      ]
+    },
+    "SCR-11": {
+      "text": "Neither workspace nor global scratches are included in automatic workspace indexing, `ripgrep` searches, or `AGENTS.md` / `GEMINI.md` discovery.",
+      "fingerprint": "a475a9cdcfa6",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "a475a9cdcfa6",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/addedscratch_test.go",
+          "line": 248,
+          "kind": "test",
+          "text": "// TestScratchesIsolatedByDefault verifies SCR-11: neither workspace scratches"
+        },
+        {
+          "path": "pkg/engine/tools/registry.go",
+          "line": 216,
+          "kind": "code",
+          "text": "// default (Implements: SCR-11, SCR-13)."
+        }
+      ]
+    },
+    "SCR-12": {
+      "text": "Users can reference a scratch file in a chat prompt using `@scratch:\u003cfilename\u003e` or `@global-scratch:\u003cfilename\u003e`, or by clicking \"Attach to Session\" in the scratch editor's toolbar (with a configurable 5 MB soft warning).",
+      "fingerprint": "509a752f0252",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "509a752f0252",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/attachments.ts",
+          "line": 278,
+          "kind": "code",
+          "text": "* block (Implements: SCR-12, SCR-13). Global scratches never request sandbox"
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/Composer.tsx",
+          "line": 302,
+          "kind": "code",
+          "text": "// @scratch: and @global-scratch: complete persistent scratch files (Implements: SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/conversation/icons.ts",
+          "line": 35,
+          "kind": "code",
+          "text": "/** A web or context chip's icon: PR, issue, citation, review comment, picked element, scratch, console, database, query, or web page (Implements: DESK-08, DSK…"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.test.tsx",
+          "line": 295,
+          "kind": "test",
+          "text": "// Implements: SCR-06, SCR-07, SCR-12, SCR-13"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.test.tsx",
+          "line": 327,
+          "kind": "test",
+          "text": "size: 6 * 1024 * 1024, // \u003e 5 MB soft limit (SCR-12)"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.test.tsx",
+          "line": 361,
+          "kind": "test",
+          "text": "// Workspace scratch: sandbox read-only toggle is enabled and reflected in attached block (SCR-12, SCR-13)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.test.tsx",
+          "line": 375,
+          "kind": "test",
+          "text": "// Switch to global scratch (\u003e5 MB): sandbox toggle is disabled (SCR-13) and attach prompts soft warning (SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.tsx",
+          "line": 85,
+          "kind": "code",
+          "text": "// Scratch attach state: per-tab read-only sandbox toggle (SCR-13) and \u003e5 MB soft warning dialog (SCR-12)."
+        }
+      ]
+    },
+    "SCR-13": {
+      "text": "Global scratches are never mounted into the OS sandbox (Seatbelt/bubblewrap). Workspace scratches are excluded from the sandbox by default, and can optionally be mounted read-only when explicitly attached to an agent session.",
+      "fingerprint": "ee242a8aaf86",
+      "verified_at": "2026-12-21T21:20:23.382938-06:00",
+      "verified_fingerprint": "ee242a8aaf86",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "docs/content/releases/blitz-1.7.0.md",
+          "line": 6,
+          "kind": "doc",
+          "text": "Blitz 1.7.0 introduces **Scratch Pad \u0026 Typed Scratch Files** (`SCR-01`–`SCR-13`, Spec 020), **Full R Language Support** across LSP, Knowledge Graph, Desktop ID…"
+        },
+        {
+          "path": "docs/content/releases/blitz-1.7.0.md",
+          "line": 15,
+          "kind": "doc",
+          "text": "- **Scratch Pad \u0026 Typed Scratch Files (`SCR-01`–`SCR-13`, Spec 020).**"
+        },
+        {
+          "path": "apps/desktop/web/src/app.css",
+          "line": 1874,
+          "kind": "code",
+          "text": "/* Scratch Pad \u0026 Typed Scratch Files (SCR-01..SCR-13). */"
+        },
+        {
+          "path": "apps/desktop/web/src/attachments.ts",
+          "line": 278,
+          "kind": "code",
+          "text": "* block (Implements: SCR-12, SCR-13). Global scratches never request sandbox"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.test.tsx",
+          "line": 295,
+          "kind": "test",
+          "text": "// Implements: SCR-06, SCR-07, SCR-12, SCR-13"
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.test.tsx",
+          "line": 361,
+          "kind": "test",
+          "text": "// Workspace scratch: sandbox read-only toggle is enabled and reflected in attached block (SCR-12, SCR-13)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.test.tsx",
+          "line": 375,
+          "kind": "test",
+          "text": "// Switch to global scratch (\u003e5 MB): sandbox toggle is disabled (SCR-13) and attach prompts soft warning (SCR-12)."
+        },
+        {
+          "path": "apps/desktop/web/src/files/EditorPane.tsx",
+          "line": 85,
+          "kind": "code",
+          "text": "// Scratch attach state: per-tab read-only sandbox toggle (SCR-13) and \u003e5 MB soft warning dialog (SCR-12)."
+        }
+      ]
+    }
+  }
+}

@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package tools
 
@@ -19,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/retail-cortex/blitz/pkg/config"
@@ -107,9 +97,75 @@ func TestLSPServersConfig(t *testing.T) {
 	for _, s := range lspServers(cfg) {
 		got = append(got, s.Language+":"+s.Command[0])
 	}
-	assert.Equal(t, []string{"go:/opt/gopls", "rust:rust-analyzer", "typescript:typescript-language-server", "zig:zls"}, got)
+	assert.Equal(t, []string{"go:/opt/gopls", "r:R", "rust:rust-analyzer", "typescript:typescript-language-server", "zig:zls"}, got)
 	_, err := lspLauncher(&ExecEnv{})(context.Background(), "", []string{"no-such-language-server"}, nil)
 	assert.ErrorContains(t, err, "isn't installed")
+}
+
+// TestLSPRSandboxed runs the real R languageserver as the registry does,
+// guarded and in the OS sandbox; set BLITZ_TEST_R_LSP=1 with R and the
+// languageserver package installed.
+func TestLSPRSandboxed(t *testing.T) {
+	if os.Getenv("BLITZ_TEST_R_LSP") == "" {
+		t.Skip("set BLITZ_TEST_R_LSP=1 to ask R languageserver")
+	}
+	cfg := config.DefaultConfig()
+	cfg.Tools.WorkspaceDir = t.TempDir()
+	cfg.Tools.ApprovalsFile = ""
+	cfg.Images.Enabled = false
+	dir := cfg.Tools.WorkspaceDir
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "DESCRIPTION"), []byte("Package: demo\nVersion: 0.1.0\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.R"), []byte("greet <- function(name) {\n  paste(\"hello\", name)\n}\ngreet(\"world\")\n"), 0o644))
+	r, err := NewRegistry(cfg, nil, nil)
+	require.NoError(t, err)
+	defer r.Close()
+	out := runLSP(context.Background(), r.workspace, r.lsp, LSPInput{Operation: "outline", Path: "main.R"})
+	require.Empty(t, out.Error)
+	require.NotNil(t, out.Outline, "%+v", out)
+	t.Logf("R outline: %+v (sandbox: %s)", out.Outline, cfg.Sandbox.Shell)
+}
+
+func TestStderrTail(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		writes []string
+		want   string
+	}{
+		{"small writes", []string{"hello ", "world"}, "hello world"},
+		{"single write larger than cap", []string{strings.Repeat("a", maxStderrTail) + "tail"}, strings.Repeat("a", maxStderrTail-4) + "tail"},
+		{"sliding window keeps tail", []string{strings.Repeat("x", maxStderrTail-2), "12345"}, strings.Repeat("x", maxStderrTail-5) + "12345"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b stderrTail
+			for _, w := range tc.writes {
+				n, err := b.Write([]byte(w))
+				require.NoError(t, err)
+				assert.Equal(t, len(w), n)
+			}
+			assert.Equal(t, tc.want, b.String())
+		})
+	}
+}
+
+func TestLSPLauncherMissingRPackage(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.R")
+	require.NoError(t, os.WriteFile(src, []byte("x <- 1\n"), 0o644))
+	m := lsp.NewManager(dir, []lsp.Server{{
+		Language:   "r",
+		Command:    []string{"sh", "-c", "echo \"Error in loadNamespace(x) : there is no package called 'languageserver'\" >&2; exit 1"},
+		Extensions: []string{".r"},
+	}}, lspLauncher(&ExecEnv{Dir: dir}))
+	t.Cleanup(m.Close)
+
+	_, err := m.For(context.Background(), src)
+	var missing *lsp.NotInstalledError
+	require.ErrorAs(t, err, &missing)
+	assert.Equal(t, "R package languageserver", missing.Command)
+
+	info := m.OpenDocument(context.Background(), "w", src, "x <- 1\n", 1)
+	assert.Equal(t, lsp.StateMissing, info.State)
+	assert.Equal(t, lsp.InstallHint("r"), info.Install)
 }
 
 // TestLSPGoplsSandboxed runs the real gopls as the registry does, guarded

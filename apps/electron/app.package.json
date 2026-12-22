@@ -3,6 +3,6 @@
   "productName": "Blitz",
   "version": "0.0.0-trial",
   "description": "Blitz, the coding agent: the Electron trial of the desktop app.",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "dist/main.js"
 }

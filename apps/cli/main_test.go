@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package main
 
@@ -388,7 +377,7 @@ func TestLicenseCommand(t *testing.T) {
 	isolate(t)
 	for args, want := range map[string]string{
 		"license":             "The full license:    blitz license full",
-		"license full":        "Apache License",
+		"license full":        "MIT + NO CLAUDE License (MITNC-1.0)",
 		"license third-party": "THIRD-PARTY NOTICES",
 	} {
 		t.Run(args, func(t *testing.T) {

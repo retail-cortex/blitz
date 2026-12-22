@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package main
 
@@ -28,6 +17,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/i18n"
 	"github.com/retail-cortex/blitz/pkg/plugins"
+	"github.com/retail-cortex/blitz/pkg/scratch"
 )
 
 // argValues are what a command's arguments complete to in the shell, by
@@ -63,6 +53,31 @@ func argValues(g *globalFlags) map[string]func(args []string) []string {
 		}
 		return nil
 	}
+	scratchNames := func(args []string) []string {
+		if len(args) > 0 {
+			return nil
+		}
+		mgr := scratch.NewManager(g.config, "")
+		seen := map[string]bool{}
+		var names []string
+		addEntries := func(entries []scratch.Entry) {
+			for _, e := range entries {
+				if !seen[e.Ref.Name] {
+					seen[e.Ref.Name] = true
+					names = append(names, e.Ref.Name)
+				}
+			}
+		}
+		if dir, err := workspaceDir(g); err == nil {
+			if entries, err := mgr.List(scratch.ScopeWorkspace, dir); err == nil {
+				addEntries(entries)
+			}
+		}
+		if entries, err := mgr.List(scratch.ScopeGlobal, ""); err == nil {
+			addEntries(entries)
+		}
+		return names
+	}
 	out := map[string]func([]string) []string{
 		"blitz do": func(args []string) []string {
 			if len(args) > 0 {
@@ -85,6 +100,13 @@ func argValues(g *globalFlags) map[string]func(args []string) []string {
 			}
 			return providers(args)
 		},
+		"blitz scratch new": func(args []string) []string {
+			if len(args) == 0 {
+				return scratchExtensions
+			}
+			return nil
+		},
+		"blitz scratch path": scratchNames,
 	}
 	for _, sub := range []string{"get", "remove", "enable", "disable", "make-global", "login", "logout"} {
 		out["blitz mcp "+sub] = mcpNames

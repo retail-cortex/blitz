@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -29,6 +18,7 @@ import { FileLinksProvider } from "./files/links";
 import { filterNonNestedRoots, normalizeSlash, type ExternalRootInfo } from "./files/roots";
 import { reportUnsaved } from "./files/unsaved";
 import { useEditor } from "./files/useEditor";
+import { useScratchController } from "./files/useScratchController";
 import { renderMarkdown } from "./files/languageUi";
 import { workspaceColor } from "./palette";
 import { displayName, type WorkspacePrefs } from "./prefs";
@@ -242,6 +232,22 @@ export function Workspace({
     setModal(null);
   }, []);
 
+  const showEditor = useCallback(() => {
+    setWide((w) => (w === "chat" ? "" : w));
+    setModal(null);
+  }, []);
+
+  const scratchCtrl = useScratchController({
+    dir,
+    effectiveDir,
+    visible,
+    editorRef,
+    onShowEditor: showEditor,
+    onOpenFile: open,
+    onFilesChanged: () => setTouched((n) => n + 1),
+    snack,
+  });
+
   // The workspace's terminals the service still runs (a window that
   // reloaded) go back in the drawer, which stays up (TRM-26).
   useEffect(() => void restoreTerminals(effectiveDir), [effectiveDir]);
@@ -421,6 +427,13 @@ export function Workspace({
             onChanged={() => setTouched((n) => n + 1)}
             onDiskChange={() => void editorRef.current.check()}
             onExternalRoots={setExternalRoots}
+            scratches={scratchCtrl.scratches}
+            onNewScratch={scratchCtrl.openNewPicker}
+            onChangeScratchType={scratchCtrl.openChangeTypeForEntry}
+            onPromoteScratchDialog={scratchCtrl.openPromoteForEntry}
+            onAttachScratch={scratchCtrl.attachEntry}
+            onDropPromoteScratch={scratchCtrl.dropPromote}
+            onMovedScratch={(from, to) => void editorRef.current.movedScratch(from, to)}
             onClose={() => update((p) => ({ ...p, files: false }))}
           />
         ) : (
@@ -432,7 +445,16 @@ export function Workspace({
         {/* With no file open, the chat takes the middle (center stage). */}
         {editor.tabs.length > 0 && (
           <div className="workspace-center" hidden={chatWide}>
-            <EditorPane model={editor} externalRoots={externalRoots} onReveal={revealInTree} onCursor={(cursor) => publishStatus(dir, { cursor })} expand={{ expanded: editorWide, toggle: () => toggleWide("editor") }} />
+            <EditorPane
+              model={editor}
+              externalRoots={externalRoots}
+              onReveal={revealInTree}
+              onCursor={(cursor) => publishStatus(dir, { cursor })}
+              expand={{ expanded: editorWide, toggle: () => toggleWide("editor") }}
+              onChangeScratchType={scratchCtrl.openChangeTypeForTab}
+              onPromoteScratch={scratchCtrl.openPromoteForTab}
+              readOnlyWorkspace={Boolean(settings?.readOnly)}
+            />
           </div>
         )}
         {chatWide && <PaneRail side="left" icon={mdiCodeBraces} name={t("desktop.pane.editor")} label={t("desktop.pane.show_editor", { n: editor.tabs.length })} badge={editor.tabs.length} onShow={() => setWide("")} />}
@@ -486,6 +508,7 @@ export function Workspace({
         />
       )}
       {reviewing && visible && <ProjectDialog dir={dir} onClose={() => setReviewing(false)} onDecided={refreshSettings} />}
+      {visible && scratchCtrl.dialogs}
     </section>
   );
 }

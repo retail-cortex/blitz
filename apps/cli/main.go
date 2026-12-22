@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 // Command blitz is Blitz's command line: an interactive session (the REPL)
 // in the current directory, a one-shot run with a prompt (`blitz "…"`,
@@ -163,7 +152,7 @@ Exit codes: 0 success, 1 error, 2 usage, 3 a limit stopped the run
 	f.BoolVarP(&o.version, "version", "v", false, "Print Blitz version")
 	addRunFlags(f, o)
 
-	root.AddCommand(newACPCommand(&o.global), newLoginCommand(&o.global), newExecCommand(o), newInitCommand(o), newConfigureCommand(o), newDoctorCommand(&o.global), newConfigCommand(&o.global), newServeCommand(), newWorkersCommand(&o.global), newServiceCommand(&o.global), newLicenseCommand(), newTrustCommand(&o.global), newMCPCommand(&o.global), newWorktreesCommand(&o.global), newMemoryCommand(&o.global), newSpecCommand(&o.global), newPictureCommand(&o.global), newDoCommand(&o.global), newPluginCommand(&o.global), newSkillsCommand(&o.global), newModelsCommand(&o.global), newUpdateCommand(), newSessionsCommand(&o.global), newThreadCommand(&o.global), newRunsCommand(o), agentsForNow(), movedToRuns(newAttachCommand(o)), movedToRuns(newLogsCommand()), movedToRuns(newStopCommand()), newSecurityCommand(), newSearchCommand(&o.global), newGraphCommand(&o.global), newDataCommand(&o.global), newEvalCommand(&o.global), newAuthCommand(&o.global), newEnterpriseCommand(&o.global), newHookCommand(&o.global), newPkgCommand(&o.global), newGitCredentialCommand(), newDocsCommand(&o.global), newProvidersCommand(&o.global))
+	root.AddCommand(newACPCommand(&o.global), newLoginCommand(&o.global), newExecCommand(o), newInitCommand(o), newConfigureCommand(o), newDoctorCommand(&o.global), newConfigCommand(&o.global), newServeCommand(), newWorkersCommand(&o.global), newServiceCommand(&o.global), newLicenseCommand(), newTrustCommand(&o.global), newMCPCommand(&o.global), newWorktreesCommand(&o.global), newMemoryCommand(&o.global), newSpecCommand(&o.global), newPictureCommand(&o.global), newDoCommand(&o.global), newPluginCommand(&o.global), newSkillsCommand(&o.global), newModelsCommand(&o.global), newUpdateCommand(), newSessionsCommand(&o.global), newThreadCommand(&o.global), newRunsCommand(o), agentsForNow(), movedToRuns(newAttachCommand(o)), movedToRuns(newLogsCommand()), movedToRuns(newStopCommand()), newSecurityCommand(), newSearchCommand(&o.global), newGraphCommand(&o.global), newDataCommand(&o.global), newEvalCommand(&o.global), newAuthCommand(&o.global), newEnterpriseCommand(&o.global), newHookCommand(&o.global), newPkgCommand(&o.global), newGitCredentialCommand(), newDocsCommand(&o.global), newProvidersCommand(&o.global), newScratchCommand(&o.global))
 	root.SetHelpCommand(newHelpCommand(root, o))
 	addShellCompletion(root, &o.global)
 	groupHelp(root)

@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import {
@@ -33,6 +22,7 @@ import {
   mdiHelpCircleOutline,
   mdiImageOutline,
   mdiMagnify,
+  mdiNoteTextOutline,
   mdiRecordCircleOutline,
   mdiRobotOutline,
   mdiSourcePull,
@@ -42,25 +32,27 @@ import {
   mdiWrenchOutline,
 } from "@mdi/js";
 
-/** A web or context chip's icon: PR, issue, citation, review comment, picked element, console, database, query, or web page (Implements: DESK-08, DSK-116, DESK-03, DSK-120, DESK-09, DSK-122, DESK-11, DSK-125). */
+/** A web or context chip's icon: PR, issue, citation, review comment, picked element, scratch, console, database, query, or web page (Implements: DESK-08, DSK-116, DESK-03, DSK-120, DESK-09, DSK-122, DESK-11, DSK-125, SCR-12). */
 export const webIcon = (kind: string) =>
-  kind === "pull_request"
-    ? mdiSourcePull
-    : kind === "issue"
-      ? mdiRecordCircleOutline
-      : kind === "citation"
-        ? mdiFormatQuoteClose
-        : kind === "review_comment"
-          ? mdiCommentTextOutline
-          : kind === "web_element"
-            ? mdiCrosshairsGps
-            : kind === "console"
-              ? mdiConsoleLine
-              : kind === "database"
-                ? mdiDatabaseOutline
-                : kind === "data_query"
-                  ? mdiTableSearch
-                  : mdiWeb;
+  kind === "scratch" || kind === "global_scratch"
+    ? mdiNoteTextOutline
+    : kind === "pull_request"
+      ? mdiSourcePull
+      : kind === "issue"
+        ? mdiRecordCircleOutline
+        : kind === "citation"
+          ? mdiFormatQuoteClose
+          : kind === "review_comment"
+            ? mdiCommentTextOutline
+            : kind === "web_element"
+              ? mdiCrosshairsGps
+              : kind === "console"
+                ? mdiConsoleLine
+                : kind === "database"
+                  ? mdiDatabaseOutline
+                  : kind === "data_query"
+                    ? mdiTableSearch
+                    : mdiWeb;
 
 /** An attachment's icon by its kind. */
 export function kindIcon(kind: string): string {

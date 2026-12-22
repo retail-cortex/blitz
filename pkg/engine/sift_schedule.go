@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package engine
 
@@ -47,10 +36,26 @@ func (w *Workspace) detectWorkspaceStack() []string {
 		{"pyproject.toml", "python"},
 		{"requirements.txt", "python"},
 		{"Cargo.toml", "rust"},
+		{"DESCRIPTION", "r"},
+		{"NAMESPACE", "r"},
+		{"renv.lock", "r"},
+		{".Rprofile", "r"},
+		{"*.Rproj", "r"},
 	}
 	var stack []string
 	for _, c := range checks {
-		if _, err := os.Stat(filepath.Join(dir, c.file)); err == nil && !slices.Contains(stack, c.label) {
+		if slices.Contains(stack, c.label) {
+			continue
+		}
+		var found bool
+		if strings.ContainsAny(c.file, "*?[") {
+			matches, err := filepath.Glob(filepath.Join(dir, c.file))
+			found = err == nil && len(matches) > 0
+		} else {
+			_, err := os.Stat(filepath.Join(dir, c.file))
+			found = err == nil
+		}
+		if found {
 			stack = append(stack, c.label)
 		}
 	}

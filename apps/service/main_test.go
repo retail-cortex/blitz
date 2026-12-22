@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package main
 
@@ -43,12 +32,12 @@ func TestUsageErrors(t *testing.T) {
 	assert.Equal(t, exitFailure, run(context.Background(), []string{"run-job"}), "a service it can't reach")
 }
 
-// --license shows the NOTICE, the Apache License or the third-party
+// --license shows the NOTICE, the MITNC-1.0 license or the third-party
 // notices, and exits without starting the service.
 func TestLicense(t *testing.T) {
 	for arg, want := range map[string]string{
 		"--license":             "Third-party notices: blitzd --license=third-party",
-		"--license=full":        "Apache License",
+		"--license=full":        "MIT + NO CLAUDE License (MITNC-1.0)",
 		"--license=third-party": "THIRD-PARTY NOTICES",
 	} {
 		t.Run(arg, func(t *testing.T) {

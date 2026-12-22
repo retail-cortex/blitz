@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -24,8 +13,10 @@ import {
   mdiMicrophoneOff,
   mdiMicrophoneOutline,
   mdiCodeBraces,
+  mdiCodeTags,
   mdiCogOutline,
   mdiConsoleLine,
+  mdiDeleteOutline,
   mdiFileCompare,
   mdiFileTreeOutline,
   mdiFolderOpenOutline,
@@ -34,6 +25,7 @@ import {
   mdiInformationOutline,
   mdiMagnify,
   mdiMonitor,
+  mdiNotePlusOutline,
   mdiSourceBranch,
   mdiTuneVariant,
   mdiWeatherNight,
@@ -41,10 +33,10 @@ import {
   mdiWeb,
   mdiConsole,
 } from "@mdi/js";
-import { files, sessions, workspaces } from "./api";
-import { allCommands, listedCommands, paletteResults, shortcutLabel, searchesFiles, terminalShortcut, type CommandSpec, type PaletteItem } from "./commands";
+import { files, scratches, sessions, workspaces } from "./api";
+import { allCommands, listedCommands, paletteResults, scratchShortcut, shortcutLabel, searchesFiles, terminalShortcut, type CommandSpec, type PaletteItem } from "./commands";
 import { hideTerminals, showTerminals, termDrawer } from "./terminal/drawer";
-import { compose, findInFile, loadSession, openDocs, openFile, openTerminal, openWeb, searchWorkspace, showUsage, showView, startSetup, talk } from "./events";
+import { changeScratchType, compose, deleteScratch, findInFile, loadSession, newScratch, openDocs, openFile, openScratch, openTerminal, openWeb, searchWorkspace, showUsage, showView, startSetup, talk } from "./events";
 import { endConversation, useConversation } from "./voice/voice";
 import { useVoiceSetup } from "./voice/useVoice";
 import { voiceShortcut } from "./voice/VoiceControls";
@@ -56,6 +48,7 @@ import { nameOf, parentOf } from "./files/tree";
 import { displayName, openWorkspace, openWorkspaces, recentWorkspaces } from "./prefs";
 import { useApp } from "./state";
 import type { Section } from "./SettingsDrawer";
+import { ScratchScope, type ScratchEntry } from "./gen/blitz/v1/scratch_pb";
 import type { SearchHit } from "./gen/blitz/v1/workspace_pb";
 import { chatTitle } from "./HistoryMenu";
 import { t, tn } from "./i18n";
@@ -76,6 +69,8 @@ export function CommandPalette({ onClose, onOpenWorkspace, onSettings }: { onClo
   const [pick, setPick] = useState(0);
   const [custom, setCustom] = useState<CommandSpec[]>([]);
   const [chats, setChats] = useState<{ id: string; title: string; detail: string }[]>([]);
+  const [wsScratches, setWsScratches] = useState<ScratchEntry[]>([]);
+  const [globalScratches, setGlobalScratches] = useState<ScratchEntry[]>([]);
   const [found, setFound] = useState<string[]>([]);
   // The workspace has more files than Blitz lists: say a file may be
   // missed (FIL-17a).
@@ -98,15 +93,35 @@ export function CommandPalette({ onClose, onOpenWorkspace, onSettings }: { onClo
 
   useEffect(() => {
     input.current?.focus();
-    if (!dir) return;
+    let live = true;
+    if (scratches?.listScratches) {
+      scratches
+        .listScratches({ scope: ScratchScope.GLOBAL, workspaceId: "" })
+        .then((r) => live && setGlobalScratches(r.entries))
+        .catch(() => live && setGlobalScratches([]));
+      if (dir) {
+        scratches
+          .listScratches({ scope: ScratchScope.WORKSPACE, workspaceId: dir })
+          .then((r) => live && setWsScratches(r.entries))
+          .catch(() => live && setWsScratches([]));
+      } else {
+        setWsScratches([]);
+      }
+    }
+    if (!dir) return () => {
+      live = false;
+    };
     workspaces
       .listCommands({ workspace: dir })
-      .then((r) => setCustom(listedCommands(r.commands)))
+      .then((r) => live && setCustom(listedCommands(r.commands)))
       .catch(() => {});
     sessions
       .listSessions({ workspace: dir })
-      .then((r) => setChats(r.sessions.slice(0, 30).map((s) => ({ id: s.id, title: chatTitle(s), detail: tn("desktop.messages", s.messageCount) }))))
+      .then((r) => live && setChats(r.sessions.slice(0, 30).map((s) => ({ id: s.id, title: chatTitle(s), detail: tn("desktop.messages", s.messageCount) }))))
       .catch(() => {});
+    return () => {
+      live = false;
+    };
   }, [dir]);
 
   // The workspace's files for what's typed, once typing pauses.
@@ -178,6 +193,45 @@ export function CommandPalette({ onClose, onOpenWorkspace, onSettings }: { onClo
     out.push({ group, label: t("desktop.palette.search_for", { query: query.trim() }), detail: shortcutLabel("F", true), icon: mdiMagnify, run: () => (onClose(), searchWorkspace(query.trim())) });
     return out;
   }, [passages, dir, query, onClose]);
+  const scratchFileItems = useMemo<PaletteItem[]>(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!searchesFiles(query)) return [];
+    const match = (e: ScratchEntry) => {
+      const name = e.ref?.name ?? "";
+      return !!name && (!q || name.toLowerCase().includes(q));
+    };
+    const out: PaletteItem[] = [];
+    for (const e of wsScratches) {
+      if (!match(e)) continue;
+      const name = e.ref!.name;
+      out.push({
+        group: t("desktop.palette.group.scratches"),
+        label: name,
+        badge: t("desktop.scratches.badge"),
+        icon: fileIcon(name),
+        run: () => {
+          onClose();
+          openScratch({ dir: dir || undefined, scope: "workspace", name });
+        },
+      });
+    }
+    for (const e of globalScratches) {
+      if (!match(e)) continue;
+      const name = e.ref!.name;
+      out.push({
+        group: t("desktop.palette.group.scratches"),
+        label: name,
+        badge: t("desktop.scratches.badge_global_full"),
+        icon: fileIcon(name),
+        run: () => {
+          onClose();
+          openScratch({ dir: dir || undefined, scope: "global", name });
+        },
+      });
+    }
+    return out;
+  }, [wsScratches, globalScratches, findQuery, query, dir, onClose]);
+
   const fileItems = useMemo<PaletteItem[]>(
     () => [
       ...found.map((path) => ({
@@ -190,11 +244,12 @@ export function CommandPalette({ onClose, onOpenWorkspace, onSettings }: { onClo
           if (dir) openFile({ dir, path, line, column });
         },
       })),
+      ...scratchFileItems,
       ...(truncated && found.length > 0
         ? [{ group: t("desktop.palette.group.files"), label: t("desktop.palette.files_truncated"), detail: "", icon: mdiInformationOutline, run: () => {} }]
         : []),
     ],
-    [found, truncated, dir, line, column, onClose],
+    [found, scratchFileItems, truncated, dir, line, column, onClose],
   );
 
   const conversation = useConversation();
@@ -253,6 +308,64 @@ export function CommandPalette({ onClose, onOpenWorkspace, onSettings }: { onClo
       );
       for (const c of chats) out.push({ group: t("desktop.palette.group.chats"), label: c.title, detail: c.detail, icon: mdiHistory, run: done(() => (showView({ dir, view: "chat" }), loadSession({ dir, id: c.id }))) });
     }
+    out.push(
+      // Scratch Pad & Typed Scratch Files commands (Implements: SCR-01, SCR-02, SCR-06, SCR-08, SCR-10).
+      {
+        group: t("desktop.palette.group.scratches"),
+        label: t("desktop.scratches.new"),
+        detail: scratchShortcut(),
+        icon: mdiNotePlusOutline,
+        run: done(() => newScratch({ dir: dir || undefined, scope: dir ? "workspace" : "global" })),
+      },
+      {
+        group: t("desktop.palette.group.scratches"),
+        label: t("desktop.scratches.new_global"),
+        icon: mdiNotePlusOutline,
+        run: done(() => newScratch({ dir: dir || undefined, scope: "global" })),
+      },
+      {
+        group: t("desktop.palette.group.scratches"),
+        label: t("desktop.scratches.new_buffer"),
+        icon: mdiNotePlusOutline,
+        run: done(() => newScratch({ dir: dir || undefined, scope: dir ? "workspace" : "global", buffer: true })),
+      },
+      {
+        group: t("desktop.palette.group.scratches"),
+        label: t("desktop.scratches.change_type"),
+        icon: mdiCodeTags,
+        run: done(() => changeScratchType({ dir: dir || undefined })),
+      },
+      {
+        group: t("desktop.palette.group.scratches"),
+        label: t("desktop.scratches.delete"),
+        icon: mdiDeleteOutline,
+        run: done(() => deleteScratch({ dir: dir || undefined })),
+      },
+    );
+    if (!searchesFiles(query)) {
+      for (const e of wsScratches) {
+        if (!e.ref?.name) continue;
+        const name = e.ref.name;
+        out.push({
+          group: t("desktop.palette.group.scratches"),
+          label: name,
+          badge: t("desktop.scratches.badge"),
+          icon: fileIcon(name),
+          run: done(() => openScratch({ dir: dir || undefined, scope: "workspace", name })),
+        });
+      }
+      for (const e of globalScratches) {
+        if (!e.ref?.name) continue;
+        const name = e.ref.name;
+        out.push({
+          group: t("desktop.palette.group.scratches"),
+          label: name,
+          badge: t("desktop.scratches.badge_global_full"),
+          icon: fileIcon(name),
+          run: done(() => openScratch({ dir: dir || undefined, scope: "global", name })),
+        });
+      }
+    }
     for (const w of openWorkspaces(prefs))
       out.push({ group: t("desktop.palette.group.workspaces"), label: displayName(w), detail: w.dir, icon: mdiFolderOutline, run: done(() => update((p) => openWorkspace(p, w.dir))) });
     for (const w of recentWorkspaces(prefs))
@@ -268,7 +381,7 @@ export function CommandPalette({ onClose, onOpenWorkspace, onSettings }: { onClo
       ...(dir ? [{ group: t("desktop.palette.group.settings"), label: t("desktop.run_settings"), detail: displayName(openWorkspaces(prefs).find((w) => w.dir === dir) ?? { dir }), icon: mdiTuneVariant, run: done(() => onSettings("workspaces", dir)) }] : []),
     );
     return out;
-  }, [dir, custom, chats, docPages, prefs, update, onClose, onOpenWorkspace, onSettings, conversation, voiceOn]);
+  }, [dir, custom, chats, docPages, wsScratches, globalScratches, query, prefs, update, onClose, onOpenWorkspace, onSettings, conversation, voiceOn]);
 
   const shown = paletteResults(fileItems, items, query, textItems);
   useEffect(() => setPick(0), [query]);
@@ -313,6 +426,7 @@ export function CommandPalette({ onClose, onOpenWorkspace, onSettings }: { onClo
                 <button role="option" aria-selected={i === pick} className={`palette-item ${i === pick ? "on" : ""}`} onMouseEnter={() => setPick(i)} onClick={it.run}>
                   {it.icon && <Icon path={it.icon} />}
                   <span className="ellipsis">{it.label}</span>
+                  {it.badge && <span className="chip static small">{it.badge}</span>}
                   {it.detail && <span className="detail ellipsis muted t-body-sm">{it.detail}</span>}
                 </button>
               </div>

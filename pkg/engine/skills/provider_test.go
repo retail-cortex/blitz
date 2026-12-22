@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package skills
 
@@ -80,9 +69,9 @@ func TestLanguageSkills(t *testing.T) {
 		entryPoint string
 	}{
 		"go": {
-			want:       []string{"go.mod", "%w", "go test -race", "gofmt", "go vet", "lsp", "outline"},
+			want:       []string{"go.mod", "%w", "go test -race", "gofmt", "go vet", "govulncheck", "lsp", "outline"},
 			kind:       KindScripts,
-			refs:       []string{"references/architecture.md", "references/testing.md"},
+			refs:       []string{"references/architecture.md", "references/sdlc.md", "references/testing.md"},
 			entryPoint: "go.audit",
 		},
 		"python": {
@@ -108,6 +97,12 @@ func TestLanguageSkills(t *testing.T) {
 			kind:       KindScripts,
 			refs:       []string{"references/design-and-performance.md", "references/testing.md"},
 			entryPoint: "sql.audit",
+		},
+		"r": {
+			want:       []string{"renv", "air", "testthat", "mirai", "devtools::check()", "audit"},
+			kind:       KindScripts,
+			refs:       []string{"references/environments-and-structure.md", "references/formatting-and-sdlc.md", "references/performance-and-parallelism.md"},
+			entryPoint: "r.audit",
 		},
 		"python-uv": {
 			want: []string{"uv init"},

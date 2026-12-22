@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package engine
 
@@ -131,4 +120,14 @@ func TestRepoCodeTrust(t *testing.T) {
 	state, _ = w.RepoCodeTrust()
 	assert.Equal(t, RepoCodeDeclined, state)
 	assert.False(t, w.repoCodeTrusted())
+
+	// R's .Rprofile is also surfaced for repo-code trust (VE-43a).
+	w2 := openTest(t)
+	write(t, w2.Dir(), ".Rprofile", "options(digits = 4)\n")
+	state, code = w2.RepoCodeTrust()
+	assert.Equal(t, RepoCodeAsk, state)
+	assert.Equal(t, []string{".Rprofile"}, code)
+	require.NoError(t, w2.TrustRepoCode(true))
+	state, _ = w2.RepoCodeTrust()
+	assert.Equal(t, RepoCodeTrusted, state)
 }

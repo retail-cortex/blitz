@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package config
 
@@ -411,3 +400,17 @@ type ProfileConfig struct {
 
 // MaxProfileField is how long each of the profile's fields may be.
 const MaxProfileField = 60
+
+// DefaultScratchMaxAttachBytes is [scratches] max_attach_bytes' default (5 MiB).
+const DefaultScratchMaxAttachBytes = 5 << 20
+
+// ScratchesConfig controls persistent typed scratch files
+// (.agents/specs/020-scratch-pad.md).
+type ScratchesConfig struct {
+	// GlobalDir overrides the default ~/.blitz/scratches/ directory for
+	// cross-project scratch files. Overridable via $BLITZ_SCRATCH_DIR.
+	GlobalDir string `toml:"global_dir"`
+	// MaxAttachBytes is the soft-warning threshold (in bytes) when attaching
+	// a scratch file to an agent session (SCR-12).
+	MaxAttachBytes int64 `toml:"max_attach_bytes"`
+}

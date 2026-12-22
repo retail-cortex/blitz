@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
@@ -35,6 +24,7 @@ import { fileManager } from "../desktop";
 import { message } from "../errors";
 import { configChangedEvent, type ConfigChangedDetail } from "../events";
 import { type FileEntry } from "../gen/blitz/v1/file_pb";
+import type { ScratchEntry, ScratchScope } from "../gen/blitz/v1/scratch_pb";
 import { t } from "../i18n";
 import { useOrgBranding } from "../orgBranding";
 import { useAdvanced, useApp } from "../state";
@@ -73,6 +63,9 @@ import {
   type Row,
   type Tree,
 } from "./tree";
+import { ScratchesSection } from "./ScratchesSection";
+import { isScratchPath, type ScratchDragPayload } from "./scratchTabs";
+import type { ScratchesModel } from "./useScratches";
 import { useShelfDragDrop } from "./useShelfDragDrop";
 import { useFilesShelfActions } from "./useFilesShelfActions";
 import { watchFolders } from "./watch";
@@ -102,12 +95,27 @@ export function FilesShelf({
   onResize,
   readOnly = "",
   onExternalRoots,
+  scratches,
+  onNewScratch,
+  onChangeScratchType,
+  onPromoteScratchDialog,
+  onAttachScratch,
+  onDropPromoteScratch,
+  onMovedScratch,
 }: {
   dir: string;
   /** Why the workspace's files can only be read (a Viewer's clone, EN-60); "" when they can change. */
   readOnly?: string;
   /** Called when the workspace's active external roots change. */
   onExternalRoots?: (roots: ExternalRootInfo[]) => void;
+  /** Scratch files model rendered in the pinned bottom Scratches section (Implements: SCR-01, SCR-02, SCR-09). */
+  scratches?: ScratchesModel;
+  onNewScratch?: (scope: ScratchScope) => void;
+  onChangeScratchType?: (entry: ScratchEntry) => void;
+  onPromoteScratchDialog?: (entry: ScratchEntry) => void;
+  onAttachScratch?: (entry: ScratchEntry) => void;
+  onDropPromoteScratch?: (payload: ScratchDragPayload, targetFolder: string) => Promise<void>;
+  onMovedScratch?: (fromPath: string, toPath: string | null) => void;
   /** Its width in pixels; dragging its edge sets another. */
   width: number;
   onResize: (w: number) => void;
@@ -373,7 +381,7 @@ export function FilesShelf({
   // The tree follows the open tab (FIL-75).
   const follow = prefs.files_follow === "on";
   useEffect(() => {
-    if (follow && active && opened && !isWebPath(active)) void show(active);
+    if (follow && active && opened && !isWebPath(active) && !isScratchPath(active)) void show(active);
   }, [active, follow, opened, show]);
 
   // The folder new files go in: the selected folder, or the selected file's.
@@ -439,6 +447,7 @@ export function FilesShelf({
     externalRoots,
     isPathReadOnly,
     isPathLocked,
+    onPromoteScratch: onDropPromoteScratch,
   });
 
   const primaryRows = rows(tree, "", 0, view);
@@ -643,6 +652,20 @@ export function FilesShelf({
         )}
         {opened && shown.length === 0 && !error && !naming && <p className="muted t-body-sm files-note">{t("desktop.files.empty")}</p>}
       </div>
+      {scratches && onNewScratch && onChangeScratchType && onPromoteScratchDialog && onAttachScratch && (
+        <ScratchesSection
+          dir={dir}
+          scratches={scratches}
+          active={active}
+          readOnly={readOnly}
+          onOpen={onOpen}
+          onNewScratch={onNewScratch}
+          onChangeType={onChangeScratchType}
+          onPromote={onPromoteScratchDialog}
+          onAttach={onAttachScratch}
+          onMovedScratch={onMovedScratch}
+        />
+      )}
       {menu && (
         <ContextMenu
           x={menu.x}

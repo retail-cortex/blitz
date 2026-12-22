@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 
@@ -22,7 +11,7 @@
 // undoes both. The cursor moves in and out as if the block were text. A
 // Mermaid block shows its diagram, its source a click away; a raw block
 // (HTML, front matter) is its Markdown, labelled. A Go, TypeScript,
-// JavaScript or Python block is on its language server (§7), as a
+// JavaScript, Python or R block is on its language server (§7), as a
 // document of its own.
 import { Compartment, EditorState as CMState, type Extension } from "@codemirror/state";
 import { EditorView as CMView, type KeyBinding, type ViewUpdate } from "@codemirror/view";
@@ -35,7 +24,7 @@ import { renderChartSVG, resolveChartRows } from "../../charts/chartEngine";
 import { drawDiagram } from "../../mermaid";
 import { diagramControls, panZoom, type PanZoom } from "../../panzoom";
 import { indentUnit } from "@codemirror/language";
-import { embeddedCode, languageSupport } from "../codemirror";
+import { embeddedCode, languageSupport, normalizeFenceLang } from "../codemirror";
 import { detectIndent } from "../indent";
 import { languageExtension, type LanguageHooks } from "../language";
 import { htmlPicture, pictureURL } from "../pictures";
@@ -48,7 +37,7 @@ const fenceNames: Record<string, string> = { js: "x.js", javascript: "x.js", ts:
 
 // The languages whose servers a block is on (§7; not Rust: rust-analyzer
 // needs a crate).
-const served = new Set([".go", ".ts", ".tsx", ".js", ".jsx", ".py"]);
+const served = new Set([".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".r"]);
 
 /** The extension (".go") of a fence's language when its blocks have a language server, else "". */
 export function servedExtension(lang: string | null | undefined): string {
@@ -69,7 +58,7 @@ let blocks = 0;
 
 /** The file name whose language a fence's info string names. */
 export function fenceFile(lang: string | null | undefined): string {
-  const l = (lang ?? "").trim().split(/\s+/)[0].toLowerCase();
+  const l = normalizeFenceLang(lang ?? "").toLowerCase();
   return fenceNames[l] ?? (l ? `x.${l}` : "x.txt");
 }
 

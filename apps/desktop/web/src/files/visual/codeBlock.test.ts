@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { describe, expect, it } from "vitest";
@@ -27,7 +16,10 @@ describe("a code block's language", () => {
     ["py", "x.py", ".py"],
     ["python", "x.py", ".py"],
     ["rust", "x.rs", ""], // rust-analyzer needs a crate
-    ["r", "x.r", ""],
+    ["r", "x.r", ".r"],
+    ["{r}", "x.r", ".r"],
+    ["{r, echo=FALSE}", "x.r", ".r"],
+    ["{R setup, include=FALSE}", "x.r", ".r"],
     ["mermaid", "x.mermaid", ""],
     ["", "x.txt", ""],
     [null, "x.txt", ""],

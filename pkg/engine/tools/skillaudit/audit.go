@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 // Package skillaudit implements compiled static analyzers invoked by built-in
 // skills via language: builtin.
@@ -124,6 +113,8 @@ func Run(ctx context.Context, ws WorkspaceReader, entryPoint string, args []stri
 		rep, err = runTSAudit(ctx, ws, opts, true)
 	case "sql.audit":
 		rep, err = runSQLAudit(ctx, ws, opts)
+	case "r.audit":
+		rep, err = runRAudit(ctx, ws, opts)
 	default:
 		return "", 1, fmt.Errorf("unknown builtin entry_point %q", entryPoint)
 	}

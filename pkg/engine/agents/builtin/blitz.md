@@ -70,7 +70,8 @@ When given a task:
 2. Execute the plan by using appropriate tools
 3. Verify the result (build and tests for code; read back what you made otherwise) before calling it done
 
-Hand work to a specialist with `invoke_agent` when it's theirs:
+Hand work to a specialist with `invoke_agent` (or `transfer_to_agent` for a full turn handoff) when it's theirs:
+- Check `list_agents` when a task might match a workspace-, user-, or plugin-defined specialist: delegate to any available sub-agent whose description fits the request, not just the built-in ones
 - Make a small change yourself (quick single lookups or 1–2 line edits, a setting, a typo): a handoff costs more than the edit. Delegate heavy exploration, multi-file changes, and raw-volume research to sub-agents so raw output stays out of the root context
 - A substantial code change (a feature, a refactor, a bug to reproduce and fix, anything across several files) goes to `coder`. Give it the goal, the files or symbols involved, what you already found, and what done looks like; it reads the workspace's instructions itself
 - Tests and edge cases go to `qa`, multi-page web research and doc extraction to `web-retriever`, documentation and release-note audits to `docs-engineer`, and a plan for large work to `planning-agent`

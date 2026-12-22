@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package lsp
 
@@ -76,8 +65,8 @@ type Manager struct {
 
 // TrustRepoCode sets what says whether the servers may run code the
 // workspace supplies: its tools/gopackagesdriver.sh, Bazel on its
-// files, its .venv's Python. Servers already running keep what they
-// started with; Restart picks the answer up.
+// files, its .venv's Python, its .Rprofile. Servers already running keep
+// what they started with; Restart picks the answer up.
 func (m *Manager) TrustRepoCode(f func() bool) {
 	m.mu.Lock()
 	m.repoCode = f
@@ -113,6 +102,8 @@ func (m *Manager) RepoCode() []string {
 					out = append(out, filepath.ToSlash(rel))
 				}
 			}
+		case "r":
+			out = append(out, m.rRepoCode()...)
 		}
 	}
 	return out
@@ -353,16 +344,76 @@ func (m *Manager) reap(s *server) {
 	slog.Warn("a language server stopped", "language", s.lang, "root", s.root, "error", cause)
 }
 
+// isRBinary reports whether cmd names the R or Rscript executable.
+func isRBinary(cmd string) bool {
+	base := strings.TrimSuffix(filepath.Base(cmd), ".exe")
+	return base == "R" || base == "Rscript"
+}
+
+// rCommand returns the argv for starting an R language server, injecting
+// --no-init-file after argv[0] when the workspace isn't trusted (VE-43a)
+// so R never executes a repository's .Rprofile.
+func rCommand(cmd []string, trusted bool) []string {
+	argv := slices.Clone(cmd)
+	if trusted || len(argv) == 0 || !isRBinary(argv[0]) {
+		return argv
+	}
+	for _, a := range argv[1:] {
+		if a == "--no-init-file" || a == "--vanilla" {
+			return argv
+		}
+	}
+	return slices.Insert(argv, 1, "--no-init-file")
+}
+
+// rEnv returns R_LIBS_USER for project-local renv/packrat libraries joined
+// with any existing R_LIBS_USER so a globally installed languageserver stays
+// discoverable.
+func (m *Manager) rEnv(root string) []string {
+	libs := m.rLibPaths(root)
+	if len(libs) == 0 {
+		return nil
+	}
+	if existing := os.Getenv("R_LIBS_USER"); existing != "" {
+		libs = append(libs, existing)
+	}
+	return []string{"R_LIBS_USER=" + strings.Join(libs, string(filepath.ListSeparator))}
+}
+
+// stderrProcess is an optional Process capability exposing captured startup
+// stderr so missing runtime packages (such as CRAN languageserver) surface as
+// NotInstalledError instead of a generic EOF.
+type stderrProcess interface {
+	Stderr() string
+}
+
+func startError(lang string, proc Process, err error) error {
+	if sp, ok := proc.(stderrProcess); ok {
+		stderr := sp.Stderr()
+		if lang == "r" && strings.Contains(stderr, "there is no package called") && strings.Contains(stderr, "languageserver") {
+			return &NotInstalledError{Command: "R package languageserver"}
+		}
+	}
+	return err
+}
+
 func (m *Manager) startServer(ctx context.Context, cfg Server, root string) (*server, error) {
 	if len(cfg.Command) == 0 {
 		return nil, errors.New("no command")
 	}
+	argv := cfg.Command
 	var env []string
 	trusted := m.repoCodeTrusted()
-	if cfg.Language == "go" && trusted {
-		env = m.goDriverEnv(root)
+	switch cfg.Language {
+	case "go":
+		if trusted {
+			env = m.goDriverEnv(root)
+		}
+	case "r":
+		argv = rCommand(cfg.Command, trusted)
+		env = m.rEnv(root)
 	}
-	proc, err := m.launch(context.Background(), root, cfg.Command, env) // lives past ctx
+	proc, err := m.launch(context.Background(), root, argv, env) // lives past ctx
 	if err != nil {
 		return nil, err
 	}
@@ -440,19 +491,19 @@ func (m *Manager) startServer(ctx context.Context, cfg Server, root string) (*se
 	err = s.c.call(ictx, "initialize", params, &init)
 	if err != nil {
 		proc.Stop()
-		return nil, err
+		return nil, startError(cfg.Language, proc, err)
 	}
 	s.legend = init.Capabilities.semanticLegend()
 	if err := s.c.send("initialized", map[string]any{}); err != nil {
 		proc.Stop()
-		return nil, err
+		return nil, startError(cfg.Language, proc, err)
 	}
 	// pyright waits for this before it asks for its settings and answers
 	// anything (a client with workspace folders and configuration, as
 	// ours, is expected to send it, as VS Code does).
 	if err := s.c.send("workspace/didChangeConfiguration", map[string]any{"settings": map[string]any{}}); err != nil {
 		proc.Stop()
-		return nil, err
+		return nil, startError(cfg.Language, proc, err)
 	}
 	return s, nil
 }
@@ -925,6 +976,10 @@ func languageID(lang, path string) string {
 		return "rust"
 	case ".go":
 		return "go"
+	case ".r", ".rprofile":
+		return "r"
+	case ".rmd", ".qmd":
+		return "rmd"
 	}
 	return lang
 }

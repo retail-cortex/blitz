@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 // Slash commands in the composer: the built-in ones the window runs
@@ -55,6 +44,9 @@ export const shortcutLabel = (key: string, shift = false, mac = onMac) => (mac ?
 
 /** The terminal drawer's key (TRM-30b), Control on every system: ⌃` on macOS, Ctrl+` elsewhere. */
 export const terminalShortcut = (mac = onMac) => (mac ? "⌃`" : "Ctrl+`");
+
+/** The New Scratch File shortcut (Implements: SCR-01): ⌥⇧⌘N on macOS, Ctrl+Shift+Alt+N elsewhere. */
+export const scratchShortcut = (mac = onMac) => (mac ? "⌥⇧⌘N" : "Ctrl+Shift+Alt+N");
 
 /** A composer line as a command, or undefined when it isn't one. */
 export function parseCommand(line: string): { name: string; args: string } | undefined {
@@ -388,6 +380,7 @@ export interface PaletteItem {
   group: string;
   label: string;
   detail?: string;
+  badge?: string;
   icon?: string;
   run: () => void;
 }

@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
@@ -20,7 +9,8 @@ import { canCall, dragOut, droppedPaths, trashDropped } from "../desktop";
 import { message } from "../errors";
 import type { FileEntry } from "../gen/blitz/v1/file_pb";
 import { t, tn } from "../i18n";
-import { isMountedExternalRoot, type ExternalRootInfo } from "./roots";
+import { isAbsPath, isMountedExternalRoot, type ExternalRootInfo } from "./roots";
+import { scratchDrag, scratchDragType, type ScratchDragPayload } from "./scratchTabs";
 import { dragOpenMs, findEntry, slashes, type Incoming } from "./shelfTypes";
 import { dragType, isFolder, joinPath, moveTarget, parentOf, setExpanded, topmost, treeDrag, type Tree } from "./tree";
 import { dropEntries, importDrop, readDrop, type OnConflict } from "./upload";
@@ -50,6 +40,7 @@ export function useShelfDragDrop({
   externalRoots = [],
   isPathReadOnly = () => false,
   isPathLocked = isPathReadOnly,
+  onPromoteScratch,
 }: {
   dir: string;
   tree: Tree;
@@ -71,6 +62,8 @@ export function useShelfDragDrop({
   externalRoots?: readonly ExternalRootInfo[];
   isPathReadOnly?: (path: string) => boolean;
   isPathLocked?: (path: string) => boolean;
+  /** Promotes a dragged scratch file into the dropped workspace folder (Implements: SCR-07). */
+  onPromoteScratch?: (payload: ScratchDragPayload, targetFolder: string) => Promise<void>;
 }) {
   // Dragging an entry onto a folder (or a file in it) moves it there; onto
   // the tree's background, to the workspace. A closed folder opens when
@@ -193,6 +186,20 @@ export function useShelfDragDrop({
     else void bringIn({ ...inc, move }, "skip");
   };
 
+  const readScratchPayload = (dt: DataTransfer): ScratchDragPayload | null => {
+    if (scratchDrag.current) return scratchDrag.current;
+    if (!dt.types.includes(scratchDragType)) return null;
+    try {
+      const parsed = JSON.parse(dt.getData(scratchDragType)) as Partial<ScratchDragPayload>;
+      if (parsed && typeof parsed.name === "string" && typeof parsed.scope === "number") {
+        return { scope: parsed.scope, workspaceId: parsed.workspaceId ?? "", name: parsed.name };
+      }
+    } catch {
+      // ignore malformed drag payload
+    }
+    return null;
+  };
+
   const onDragOver = (ev: React.DragEvent) => {
     const from = dragging.current;
     const types = ev.dataTransfer.types;
@@ -200,6 +207,19 @@ export function useShelfDragDrop({
     if (readOnly || isPathReadOnly(into)) {
       setDropInto(null);
       stopOpenTimer();
+      return;
+    }
+    // Dragging a scratch row onto a primary workspace folder promotes it (Implements: SCR-07).
+    const isScratch = Boolean(onPromoteScratch) && (scratchDrag.current !== null || types.includes(scratchDragType)) && !isAbsPath(into);
+    if (isScratch) {
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "move";
+      setDropInto(into);
+      if (into && !tree.expanded.has(into) && openTimer.current?.path !== into) {
+        stopOpenTimer();
+        const e = findEntry(tree, into, externalRoots);
+        if (e) openTimer.current = { path: into, id: window.setTimeout(() => void toggle(e, true), dragOpenMs) };
+      }
       return;
     }
     // Files from the computer are taken anywhere; in the app a row's own
@@ -224,8 +244,22 @@ export function useShelfDragDrop({
   const onDrop = async (ev: React.DragEvent) => {
     const from = dragging.current;
     const into = folderAt(ev.target);
+    const scratchPayload = readScratchPayload(ev.dataTransfer);
+    scratchDrag.current = null;
     endDrag();
     if (readOnly || isPathReadOnly(into)) return;
+    if (scratchPayload && onPromoteScratch && !isAbsPath(into)) {
+      ev.preventDefault();
+      try {
+        await onPromoteScratch(scratchPayload, into);
+        if (into) setTree((tr) => setExpanded(tr, into, true));
+        await load(into);
+        onChanged();
+      } catch (e) {
+        snack(message(e), { error: true });
+      }
+      return;
+    }
     // Read while the event lasts: its data is gone after.
     const drop = ev.dataTransfer.types.includes(dragType) ? null : dropEntries(ev.dataTransfer);
     if (drop) {

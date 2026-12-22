@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package service
 
@@ -169,6 +158,16 @@ func TestRunRemoteMTLSNetwork(t *testing.T) {
 		_, err := sessClient(obsTok).Approve(context.Background(), connect.NewRequest(&pb.ApproveRequest{
 			RequestId: "r1",
 			Decision:  pb.Decision_DECISION_ONCE,
+		}))
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	})
+
+	t.Run("scratch service fails closed for remote scoped tokens (REM-01)", func(t *testing.T) {
+		runTok, _, err := tokens.Issue(remote.IssueOptions{Subject: "runner", Scopes: []remote.Scope{remote.ScopeRun}})
+		require.NoError(t, err)
+		sc := pb.NewScratchServiceClient(&http.Client{Transport: bearer{runTok, goodClient.Transport}}, base)
+		_, err = sc.ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
+			Scope: pb.ScratchScope_SCRATCH_SCOPE_GLOBAL,
 		}))
 		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	})

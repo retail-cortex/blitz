@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import path from "node:path";
@@ -23,7 +12,16 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setTransport } from "../api";
 import { FileService } from "../gen/blitz/v1/file_pb";
 import { LanguageService, ServerState } from "../gen/blitz/v1/language_pb";
+import {
+  ScratchEntrySchema,
+  ScratchRefSchema,
+  ScratchScope,
+  ScratchService,
+  WatchScratchesResponseSchema,
+  WatchScratchesResponse_EventType,
+} from "../gen/blitz/v1/scratch_pb";
 import { ErrorInfoSchema } from "../gen/blitz/v1/turn_pb";
+import { fakeScratchService, type FakeScratchSeed } from "../dev/fakeScratchService";
 import type { EditorModel } from "./useEditor";
 import { openedPreviews } from "./webTabs";
 
@@ -49,10 +47,11 @@ type FakeFile = { text: string; version: string; readOnly?: boolean; agentRule?:
 // The service's files (path → text and version), and the reads asked for.
 function fakeService(
   disk: Record<string, FakeFile>,
-  opts?: { onWrite?: (path: string, text: string) => void | never },
+  opts?: { onWrite?: (path: string, text: string) => void | never; scratches?: FakeScratchSeed[] },
 ) {
   const calls: string[] = [];
   let hold: Promise<void> | undefined;
+  const scratchImpl = fakeScratchService({ initial: opts?.scratches });
   setTransport(
     createRouterTransport(({ service }) => {
       service(FileService, {
@@ -72,6 +71,7 @@ function fakeService(
         },
         statFiles: (r) => ({ versions: Object.fromEntries(r.paths.map((p) => [p, disk[p]?.version ?? ""])) }),
       });
+      service(ScratchService, scratchImpl);
       service(LanguageService, {
         openDocument: (r) => (calls.push(`open ${r.path}`), { document: `doc:${r.path}`, language: "go", state: ServerState.READY }),
         closeDocument: (r) => (calls.push(`close ${r.document}`), {}),
@@ -80,7 +80,7 @@ function fakeService(
       });
     }),
   );
-  return { calls, holdReads: (p: Promise<void>) => (hold = p) };
+  return { calls, scratchImpl, holdReads: (p: Promise<void>) => (hold = p) };
 }
 
 // Mounts a workspace's editor; model is the latest.
@@ -228,6 +228,110 @@ describe("a workspace's editor", () => {
       expect(ed.ref.model!.tabs.find((t) => t.path === rwNote)?.readOnly).toBe(false);
       expect(ed.ref.model!.state(rwNote)?.readOnly).toBe(false);
       expect(ed.ref.model!.tabs.find((t) => t.path === roReadme)?.disk).toBe("deleted");
+    } finally {
+      ed.unmount();
+    }
+  });
+
+  // Implements: SCR-05, SCR-06, SCR-08
+  it("auto-saves scratches after 500ms debounce, suppresses self-echoes, reloads external edits, and auto-prunes pristine empty scratches", async () => {
+    const ws = "/w/scratches";
+    const { scratches: scratchClient } = await import("../api");
+    fakeService(
+      {},
+      {
+        scratches: [
+          { scope: ScratchScope.WORKSPACE, workspaceId: ws, name: "scratch.sql", content: "SELECT 1;" },
+          { scope: ScratchScope.WORKSPACE, workspaceId: ws, name: "empty.txt", content: "" },
+        ],
+      },
+    );
+    const ed = mount(ws);
+    try {
+      const sqlPath = "scratch:workspace:scratch.sql";
+      const emptyPath = "scratch:workspace:empty.txt";
+
+      // Open existing scratch and verify 500ms debounced auto-save (SCR-05).
+      act(() => ed.ref.model!.openScratch(sqlPath));
+      await vi.waitFor(() => expect(ed.ref.model!.tabs[0]?.loading).toBe(false));
+      expect(ed.ref.model!.state(sqlPath)?.doc.toString()).toBe("SELECT 1;");
+
+      act(() => ed.ref.model!.setText(sqlPath, "SELECT 2;"));
+      expect(ed.ref.model!.tabs[0].dirty).toBe(true);
+
+      // Wait for 500ms debounce to persist via writeScratch.
+      await vi.waitFor(
+        async () => {
+          const read = await scratchClient.readScratch({
+            ref: { scope: ScratchScope.WORKSPACE, workspaceId: ws, name: "scratch.sql" },
+          });
+          expect(new TextDecoder().decode(read.content)).toBe("SELECT 2;");
+        },
+        { timeout: 2000 },
+      );
+      await vi.waitFor(() => expect(ed.ref.model!.tabs[0].dirty).toBe(false));
+
+      // Self-triggered UPDATED event matching saved text does not rebuild EditorState.
+      const stateBeforeEcho = ed.ref.model!.state(sqlPath);
+      const sqlEntry = create(ScratchEntrySchema, {
+        ref: create(ScratchRefSchema, { scope: ScratchScope.WORKSPACE, workspaceId: ws, name: "scratch.sql" }),
+        extension: "sql",
+        languageId: "sql",
+        sizeBytes: 9n,
+      });
+      await act(async () => {
+        ed.ref.model!.handleScratchEvent(
+          create(WatchScratchesResponseSchema, { type: WatchScratchesResponse_EventType.UPDATED, entry: sqlEntry }),
+        );
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(ed.ref.model!.state(sqlPath)).toBe(stateBeforeEcho);
+
+      // External update (different content written directly) cleanly reloads the open scratch tab.
+      await scratchClient.writeScratch({
+        ref: { scope: ScratchScope.WORKSPACE, workspaceId: ws, name: "scratch.sql" },
+        content: new TextEncoder().encode("SELECT 99;"),
+      });
+      await act(async () => {
+        ed.ref.model!.handleScratchEvent(
+          create(WatchScratchesResponseSchema, { type: WatchScratchesResponse_EventType.UPDATED, entry: sqlEntry }),
+        );
+      });
+      await vi.waitFor(() => expect(ed.ref.model!.state(sqlPath)?.doc.toString()).toBe("SELECT 99;"));
+
+      // Changing type via movedScratch updates path/name and preserves text (SCR-06).
+      await act(async () => {
+        await ed.ref.model!.movedScratch(sqlPath, "scratch:workspace:scratch.go");
+      });
+      expect(ed.ref.model!.tabs.some((t) => t.path === "scratch:workspace:scratch.go" && t.name === "scratch.go")).toBe(true);
+      expect(ed.ref.model!.state("scratch:workspace:scratch.go")?.doc.toString()).toBe("SELECT 99;");
+
+      // Pristine empty scratch tab is automatically pruned via deleteScratch on close (SCR-08).
+      act(() => ed.ref.model!.openScratch(emptyPath, { pristineEmpty: true }));
+      await vi.waitFor(() => expect(ed.ref.model!.tabs.find((t) => t.path === emptyPath)?.loading).toBe(false));
+      act(() => ed.ref.model!.close(emptyPath));
+      await vi.waitFor(async () => {
+        const listed = await scratchClient.listScratches({ scope: ScratchScope.WORKSPACE, workspaceId: ws });
+        expect(listed.entries.some((e) => e.ref?.name === "empty.txt")).toBe(false);
+      });
+    } finally {
+      ed.unmount();
+    }
+  });
+
+  // Implements: SCR-04
+  it("captures active editor selection and source file extension for Create from Selection", async () => {
+    const ws = "/w/select";
+    fakeService({ "src/app.ts": { text: "const alpha = 1;\nconst beta = 2;\n", version: "v1" } });
+    const ed = mount(ws);
+    try {
+      act(() => ed.ref.model!.open("src/app.ts"));
+      await vi.waitFor(() => expect(ed.ref.model!.tabs[0]?.loading).toBe(false));
+      expect(ed.ref.model!.activeSelection()).toBeNull();
+
+      const cur = ed.ref.model!.state("src/app.ts")!;
+      ed.ref.model!.keepState("src/app.ts", cur.update({ selection: { anchor: 0, head: 16 } }).state);
+      expect(ed.ref.model!.activeSelection()).toEqual({ text: "const alpha = 1;", ext: "ts" });
     } finally {
       ed.unmount();
     }

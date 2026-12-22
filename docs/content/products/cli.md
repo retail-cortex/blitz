@@ -115,7 +115,7 @@ Decisions are `once`, `session`, `always` or `deny`; a question is answered with
 | `blitz service logs [--level l] [--grep words] [--day d] [-f]`, `--days` | The service's log, read from its files (so it works when the service doesn't): the newest day, oldest record first, filtered; `-f` keeps watching |
 | `blitz service install\|uninstall\|restart\|status` | Starts the service at login, or stops doing so; `restart` restarts it so it reads changed settings, MCP servers and plugins |
 | `blitz init` | Runs `/setup` unattended: sets up the project for agents (`.agents/AGENTS.md` and the files that import it) |
-| `blitz license [full\|third-party]` | The NOTICE, the Apache License, or the notices of the software Blitz includes |
+| `blitz license [full\|third-party]` | The NOTICE, the MITNC-1.0 license, or the notices of the software Blitz includes |
 | `blitz config set-auth <provider> <api_key\|adc\|oauth>` | How a provider signs in: an API key, Google Cloud ADC, or OAuth ([providers](../guide/providers.md)) |
 | `blitz config permissions [allow\|ask\|deny\|remove <rule>]`, `… check <rule> [sample]`, `… defaults on\|off\|inherit` | The saved [permission rules](../guide/safety.md) (`--workspace` for the workspace's own): list, change, test a rule against a command or path, or turn the built-in read-only rules off |
 | `blitz config external-dirs [list [--json]\|add <path> [--mode ro\|rw]\|set-mode <path> <ro\|rw>\|remove <path>]` | Lists, adds, toggles read-only/read-write mode on, and removes external sandbox directories for the workspace (`-d`, else the current directory) |

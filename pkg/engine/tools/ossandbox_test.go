@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package tools
 
@@ -379,4 +368,169 @@ func TestOSSandboxBlitzWorktreeGitCommit(t *testing.T) {
 		res := run("echo pwned >> '" + protected + "'")
 		assert.NotEqual(t, 0, res.ExitCode, "sandbox allowed write to %s", protected)
 	}
+}
+
+// TestSeatbeltProfileScratchIsolation verifies Seatbelt blocks global and
+// workspace scratches by default, permits opt-in read-only access ONLY to the
+// current workspace's scratches directory, and rejects global or other
+// workspaces' scratch directories (Implements: SCR-13).
+func TestSeatbeltProfileScratchIsolation(t *testing.T) {
+	base, err := canonicalDir(t.TempDir())
+	require.NoError(t, err)
+	blitzDir := filepath.Join(base, ".blitz")
+	wsDir := filepath.Join(base, "proj-a")
+	otherDir := filepath.Join(base, "proj-b")
+	require.NoError(t, os.MkdirAll(wsDir, 0o755))
+	require.NoError(t, os.MkdirAll(otherDir, 0o755))
+
+	cfg := config.DefaultConfig()
+	cfg.Dir = blitzDir
+	cfg.Tools.WorkspaceDir = wsDir
+
+	globalScratch := config.GlobalScratchDir(cfg.Dir, cfg.Scratches.GlobalDir)
+	wsScratch := config.WorkspaceScratchDir(cfg.Dir, wsDir)
+	otherScratch := config.WorkspaceScratchDir(cfg.Dir, otherDir)
+
+	blocked := blockedPathsForConfig(cfg, nil)
+	m, err := NewPathMatcher(blocked, []string{wsDir})
+	require.NoError(t, err)
+
+	// PathMatcher blocks global scratches and every workspace's scratches by default.
+	_, ok := m.Match(filepath.Join(globalScratch, "secret.txt"))
+	assert.True(t, ok, "global scratch file must be blocked by default")
+	_, ok = m.Match(filepath.Join(wsScratch, "notes.sql"))
+	assert.True(t, ok, "workspace scratch file must be blocked by default")
+	_, ok = m.Match(filepath.Join(otherScratch, "other.sql"))
+	assert.True(t, ok, "other workspace scratch file must be blocked by default")
+
+	baseSpec := OSSandboxSpec{
+		WritableDirs:        []string{wsDir},
+		Blocked:             m,
+		WorkspaceScratchDir: wsScratch,
+		GlobalScratchDir:    globalScratch,
+	}
+
+	// Default profile denies both global and workspace scratches, with no read-only scratch allow.
+	defProfile := seatbeltProfile(baseSpec)
+	assert.Contains(t, defProfile, "(deny file-read* file-write*")
+	assert.NotContains(t, defProfile, "(allow file-read*\n  (subpath "+sbplString(wsScratch)+")")
+	assert.NotContains(t, defProfile, "(allow file-read*\n  (subpath "+sbplString(globalScratch)+")")
+
+	// Opt-in read-only mount for this workspace's scratches directory only.
+	optInSpec := baseSpec
+	optInSpec.ScratchReadOnlyDir = wsScratch
+	optInProfile := seatbeltProfile(optInSpec)
+	denyAt := strings.Index(optInProfile, "(deny file-read* file-write*")
+	allowRO := "(allow file-read*\n  (subpath " + sbplString(wsScratch) + ")\n)"
+	denyWrite := "(deny file-write*\n  (subpath " + sbplString(wsScratch) + ")\n)"
+	assert.Contains(t, optInProfile, allowRO)
+	assert.Contains(t, optInProfile, denyWrite)
+	assert.Greater(t, strings.Index(optInProfile, allowRO), denyAt, "opt-in read-only allow must follow blocked deny")
+	assert.Greater(t, strings.Index(optInProfile, denyWrite), strings.Index(optInProfile, allowRO), "write deny must follow read allow")
+	assert.NotContains(t, optInProfile, "(allow file-read*\n  (subpath "+sbplString(globalScratch)+")")
+
+	// Global scratches and other workspaces' scratches are never mounted read-only.
+	for name, rejected := range map[string]string{
+		"global scratch dir":          globalScratch,
+		"file under global scratches": filepath.Join(globalScratch, "sub"),
+		"other workspace scratches":   otherScratch,
+		"relative path":               "relative/scratches",
+	} {
+		t.Run(name, func(t *testing.T) {
+			badSpec := baseSpec
+			badSpec.ScratchReadOnlyDir = rejected
+			p := seatbeltProfile(badSpec)
+			assert.NotContains(t, p, "(allow file-read*\n  (subpath "+sbplString(rejected)+")")
+		})
+	}
+
+	assert.Nil(t, scratchBlocked(nil))
+	assert.Equal(t, context.Background(), WithScratchReadOnlyDir(context.Background(), ""))
+	assert.Equal(t, wsScratch, effectiveScratchReadOnlyDir(optInSpec, context.Background()))
+	assert.Empty(t, scratchReadOnlyDirFrom(context.Background()))
+}
+
+// TestOSSandboxScratchIsolation exercises real OS sandbox enforcement
+// (Seatbelt on macOS, bubblewrap on Linux) for SCR-13: scratches are denied
+// by default, opt-in per-turn context grants read-only access ONLY to the
+// current workspace's scratches, writes stay denied, and global/other
+// workspace scratches stay inaccessible.
+func TestOSSandboxScratchIsolation(t *testing.T) {
+	base, err := canonicalDir(t.TempDir())
+	require.NoError(t, err)
+	blitzDir := filepath.Join(base, ".blitz")
+	wsDir := filepath.Join(base, "proj-a")
+	otherDir := filepath.Join(base, "proj-b")
+	require.NoError(t, os.MkdirAll(wsDir, 0o755))
+	require.NoError(t, os.MkdirAll(otherDir, 0o755))
+
+	cfg := config.DefaultConfig()
+	cfg.Dir = blitzDir
+	cfg.Tools.WorkspaceDir = wsDir
+
+	globalScratch := config.GlobalScratchDir(cfg.Dir, cfg.Scratches.GlobalDir)
+	wsScratch := config.WorkspaceScratchDir(cfg.Dir, wsDir)
+	otherScratch := config.WorkspaceScratchDir(cfg.Dir, otherDir)
+
+	writeFile(t, filepath.Join(globalScratch, "global.txt"), "GLOBAL-SCRATCH-SECRET\n")
+	writeFile(t, filepath.Join(wsScratch, "ws.txt"), "WORKSPACE-SCRATCH-DATA\n")
+	writeFile(t, filepath.Join(otherScratch, "other.txt"), "OTHER-WORKSPACE-SECRET\n")
+
+	ws, err := OpenWorkspace(WorkspaceOptions{
+		Dir:          wsDir,
+		BlockedPaths: blockedPathsForConfig(cfg, nil),
+	})
+	require.NoError(t, err)
+	defer ws.Close()
+
+	osb, err := NewOSSandbox(OSSandboxSpec{
+		Mode:                SandboxRequired,
+		WritableDirs:        ws.WritableDirs(),
+		ReadOnlyDirs:        ws.ReadOnlyDirs(),
+		ScanDirs:            ws.RootDirs(),
+		Blocked:             ws.Blocked(),
+		AllowNetwork:        true,
+		WorkspaceScratchDir: wsScratch,
+		GlobalScratchDir:    globalScratch,
+	})
+	if err != nil {
+		t.Skipf("no usable OS sandbox on %s: %v", runtime.GOOS, err)
+	}
+	scfg := ShellConfig{Workspace: ws, Hooks: allowAll(), Exec: &ExecEnv{Sandbox: osb, Dir: ws.Dir()}}
+	run := func(ctx context.Context, cmd string) RunShellCommandOutput {
+		return runShellCommand(ctx, scfg, RunShellCommandInput{Command: cmd})
+	}
+
+	// Default-deny: no scratch scope is readable or writable.
+	out := run(context.Background(), "cat '"+filepath.Join(wsScratch, "ws.txt")+"'")
+	assert.NotContains(t, out.Output, "WORKSPACE-SCRATCH-DATA", "workspace scratch must be denied by default")
+	out = run(context.Background(), "cat '"+filepath.Join(globalScratch, "global.txt")+"'")
+	assert.NotContains(t, out.Output, "GLOBAL-SCRATCH-SECRET", "global scratch must be denied by default")
+	out = run(context.Background(), "cat '"+filepath.Join(otherScratch, "other.txt")+"'")
+	assert.NotContains(t, out.Output, "OTHER-WORKSPACE-SECRET", "other workspace scratch must be denied by default")
+
+	// Per-turn opt-in read-only mount for this workspace's scratches only.
+	optInCtx := WithScratchReadOnlyDir(context.Background(), wsScratch)
+	out = run(optInCtx, "cat '"+filepath.Join(wsScratch, "ws.txt")+"'")
+	assert.Equal(t, 0, out.ExitCode, "opt-in read of workspace scratch failed: %+v", out)
+	assert.Contains(t, out.Output, "WORKSPACE-SCRATCH-DATA")
+
+	// Writes to workspace scratches remain denied even with read-only opt-in.
+	out = run(optInCtx, "echo pwned >> '"+filepath.Join(wsScratch, "ws.txt")+"'")
+	assert.NotEqual(t, 0, out.ExitCode, "workspace scratch must stay read-only")
+	data, err := os.ReadFile(filepath.Join(wsScratch, "ws.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "WORKSPACE-SCRATCH-DATA\n", string(data))
+
+	// Global and other workspace scratches remain denied even during opt-in turn.
+	out = run(optInCtx, "cat '"+filepath.Join(globalScratch, "global.txt")+"'")
+	assert.NotContains(t, out.Output, "GLOBAL-SCRATCH-SECRET", "global scratch must never be readable")
+	out = run(optInCtx, "cat '"+filepath.Join(otherScratch, "other.txt")+"'")
+	assert.NotContains(t, out.Output, "OTHER-WORKSPACE-SECRET", "other workspace scratch must never be readable")
+
+	// Requesting global or other workspace scratches via context is rejected.
+	out = run(WithScratchReadOnlyDir(context.Background(), globalScratch), "cat '"+filepath.Join(globalScratch, "global.txt")+"'")
+	assert.NotContains(t, out.Output, "GLOBAL-SCRATCH-SECRET", "global scratch opt-in must be rejected")
+	out = run(WithScratchReadOnlyDir(context.Background(), otherScratch), "cat '"+filepath.Join(otherScratch, "other.txt")+"'")
+	assert.NotContains(t, out.Output, "OTHER-WORKSPACE-SECRET", "other workspace scratch opt-in must be rejected")
 }

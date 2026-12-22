@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package specs
 
@@ -109,7 +98,22 @@ func TestFinder(t *testing.T) {
 	}
 	assert.Len(t, f.Found["ORD-01"], MaxEvidence)
 
-	for p, want := range map[string]string{"cart_test.go": "test", "tests/test_cart.py": "test", "src/cart.spec.ts": "test", "test_cart.py": "test", "README.md": "doc", "docs/specs/spec_001.md": "doc", "cart.py": "code", "notebooks/a.ipynb": "code"} {
+	for p, want := range map[string]string{
+		"cart_test.go":               "test",
+		"tests/test_cart.py":         "test",
+		"src/cart.spec.ts":           "test",
+		"test_cart.py":               "test",
+		"test-cart.R":                "test",
+		"test-cart.r":                "test",
+		"R/test-cart.R":              "test",
+		"tests/testthat/test-cart.R": "test",
+		"README.md":                  "doc",
+		"docs/specs/spec_001.md":     "doc",
+		"cart.py":                    "code",
+		"R/cart.R":                   "code",
+		"test-cart.go":               "code",
+		"notebooks/a.ipynb":          "code",
+	} {
 		assert.Equal(t, want, EvidenceKind(p), p)
 	}
 	assert.Equal(t, "ab…", clip("abcdef", 3))

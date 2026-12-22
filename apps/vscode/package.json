@@ -4,7 +4,7 @@
   "description": "Blitz, the coding agent, in VS Code: the conversation beside your code, approvals in the editor's diff view, and your selection or file as context.",
   "publisher": "retail-cortex",
   "version": "0.1.0",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "repository": {
     "type": "git",

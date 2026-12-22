@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package engine
 
@@ -447,4 +436,31 @@ func TestBlitzCommandSIAndSchedule(t *testing.T) {
 	rec, ok := recRes.Result.(api.SelfImproveRecommendation)
 	require.True(t, ok)
 	assert.InDelta(t, 3.0, rec.MaxCostUSD, 1e-6)
+}
+
+func TestDetectWorkspaceStack(t *testing.T) {
+	tests := []struct {
+		name  string
+		files []string
+		want  []string
+	}{
+		{name: "empty", want: nil},
+		{name: "r DESCRIPTION", files: []string{"DESCRIPTION"}, want: []string{"r"}},
+		{name: "r NAMESPACE", files: []string{"NAMESPACE"}, want: []string{"r"}},
+		{name: "r renv.lock", files: []string{"renv.lock"}, want: []string{"r"}},
+		{name: "r .Rprofile", files: []string{".Rprofile"}, want: []string{"r"}},
+		{name: "r Rproj glob", files: []string{"analysis.Rproj"}, want: []string{"r"}},
+		{name: "r deduped", files: []string{"DESCRIPTION", "NAMESPACE", "renv.lock", ".Rprofile", "pkg.Rproj"}, want: []string{"r"}},
+		{name: "mixed go and r", files: []string{"go.mod", "analysis.Rproj"}, want: []string{"go", "r"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _ := openTestWith(t, func(cfg *config.Config) {
+				for _, f := range tc.files {
+					require.NoError(t, os.WriteFile(filepath.Join(cfg.Tools.WorkspaceDir, f), []byte(""), 0o644))
+				}
+			})
+			assert.Equal(t, tc.want, w.detectWorkspaceStack())
+		})
+	}
 }

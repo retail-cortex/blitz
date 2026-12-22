@@ -5,7 +5,7 @@
 [![Coverage](https://img.shields.io/badge/coverage-%E2%89%A594%25-brightgreen)](https://retail-cortex.github.io/blitz/about/coverage/)
 [![Latest release](https://img.shields.io/github/v/release/retail-cortex/blitz?include_prereleases&sort=semver)](https://github.com/retail-cortex/blitz/releases)
 [![Go version](https://img.shields.io/github/go-mod/go-version/retail-cortex/blitz)](go.mod)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-retail--cortex.github.io%2Fblitz-blue)](https://retail-cortex.github.io/blitz/)
 
 > **The zero-gimmick, high-performance Go coding agent.**
@@ -151,6 +151,6 @@ See [CONTRIBUTING.md](docs/CONTRIBUTING.md) and the [development guide](https://
 
 ## License
 
-Apache License 2.0: see [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for the software Blitz includes. Every program shows them: `blitz license` (and `/license`), `blitzd --license`, and the desktop app's **Settings › About**.
+MIT + NO CLAUDE License (MITNC-1.0): see [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for the software Blitz includes. Every program shows them: `blitz license` (and `/license`), `blitzd --license`, and the desktop app's **Settings › About**.
 
 Blitz began as a Go port of [Code Puppy](https://github.com/mpfaffenberger/code_puppy) by Mike Pfaffenberger (MIT).

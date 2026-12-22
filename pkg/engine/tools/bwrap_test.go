@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package tools
 
@@ -21,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -90,4 +80,82 @@ func TestExpandBlocked(t *testing.T) {
 	assert.Contains(t, dirs, filepath.Join(home, ".ssh"), "~/.ssh should be masked as a directory")
 	f, d := expandBlocked(OSSandboxSpec{WritableDirs: []string{ws}})
 	assert.Equal(t, 0, len(f)+len(d), "no matcher -> nothing blocked")
+}
+
+// TestBwrapArgsScratchIsolation verifies bubblewrap blocks global and workspace
+// scratches by default, mounts ONLY the current workspace's scratches read-only
+// when explicitly opted in, and never mounts global or other workspaces'
+// scratches (Implements: SCR-13).
+func TestBwrapArgsScratchIsolation(t *testing.T) {
+	base, err := canonicalDir(t.TempDir())
+	require.NoError(t, err)
+	blitzDir := filepath.Join(base, ".blitz")
+	wsDir := filepath.Join(base, "proj-a")
+	otherDir := filepath.Join(base, "proj-b")
+	customGlobal := filepath.Join(base, "custom-global-scratches")
+	require.NoError(t, os.MkdirAll(wsDir, 0o755))
+	require.NoError(t, os.MkdirAll(otherDir, 0o755))
+
+	cfg := config.DefaultConfig()
+	cfg.Dir = blitzDir
+	cfg.Tools.WorkspaceDir = wsDir
+	cfg.Scratches.GlobalDir = customGlobal
+
+	defaultGlobal := filepath.Join(blitzDir, "scratches")
+	wsScratch := config.WorkspaceScratchDir(cfg.Dir, wsDir)
+	otherScratch := config.WorkspaceScratchDir(cfg.Dir, otherDir)
+	writeFile(t, filepath.Join(customGlobal, "g.txt"), "global")
+	writeFile(t, filepath.Join(defaultGlobal, "d.txt"), "default-global")
+	writeFile(t, filepath.Join(wsScratch, "w.sql"), "select 1;")
+	writeFile(t, filepath.Join(otherScratch, "o.sql"), "select 2;")
+
+	m, err := NewPathMatcher(blockedPathsForConfig(cfg, nil), []string{wsDir})
+	require.NoError(t, err)
+
+	baseSpec := OSSandboxSpec{
+		WritableDirs:        []string{wsDir},
+		Blocked:             m,
+		WorkspaceScratchDir: wsScratch,
+		GlobalScratchDir:    customGlobal,
+	}
+	files, dirs := expandBlocked(baseSpec)
+	assert.Contains(t, dirs, customGlobal)
+	assert.Contains(t, dirs, defaultGlobal)
+	assert.Contains(t, dirs, wsScratch)
+	assert.Contains(t, dirs, otherScratch)
+
+	// Default: every scratch directory is masked with a read-only empty tmpfs.
+	defArgs := strings.Join(bwrapArgs("bwrap", baseSpec, files, dirs), " ")
+	for _, d := range []string{customGlobal, defaultGlobal, wsScratch, otherScratch} {
+		assert.Contains(t, defArgs, "--tmpfs "+d+" --remount-ro "+d)
+		assert.NotContains(t, defArgs, "--ro-bind "+d+" "+d)
+		assert.NotContains(t, defArgs, "--bind "+d+" "+d)
+	}
+
+	// Opt-in read-only mount: only wsScratch is --ro-bind mounted; never writable;
+	// global and other workspaces' scratches remain masked.
+	optInSpec := baseSpec
+	optInSpec.ScratchReadOnlyDir = wsScratch
+	optInArgs := strings.Join(bwrapArgs("bwrap", optInSpec, files, dirs), " ")
+	assert.NotContains(t, optInArgs, "--tmpfs "+wsScratch)
+	assert.Contains(t, optInArgs, "--ro-bind "+wsScratch+" "+wsScratch)
+	assert.NotContains(t, optInArgs, "--bind "+wsScratch+" "+wsScratch)
+	for _, d := range []string{customGlobal, defaultGlobal, otherScratch} {
+		assert.Contains(t, optInArgs, "--tmpfs "+d+" --remount-ro "+d)
+		assert.NotContains(t, optInArgs, "--ro-bind "+d+" "+d)
+	}
+
+	// Attempting to mount global or another workspace's scratches is rejected.
+	for name, rejected := range map[string]string{
+		"custom global scratches": customGlobal,
+		"other workspace":         otherScratch,
+	} {
+		t.Run(name, func(t *testing.T) {
+			badSpec := baseSpec
+			badSpec.ScratchReadOnlyDir = rejected
+			badArgs := strings.Join(bwrapArgs("bwrap", badSpec, files, dirs), " ")
+			assert.Contains(t, badArgs, "--tmpfs "+rejected+" --remount-ro "+rejected)
+			assert.NotContains(t, badArgs, "--ro-bind "+rejected+" "+rejected)
+		})
+	}
 }

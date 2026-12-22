@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 // Files attached to the next prompt: pasted, dropped or chosen, uploaded
@@ -60,7 +49,7 @@ export interface Attachment {
  * with the prompt as the turn's context.
  */
 export interface WebBlock {
-  kind: "web_page" | "web_selection" | "web_element" | "console" | "database" | "data_query" | "citation" | "review_comment" | "pull_request" | "issue";
+  kind: "web_page" | "web_selection" | "web_element" | "console" | "database" | "data_query" | "citation" | "review_comment" | "pull_request" | "issue" | "scratch" | "global_scratch";
   url: string;
   title: string;
   html: string;
@@ -283,3 +272,27 @@ export function webElementBlock(el: {
     text: lines.join("\n"),
   };
 }
+
+/**
+ * A workspace or global scratch file attached to a session as a turn context
+ * block (Implements: SCR-12, SCR-13). Global scratches never request sandbox
+ * read-only mounting.
+ */
+export function scratchBlock(opts: {
+  scope: "workspace" | "global";
+  name: string;
+  text?: string;
+  sandboxReadOnly?: boolean;
+}): WebBlock {
+  const isGlobal = opts.scope === "global";
+  const allowSandbox = !isGlobal && Boolean(opts.sandboxReadOnly);
+  const baseUrl = isGlobal ? `scratch:global:${opts.name}` : `scratch:workspace:${opts.name}`;
+  return {
+    kind: isGlobal ? "global_scratch" : "scratch",
+    url: allowSandbox ? `${baseUrl}?sandbox_read_only=true` : baseUrl,
+    title: opts.name,
+    html: "",
+    text: opts.text ?? "",
+  };
+}
+

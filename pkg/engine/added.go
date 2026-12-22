@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package engine
 
@@ -172,10 +161,10 @@ func unfence(s string) string { return fenceEnd.ReplaceAllString(s, `<\/$1`) }
 
 // addedKind is a block's kind as the agent is told it: one of those the
 // app sends, else "content".
-// Implements: DESK-09, DSK-122, DESK-11, DSK-125
+// Implements: DESK-09, DSK-122, DESK-11, DSK-125, SCR-12
 func addedKind(kind string) string {
 	switch kind {
-	case "web_page", "web_selection", "web_element", "console", "database", "data_query", "citation", "review_comment", "pull_request", "issue":
+	case "web_page", "web_selection", "web_element", "console", "database", "data_query", "citation", "review_comment", "pull_request", "issue", "scratch", "global_scratch":
 		return kind
 	}
 	return "content"
@@ -232,6 +221,20 @@ func AddedNote(blocks []api.ContextBlock) string {
 				names[i] = "element"
 			} else {
 				names[i] = "element: " + names[i]
+			}
+		case "scratch":
+			// Implements: SCR-12
+			if names[i] == "" {
+				names[i] = "scratch"
+			} else {
+				names[i] = "scratch: " + names[i]
+			}
+		case "global_scratch":
+			// Implements: SCR-12
+			if names[i] == "" {
+				names[i] = "global scratch"
+			} else {
+				names[i] = "global scratch: " + names[i]
 			}
 		}
 	}

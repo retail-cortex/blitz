@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { describe, expect, it } from "vitest";
@@ -25,6 +14,15 @@ describe("highlight", () => {
     expect(languageFor("internal/cart/discount.go")).toBe("go");
     expect(languageFor("web/App.tsx")).toBe("typescript");
     expect(languageFor("Makefile")).toBe("makefile");
+    expect(languageFor("analysis.R")).toBe("r");
+    expect(languageFor(".Rprofile")).toBe("r");
+    expect(languageFor("project/.Rprofile")).toBe("r");
+    expect(languageFor("report.Rmd")).toBe("markdown");
+    expect(languageFor("slides.qmd")).toBe("markdown");
+    expect(languageFor("paper.Rnw")).toBeUndefined(); // latex is not in lowlight's common bundle
+    expect(languageFor("{r}")).toBe("r");
+    expect(languageFor("{r, echo=FALSE}")).toBe("r");
+    expect(languageFor("{R setup, include=FALSE}")).toBe("r");
     expect(languageFor("notes.unknownext")).toBeUndefined();
     expect(languageFor("")).toBeUndefined();
   });

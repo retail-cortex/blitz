@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package specs
 
@@ -52,6 +41,10 @@ var declarations = map[string][]*regexp.Regexp{
 		regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?P<name>[A-Za-z_]\w*)`),
 		regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+(?P<name>[A-Za-z_]\w*)`),
 	},
+	"r": {
+		regexp.MustCompile(`^\s*(?P<name>[A-Za-z_.][\w.]*)\s*(?:<-|=)\s*(?:function|\\)\s*\(`),
+		regexp.MustCompile(`^\s*(?:[A-Za-z_.][\w.]*\s*(?:<-|=)\s*)?(?:[A-Za-z_.][\w.]*::)?(?:setGeneric|setClass|R6Class|new_class)\s*\(\s*["'](?P<name>[A-Za-z_.][\w.]*)["']`),
+	},
 }
 
 // languageOf is the declarations' language for p ("" for none).
@@ -65,6 +58,8 @@ func languageOf(p string) string {
 		return "js"
 	case ".rs":
 		return "rust"
+	case ".r", ".rprofile":
+		return "r"
 	}
 	return ""
 }

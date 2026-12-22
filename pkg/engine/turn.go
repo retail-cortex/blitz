@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package engine
 
@@ -300,6 +289,9 @@ func (w *Workspace) run(ctx context.Context, sessionID string, t turn, on func(a
 	// The databases and query results the user added, and @db: mentions,
 	// as the turn reads them (spec_059_data DAT-41, DAT-42).
 	t.Context = w.withData(ctx, t.Text, t.Context)
+	// Explicit scratch attachments and @scratch: / @global-scratch: mentions
+	// (Implements: SCR-12).
+	t.Context = w.withScratches(ctx, t.Text, t.Context)
 	// A conversation's first prompt says where the workspace stands and
 	// lists the earlier sessions (MEM-37, MEM-38), once it's recorded.
 	first := false
@@ -395,6 +387,12 @@ func (w *Workspace) run(ctx context.Context, sessionID string, t turn, on func(a
 
 	if len(t.FetchGrants) > 0 {
 		ctx = tools.WithFetchGrants(ctx, t.FetchGrants)
+	}
+	// Opt-in read-only OS sandbox mount for this workspace's scratches
+	// directory when explicitly requested by an attached workspace scratch
+	// block (Implements: SCR-13). Global scratches are never mounted.
+	if dir := w.scratchSandboxReadOnlyDir(t.Context); dir != "" {
+		ctx = tools.WithScratchReadOnlyDir(ctx, dir)
 	}
 	// Context from the user's hooks goes to the agent with the prompt: a
 	// session_start hook's with the session's first real prompt.

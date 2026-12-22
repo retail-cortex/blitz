@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { useCallback, useState } from "react";
@@ -123,8 +112,19 @@ export function useAttachments({
           ? t("desktop.web.added.citation", { quote: compactQuote(b.text) })
           : b.kind === "review_comment"
             ? t("desktop.web.added.review_comment", { comment: compactQuote(reviewCommentNote(b.text)) })
-            : t(`desktop.web.added.${b.kind}`, { url: b.url });
-      setAttachments((list) => [...list, { key: `${Date.now()}-${Math.random()}`, name, url: "", web: b, detail }]);
+            : b.kind === "scratch"
+              ? b.url.includes("sandbox_read_only=true")
+                ? t("desktop.web.added.scratch_sandbox")
+                : t("desktop.web.added.scratch")
+              : b.kind === "global_scratch"
+                ? t("desktop.web.added.global_scratch")
+                : t(`desktop.web.added.${b.kind}`, { url: b.url });
+      setAttachments((list) => {
+        if ((b.kind === "scratch" || b.kind === "global_scratch") && list.some((a) => a.web?.kind === b.kind && a.web.title === b.title)) {
+          return list.map((a) => (a.web?.kind === b.kind && a.web.title === b.title ? { ...a, web: b, detail } : a));
+        }
+        return [...list, { key: `${Date.now()}-${Math.random()}`, name, url: "", web: b, detail }];
+      });
     },
     [addFiles],
   );

@@ -55,7 +55,7 @@ bazel test --config=race //...  # the Go tests with the race detector, as CI run
 bazel run //tools:tidy          # go mod tidy, bazel mod tidy, Gazelle (after changing dependencies)
 tools/test_one.sh //pkg/engine:engine_test 'TestReflect'   # one target's tests that match, unsharded; fails when none match (a filtered sharded run passes with none)
 tools/check_format.sh           # gofmt, BUILD files as Gazelle writes them, license headers
-bazel run //tools:license_headers   # add the Apache header to new files
+bazel run //tools:license_headers   # add the MITNC-1.0 header to new files
 tools/third_party_notices.sh    # regenerate THIRD_PARTY_NOTICES after changing dependencies
 bazel run //tools/specs         # the specs' index and the paths they name
 bazel run //:docs               # this site at http://localhost:1313
@@ -93,5 +93,5 @@ This site is in `docs/`: Markdown pages in `docs/content/`, built by Hugo with t
 - Each feature updates this site's pages for it (the [product](../products/_index.md) and [guide](../guide/_index.md) pages, its [spec](../about/specs/_index.md)), a [roadmap](../about/roadmap.md) item, and a [manual verification](manual-verification.md) section.
 - Real-terminal behavior was checked with `script` against a local fake provider. Answer the line editor's cursor-position query (`ESC[6n`) with `ESC[1;1R` in the scripted input, or it waits forever.
 - gVisor code only builds on Linux (`//go:build linux`, stub elsewhere); check it from macOS with `bazel build --platforms=@rules_go//go/toolchain:linux_arm64 //pkg/engine/tools`. Its tests need `runsc` (`RUNSC_PATH`); CI fails if they're skipped.
-- License: Apache 2.0. Every source file starts with the Apache header (`bazel run //tools:license_headers` adds it; CI checks it). `NOTICE` credits Code Puppy, the Python project Blitz was ported from (MIT).
+- License: MIT + NO CLAUDE License (MITNC-1.0). Every source file starts with the MITNC-1.0 header (`bazel run //tools:license_headers` adds it; CI checks it). `NOTICE` credits Code Puppy, the Python project Blitz was ported from (MIT).
 - Every package and exported name has a doc comment; the `doccomment` analyzer (Go), `doc.lint.test.ts` (the page) and buf's comment rules (protos) enforce it.

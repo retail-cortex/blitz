@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package tui
 
@@ -27,8 +16,8 @@ func TestLicenseCommand(t *testing.T) {
 	app := newFullApp(t)
 	ctx := context.Background()
 	for arg, want := range map[string]string{
-		"":             "Copyright 2026 Retail Cortex",
-		" full":        "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",
+		"":             "Copyright (c) 2026 Ryan McGuinness",
+		" full":        "NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS",
 		" third-party": "THIRD-PARTY NOTICES",
 		" bogus":       "unknown license text",
 	} {

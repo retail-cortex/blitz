@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package graph
 
@@ -45,42 +34,53 @@ var (
 // ExtractDoc extracts structural nodes and edges from d based on its file
 // extension, and appends any pre-extracted concept entities and relations.
 func ExtractDoc(d DocInput) ([]Node, []Edge) {
+	base := path.Base(d.Ref)
 	ext := strings.ToLower(path.Ext(d.Ref))
 	var nodes []Node
 	var edges []Edge
 
-	switch ext {
-	case ".go":
-		nodes, edges = extractGo(d)
-	case ".md", ".markdown", ".docx":
-		nodes, edges = extractMarkdown(d)
-	case ".pdf":
-		nodes, edges = extractPDF(d)
-	case ".ipynb":
-		nodes, edges = extractNotebook(d)
-	case ".toml":
-		nodes, edges = extractTOML(d)
-	case ".yaml", ".yml":
-		nodes, edges = extractYAML(d)
-	case ".txt":
-		nodes, edges = extractText(d)
-	case ".py":
-		nodes, edges = extractPython(d)
-	case ".ts", ".tsx", ".js", ".jsx", ".mjs":
-		nodes, edges = extractTSJS(d)
-	case ".sql":
-		nodes, edges = extractSQL(d)
-	case ".proto":
-		nodes, edges = extractProto(d)
-	default:
-		nodes = []Node{{
-			ID:     "file:" + d.Ref,
-			Label:  path.Base(d.Ref),
-			Kind:   KindFile,
-			Source: d.Source,
-			Ref:    d.Ref,
-			Line:   1,
-		}}
+	if base == "DESCRIPTION" && strings.Contains(d.Text, "Package:") {
+		nodes, edges = extractRDescription(d)
+	} else if base == "NAMESPACE" {
+		nodes, edges = extractRNamespace(d)
+	} else {
+		switch ext {
+		case ".go":
+			nodes, edges = extractGo(d)
+		case ".md", ".markdown", ".docx":
+			nodes, edges = extractMarkdown(d)
+		case ".pdf":
+			nodes, edges = extractPDF(d)
+		case ".ipynb":
+			nodes, edges = extractNotebook(d)
+		case ".toml":
+			nodes, edges = extractTOML(d)
+		case ".yaml", ".yml":
+			nodes, edges = extractYAML(d)
+		case ".txt":
+			nodes, edges = extractText(d)
+		case ".py":
+			nodes, edges = extractPython(d)
+		case ".ts", ".tsx", ".js", ".jsx", ".mjs":
+			nodes, edges = extractTSJS(d)
+		case ".sql":
+			nodes, edges = extractSQL(d)
+		case ".proto":
+			nodes, edges = extractProto(d)
+		case ".r", ".rprofile":
+			nodes, edges = extractR(d)
+		case ".rmd", ".qmd":
+			nodes, edges = extractRMarkdown(d)
+		default:
+			nodes = []Node{{
+				ID:     "file:" + d.Ref,
+				Label:  base,
+				Kind:   KindFile,
+				Source: d.Source,
+				Ref:    d.Ref,
+				Line:   1,
+			}}
+		}
 	}
 
 	// Append optional LLM-extracted concept entities & relations.

@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -31,9 +20,10 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { applyUserLanguage, t, useLanguage } from "./i18n";
 import { message, reason } from "./errors";
 import { globalHome } from "./workersOverview";
-import { compose, goToFileEvent, loadSession, openDocsEvent, openSettingsEvent, searchWorkspaceEvent, showLicenseEvent, showUsageEvent, showView } from "./events";
+import { compose, goToFileEvent, loadSession, newScratch, openDocsEvent, openSettingsEvent, searchWorkspaceEvent, showLicenseEvent, showUsageEvent, showView } from "./events";
 import { DocsDrawer, type DocsAt } from "./docs/DocsDrawer";
 import { UnsavedDialog } from "./files/EditorPane";
+import { GlobalScratchHost } from "./files/GlobalScratchDrawer";
 import { LicenseDrawer } from "./LicenseDrawer";
 import { UsageDrawer } from "./UsageDrawer";
 import { FlowRunAlerts } from "./FlowRunAlerts";
@@ -268,7 +258,12 @@ function Shell() {
   // makes the window full screen.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.altKey && (e.key.toLowerCase() === "n" || e.code === "KeyN")) {
+        // Implements: SCR-01 — Cmd/Ctrl+Shift+Alt+N opens New Scratch File (Workspace or Global fallback).
+        e.preventDefault();
+        const dir = activeDir.current;
+        newScratch({ dir: dir || undefined, scope: dir ? "workspace" : "global" });
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setSearchOpen({ query: "" });
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -483,6 +478,7 @@ function Shell() {
         <FlowRunAlerts />
         {searchOpen !== null && prefs.active && <SearchDialog dir={prefs.active} initialQuery={searchOpen.query} initialSources={searchOpen.sources} initialFolder={searchOpen.folder} onClose={() => setSearchOpen(null)} />}
         {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onOpenWorkspace={open} onSettings={(section = "appearance", scope) => openSettings(section, scope)} />}
+        {service.state === "up" && <GlobalScratchHost hasWorkspace={open_.length > 0} />}
         {confirmClose && (
           <Dialog
             title={t("desktop.app.stop_close.title")}

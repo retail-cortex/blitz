@@ -1,16 +1,5 @@
-// Copyright 2026 Retail Cortex
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 package images
 
@@ -100,8 +89,15 @@ func TestDetect(t *testing.T) {
 		{"a.bmp", []byte("BM\x00\x00"), "image/bmp"},
 		{"notes.md", []byte("# Notes\n\nCafé ∇"), "text/plain"},
 		{"cut.md", []byte("caf\xc3"), "text/plain"}, // a character cut at the end
-		{"data.csv", []byte("a,b\x00c"), ""},        // a NUL: not text
-		{"blob.bin", []byte("hello"), ""},           // text only by name
+		{"report.Rmd", []byte("---\ntitle: R\n---\n"), "text/plain"},
+		{"doc.qmd", []byte("# Quarto\n"), "text/plain"},
+		{"paper.Rnw", []byte("\\documentclass{article}\n"), "text/plain"},
+		{"man/fit.Rd", []byte("\\name{fit}\n"), "text/plain"},
+		{"app.Rproj", []byte("Version: 1.0\n"), "text/plain"},
+		{".Rprofile", []byte("options(digits = 4)\n"), "text/plain"},
+		{".Renviron", []byte("R_MAX_VSIZE=100Gb\n"), "text/plain"},
+		{"data.csv", []byte("a,b\x00c"), ""}, // a NUL: not text
+		{"blob.bin", []byte("hello"), ""},    // text only by name
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -113,6 +109,10 @@ func TestDetect(t *testing.T) {
 func TestCatalogue(t *testing.T) {
 	assert.Equal(t, "video/quicktime", TypeForName("Demo.MOV"))
 	assert.Equal(t, "text/plain", TypeForName("main.go"))
+	for _, name := range []string{"fit.R", "report.Rmd", "doc.qmd", "paper.Rnw", "man/fit.Rd", "app.Rproj", ".Rprofile", ".Renviron"} {
+		assert.Equal(t, "text/plain", TypeForName(name), name)
+		assert.False(t, IsAttachablePath(name), name)
+	}
 	assert.Empty(t, TypeForName("Makefile"))
 	assert.Equal(t, KindVideo, KindOf("video/webm"))
 	assert.Equal(t, Kind(""), KindOf("application/zip"))

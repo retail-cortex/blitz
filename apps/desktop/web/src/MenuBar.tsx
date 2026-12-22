@@ -1,17 +1,6 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { useState } from "react";
@@ -33,6 +22,7 @@ import {
   mdiHistory,
   mdiInformationOutline,
   mdiLightningBolt,
+  mdiNotePlusOutline,
   mdiPencilOutline,
   mdiSourceBranch,
   mdiPlusBoxMultipleOutline,
@@ -42,7 +32,7 @@ import {
 } from "@mdi/js";
 import type { ChangesSource } from "./Changes";
 import { canPreview } from "./desktop";
-import { configChanged, openDocs, openWeb, startSetup } from "./events";
+import { configChanged, newScratch, openDocs, openWeb, startSetup } from "./events";
 import { OrgWorkspaceDialog } from "./OrgWorkspaceDialog";
 import { docSections } from "./docs/sections";
 import { t, tn } from "./i18n";
@@ -200,6 +190,11 @@ export function MenuBar({
   };
   const workspaceItems: MenuEntry[] = [
     { label: t("desktop.menu.workspaces.add"), icon: mdiFolderOpenOutline, onSelect: onOpenWorkspace },
+    {
+      label: t("desktop.scratches.new"),
+      icon: mdiNotePlusOutline,
+      onSelect: () => newScratch({ dir: dir || undefined, scope: dir ? "workspace" : "global" }),
+    },
     "divider",
     ...openWorkspaces(prefs).map(
       (w): MenuEntry => ({

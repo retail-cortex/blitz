@@ -1,27 +1,16 @@
-/**
- * Copyright 2026 Retail Cortex
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { openSearchPanel } from "@codemirror/search";
-import { mdiAlertCircleOutline, mdiArrowExpandHorizontal, mdiAt, mdiChevronRight, mdiClose, mdiCommentPlusOutline, mdiContentSave, mdiExport, mdiFileExcelBoxOutline, mdiFilePdfBox, mdiFileTreeOutline, mdiFileWordBoxOutline, mdiHistory, mdiLockOutline, mdiMagnify, mdiMessagePlusOutline, mdiWeb, mdiWebPlus, mdiWrap, mdiArrowCollapse, mdiArrowExpand } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiArrowExpandHorizontal, mdiAt, mdiChevronRight, mdiClose, mdiCodeTags, mdiCommentPlusOutline, mdiContentSave, mdiExport, mdiFileExcelBoxOutline, mdiFileMoveOutline, mdiFilePdfBox, mdiFileTreeOutline, mdiFileWordBoxOutline, mdiHistory, mdiLockOutline, mdiMagnify, mdiMessagePlusOutline, mdiWeb, mdiWebPlus, mdiWrap, mdiArrowCollapse, mdiArrowExpand } from "@mdi/js";
 import { files } from "../api";
-import { formatLineRange } from "../attachments";
+import { formatLineRange, scratchBlock } from "../attachments";
 import { canCall, canPreview, printPDF } from "../desktop";
 import { message } from "../errors";
-import { addReviewComment, addToContext, findInFileEvent, openFile, openWeb, showHistory } from "../events";
+import { addReviewComment, addToContext, addWeb, changeScratchType, findInFileEvent, openFile, openWeb, showHistory } from "../events";
 import { FindBar } from "./FindBar";
 import { EditorView } from "@codemirror/view";
 import { formatBytes } from "../bytes";
@@ -30,6 +19,9 @@ import { Button, ContextMenu, Dialog, Icon, IconButton, Menu, Segmented, useSnac
 import { Preview } from "./Preview";
 import { WebPreview } from "./WebPreview";
 import { isWebPath } from "./webTabs";
+import { ScratchScope } from "../gen/blitz/v1/scratch_pb";
+import { isScratchPath, parseScratchPath, scratchMaxAttachBytes, scratchName } from "./scratchTabs";
+import { LargeScratchAttachDialog } from "./ScratchTypePicker";
 // The visual editor (TipTap) loads with the first Markdown file shown in it.
 const VisualEditor = lazy(() => import("./visual/VisualEditor").then((m) => ({ default: m.VisualEditor })));
 import type { VisualSpot } from "./visual/VisualEditor";
@@ -63,6 +55,9 @@ export function EditorPane({
   onReveal,
   onCursor,
   expand,
+  onChangeScratchType,
+  onPromoteScratch,
+  readOnlyWorkspace = false,
 }: {
   model: EditorModel;
   /** Active mounted external roots for breadcrumbs, links, and drops. */
@@ -71,6 +66,12 @@ export function EditorPane({
   onCursor?: (c: Cursor | undefined) => void;
   /** The editor expanded over the chat, or not (the tab bar's button). */
   expand?: { expanded: boolean; toggle: () => void };
+  /** Invoked when the user clicks "Change Language / Type" on a scratch tab (Implements: SCR-06). */
+  onChangeScratchType?: (tab: Tab) => void;
+  /** Invoked when the user clicks "Promote to Workspace" on a scratch tab (Implements: SCR-07). */
+  onPromoteScratch?: (tab: Tab) => void;
+  /** True when the active workspace is read-only (disables Promote to Workspace). */
+  readOnlyWorkspace?: boolean;
 }) {
   const externalRootsRef = useRef(externalRoots);
   externalRootsRef.current = externalRoots;
@@ -81,13 +82,19 @@ export function EditorPane({
   // Tabs waiting on the unsaved-changes question, and the tab menu (FIL-40a).
   const [closing, setClosing] = useState<Tab[] | null>(null);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  // Scratch attach state: per-tab read-only sandbox toggle (SCR-13) and >5 MB soft warning dialog (SCR-12).
+  const [sandboxROByTab, setSandboxROByTab] = useState<Readonly<Record<string, boolean>>>({});
+  const [largeAttach, setLargeAttach] = useState<{ scope: "workspace" | "global"; name: string; text: string; sizeBytes: number; sandboxReadOnly: boolean } | null>(null);
   const tab = model.tabs.find((x) => x.path === model.active);
   // A web page's tab (EL-100) shows its page, not a file.
   const web = tab?.web ? (tab as Tab & { web: NonNullable<Tab["web"]> }) : undefined;
+  const parsedScratch = tab && !web ? parseScratchPath(tab.path) : null;
+  const isScratch = Boolean(tab?.scratch || parsedScratch);
+  const isGlobalScratch = tab?.scratch ? tab.scratch.scope === ScratchScope.GLOBAL : parsedScratch?.kind === "global";
   const ready = tab && !web && !tab.loading && !tab.error && !tab.binary && !tab.tooLarge;
   // Images and PDFs show as previews; Markdown and SVG can, and Markdown
-  // does when it opens (FIL-54). views keeps each tab's choice.
-  const kind = tab && !web ? previewKind(tab.path) : null;
+  // does when it opens (FIL-54). Scratch files always edit in CodeMirror (SCR-06).
+  const kind = tab && !web && !isScratch ? previewKind(tab.path) : null;
   const [views, setViews] = useState<ReadonlyMap<string, View>>(new Map());
   const atLine = !!tab && model.target?.path === tab.path && !!model.target.line;
   // A search hit in Markdown shows in the preview, its words marked.
@@ -111,8 +118,11 @@ export function EditorPane({
   }, [model.tabs, views]);
   // Each Markdown tab's place in Visual: its cursor and scroll (VE-06b).
   const spots = useRef(new Map<string, VisualSpot>());
+  // Each tab's scroll position in the source editor (CodeMirror).
+  const sourceScrolls = useRef(new Map<string, { top: number; left: number }>());
   useEffect(() => {
     for (const p of spots.current.keys()) if (!model.tabs.some((x) => x.path === p)) spots.current.delete(p);
+    for (const p of sourceScrolls.current.keys()) if (!model.tabs.some((x) => x.path === p)) sourceScrolls.current.delete(p);
   }, [model.tabs]);
 
   // ⌘⇧V / Ctrl+Shift+V: switch between the source and the preview, while
@@ -300,7 +310,8 @@ export function EditorPane({
     }
     const sel = v.state.selection.main;
     const line = v.state.doc.lineAt(sel.head);
-    const ls = languageSession(model.dir).status(path);
+    const scratchTab = isScratchPath(path);
+    const ls = scratchTab ? undefined : languageSession(model.dir).status(path);
     if (!sel.empty) {
       const startLine = v.state.doc.lineAt(sel.from).number;
       const endLineObj = v.state.doc.lineAt(sel.to);
@@ -318,7 +329,7 @@ export function EditorPane({
       line: line.number,
       column: sel.head - line.from + 1,
       selected: sel.to - sel.from,
-      language: languageOf(path)?.name ?? "",
+      language: languageOf(scratchTab ? scratchName(path) : path)?.name ?? "",
       errors: ls?.errors,
       warnings: ls?.warnings,
       server: serverNote(ls),
@@ -405,11 +416,19 @@ export function EditorPane({
     if (!v || !state || !tab) return;
     if (v.state === state) return;
     const switched = shown.current !== tab.path;
+    if (switched && shown.current && model.tabs.some((x) => x.path === shown.current)) {
+      sourceScrolls.current.set(shown.current, { top: v.scrollDOM.scrollTop, left: v.scrollDOM.scrollLeft });
+    }
     v.setState(state);
     shown.current = tab.path;
     setWrap(v, model.wrap);
     if (v.state.readOnly !== tab.readOnly) setReadOnly(v, tab.readOnly);
-    if (switched) v.focus();
+    if (switched) {
+      const saved = sourceScrolls.current.get(tab.path);
+      v.scrollDOM.scrollTop = saved?.top ?? 0;
+      v.scrollDOM.scrollLeft = saved?.left ?? 0;
+      v.focus();
+    }
   }, [state, tab, model.wrap]);
 
   useEffect(() => {
@@ -427,7 +446,7 @@ export function EditorPane({
 
   // The file's problems and its server's state, as they change.
   useEffect(() => {
-    if (!tab || showPreview) return;
+    if (!tab || showPreview || isScratchPath(tab.path)) return;
     return languageSession(model.dir).subscribe(tab.path, () => {
       const v = view.current;
       if (v && shown.current === tab.path) report(v);
@@ -452,9 +471,10 @@ export function EditorPane({
   useEffect(() => view.current?.requestMeasure(), [zoom]);
 
   // Closing tabs with unsaved changes asks first, for all of them at once.
+  // Scratch tabs auto-save on debounce/close (SCR-05, SCR-08), so never prompt UnsavedDialog.
   const closeTabs = (ts: Tab[]) => {
     if (!ts.length) return;
-    if (ts.some((x) => x.dirty)) setClosing(ts);
+    if (ts.some((x) => x.dirty && !x.scratch && !isScratchPath(x.path))) setClosing(ts);
     else model.closeMany(ts.map((x) => x.path));
   };
   const closeTab = (x: Tab) => closeTabs([x]);
@@ -463,6 +483,7 @@ export function EditorPane({
       const ts = tabsToClose(model.tabs, path, which);
       return { label: t(key), disabled: !ts.length, onSelect: () => closeTabs(ts) };
     };
+    const menuTab = model.tabs.find((x) => x.path === path);
     return [
       item("this", "desktop.files.tab.close"),
       item("others", "desktop.files.tab.close_others"),
@@ -470,48 +491,84 @@ export function EditorPane({
       "divider",
       item("saved", "desktop.files.tab.close_saved"),
       item("all", "desktop.files.tab.close_all"),
-      // A web page has no revisions, and isn't in the tree. Git revisions are primary-root only.
+      // A web page or scratch has no git revisions, and isn't in the workspace file tree.
       ...(isWebPath(path)
         ? []
-        : [
-            "divider" as const,
-            { label: t("desktop.files.reveal_in_files"), icon: mdiFileTreeOutline, onSelect: () => onReveal(path) },
-            ...(isAbsPath(path) ? [] : [{ label: t("desktop.files.revisions.open"), icon: mdiHistory, onSelect: () => showHistory({ dir: model.dir, path, folder: false }) }]),
-          ]),
+        : isScratchPath(path)
+          ? [
+              "divider" as const,
+              {
+                label: t("desktop.scratches.change_type"),
+                icon: mdiCodeTags,
+                onSelect: () => (menuTab && onChangeScratchType ? onChangeScratchType(menuTab) : changeScratchType({ dir: model.dir })),
+              },
+              ...(menuTab && onPromoteScratch
+                ? [{ label: t("desktop.scratches.promote"), icon: mdiFileMoveOutline, disabled: !model.dir || readOnlyWorkspace, onSelect: () => onPromoteScratch(menuTab) }]
+                : []),
+            ]
+          : [
+              "divider" as const,
+              { label: t("desktop.files.reveal_in_files"), icon: mdiFileTreeOutline, onSelect: () => onReveal(path) },
+              ...(isAbsPath(path) ? [] : [{ label: t("desktop.files.revisions.open"), icon: mdiHistory, onSelect: () => showHistory({ dir: model.dir, path, folder: false }) }]),
+            ]),
     ];
+  };
+
+  const dispatchAttachScratch = (opts: { scope: "workspace" | "global"; name: string; text: string; sandboxReadOnly: boolean }) => {
+    addWeb({ dir: model.dir, block: scratchBlock(opts) });
+    snack(t("desktop.scratches.attached", { name: opts.name }));
+  };
+
+  const handleAttachActiveScratch = () => {
+    if (!tab || !isScratch || !model.dir) return;
+    const text = model.state(tab.path)?.doc.toString() ?? "";
+    const byteLen = Math.max(tab.size, new TextEncoder().encode(text).byteLength);
+    const scope: "workspace" | "global" = isGlobalScratch ? "global" : "workspace";
+    const sandboxReadOnly = !isGlobalScratch && Boolean(sandboxROByTab[tab.path]);
+    if (byteLen > scratchMaxAttachBytes) {
+      setLargeAttach({ scope, name: tab.name, text, sizeBytes: byteLen, sandboxReadOnly });
+      return;
+    }
+    dispatchAttachScratch({ scope, name: tab.name, text, sandboxReadOnly });
   };
 
   return (
     <section className="editor-pane" ref={pane} aria-label={t("desktop.files.editor")} style={{ "--zoom": zoom / 100 } as CSSProperties} data-doc-width={prefs.doc_width}>
       <div className="editor-tabs" role="tablist">
-        {model.tabs.map((x) => (
-          <div
-            key={x.path}
-            role="tab"
-            aria-selected={x.path === model.active}
-            className={`editor-tab ${x.path === model.active ? "active" : ""}`}
-            title={x.path}
-            onClick={() => model.activate(x.path)}
-            onAuxClick={(e) => e.button === 1 && closeTab(x)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setTabMenu({ x: e.clientX, y: e.clientY, path: x.path });
-            }}
-          >
-            <Icon path={x.web ? mdiWeb : fileIcon(x.name)} size="sm" />
-            <span className="ellipsis">{x.name}</span>
-            {x.dirty && <span className="dirty-dot" aria-label={t("desktop.files.unsaved")} />}
-            <IconButton
-              icon={mdiClose}
-              label={t("desktop.files.close_tab", { name: x.name })}
-              small
-              onClick={(e) => {
-                e.stopPropagation();
-                closeTab(x);
+        {model.tabs.map((x) => {
+          const tabScratch = x.scratch ?? parseScratchPath(x.path);
+          const tabGlobal = x.scratch ? x.scratch.scope === ScratchScope.GLOBAL : parseScratchPath(x.path)?.kind === "global";
+          return (
+            <div
+              key={x.path}
+              role="tab"
+              aria-selected={x.path === model.active}
+              className={`editor-tab ${x.path === model.active ? "active" : ""} ${tabScratch ? "scratch-tab" : ""}`}
+              title={x.path}
+              onClick={() => model.activate(x.path)}
+              onAuxClick={(e) => e.button === 1 && closeTab(x)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setTabMenu({ x: e.clientX, y: e.clientY, path: x.path });
               }}
-            />
-          </div>
-        ))}
+            >
+              <Icon path={x.web ? mdiWeb : fileIcon(x.name)} size="sm" />
+              <span className="ellipsis">{x.name}</span>
+              {tabScratch && <span className="scratch-tab-badge">{t("desktop.scratches.badge")}</span>}
+              {tabScratch && tabGlobal && <span className="scratch-tab-badge global">{t("desktop.scratches.badge_global")}</span>}
+              {x.dirty && !tabScratch && <span className="dirty-dot" aria-label={t("desktop.files.unsaved")} />}
+              <IconButton
+                icon={mdiClose}
+                label={t("desktop.files.close_tab", { name: x.name })}
+                small
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(x);
+                }}
+              />
+            </div>
+          );
+        })}
         <span className="spacer" />
         {canPreview() && <IconButton icon={mdiWebPlus} label={t("desktop.web.open")} small onClick={() => openWeb({ dir: model.dir, url: "" })} />}
         {expand && (
@@ -542,16 +599,32 @@ export function EditorPane({
       {web && <WebPreview key={web.path} tab={web} model={model} />}
       {tab && !web && (
         <div className="editor-head">
-          <nav className="crumbs ellipsis" aria-label={t("desktop.files.path")}>
-            {tabBreadcrumbs(tab.path, externalRoots).map((crumb, i) => (
-              <span key={crumb.path} className="crumb">
-                {i > 0 && <Icon path={mdiChevronRight} size="sm" />}
-                <button className="link-button" title={crumb.title} onClick={() => onReveal(crumb.path)}>
-                  {crumb.label}
-                </button>
+          {isScratch ? (
+            <nav className="crumbs ellipsis" aria-label={t("desktop.scratches.title")}>
+              <span className="crumb">
+                <span>{t("desktop.scratches.title")}</span>
               </span>
-            ))}
-          </nav>
+              <span className="crumb">
+                <Icon path={mdiChevronRight} size="sm" />
+                <span>{isGlobalScratch ? t("desktop.scratches.global") : t("desktop.scratches.workspace")}</span>
+              </span>
+              <span className="crumb">
+                <Icon path={mdiChevronRight} size="sm" />
+                <span>{tab.name}</span>
+              </span>
+            </nav>
+          ) : (
+            <nav className="crumbs ellipsis" aria-label={t("desktop.files.path")}>
+              {tabBreadcrumbs(tab.path, externalRoots).map((crumb, i) => (
+                <span key={crumb.path} className="crumb">
+                  {i > 0 && <Icon path={mdiChevronRight} size="sm" />}
+                  <button className="link-button" title={crumb.title} onClick={() => onReveal(crumb.path)}>
+                    {crumb.label}
+                  </button>
+                </span>
+              ))}
+            </nav>
+          )}
           {tab.readOnly && (
             <span className="chip static small" title={t("desktop.files.external_read_only.detail")}>
               <Icon path={mdiLockOutline} size="sm" /> {t("desktop.files.external_read_only")}
@@ -595,28 +668,67 @@ export function EditorPane({
               ]}
             />
           )}
-          {tab.agentRule !== "blocked" && (
+          {isScratch ? (
             <>
-              {selectionRange && selectionRange.path === tab.path && !showPreview && (
-                <Button
-                  small
-                  variant="tonal"
-                  icon={mdiCommentPlusOutline}
-                  onClick={() => {
-                    setCommenting(selectionRange);
-                    setCommentText("");
-                  }}
-                >
-                  {t("desktop.review.comment_in_chat")}
+              <Button
+                small
+                variant="text"
+                icon={mdiCodeTags}
+                onClick={() => (onChangeScratchType ? onChangeScratchType(tab) : changeScratchType({ dir: model.dir }))}
+              >
+                {t("desktop.scratches.change_type_short")}
+              </Button>
+              {onPromoteScratch && (
+                <Button small variant="text" icon={mdiFileMoveOutline} disabled={!model.dir || readOnlyWorkspace} onClick={() => onPromoteScratch(tab)}>
+                  {t("desktop.scratches.promote_short")}
                 </Button>
               )}
-              <IconButton icon={mdiAt} label={t("desktop.files.add_to_context")} small onClick={() => addToContext({ dir: model.dir, path: tab.path })} />
-              <IconButton icon={mdiMessagePlusOutline} label={t("desktop.files.new_chat_about")} small onClick={() => addToContext({ dir: model.dir, path: tab.path, fresh: true })} />
+              {model.dir && (
+                <>
+                  <label
+                    className={`scratch-sandbox-toggle t-label-sm ${isGlobalScratch ? "disabled" : ""}`}
+                    title={isGlobalScratch ? t("desktop.scratches.sandbox_ro_global_disabled") : t("desktop.scratches.sandbox_ro_hint")}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={isGlobalScratch}
+                      checked={!isGlobalScratch && Boolean(sandboxROByTab[tab.path])}
+                      onChange={(e) => setSandboxROByTab((m) => ({ ...m, [tab.path]: e.target.checked }))}
+                    />
+                    <span>{t("desktop.scratches.sandbox_ro")}</span>
+                  </label>
+                  <Button small variant="tonal" icon={mdiAt} disabled={!ready} onClick={handleAttachActiveScratch}>
+                    {t("desktop.scratches.attach")}
+                  </Button>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              {tab.agentRule !== "blocked" && (
+                <>
+                  {selectionRange && selectionRange.path === tab.path && !showPreview && (
+                    <Button
+                      small
+                      variant="tonal"
+                      icon={mdiCommentPlusOutline}
+                      onClick={() => {
+                        setCommenting(selectionRange);
+                        setCommentText("");
+                      }}
+                    >
+                      {t("desktop.review.comment_in_chat")}
+                    </Button>
+                  )}
+                  <IconButton icon={mdiAt} label={t("desktop.files.add_to_context")} small onClick={() => addToContext({ dir: model.dir, path: tab.path })} />
+                  <IconButton icon={mdiMessagePlusOutline} label={t("desktop.files.new_chat_about")} small onClick={() => addToContext({ dir: model.dir, path: tab.path, fresh: true })} />
+                </>
+              )}
+              <Button small variant={tab.dirty ? "tonal" : "text"} icon={mdiContentSave} disabled={!ready || !tab.dirty || tab.readOnly} onClick={() => model.save(tab.path)}>
+                {t("desktop.files.save")}
+              </Button>
             </>
           )}
-          <Button small variant={tab.dirty ? "tonal" : "text"} icon={mdiContentSave} disabled={!ready || !tab.dirty || tab.readOnly} onClick={() => model.save(tab.path)}>
-            {t("desktop.files.save")}
-          </Button>
         </div>
       )}
       {tab && !web && <Bars tab={tab} model={model} />}
@@ -733,6 +845,18 @@ export function EditorPane({
         >
           <p>{t(replacing.kind === "pdf" ? "desktop.files.replace_pdf_body" : replacing.kind === "docx" ? "desktop.files.replace_docx_body" : "desktop.files.replace_xlsx_body")}</p>
         </Dialog>
+      )}
+      {largeAttach && (
+        <LargeScratchAttachDialog
+          name={largeAttach.name}
+          sizeBytes={largeAttach.sizeBytes}
+          onConfirm={() => {
+            const payload = largeAttach;
+            setLargeAttach(null);
+            dispatchAttachScratch(payload);
+          }}
+          onClose={() => setLargeAttach(null)}
+        />
       )}
     </section>
   );

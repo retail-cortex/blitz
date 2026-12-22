@@ -27,7 +27,7 @@ Serves:
      ```bash
      bazel run //:gazelle
      ```
-   - For missing Apache license headers: apply missing headers:
+   - For missing license headers: apply missing headers:
      ```bash
      bazel run //tools:license_headers
      ```
