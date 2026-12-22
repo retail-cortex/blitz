@@ -149,6 +149,39 @@ func TestRunNetwork(t *testing.T) {
 		_, err := c.ListSessions(context.Background(), connect.NewRequest(&pb.ListSessionsRequest{Workspace: ws}))
 		assert.NoError(t, err)
 	})
+	t.Run("scratch service guarded by auth and authz", func(t *testing.T) {
+		scratchClient := func(token string) pb.ScratchServiceClient {
+			return pb.NewScratchServiceClient(&http.Client{Transport: bearer{token, tr}}, base)
+		}
+		// Unauthenticated caller is rejected with CodeUnauthenticated.
+		_, err := scratchClient("eve").ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
+			Scope: pb.ScratchScope_SCRATCH_SCOPE_GLOBAL,
+		}))
+		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "%v", err)
+
+		// Authenticated member without permission is rejected with CodePermissionDenied.
+		_, err = scratchClient("ana").ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
+			Scope: pb.ScratchScope_SCRATCH_SCOPE_GLOBAL,
+		}))
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "%v", err)
+
+		// Authorized admin can create and list scratches end-to-end.
+		created, err := scratchClient("bo").CreateScratch(context.Background(), connect.NewRequest(&pb.CreateScratchRequest{
+			Scope:          pb.ScratchScope_SCRATCH_SCOPE_WORKSPACE,
+			WorkspaceId:    ws,
+			Extension:      "txt",
+			InitialContent: []byte("network ok"),
+		}))
+		require.NoError(t, err)
+		assert.Equal(t, "scratch.txt", created.Msg.Entry.Ref.Name)
+
+		listed, err := scratchClient("bo").ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
+			Scope:       pb.ScratchScope_SCRATCH_SCOPE_WORKSPACE,
+			WorkspaceId: ws,
+		}))
+		require.NoError(t, err)
+		require.Len(t, listed.Msg.Entries, 1)
+	})
 
 	cancel()
 	select {

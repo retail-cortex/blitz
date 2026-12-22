@@ -22,6 +22,7 @@ import {
   mdiHelpCircleOutline,
   mdiImageOutline,
   mdiMagnify,
+  mdiNoteTextOutline,
   mdiRecordCircleOutline,
   mdiRobotOutline,
   mdiSourcePull,
@@ -31,25 +32,27 @@ import {
   mdiWrenchOutline,
 } from "@mdi/js";
 
-/** A web or context chip's icon: PR, issue, citation, review comment, picked element, console, database, query, or web page (Implements: DESK-08, DSK-116, DESK-03, DSK-120, DESK-09, DSK-122, DESK-11, DSK-125). */
+/** A web or context chip's icon: PR, issue, citation, review comment, picked element, scratch, console, database, query, or web page (Implements: DESK-08, DSK-116, DESK-03, DSK-120, DESK-09, DSK-122, DESK-11, DSK-125, SCR-12). */
 export const webIcon = (kind: string) =>
-  kind === "pull_request"
-    ? mdiSourcePull
-    : kind === "issue"
-      ? mdiRecordCircleOutline
-      : kind === "citation"
-        ? mdiFormatQuoteClose
-        : kind === "review_comment"
-          ? mdiCommentTextOutline
-          : kind === "web_element"
-            ? mdiCrosshairsGps
-            : kind === "console"
-              ? mdiConsoleLine
-              : kind === "database"
-                ? mdiDatabaseOutline
-                : kind === "data_query"
-                  ? mdiTableSearch
-                  : mdiWeb;
+  kind === "scratch" || kind === "global_scratch"
+    ? mdiNoteTextOutline
+    : kind === "pull_request"
+      ? mdiSourcePull
+      : kind === "issue"
+        ? mdiRecordCircleOutline
+        : kind === "citation"
+          ? mdiFormatQuoteClose
+          : kind === "review_comment"
+            ? mdiCommentTextOutline
+            : kind === "web_element"
+              ? mdiCrosshairsGps
+              : kind === "console"
+                ? mdiConsoleLine
+                : kind === "database"
+                  ? mdiDatabaseOutline
+                  : kind === "data_query"
+                    ? mdiTableSearch
+                    : mdiWeb;
 
 /** An attachment's icon by its kind. */
 export function kindIcon(kind: string): string {

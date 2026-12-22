@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	pings "github.com/retail-cortex/blitz/pkg/activity"
@@ -31,6 +32,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine"
 	"github.com/retail-cortex/blitz/pkg/engine/workers"
 	"github.com/retail-cortex/blitz/pkg/images"
+	"github.com/retail-cortex/blitz/pkg/scratch"
 	"github.com/retail-cortex/blitz/pkg/signin"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 )
@@ -72,14 +74,16 @@ type Server struct {
 	// remoteStatus returns live remote-control bridge connectivity for GetServiceInfo (REM-03).
 	remoteStatus func() *pb.RemoteBridgeStatus
 
-	voice        voices // the open voice conversations
-	mu           sync.Mutex
-	workspaces   map[string]*workspace // by canonical directory
-	opening      map[string]*opening   // workspaces being opened, by canonical directory
-	opens        workGroup             // openWorkspace calls, which Close waits for
-	closed       bool
-	procWatchMu  sync.Mutex
-	procWatchers map[chan struct{}]struct{}
+	voice           voices           // the open voice conversations
+	scratches       *scratch.Manager // persistent typed scratch files (SCR-01..SCR-10)
+	scratchWatchers atomic.Int32     // active WatchScratches streams
+	mu              sync.Mutex
+	workspaces      map[string]*workspace // by canonical directory
+	opening         map[string]*opening   // workspaces being opened, by canonical directory
+	opens           workGroup             // openWorkspace calls, which Close waits for
+	closed          bool
+	procWatchMu     sync.Mutex
+	procWatchers    map[chan struct{}]struct{}
 }
 
 // opening is a workspace being opened; done is closed when w or err is set.
@@ -129,6 +133,13 @@ func New(open Opener, opts ...Option) *Server {
 		s.mcpToken = newMCPToken()
 	}
 	s.settings = config.RestartStamp(s.configDir)
+	globalScratchDir := ""
+	if cfg, err := config.Load(s.configDir); err == nil {
+		globalScratchDir = cfg.Scratches.GlobalDir
+	} else {
+		globalScratchDir = os.Getenv("BLITZ_SCRATCH_DIR")
+	}
+	s.scratches = scratch.NewManager(s.configDir, config.ExpandHome(globalScratchDir))
 	return s
 }
 
@@ -144,6 +155,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(pb.NewLanguageServiceHandler(languageService{s}, limit))
 	mux.Handle(pb.NewTerminalServiceHandler(terminalService{s}, limit))
 	mux.Handle(pb.NewVoiceServiceHandler(voiceService{s}, limit))
+	mux.Handle(pb.NewScratchServiceHandler(scratchService{s}, limit))
 	mux.Handle("/mcp", s.mcpHandler())
 	return s.act.track(s.countUse(mux))
 }

@@ -9,6 +9,7 @@ go_library(
     srcs = [
         "added.go",
         "addeddata.go",
+        "addedscratch.go",
         "agentbrowser.go",
         "agentfiles.go",
         "assets.go",
@@ -188,6 +189,7 @@ go_library(
         "//pkg/pdftext",
         "//pkg/plugins",
         "//pkg/redact",
+        "//pkg/scratch",
         "//pkg/secrets",
         "//pkg/secretscan",
         "//pkg/terminal",
@@ -263,6 +265,7 @@ go_test(
     srcs = [
         "added_test.go",
         "addeddata_test.go",
+        "addedscratch_test.go",
         "agentbrowser_test.go",
         "agentfiles_test.go",
         "assets_test.go",
@@ -424,6 +427,7 @@ go_test(
         "//pkg/ostrash",
         "//pkg/plugins",
         "//pkg/redact",
+        "//pkg/scratch",
         "//pkg/secrets",
         "//pkg/terminal",
         "//pkg/textutil",

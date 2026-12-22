@@ -110,6 +110,10 @@ function fakeModel(tabs: Tab[], active: string, states: Map<string, EditorState>
     check: async () => {},
     refreshMeta: async () => {},
     moved: () => {},
+    openScratch: () => {},
+    movedScratch: async () => {},
+    handleScratchEvent: () => {},
+    activeSelection: () => null,
     openWeb: () => "web:1",
     openAgentWeb: () => {},
     setWeb: () => {},
@@ -286,5 +290,199 @@ describe("EditorPane and Preview multi-root support", () => {
     } finally {
       window.removeEventListener(addWebEvent, listener);
     }
+  });
+
+  // Implements: SCR-06, SCR-07, SCR-12, SCR-13
+  it("renders Scratch and Global tab badges, sandbox toggle gating, and >5 MB soft attach warning", async () => {
+    const { ScratchScope } = await import("../gen/blitz/v1/scratch_pb");
+    const { addWebEvent } = await import("../events");
+    const dispatched: import("../events").AddWebDetail[] = [];
+    const listener = (e: Event) => dispatched.push((e as CustomEvent<import("../events").AddWebDetail>).detail);
+    window.addEventListener(addWebEvent, listener);
+    try {
+      const wsPath = "scratch:workspace:query.sql";
+      const globPath = "scratch:global:notes.md";
+      const states = new Map<string, EditorState>([
+        [wsPath, EditorState.create({ doc: "SELECT 1;\n" })],
+        [globPath, EditorState.create({ doc: "# Global\n" })],
+      ]);
+      const wsTab: Tab = {
+        path: wsPath,
+        name: "query.sql",
+        loading: false,
+        version: "1",
+        size: 10,
+        binary: false,
+        tooLarge: false,
+        agentRule: "",
+        readOnly: false,
+        dirty: false,
+        scratch: { scope: ScratchScope.WORKSPACE, workspaceId: path.posix.join("/ws", "app"), name: "query.sql" },
+      };
+      const globTab: Tab = {
+        path: globPath,
+        name: "notes.md",
+        loading: false,
+        version: "1",
+        size: 6 * 1024 * 1024, // > 5 MB soft limit (SCR-12)
+        binary: false,
+        tooLarge: false,
+        agentRule: "",
+        readOnly: false,
+        dirty: false,
+        scratch: { scope: ScratchScope.GLOBAL, workspaceId: "", name: "notes.md" },
+      };
+      const onChangeType = vi.fn();
+      const onPromote = vi.fn();
+
+      host = document.body.appendChild(document.createElement("div"));
+      root = createRoot(host);
+      act(() =>
+        root!.render(
+          <SnackbarProvider>
+            <EditorPane
+              model={fakeModel([wsTab, globTab], wsPath, states)}
+              onReveal={() => {}}
+              onChangeScratchType={onChangeType}
+              onPromoteScratch={onPromote}
+            />
+          </SnackbarProvider>,
+        ),
+      );
+
+      // Workspace tab has Scratch badge only; Global tab has both Scratch and Global badges (§5.1).
+      const tabs = [...host.querySelectorAll<HTMLElement>('.editor-tab[role="tab"]')];
+      expect([...tabs[0].querySelectorAll(".scratch-tab-badge")].map((b) => b.textContent)).toEqual([t("desktop.scratches.badge")]);
+      expect([...tabs[1].querySelectorAll(".scratch-tab-badge")].map((b) => b.textContent)).toEqual([
+        t("desktop.scratches.badge"),
+        t("desktop.scratches.badge_global"),
+      ]);
+
+      // Workspace scratch: sandbox read-only toggle is enabled and reflected in attached block (SCR-12, SCR-13).
+      const sandboxToggle = host.querySelector<HTMLInputElement>('.scratch-sandbox-toggle input[type="checkbox"]')!;
+      expect(sandboxToggle.disabled).toBe(false);
+      act(() => sandboxToggle.click());
+
+      const attachBtn = [...host.querySelectorAll<HTMLButtonElement>(".editor-head button")].find((b) =>
+        b.textContent?.includes(t("desktop.scratches.attach")),
+      )!;
+      act(() => attachBtn.click());
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0].block?.kind).toBe("scratch");
+      expect(dispatched[0].block?.url).toBe("scratch:workspace:query.sql?sandbox_read_only=true");
+      expect(dispatched[0].block?.title).toBe("query.sql");
+
+      // Switch to global scratch (>5 MB): sandbox toggle is disabled (SCR-13) and attach prompts soft warning (SCR-12).
+      act(() =>
+        root!.render(
+          <SnackbarProvider>
+            <EditorPane
+              model={fakeModel([wsTab, globTab], globPath, states)}
+              onReveal={() => {}}
+              onChangeScratchType={onChangeType}
+              onPromoteScratch={onPromote}
+            />
+          </SnackbarProvider>,
+        ),
+      );
+      const globalSandboxToggle = host.querySelector<HTMLInputElement>('.scratch-sandbox-toggle input[type="checkbox"]')!;
+      expect(globalSandboxToggle.disabled).toBe(true);
+
+      const globalAttachBtn = [...host.querySelectorAll<HTMLButtonElement>(".editor-head button")].find((b) =>
+        b.textContent?.includes(t("desktop.scratches.attach")),
+      )!;
+      act(() => globalAttachBtn.click());
+      // Not dispatched yet — waiting on >5 MB soft warning confirmation dialog.
+      expect(dispatched).toHaveLength(1);
+      expect(document.body.textContent).toContain(t("desktop.scratches.large_attach_title"));
+
+      const confirmAttach = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes(t("desktop.scratches.large_attach_confirm")),
+      )!;
+      act(() => confirmAttach.click());
+      expect(dispatched).toHaveLength(2);
+      expect(dispatched[1].block?.kind).toBe("global_scratch");
+      expect(dispatched[1].block?.url).toBe("scratch:global:notes.md");
+      expect(dispatched[1].block?.title).toBe("notes.md");
+    } finally {
+      window.removeEventListener(addWebEvent, listener);
+    }
+  });
+
+  it("resets scroll to top for newly opened tabs and restores per-tab source scroll", () => {
+    const mkTab = (name: string): Tab => ({
+      path: path.posix.join("/ws", "app", name),
+      name,
+      loading: false,
+      version: "1",
+      size: 20,
+      binary: false,
+      tooLarge: false,
+      agentRule: "",
+      readOnly: false,
+      dirty: false,
+    });
+    const t1 = mkTab("a.ts");
+    const t2 = mkTab("b.ts");
+    const states = new Map([
+      [t1.path, EditorState.create({ doc: "line1\nline2\n" })],
+      [t2.path, EditorState.create({ doc: "other1\nother2\n" })],
+    ]);
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <SnackbarProvider>
+          <EditorPane model={fakeModel([t1], t1.path, states)} onReveal={() => {}} />
+        </SnackbarProvider>,
+      ),
+    );
+
+    const scroller = host.querySelector<HTMLElement>(".cm-scroller");
+    expect(scroller).not.toBeNull();
+    scroller!.scrollTop = 240;
+    scroller!.scrollLeft = 18;
+
+    // Opening a second tab starts at the top (0, 0) instead of inheriting tab 1's scroll.
+    act(() =>
+      root!.render(
+        <SnackbarProvider>
+          <EditorPane model={fakeModel([t1, t2], t2.path, states)} onReveal={() => {}} />
+        </SnackbarProvider>,
+      ),
+    );
+    expect(scroller!.scrollTop).toBe(0);
+    expect(scroller!.scrollLeft).toBe(0);
+
+    // Switching back to tab 1 restores its saved scroll position.
+    act(() =>
+      root!.render(
+        <SnackbarProvider>
+          <EditorPane model={fakeModel([t1, t2], t1.path, states)} onReveal={() => {}} />
+        </SnackbarProvider>,
+      ),
+    );
+    expect(scroller!.scrollTop).toBe(240);
+    expect(scroller!.scrollLeft).toBe(18);
+
+    // Closing tab 1 clears its saved scroll position so reopening it starts at the top.
+    act(() =>
+      root!.render(
+        <SnackbarProvider>
+          <EditorPane model={fakeModel([t2], t2.path, states)} onReveal={() => {}} />
+        </SnackbarProvider>,
+      ),
+    );
+    expect(scroller!.scrollTop).toBe(0);
+    act(() =>
+      root!.render(
+        <SnackbarProvider>
+          <EditorPane model={fakeModel([t2, t1], t1.path, states)} onReveal={() => {}} />
+        </SnackbarProvider>,
+      ),
+    );
+    expect(scroller!.scrollTop).toBe(0);
+    expect(scroller!.scrollLeft).toBe(0);
   });
 });

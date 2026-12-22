@@ -286,6 +286,7 @@ var DefaultLSPServers = map[string]LSPServerConfig{
 	"typescript": {Command: []string{"typescript-language-server", "--stdio"}, Extensions: []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}},
 	"python":     {Command: []string{"pyright-langserver", "--stdio"}, Extensions: []string{".py"}},
 	"rust":       {Command: []string{"rust-analyzer"}, Extensions: []string{".rs"}},
+	"r":          {Command: []string{"R", "--slave", "--no-save", "--no-restore", "-e", "languageserver::run()"}, Extensions: []string{".r", ".rmd", ".qmd", ".rprofile"}},
 }
 
 // LSPServers are the language servers in force: the built-in ones with

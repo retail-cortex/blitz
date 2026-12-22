@@ -20,9 +20,10 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { applyUserLanguage, t, useLanguage } from "./i18n";
 import { message, reason } from "./errors";
 import { globalHome } from "./workersOverview";
-import { compose, goToFileEvent, loadSession, openDocsEvent, openSettingsEvent, searchWorkspaceEvent, showLicenseEvent, showUsageEvent, showView } from "./events";
+import { compose, goToFileEvent, loadSession, newScratch, openDocsEvent, openSettingsEvent, searchWorkspaceEvent, showLicenseEvent, showUsageEvent, showView } from "./events";
 import { DocsDrawer, type DocsAt } from "./docs/DocsDrawer";
 import { UnsavedDialog } from "./files/EditorPane";
+import { GlobalScratchHost } from "./files/GlobalScratchDrawer";
 import { LicenseDrawer } from "./LicenseDrawer";
 import { UsageDrawer } from "./UsageDrawer";
 import { FlowRunAlerts } from "./FlowRunAlerts";
@@ -257,7 +258,12 @@ function Shell() {
   // makes the window full screen.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.altKey && (e.key.toLowerCase() === "n" || e.code === "KeyN")) {
+        // Implements: SCR-01 — Cmd/Ctrl+Shift+Alt+N opens New Scratch File (Workspace or Global fallback).
+        e.preventDefault();
+        const dir = activeDir.current;
+        newScratch({ dir: dir || undefined, scope: dir ? "workspace" : "global" });
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setSearchOpen({ query: "" });
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -472,6 +478,7 @@ function Shell() {
         <FlowRunAlerts />
         {searchOpen !== null && prefs.active && <SearchDialog dir={prefs.active} initialQuery={searchOpen.query} initialSources={searchOpen.sources} initialFolder={searchOpen.folder} onClose={() => setSearchOpen(null)} />}
         {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onOpenWorkspace={open} onSettings={(section = "appearance", scope) => openSettings(section, scope)} />}
+        {service.state === "up" && <GlobalScratchHost hasWorkspace={open_.length > 0} />}
         {confirmClose && (
           <Dialog
             title={t("desktop.app.stop_close.title")}

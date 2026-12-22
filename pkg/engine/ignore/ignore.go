@@ -76,11 +76,24 @@ var cacheOrClutterDirs = map[string]bool{
 	".direnv":            true,
 	".devenv":            true,
 	".sass-cache":        true,
+	".Rproj.user":        true,
+	".quarto":            true,
+	"_freeze":            true,
+	"rsconnect":          true,
 	"logs":               true,
 	"traces":             true,
 	"test-results":       true,
 	"playwright-report":  true,
 	"blob-report":        true,
+}
+
+var cacheOrClutterSubtrees = map[string]bool{
+	"renv/library": true,
+	"renv/staging": true,
+	"renv/cache":   true,
+	"renv/sandbox": true,
+	"packrat/lib":  true,
+	"packrat/src":  true,
 }
 
 // IsCacheOrClutterDir reports whether name is a VCS, dependency, build output,
@@ -92,19 +105,25 @@ func IsCacheOrClutterDir(name string) bool {
 	return strings.HasPrefix(name, "bazel-") ||
 		strings.HasPrefix(name, ".bazel") ||
 		strings.HasPrefix(name, ".cache") ||
-		strings.HasSuffix(name, ".egg-info")
+		strings.HasSuffix(name, ".egg-info") ||
+		strings.HasSuffix(name, ".Rcheck")
 }
 
 // IsCacheOrClutterPath reports whether relSlashPath contains any cache or
-// clutter directory segment, or is under .agents/scratch.
+// clutter directory segment, is under .agents/scratch, or is inside an R
+// package library/cache subtree (such as renv/library or packrat/lib).
 func IsCacheOrClutterPath(relSlashPath string) bool {
 	p := strings.ReplaceAll(relSlashPath, "\\", "/")
 	p = strings.TrimPrefix(p, "./")
 	if p == ".agents/scratch" || strings.HasPrefix(p, ".agents/scratch/") {
 		return true
 	}
-	for _, seg := range strings.Split(p, "/") {
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
 		if IsCacheOrClutterDir(seg) {
+			return true
+		}
+		if i+1 < len(segs) && cacheOrClutterSubtrees[seg+"/"+segs[i+1]] {
 			return true
 		}
 	}
@@ -133,7 +152,7 @@ var traceOrLogExts = map[string]bool{
 func IsTraceOrLogFile(relSlashPath string) bool {
 	p := strings.ReplaceAll(relSlashPath, "\\", "/")
 	base := strings.ToLower(path.Base(p))
-	if base == "coverage.dat" || base == "lcov.info" {
+	if base == "coverage.dat" || base == "lcov.info" || base == ".rhistory" {
 		return true
 	}
 	if strings.Contains(base, ".log.") {
@@ -164,6 +183,11 @@ var dataExts = map[string]bool{
 	".npz":     true,
 	".pkl":     true,
 	".pickle":  true,
+	".rdata":   true,
+	".rda":     true,
+	".rds":     true,
+	".rdb":     true,
+	".rdx":     true,
 	".xlsx":    true,
 	".xls":     true,
 	".ods":     true,

@@ -6,7 +6,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"github.com/retail-cortex/blitz/pkg/api"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +14,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/retail-cortex/blitz/pkg/api"
+	"github.com/retail-cortex/blitz/pkg/config"
 )
 
 // ShellSandboxMode selects OS-level sandboxing for shell commands.
@@ -35,6 +37,17 @@ type OSSandboxSpec struct {
 	Mode         ShellSandboxMode
 	WritableDirs []string // canonical absolute directories
 	ReadOnlyDirs []string // never writable, even when inside a writable dir
+	// ScratchReadOnlyDir, when non-empty, is the canonical path to the
+	// workspace's scratches directory explicitly mounted read-only for a turn
+	// (Implements: SCR-13). It is never writable and never holds global scratches.
+	ScratchReadOnlyDir string
+	// WorkspaceScratchDir, when non-empty, restricts opt-in read-only scratch
+	// mounting (ScratchReadOnlyDir or WithScratchReadOnlyDir) to this single
+	// workspace's canonical scratches directory (Implements: SCR-13).
+	WorkspaceScratchDir string
+	// GlobalScratchDir is the configured global scratches directory, which is
+	// never mounted into the OS sandbox (Implements: SCR-13).
+	GlobalScratchDir string
 	// ScanDirs are the directories walked on Linux to discover relative or
 	// bare-name blocked paths (e.g. workspace roots). When nil, WritableDirs
 	// + ReadOnlyDirs are scanned.
@@ -49,6 +62,82 @@ type OSSandboxSpec struct {
 	// setLimitWarning lets a platform wrapper register a read-only callback
 	// exposing tripped scan caps without altering nativeSandbox signatures.
 	setLimitWarning func(func() string)
+}
+
+type scratchReadOnlyDirKey struct{}
+
+// WithScratchReadOnlyDir opts sandboxed commands executed with ctx into
+// read-only access to dir (the current workspace's scratches directory) for
+// one turn (Implements: SCR-13). Global scratches and other workspaces'
+// scratches are rejected by the OS sandbox.
+func WithScratchReadOnlyDir(ctx context.Context, dir string) context.Context {
+	if strings.TrimSpace(dir) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, scratchReadOnlyDirKey{}, dir)
+}
+
+func scratchReadOnlyDirFrom(ctx context.Context) string {
+	dir, _ := ctx.Value(scratchReadOnlyDirKey{}).(string)
+	return dir
+}
+
+// effectiveScratchReadOnlyDir returns the validated canonical read-only
+// workspace scratch directory for a command under ctx, preferring an explicit
+// per-turn context grant over spec.ScratchReadOnlyDir (Implements: SCR-13).
+func effectiveScratchReadOnlyDir(spec OSSandboxSpec, ctx context.Context) string {
+	if dir := scratchReadOnlyDirFrom(ctx); dir != "" {
+		turnSpec := spec
+		turnSpec.ScratchReadOnlyDir = dir
+		return resolvedScratchReadOnlyDir(turnSpec)
+	}
+	return resolvedScratchReadOnlyDir(spec)
+}
+
+// resolvedScratchReadOnlyDir validates spec.ScratchReadOnlyDir and returns its
+// canonical absolute path when eligible for opt-in read-only mounting, or ""
+// otherwise (Implements: SCR-13). Global scratches and other workspaces'
+// scratches are always rejected.
+func resolvedScratchReadOnlyDir(spec OSSandboxSpec) string {
+	raw := strings.TrimSpace(spec.ScratchReadOnlyDir)
+	if raw == "" {
+		return ""
+	}
+	dir := canonicalPath(raw)
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+	if global := canonicalPath(spec.GlobalScratchDir); global != "" && pathEqualOrUnder(dir, global) {
+		return ""
+	}
+	if defGlobal := canonicalPath(config.GlobalScratchDir("", "")); defGlobal != "" && pathEqualOrUnder(dir, defGlobal) {
+		return ""
+	}
+	if allowed := canonicalPath(spec.WorkspaceScratchDir); allowed != "" && dir != allowed {
+		return ""
+	}
+	return dir
+}
+
+func canonicalPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = filepath.Clean(config.ExpandHome(p))
+	if real, err := resolveExistingPrefix(p); err == nil {
+		return filepath.Clean(real)
+	}
+	return p
+}
+
+func pathEqualOrUnder(p, base string) bool {
+	if p == "" || base == "" {
+		return false
+	}
+	p = filepath.Clean(p)
+	base = filepath.Clean(base)
+	return p == base || strings.HasPrefix(p, base+string(filepath.Separator))
 }
 
 // scanRoots returns the directories to walk for blocked-path discovery.
@@ -247,6 +336,13 @@ func seatbeltProfile(spec OSSandboxSpec) string {
 			fmt.Fprintf(&sb, "  (regex #\"%s\")\n", strings.ReplaceAll(re, `"`, `\"`))
 		}
 		sb.WriteString(")\n")
+	}
+	if scratchRO := resolvedScratchReadOnlyDir(spec); scratchRO != "" {
+		// Implements: SCR-13 — opt-in read-only access to this workspace's
+		// scratches directory only; writes remain denied, and global/other
+		// workspace scratches remain blocked by the deny rules above.
+		fmt.Fprintf(&sb, "(allow file-read*\n  (subpath %s)\n)\n", sbplString(scratchRO))
+		fmt.Fprintf(&sb, "(deny file-write*\n  (subpath %s)\n)\n", sbplString(scratchRO))
 	}
 	if !spec.AllowNetwork {
 		sb.WriteString("(deny network*)\n(allow network* (remote unix-socket))\n")

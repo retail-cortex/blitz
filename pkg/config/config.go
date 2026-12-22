@@ -118,6 +118,8 @@ type Config struct {
 	// (a "provider/" prefix is ignored). They win over the global
 	// temperature and max_tokens. Set with /model_settings.
 	ModelSettings map[string]ModelSettings `toml:"model_settings"`
+	// Scratches configures persistent typed scratch files (.agents/specs/020-scratch-pad.md).
+	Scratches ScratchesConfig `toml:"scratches"`
 
 	// Dir is the settings directory this was loaded from ("" for none).
 	Dir string `toml:"-"`

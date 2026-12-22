@@ -311,3 +311,48 @@ func TestPyright(t *testing.T) {
 		assert.Contains(t, labels, "path")
 	}
 }
+
+// TestRManagerExtensionsAndTrust checks R extensions (.R, .Rmd, .qmd, .Rprofile),
+// RepoCode reporting, and untrusted-to-trusted restart through the public API.
+func TestRManagerExtensionsAndTrust(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".Rprofile"), []byte("# init\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "renv", "library", "R-4.3", "x86_64-pc-linux-gnu", "dplyr"), 0o755))
+
+	var launches [][]string
+	var envs [][]string
+	launch := func(ctx context.Context, root string, argv, env []string) (lsp.Process, error) {
+		launches = append(launches, append([]string(nil), argv...))
+		envs = append(envs, append([]string(nil), env...))
+		return inProcess(ctx, root, argv, env)
+	}
+	m := lsp.NewManager(dir, []lsp.Server{{
+		Language:   "r",
+		Command:    []string{"R", "--slave", "--no-save", "--no-restore", "-e", "languageserver::run()"},
+		Extensions: []string{".r", ".rmd", ".qmd", ".rprofile"},
+	}}, launch)
+	defer m.Close()
+
+	assert.Equal(t, []string{".Rprofile"}, m.RepoCode())
+
+	for _, name := range []string{"analysis.R", "report.Rmd", "slides.qmd", ".Rprofile"} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(dir, name)
+			require.NoError(t, os.WriteFile(p, []byte("x <- 1\n"), 0o644))
+			_, err := m.Diagnostics(context.Background(), p, 5*time.Second)
+			require.NoError(t, err)
+		})
+	}
+	require.Len(t, launches, 1, "one R server shared across extensions in the same root")
+	assert.Contains(t, launches[0], "--no-init-file")
+	require.Len(t, envs[0], 1)
+	assert.True(t, strings.HasPrefix(envs[0][0], "R_LIBS_USER="))
+
+	m.TrustRepoCode(func() bool { return true })
+	require.NoError(t, m.Restart("r"))
+	_, err = m.Diagnostics(context.Background(), filepath.Join(dir, "analysis.R"), 5*time.Second)
+	require.NoError(t, err)
+	require.Len(t, launches, 2)
+	assert.NotContains(t, launches[1], "--no-init-file")
+}

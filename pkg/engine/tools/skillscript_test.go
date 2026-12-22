@@ -539,6 +539,7 @@ func TestBuiltinLanguageSkillsAuditEndToEnd(t *testing.T) {
 		"index.ts":         "export function greet(name: string): string { return name; }\n",
 		"Button.tsx":       "export function Button() { return <button type='button'>Save</button>; }\n",
 		"queries/list.sql": "SELECT id FROM users ORDER BY id LIMIT 10;\n",
+		"R/hello.R":        "hello <- function(name) {\n  paste0('hi ', name)\n}\n",
 	} {
 		p := filepath.Join(wsDir, name)
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
@@ -557,6 +558,7 @@ func TestBuiltinLanguageSkillsAuditEndToEnd(t *testing.T) {
 		"typescript": "typescript.audit",
 		"react":      "react.audit",
 		"sql":        "sql.audit",
+		"r":          "r.audit",
 	} {
 		t.Run(skillName, func(t *testing.T) {
 			out := runner.Run(context.Background(), RunSkillScriptInput{Skill: skillName, Script: "audit"})

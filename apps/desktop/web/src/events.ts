@@ -409,3 +409,44 @@ export interface OpenSiftConfigDetail {
 export function openSiftConfig(detail: OpenSiftConfigDetail) {
   window.dispatchEvent(new CustomEvent(openSiftConfigEvent, { detail }));
 }
+
+/** Event that opens the New Scratch File picker or creates a rotating scratch buffer (Implements: SCR-01, SCR-02, SCR-04, SCR-10). */
+export const newScratchEvent = "blitz:new-scratch";
+/** Payload for creating a new scratch file or buffer. */
+export interface NewScratchDetail {
+  dir?: string;
+  scope?: "workspace" | "global";
+  buffer?: boolean;
+}
+/** Asks the active workspace (or global project-less fallback) to create a new scratch file or buffer; returns true if handled. */
+export function newScratch(detail: NewScratchDetail = {}): boolean {
+  return !window.dispatchEvent(new CustomEvent(newScratchEvent, { detail, cancelable: true }));
+}
+
+/** Event that opens an existing workspace or global scratch file in the editor (Implements: SCR-01, SCR-02). */
+export const openScratchEvent = "blitz:open-scratch";
+/** Payload identifying a scratch file to open. */
+export interface OpenScratchDetail {
+  dir?: string;
+  scope: "workspace" | "global";
+  name: string;
+}
+/** Asks the active workspace (or global fallback) to open a scratch file in the editor; returns true if handled. */
+export function openScratch(detail: OpenScratchDetail): boolean {
+  return !window.dispatchEvent(new CustomEvent(openScratchEvent, { detail, cancelable: true }));
+}
+
+/** Event that opens "Change Language / Type" for the active scratch tab (Implements: SCR-06). */
+export const changeScratchTypeEvent = "blitz:change-scratch-type";
+/** Requests changing the active scratch file's language/type. */
+export function changeScratchType(detail: { dir?: string } = {}) {
+  window.dispatchEvent(new CustomEvent(changeScratchTypeEvent, { detail }));
+}
+
+/** Event that deletes the active scratch tab from Command Palette (Implements: SCR-08). */
+export const deleteScratchEvent = "blitz:delete-scratch";
+/** Requests deleting the active scratch file. */
+export function deleteScratch(detail: { dir?: string } = {}) {
+  window.dispatchEvent(new CustomEvent(deleteScratchEvent, { detail }));
+}
+

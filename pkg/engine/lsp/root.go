@@ -22,6 +22,18 @@ var rootMarkers = map[string][][]string{
 	"typescript": {{"tsconfig.json", "jsconfig.json", "package.json"}},
 	"python":     {{"pyrightconfig.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile", ".venv", "venv"}},
 	"rust":       {{"Cargo.toml"}},
+	"r":          {{"*.Rproj", "DESCRIPTION", "renv.lock", "packrat.lock", "_quarto.yml", "_quarto.yaml", ".Rprofile"}},
+}
+
+// hasMarker reports whether dir holds a file or folder matching marker
+// (an exact name, or a glob pattern such as "*.Rproj").
+func hasMarker(dir, marker string) bool {
+	if strings.ContainsAny(marker, "*?[") {
+		matches, err := filepath.Glob(filepath.Join(dir, marker))
+		return err == nil && len(matches) > 0
+	}
+	_, err := os.Stat(filepath.Join(dir, marker))
+	return err == nil
 }
 
 // projectRoot is the folder language's server for path runs in: the
@@ -40,7 +52,7 @@ func (m *Manager) projectRoot(language, path string) string {
 	for _, tier := range tiers {
 		for d := dir; ; d = filepath.Dir(d) {
 			for _, f := range tier {
-				if _, err := os.Stat(filepath.Join(d, f)); err == nil {
+				if hasMarker(d, f) {
 					return d
 				}
 			}
@@ -139,6 +151,77 @@ func (m *Manager) pythonPath(root string) string {
 func isFile(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && !st.IsDir()
+}
+
+// isDir reports whether path is a directory (or a link to one).
+func isDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
+// hasSubdir reports whether dir contains at least one subdirectory (following
+// symlinks, since renv links packages from its cache).
+func hasSubdir(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() || isDir(filepath.Join(dir, e.Name())) {
+			return true
+		}
+	}
+	return false
+}
+
+// rLibPaths returns project-local R library directories found walking from
+// root up to m.root: renv 0.x (renv/library/R-*/<platform>) and renv 1.x
+// (renv/library/<os>/R-*/<platform>) directories containing package subdirs,
+// plus packrat libraries (packrat/lib/<platform>/<R-version>).
+func (m *Manager) rLibPaths(root string) []string {
+	var paths []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	for d := root; within(m.root, d); d = filepath.Dir(d) {
+		for _, pattern := range []string{
+			filepath.Join(d, "renv", "library", "R-*", "*"),
+			filepath.Join(d, "renv", "library", "*", "R-*", "*"),
+		} {
+			matches, _ := filepath.Glob(pattern)
+			for _, p := range matches {
+				if isDir(p) && hasSubdir(p) {
+					add(p)
+				}
+			}
+		}
+		packrat, _ := filepath.Glob(filepath.Join(d, "packrat", "lib", "*", "*"))
+		for _, p := range packrat {
+			if isDir(p) {
+				add(p)
+			}
+		}
+		if d == m.root || filepath.Dir(d) == d {
+			break
+		}
+	}
+	return paths
+}
+
+// rRepoCode lists workspace files that R runs automatically on startup
+// (.Rprofile, renv/activate.R), for repo-code trust prompts (VE-43a).
+func (m *Manager) rRepoCode() []string {
+	var out []string
+	for _, rel := range []string{".Rprofile", filepath.Join("renv", "activate.R")} {
+		if isFile(filepath.Join(m.root, rel)) {
+			out = append(out, filepath.ToSlash(rel))
+		}
+	}
+	return out
 }
 
 // isTSLib reports whether lib is a TypeScript install's lib folder.

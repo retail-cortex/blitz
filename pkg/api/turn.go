@@ -283,12 +283,14 @@ var ErrUnsupportedMedia = errors.New("the model can't take this file")
 var ErrSteerTooLate = errors.New("the turn has ended: send it as the next prompt")
 
 // ContextBlock is content the user added to a turn from elsewhere: the
-// desktop app's web preview, or one of the workspace's databases.
+// desktop app's web preview, one of the workspace's databases, or a scratch
+// file (Implements: SCR-12, SCR-13).
 type ContextBlock struct {
 	// Kind is what it is: "web_page", "web_selection", "console",
-	// "database" (a connection: its schema is read for the turn) or
+	// "database" (a connection: its schema is read for the turn),
 	// "data_query" (a query's result, Text the table as JSON:
-	// spec_059_data DAT-41, DAT-42).
+	// spec_059_data DAT-41, DAT-42), "scratch" (workspace scratch file,
+	// falling back to global), or "global_scratch" (global scratch file).
 	Kind string
 	// URL is where it came from, and Title the page's title.
 	URL, Title string
@@ -298,4 +300,8 @@ type ContextBlock struct {
 	// Connection is a database or data_query block's connection (one of
 	// the workspace's databases); Statement the query's SQL.
 	Connection, Statement string
+	// SandboxReadOnly, when true on a workspace-scoped "scratch" block,
+	// opts the turn's OS sandbox into read-only access to the workspace's
+	// scratches directory (Implements: SCR-13). Ignored for global scratches.
+	SandboxReadOnly bool
 }

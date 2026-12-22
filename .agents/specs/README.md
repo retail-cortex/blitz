@@ -23,3 +23,4 @@ Blitz is a zero-gimmick, high-performance Go coding agent (kind: software) compr
 - [017-skill-evals-parity.md](017-skill-evals-parity.md) — Skill Evals parity: AI eval & scenario drafting for skills, Studio coverage discovery, and post-run skill instruction refinement.
 - [018-sift-artifact-targets.md](018-sift-artifact-targets.md) — SIFT artifact-wide targets (`agent:`, `skill:`, `script:`, `eval:`, `scenarios:`, `rule:`, `guardrail:`, `workflow:`, `worker:`, `command:`), Meta-Eval anti-reward-hacking, and quote-aware `/si` parsing.
 - [019-sift-studio-and-events.md](019-sift-studio-and-events.md) — Daemon-owned background SIFT runs (`WatchSelfImproveRun`), live Desktop eventing (`SelfImproveCard`, Status Bar pill), SIFT Configuration Panel, and Studio integration.
+- [020-scratch-pad.md](020-scratch-pad.md) — Persistent, typed scratch files scoped to workspace or global, served via `ScratchService` with Desktop, CLI, and sandboxed agent integration.

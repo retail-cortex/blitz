@@ -67,7 +67,7 @@ func (f *Finder) add(id string, e Evidence) {
 	f.Found[id] = append(list, e)
 }
 
-var testRE = regexp.MustCompile(`(?i)(^|/)(tests?|__tests__|spec|specs)/|[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]*$`)
+var testRE = regexp.MustCompile(`(?i)(^|/)(tests?|__tests__|spec|specs)/|[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]*$|(^|/)test-[^/]*\.r$`)
 
 // EvidenceKind says what a file is to a requirement: a test, a document,
 // or code (anything else: scripts, configuration, notebooks).

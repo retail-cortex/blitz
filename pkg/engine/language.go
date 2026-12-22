@@ -148,7 +148,7 @@ func (w *Workspace) TrustRepoCode(trusted bool) error {
 		return err
 	}
 	if m := w.tools.LSP(); m != nil {
-		for _, lang := range []string{"go", "python"} {
+		for _, lang := range []string{"go", "python", "r"} {
 			_ = m.Restart(lang) // one not running is started as it's next needed
 		}
 	}

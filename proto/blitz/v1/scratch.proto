@@ -1,0 +1,171 @@
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+syntax = "proto3";
+
+package blitz.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/retail-cortex/blitz/proto/blitz/v1;blitzv1";
+
+// ScratchScope selects whether a scratch file is scoped to a workspace or global.
+enum ScratchScope {
+  SCRATCH_SCOPE_UNSPECIFIED = 0;
+  SCRATCH_SCOPE_WORKSPACE = 1; // ~/.blitz/workspaces/<workspace-id>/scratches/
+  SCRATCH_SCOPE_GLOBAL = 2; // ~/.blitz/scratches/
+}
+
+// ScratchRef uniquely identifies a scratch file by scope, workspace, and basename.
+message ScratchRef {
+  ScratchScope scope = 1;
+  // Required when scope == SCRATCH_SCOPE_WORKSPACE.
+  string workspace_id = 2;
+  // Basename only (e.g. "scratch.json", "scratch_1.go").
+  string name = 3;
+}
+
+// ScratchEntry describes a scratch file's metadata and resolved path.
+message ScratchEntry {
+  ScratchRef ref = 1;
+  string extension = 2;
+  string language_id = 3;
+  int64 size_bytes = 4;
+  google.protobuf.Timestamp updated_at = 5;
+  // Resolved absolute path on disk (for CLI --edit / path output).
+  string path = 6;
+}
+
+// ListScratchesRequest lists scratch files in a target scope.
+message ListScratchesRequest {
+  ScratchScope scope = 1;
+  string workspace_id = 2; // Required when scope == SCRATCH_SCOPE_WORKSPACE
+}
+
+// ListScratchesResponse returns all scratch entries in the requested scope.
+message ListScratchesResponse {
+  repeated ScratchEntry entries = 1;
+}
+
+// CreateScratchRequest creates a new auto-numbered typed scratch file or rotating buffer.
+message CreateScratchRequest {
+  ScratchScope scope = 1;
+  string workspace_id = 2;
+  string extension = 3; // e.g. "go", "json", "sql", "md"
+  bytes initial_content = 4; // Optional (e.g. "Create from Selection")
+  bool buffer = 5; // SCR-10: allocate rotating buffer_1.txt..buffer_5.txt
+  bool overwrite = 6; // SCR-10: allow clearing non-empty buffer_1.txt on rotation
+}
+
+// CreateScratchResponse returns the newly created scratch entry.
+message CreateScratchResponse {
+  ScratchEntry entry = 1;
+}
+
+// ReadScratchRequest reads a scratch file's content and metadata.
+message ReadScratchRequest {
+  ScratchRef ref = 1;
+}
+
+// ReadScratchResponse returns the scratch entry and its raw bytes.
+message ReadScratchResponse {
+  ScratchEntry entry = 1;
+  bytes content = 2;
+}
+
+// WriteScratchRequest writes updated content to an existing or target scratch file.
+message WriteScratchRequest {
+  ScratchRef ref = 1;
+  bytes content = 2;
+}
+
+// WriteScratchResponse returns the updated scratch metadata after writing.
+message WriteScratchResponse {
+  ScratchEntry entry = 1;
+}
+
+// RenameScratchRequest renames a scratch file and optionally changes its extension/language.
+message RenameScratchRequest {
+  ScratchRef ref = 1;
+  string new_name = 2; // Updating extension changes file type
+}
+
+// RenameScratchResponse returns the renamed scratch metadata.
+message RenameScratchResponse {
+  ScratchEntry entry = 1;
+}
+
+// DeleteScratchRequest deletes a scratch file from disk.
+message DeleteScratchRequest {
+  ScratchRef ref = 1;
+}
+
+// DeleteScratchResponse acknowledges deletion of a scratch file.
+message DeleteScratchResponse {}
+
+// TransferScratchRequest moves or copies a scratch file between Workspace and Global scopes.
+message TransferScratchRequest {
+  ScratchRef source = 1;
+  ScratchScope target_scope = 2;
+  string target_workspace_id = 3; // Required if target_scope == SCRATCH_SCOPE_WORKSPACE
+  bool copy_only = 4;
+}
+
+// TransferScratchResponse returns the resulting entry in the destination scope.
+message TransferScratchResponse {
+  ScratchEntry entry = 1;
+}
+
+// PromoteScratchRequest moves or copies a scratch file into a workspace's Git repository.
+message PromoteScratchRequest {
+  ScratchRef ref = 1;
+  string workspace_id = 2;
+  string target_relative_path = 3; // Path inside the workspace repo
+  bool copy_only = 4;
+}
+
+// PromoteScratchResponse returns the workspace-relative path written inside the repository.
+message PromoteScratchResponse {
+  string workspace_relative_path = 1;
+}
+
+// WatchScratchesRequest subscribes to filesystem changes for workspace and global scratches.
+message WatchScratchesRequest {
+  string workspace_id = 1; // Streams events for this workspace + global
+}
+
+// WatchScratchesResponse streams a single scratch creation, update, or deletion event.
+message WatchScratchesResponse {
+  // EventType classifies a scratch filesystem change event.
+  enum EventType {
+    EVENT_TYPE_UNSPECIFIED = 0;
+    EVENT_TYPE_CREATED = 1;
+    EVENT_TYPE_UPDATED = 2;
+    EVENT_TYPE_DELETED = 3;
+  }
+  EventType type = 1;
+  ScratchEntry entry = 2;
+}
+
+// ScratchService manages workspace-scoped and global persistent scratch files.
+service ScratchService {
+  // ListScratches lists scratch files for a workspace or global scope.
+  rpc ListScratches(ListScratchesRequest) returns (ListScratchesResponse);
+  // CreateScratch creates the next auto-numbered scratch file or rotating buffer.
+  rpc CreateScratch(CreateScratchRequest) returns (CreateScratchResponse);
+  // ReadScratch reads the contents and metadata of a scratch file.
+  rpc ReadScratch(ReadScratchRequest) returns (ReadScratchResponse);
+  // WriteScratch replaces the contents of a scratch file.
+  rpc WriteScratch(WriteScratchRequest) returns (WriteScratchResponse);
+  // RenameScratch renames a scratch file and/or changes its extension.
+  rpc RenameScratch(RenameScratchRequest) returns (RenameScratchResponse);
+  // DeleteScratch deletes a scratch file from disk.
+  rpc DeleteScratch(DeleteScratchRequest) returns (DeleteScratchResponse);
+  // TransferScratch moves or copies a scratch file between scopes.
+  rpc TransferScratch(TransferScratchRequest) returns (TransferScratchResponse);
+  // PromoteScratch moves or copies a scratch file into a workspace repository.
+  rpc PromoteScratch(PromoteScratchRequest) returns (PromoteScratchResponse);
+
+  // WatchScratches streams filesystem updates so clients stay in sync with CLI/external edits.
+  rpc WatchScratches(WatchScratchesRequest) returns (stream WatchScratchesResponse);
+}

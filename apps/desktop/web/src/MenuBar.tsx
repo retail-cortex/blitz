@@ -22,6 +22,7 @@ import {
   mdiHistory,
   mdiInformationOutline,
   mdiLightningBolt,
+  mdiNotePlusOutline,
   mdiPencilOutline,
   mdiSourceBranch,
   mdiPlusBoxMultipleOutline,
@@ -31,7 +32,7 @@ import {
 } from "@mdi/js";
 import type { ChangesSource } from "./Changes";
 import { canPreview } from "./desktop";
-import { configChanged, openDocs, openWeb, startSetup } from "./events";
+import { configChanged, newScratch, openDocs, openWeb, startSetup } from "./events";
 import { OrgWorkspaceDialog } from "./OrgWorkspaceDialog";
 import { docSections } from "./docs/sections";
 import { t, tn } from "./i18n";
@@ -189,6 +190,11 @@ export function MenuBar({
   };
   const workspaceItems: MenuEntry[] = [
     { label: t("desktop.menu.workspaces.add"), icon: mdiFolderOpenOutline, onSelect: onOpenWorkspace },
+    {
+      label: t("desktop.scratches.new"),
+      icon: mdiNotePlusOutline,
+      onSelect: () => newScratch({ dir: dir || undefined, scope: dir ? "workspace" : "global" }),
+    },
     "divider",
     ...openWorkspaces(prefs).map(
       (w): MenuEntry => ({

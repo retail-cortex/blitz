@@ -162,6 +162,8 @@ func extractNotebook(d DocInput) ([]Node, []Edge) {
 				subNodes, subEdges = extractTSJS(subDoc)
 			case "sql":
 				subNodes, subEdges = extractSQL(subDoc)
+			case "r":
+				subNodes, subEdges = extractR(subDoc)
 			default:
 				subNodes, subEdges = extractPython(subDoc)
 			}

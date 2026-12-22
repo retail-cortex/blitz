@@ -19,6 +19,7 @@ go_library(
         "python-uv/SKILL.md",
         "go/SKILL.md",
         "go/references/architecture.md",
+        "go/references/sdlc.md",
         "go/references/testing.md",
         "python/SKILL.md",
         "python/references/architecture.md",
@@ -32,6 +33,10 @@ go_library(
         "playwright/SKILL.md",
         "blitz/SKILL.md",
         "mermaid/SKILL.md",
+        "r/SKILL.md",
+        "r/references/environments-and-structure.md",
+        "r/references/formatting-and-sdlc.md",
+        "r/references/performance-and-parallelism.md",
     ],
     importpath = "github.com/retail-cortex/blitz/pkg/engine/skills/builtin",
     visibility = [

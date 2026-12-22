@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/config"
@@ -67,25 +68,59 @@ func lspLauncher(env *ExecEnv) lsp.Launcher {
 			cmd.abandon()
 			return nil, err
 		}
-		cmd.Stderr = io.Discard
+		stderr := &stderrTail{}
+		cmd.Stderr = stderr
 		if err := cmd.Start(); err != nil {
 			return nil, err
 		}
-		p := &lspProcess{cmd: cmd, stdin: stdin, stdout: stdout, done: make(chan struct{})}
+		p := &lspProcess{cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr, done: make(chan struct{})}
 		go func() { cmd.Wait(); close(p.done) }()
 		return p, nil
 	}
+}
+
+// maxStderrTail caps captured language server stderr at 4 KB so long-lived
+// servers cannot accumulate unbounded memory while startup errors remain readable.
+const maxStderrTail = 4096
+
+type stderrTail struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *stderrTail) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(p)
+	if n >= maxStderrTail {
+		b.buf = append(b.buf[:0], p[n-maxStderrTail:]...)
+		return n, nil
+	}
+	if excess := len(b.buf) + n - maxStderrTail; excess > 0 {
+		copy(b.buf, b.buf[excess:])
+		b.buf = b.buf[:len(b.buf)-excess]
+	}
+	b.buf = append(b.buf, p...)
+	return n, nil
+}
+
+func (b *stderrTail) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
 }
 
 type lspProcess struct {
 	cmd    *guardedCmd
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
+	stderr *stderrTail
 	done   chan struct{}
 }
 
 func (p *lspProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *lspProcess) Stdout() io.ReadCloser { return p.stdout }
+func (p *lspProcess) Stderr() string        { return p.stderr.String() }
 
 // Stop closes its stdin and, if it doesn't exit, kills its process group.
 func (p *lspProcess) Stop() {
@@ -123,7 +158,7 @@ func NewLSPTool(ws *Workspace, m *lsp.Manager) (tool.Tool, error) {
 	return functiontool.New(
 		functiontool.Config{
 			Name:        "lsp",
-			Description: "Code intelligence from the language's server (gopls, typescript-language-server, pyright, rust-analyzer…): a symbol's definition, its references, hover documentation, workspace symbols by name, a file's outline (AST/symbol tree of types, interfaces, functions, methods and line ranges), or a file's diagnostics. Positions are 1-based lines and columns, as read_file shows them.",
+			Description: "Code intelligence from the language's server (gopls, typescript-language-server, pyright, rust-analyzer, R languageserver…): a symbol's definition, its references, hover documentation, workspace symbols by name, a file's outline (AST/symbol tree of types, interfaces, functions, methods and line ranges), or a file's diagnostics. Positions are 1-based lines and columns, as read_file shows them.",
 		},
 		func(ctx agent.Context, in LSPInput) (LSPOutput, error) {
 			return runLSP(ctx, ws, m, in), nil

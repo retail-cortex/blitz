@@ -11,7 +11,7 @@ import (
 
 // GRPH-11: Capture link/reference edges to workspace files including unindexed
 // data/media targets (.csv, .xlsx, .png, etc.) and materialize stub KindFile nodes.
-var quotedPathRe = regexp.MustCompile(`["'\x60]([^"'\x60\s<>|*?]+\.(?:csv|tsv|xlsx|xls|ods|parquet|json|pdf|docx|png|jpg|jpeg|gif|webp|svg|md|markdown|py|go|ts|tsx|js|jsx|sql|sh|yaml|yml|toml|txt|ipynb))["'\x60]`)
+var quotedPathRe = regexp.MustCompile(`["'\x60]([^"'\x60\s<>|*?]+\.(?i:csv|tsv|xlsx|xls|ods|parquet|json|pdf|docx|png|jpg|jpeg|gif|webp|svg|md|markdown|py|go|ts|tsx|js|jsx|sql|sh|yaml|yml|toml|txt|ipynb|r|rmd|qmd|rnw|rds|rdata|rda))["'\x60]`)
 
 func resolveWorkspaceRef(rootDir, baseDir, raw string) (string, bool) {
 	dest := strings.TrimSpace(strings.ReplaceAll(raw, `\`, "/"))

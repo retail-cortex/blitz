@@ -293,3 +293,188 @@ func TestTsserverLib(t *testing.T) {
 		})
 	}
 }
+
+// R project root detection covers *.Rproj globs, DESCRIPTION, renv.lock,
+// packrat.lock, _quarto.yml/_quarto.yaml, .Rprofile, and workspace fallback.
+func TestRProjectRoot(t *testing.T) {
+	outer := t.TempDir()
+	tree(t, outer, "outer.Rproj", "DESCRIPTION") // above the workspace: never a root
+	root := filepath.Join(outer, "ws")
+	tree(t, root,
+		"proj/analysis.Rproj", "proj/R/model.R",
+		"pkg/DESCRIPTION", "pkg/R/helpers.R",
+		"renvapp/renv.lock", "renvapp/src/run.R",
+		"packratapp/packrat.lock", "packratapp/scripts/fit.R",
+		"quarto-yml/_quarto.yml", "quarto-yml/chapters/intro.qmd",
+		"quarto-yaml/_quarto.yaml", "quarto-yaml/report.qmd",
+		"profiled/.Rprofile", "profiled/sub/script.R",
+		"loose/plot.R",
+	)
+	m := NewManager(root, nil, nil)
+	t.Cleanup(m.Close)
+	for _, tc := range []struct {
+		name, path, want string
+	}{
+		{"Rproj glob", "proj/R/model.R", "proj"},
+		{"DESCRIPTION", "pkg/R/helpers.R", "pkg"},
+		{"renv.lock", "renvapp/src/run.R", "renvapp"},
+		{"packrat.lock", "packratapp/scripts/fit.R", "packratapp"},
+		{"_quarto.yml", "quarto-yml/chapters/intro.qmd", "quarto-yml"},
+		{"_quarto.yaml", "quarto-yaml/report.qmd", "quarto-yaml"},
+		{".Rprofile", "profiled/sub/script.R", "profiled"},
+		{"fallback to workspace root", "loose/plot.R", "."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t,
+				filepath.Join(root, filepath.FromSlash(tc.want)),
+				m.projectRoot("r", filepath.Join(root, filepath.FromSlash(tc.path))),
+			)
+		})
+	}
+}
+
+// rLibPaths finds renv (0.x and 1.x, including symlinked cache packages) and
+// packrat libraries from root up to the workspace root, skipping empty renv dirs.
+func TestRLibPaths(t *testing.T) {
+	outer := t.TempDir()
+	tree(t, outer, "renv/library/R-4.3/x86_64-pc-linux-gnu/outerpkg/") // above workspace: ignored
+	cachePkg := filepath.Join(outer, "renv-cache", "dplyr")
+	require.NoError(t, os.MkdirAll(cachePkg, 0o755))
+
+	root := filepath.Join(outer, "ws")
+	tree(t, root,
+		"v0/renv/library/R-4.3/aarch64-apple-darwin20/ggplot2/DESCRIPTION",
+		"v1/renv/library/macos/R-4.4/aarch64-apple-darwin20/rlang/DESCRIPTION",
+		"empty/renv/library/R-4.3/x86_64-pc-linux-gnu/",
+		"empty/renv/library/R-4.3/x86_64-pc-linux-gnu/.gitignore",
+		"packrat/packrat/lib/x86_64-pc-linux-gnu/4.3.2/MASS/DESCRIPTION",
+		"shared/renv/library/linux-ubuntu-jammy/R-4.3/x86_64-pc-linux-gnu/cli/DESCRIPTION",
+		"shared/sub/DESCRIPTION",
+		"symlinked/renv/library/macos/R-4.4/aarch64-apple-darwin20/",
+		"bare/DESCRIPTION",
+	)
+	require.NoError(t, os.Symlink(cachePkg, filepath.Join(root, "symlinked", "renv", "library", "macos", "R-4.4", "aarch64-apple-darwin20", "dplyr")))
+
+	m := NewManager(root, nil, nil)
+	t.Cleanup(m.Close)
+	for _, tc := range []struct {
+		name, root string
+		want       []string
+	}{
+		{"renv 0.x", "v0", []string{"v0/renv/library/R-4.3/aarch64-apple-darwin20"}},
+		{"renv 1.x", "v1", []string{"v1/renv/library/macos/R-4.4/aarch64-apple-darwin20"}},
+		{"empty renv platform dir skipped", "empty", nil},
+		{"packrat", "packrat", []string{"packrat/packrat/lib/x86_64-pc-linux-gnu/4.3.2"}},
+		{"shared above subproject", "shared/sub", []string{"shared/renv/library/linux-ubuntu-jammy/R-4.3/x86_64-pc-linux-gnu"}},
+		{"renv symlinked cache package", "symlinked", []string{"symlinked/renv/library/macos/R-4.4/aarch64-apple-darwin20"}},
+		{"none", "bare", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var want []string
+			for _, w := range tc.want {
+				want = append(want, filepath.Join(root, filepath.FromSlash(w)))
+			}
+			assert.Equal(t, want, m.rLibPaths(filepath.Join(root, filepath.FromSlash(tc.root))))
+		})
+	}
+}
+
+func TestRCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cmd     []string
+		trusted bool
+		want    []string
+	}{
+		{
+			name: "untrusted R injects --no-init-file",
+			cmd:  []string{"R", "--slave", "--no-save", "-e", "languageserver::run()"},
+			want: []string{"R", "--no-init-file", "--slave", "--no-save", "-e", "languageserver::run()"},
+		},
+		{
+			name:    "trusted R keeps command unchanged",
+			cmd:     []string{"R", "--slave", "-e", "languageserver::run()"},
+			trusted: true,
+			want:    []string{"R", "--slave", "-e", "languageserver::run()"},
+		},
+		{
+			name: "untrusted full path Rscript injects --no-init-file",
+			cmd:  []string{"/usr/local/bin/Rscript", "-e", "languageserver::run()"},
+			want: []string{"/usr/local/bin/Rscript", "--no-init-file", "-e", "languageserver::run()"},
+		},
+		{
+			name: "already has --no-init-file",
+			cmd:  []string{"R", "--no-init-file", "--slave"},
+			want: []string{"R", "--no-init-file", "--slave"},
+		},
+		{
+			name: "already has --vanilla",
+			cmd:  []string{"R", "--vanilla", "-e", "languageserver::run()"},
+			want: []string{"R", "--vanilla", "-e", "languageserver::run()"},
+		},
+		{
+			name: "non-R command unchanged",
+			cmd:  []string{"custom-r-lsp", "--stdio"},
+			want: []string{"custom-r-lsp", "--stdio"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := append([]string(nil), tc.cmd...)
+			assert.Equal(t, tc.want, rCommand(tc.cmd, tc.trusted))
+			assert.Equal(t, orig, tc.cmd, "caller slice not mutated")
+		})
+	}
+}
+
+// Untrusted R servers receive --no-init-file, trusted ones do not, RepoCode
+// surfaces .Rprofile and renv/activate.R (VE-43a), and R_LIBS_USER carries
+// project libraries ahead of any existing R_LIBS_USER.
+func TestRStartupTrustAndEnv(t *testing.T) {
+	root := t.TempDir()
+	tree(t, root,
+		".Rprofile",
+		"renv/activate.R",
+		"renv/library/macos/R-4.4/aarch64-apple-darwin20/dplyr/DESCRIPTION",
+		"main.R",
+	)
+	var mu sync.Mutex
+	var argvs [][]string
+	var envs [][]string
+	rec := &recording{}
+	baseLaunch := rec.launcher()
+	launch := func(ctx context.Context, dir string, argv, env []string) (Process, error) {
+		mu.Lock()
+		argvs = append(argvs, append([]string(nil), argv...))
+		envs = append(envs, append([]string(nil), env...))
+		mu.Unlock()
+		return baseLaunch(ctx, dir, argv, env)
+	}
+	rSrv := Server{
+		Language:   "r",
+		Command:    []string{"R", "--slave", "--no-save", "--no-restore", "-e", "languageserver::run()"},
+		Extensions: []string{".r", ".rmd", ".qmd", ".rprofile"},
+	}
+	m := NewManager(root, []Server{rSrv}, launch)
+	t.Cleanup(m.Close)
+
+	assert.Equal(t, []string{".Rprofile", "renv/activate.R"}, m.RepoCode())
+
+	t.Setenv("R_LIBS_USER", "/global/r/lib")
+	_, err := m.For(context.Background(), filepath.Join(root, "main.R"))
+	require.NoError(t, err)
+
+	m.TrustRepoCode(func() bool { return true })
+	require.NoError(t, m.Restart("r"))
+	t.Setenv("R_LIBS_USER", "")
+	_, err = m.For(context.Background(), filepath.Join(root, "main.R"))
+	require.NoError(t, err)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, argvs, 2)
+	assert.Equal(t, []string{"R", "--no-init-file", "--slave", "--no-save", "--no-restore", "-e", "languageserver::run()"}, argvs[0], "untrusted injects --no-init-file")
+	assert.Equal(t, rSrv.Command, argvs[1], "trusted leaves command unchanged")
+	wantLib := filepath.Join(root, "renv", "library", "macos", "R-4.4", "aarch64-apple-darwin20")
+	assert.Equal(t, []string{"R_LIBS_USER=" + wantLib + string(filepath.ListSeparator) + "/global/r/lib"}, envs[0])
+	assert.Equal(t, []string{"R_LIBS_USER=" + wantLib}, envs[1])
+}

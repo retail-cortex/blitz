@@ -8,16 +8,42 @@
 // changes survive switching views and workspaces.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditorState } from "@codemirror/state";
-import { files } from "../api";
+import { files, scratches } from "../api";
 import { onPreviewState, previewClose } from "../desktop";
 import { errorMeta, message, reason } from "../errors";
 import type { PageReach } from "../events";
+import {
+  ScratchScope,
+  WatchScratchesResponse_EventType,
+  type WatchScratchesResponse,
+} from "../gen/blitz/v1/scratch_pb";
 import { secretCompletion } from "./secretCompletion";
 import { fileState, languageOf, languageSupport, withReadOnly } from "./codemirror";
 import { endLanguageSession, languageExtension, languageSession, type LanguageHooks } from "./language";
+import {
+  extensionFromPath,
+  isScratchPath,
+  parseScratchPath,
+  scratchAutoSaveMs,
+  scratchName,
+  scratchPath,
+  scratchRefFromPath,
+} from "./scratchTabs";
 import { afterClosing } from "./tabMenu";
 import { nameOf } from "./tree";
 import { isWebPath, newWebId, openedPreviews, webId, webPath, webTabName } from "./webTabs";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** Metadata for a scratch file tab (Implements: SCR-01, SCR-02, SCR-05, SCR-08). */
+export interface ScratchTabMeta {
+  scope: ScratchScope;
+  workspaceId: string;
+  name: string;
+  /** Newly created empty scratch; automatically pruned on close if never edited (SCR-08). */
+  pristineEmpty?: boolean;
+}
 
 /** An open file: its tab, the version its text is based on, and what the editor knows about it. */
 export interface Tab {
@@ -40,6 +66,8 @@ export interface Tab {
   conflict?: string;
   /** A web page's tab (path web:<id>, spec_038_electron EL-100), not a file's. */
   web?: WebPage;
+  /** A scratch file tab (path scratch:workspace:<name> or scratch:global:<name>; Implements: SCR-01..SCR-08). */
+  scratch?: ScratchTabMeta;
 }
 
 /** A web tab's page, as its preview last said. */
@@ -94,6 +122,14 @@ export interface EditorModel {
   refreshMeta: () => Promise<void>;
   /** A file was renamed or deleted in the shelf. */
   moved: (from: string, to: string | null) => void;
+  /** Opens a scratch file tab (Implements: SCR-01, SCR-02, SCR-08). */
+  openScratch: (path: string, opts?: { pristineEmpty?: boolean }) => void;
+  /** Updates an open scratch tab after rename, language change, scope transfer, or deletion (Implements: SCR-06, SCR-07, SCR-08). */
+  movedScratch: (fromPath: string, toPath: string | null) => Promise<void>;
+  /** Applies a WatchScratches stream event to open scratch tabs with self-save suppression (Implements: SCR-05). */
+  handleScratchEvent: (ev: WatchScratchesResponse) => void;
+  /** Returns the active editor tab's selected text and file extension, if non-empty (Implements: SCR-04). */
+  activeSelection: () => { text: string; ext: string } | null;
   /** Opens a web page in a tab of its own (spec_038_electron EL-100); returns the tab's path. */
   openWeb: (url: string, profile?: string, reach?: PageReach) => string;
   /** Shows the agent's watched view id as a tab (spec_050_agent_browser AB-03). */
@@ -124,6 +160,9 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
   const [wrap, setWrap] = useState(false);
   const states = useRef(new Map<string, EditorState>());
   const saved = useRef(new Map<string, string>());
+  const scratchTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const lastSavedScratch = useRef(new Map<string, string>());
+  const pristineEmptyRef = useRef(new Set<string>());
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const activeRef = useRef(active);
@@ -136,6 +175,8 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
   useEffect(() => {
     const prev = dirRef.current;
     if (prev === dir) return;
+    for (const timer of scratchTimers.current.values()) clearTimeout(timer);
+    scratchTimers.current.clear();
     byDir.current.set(prev, {
       tabs: tabsRef.current,
       active: activeRef.current,
@@ -167,27 +208,69 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
   const hooks = useRef(language);
   hooks.current = language;
   const openRef = useRef<EditorModel["open"]>(() => {});
+  const saveRef = useRef<EditorModel["save"]>(async () => false);
 
-  // A new editor state for text; its changes mark the tab dirty.
+  const clearScratchTimer = useCallback((path: string) => {
+    const existing = scratchTimers.current.get(path);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      scratchTimers.current.delete(path);
+    }
+  }, []);
+
+  const scheduleScratchSave = useCallback(
+    (path: string) => {
+      clearScratchTimer(path);
+      const timer = setTimeout(() => {
+        scratchTimers.current.delete(path);
+        void saveRef.current(path);
+      }, scratchAutoSaveMs);
+      scratchTimers.current.set(path, timer);
+    },
+    [clearScratchTimer],
+  );
+
+  // A new editor state for text; its changes mark the tab dirty (and trigger 500ms auto-save for scratches; SCR-05).
   const makeState = useCallback(
     async (path: string, text: string, readOnly = false) => {
-      const lang = await languageSupport(path);
+      const isScratch = isScratchPath(path);
+      const langPath = isScratch ? scratchName(path) : path;
+      const lang = await languageSupport(langPath);
       saved.current.set(path, text);
       const h = hooks.current;
-      // A file the editor has no grammar for is coloured by its server (VE-38).
-      const servers = h ? languageExtension(dir, path, { ...h, open: (p, line, column) => openRef.current(p, line, column) }, undefined, !languageOf(path)) : [];
-      const s = fileState(text, lang, {
-        save: () => void save(path),
-        changed: (st) => {
-          const dirty = st.doc.toString() !== saved.current.get(path);
-          if (tabsRef.current.find((t) => t.path === path)?.dirty !== dirty) patch(path, { dirty });
+      // A file the editor has no grammar for is coloured by its server (VE-38); scratches skip LSP.
+      const servers = !isScratch && h ? languageExtension(dir, path, { ...h, open: (p, line, column) => openRef.current(p, line, column) }, undefined, !languageOf(path)) : [];
+      const s = fileState(
+        text,
+        lang,
+        {
+          save: () => void saveRef.current(path),
+          changed: (st) => {
+            const cur = st.doc.toString();
+            const dirty = cur !== saved.current.get(path);
+            if (isScratch) {
+              if (pristineEmptyRef.current.has(path)) {
+                pristineEmptyRef.current.delete(path);
+                const existingTab = tabsRef.current.find((t) => t.path === path);
+                if (existingTab?.scratch?.pristineEmpty) {
+                  patch(path, { scratch: { ...existingTab.scratch, pristineEmpty: false }, dirty });
+                }
+              }
+              if (dirty) scheduleScratchSave(path);
+              else clearScratchTimer(path);
+            }
+            if (tabsRef.current.find((t) => t.path === path)?.dirty !== dirty) patch(path, { dirty });
+          },
         },
-      }, false, [servers, secretCompletion(dir)], true, readOnly);
+        false,
+        [servers, secretCompletion(dir)],
+        true,
+        readOnly,
+      );
       states.current.set(path, s);
       return s;
     },
-    // save is defined below; it's stable while dir is.
-    [dir, patch],
+    [dir, patch, scheduleScratchSave, clearScratchTimer],
   );
 
   // Loads path's text; with keepEdits (a reload because the file changed
@@ -196,6 +279,42 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
   const load = useCallback(
     async (path: string, keepEdits = false) => {
       try {
+        if (isScratchPath(path)) {
+          const ref = scratchRefFromPath(path, dir);
+          if (!ref) throw new Error(`Invalid scratch path: ${path}`);
+          const res = await scratches.readScratch({ ref });
+          if (!mountedRef.current || dirRef.current !== dir) return;
+          const text = decoder.decode(res.content);
+          const now = states.current.get(path)?.doc.toString();
+          if (keepEdits && now !== undefined && now !== saved.current.get(path)) {
+            patch(path, { dirty: true, disk: "changed" });
+            return;
+          }
+          if (text.length > 0) pristineEmptyRef.current.delete(path);
+          lastSavedScratch.current.set(path, text);
+          await makeState(path, text, false);
+          if (!mountedRef.current || dirRef.current !== dir) return;
+          const version = `${res.entry?.updatedAt?.seconds ?? 0n}:${res.entry?.updatedAt?.nanos ?? 0}`;
+          const existing = tabsRef.current.find((t) => t.path === path);
+          const scratchMeta = existing?.scratch
+            ? { ...existing.scratch, pristineEmpty: pristineEmptyRef.current.has(path) }
+            : { scope: ref.scope, workspaceId: ref.workspaceId, name: ref.name, pristineEmpty: pristineEmptyRef.current.has(path) };
+          patch(path, {
+            version,
+            size: Number(res.entry?.sizeBytes ?? res.content.byteLength),
+            binary: false,
+            tooLarge: false,
+            agentRule: "",
+            readOnly: false,
+            scratch: scratchMeta,
+            loading: false,
+            error: undefined,
+            dirty: false,
+            disk: undefined,
+            conflict: undefined,
+          });
+          return;
+        }
         const f = await files.readFile({ workspace: dir, path });
         if (!mountedRef.current || dirRef.current !== dir) return;
         const info = { version: f.version, size: Number(f.size), binary: f.binary, tooLarge: f.tooLarge, agentRule: f.agentRule, readOnly: f.readOnly };
@@ -217,15 +336,54 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
     [dir, makeState, patch],
   );
 
+  const openScratch = useCallback(
+    (path: string, opts?: { pristineEmpty?: boolean }) => {
+      const parsed = parseScratchPath(path);
+      if (!parsed) return;
+      setActive(path);
+      setTarget(null);
+      if (tabsRef.current.some((t) => t.path === path)) return;
+      if (opts?.pristineEmpty) pristineEmptyRef.current.add(path);
+      else pristineEmptyRef.current.delete(path);
+      setTabs((ts) => [
+        ...ts,
+        {
+          path,
+          name: parsed.name,
+          loading: true,
+          version: "",
+          size: 0,
+          binary: false,
+          tooLarge: false,
+          agentRule: "",
+          readOnly: false,
+          dirty: false,
+          scratch: {
+            scope: parsed.scope,
+            workspaceId: parsed.scope === ScratchScope.WORKSPACE ? dir : "",
+            name: parsed.name,
+            pristineEmpty: Boolean(opts?.pristineEmpty),
+          },
+        },
+      ]);
+      void load(path);
+    },
+    [dir, load],
+  );
+
   const open = useCallback(
     (path: string, line?: number, column?: number, find?: string[]) => {
+      if (isScratchPath(path)) {
+        openScratch(path);
+        return;
+      }
       setActive(path);
       setTarget(line ? { path, line, column, find } : null);
       if (tabsRef.current.some((t) => t.path === path)) return;
       setTabs((ts) => [...ts, { path, name: nameOf(path), loading: true, version: "", size: 0, binary: false, tooLarge: false, agentRule: "", readOnly: false, dirty: false }]);
       void load(path);
     },
-    [load],
+    [load, openScratch],
   );
 
   openRef.current = open;
@@ -247,8 +405,24 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
     (paths: readonly string[]) => {
       const closed = new Set(paths);
       for (const path of closed) {
+        clearScratchTimer(path);
         if (isWebPath(path)) closePreview(webId(path));
-        languageSession(dir).close(path);
+        if (isScratchPath(path)) {
+          const ref = scratchRefFromPath(path, dir);
+          const curText = states.current.get(path)?.doc.toString();
+          // Implements: SCR-08 — auto-prune newly created empty scratches closed without edits.
+          if (pristineEmptyRef.current.has(path) && (curText === undefined || curText === "") && ref) {
+            void scratches.deleteScratch({ ref }).catch(() => {});
+          } else if (curText !== undefined && curText !== saved.current.get(path) && ref) {
+            // Flush pending debounced edit before closing (SCR-05).
+            lastSavedScratch.current.set(path, curText);
+            void scratches.writeScratch({ ref, content: encoder.encode(curText) }).catch(() => {});
+          }
+          pristineEmptyRef.current.delete(path);
+          lastSavedScratch.current.delete(path);
+        } else {
+          languageSession(dir).close(path);
+        }
         states.current.delete(path);
         saved.current.delete(path);
       }
@@ -257,7 +431,7 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
         return ts.filter((t) => !closed.has(t.path));
       });
     },
-    [dir],
+    [dir, clearScratchTimer],
   );
   const close = useCallback((path: string) => closeMany([path]), [closeMany]);
 
@@ -267,12 +441,39 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       const s = states.current.get(path);
       if (!tab || !s || tab.readOnly) return false;
       const text = s.doc.toString();
+      if (isScratchPath(path)) {
+        clearScratchTimer(path);
+        const ref = scratchRefFromPath(path, dir);
+        if (!ref) return false;
+        const bytes = encoder.encode(text);
+        // Record saved text before RPC so synchronous watch events are recognized as self-echoes (SCR-05).
+        lastSavedScratch.current.set(path, text);
+        try {
+          const res = await scratches.writeScratch({ ref, content: bytes });
+          if (!mountedRef.current || dirRef.current !== dir) return false;
+          saved.current.set(path, text);
+          const now = states.current.get(path)?.doc.toString();
+          const version = `${res.entry?.updatedAt?.seconds ?? 0n}:${res.entry?.updatedAt?.nanos ?? 0}`;
+          patch(path, {
+            version,
+            dirty: now !== text,
+            disk: undefined,
+            conflict: undefined,
+            size: Number(res.entry?.sizeBytes ?? bytes.byteLength),
+          });
+          return true;
+        } catch (e) {
+          if (!mountedRef.current || dirRef.current !== dir) return false;
+          patch(path, { error: message(e) });
+          return false;
+        }
+      }
       const version = overwrite && tab.conflict !== undefined ? tab.conflict : tab.version;
       try {
         const res = await files.writeFile({ workspace: dir, path, text, version });
         saved.current.set(path, text);
         const now = states.current.get(path)?.doc.toString();
-        patch(path, { version: res.version, dirty: now !== text, disk: undefined, conflict: undefined, size: new TextEncoder().encode(text).length });
+        patch(path, { version: res.version, dirty: now !== text, disk: undefined, conflict: undefined, size: encoder.encode(text).length });
         return true;
       } catch (e) {
         if (reason(e) === "FILE_CHANGED") {
@@ -289,8 +490,9 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
         return false;
       }
     },
-    [dir, patch],
+    [dir, patch, clearScratchTimer],
   );
+  saveRef.current = save;
 
   const reload = useCallback(async (path: string) => {
     patch(path, { loading: true });
@@ -298,7 +500,7 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
   }, [load, patch]);
 
   const check = useCallback(async () => {
-    const open = tabsRef.current.filter((t) => !t.loading && !t.error && !t.web);
+    const open = tabsRef.current.filter((t) => !t.loading && !t.error && !t.web && !t.scratch);
     if (open.length === 0) return;
     let versions: Record<string, string>;
     try {
@@ -341,6 +543,128 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
     [dir, patch],
   );
 
+  // Updates an open scratch tab after rename, language/type change, transfer, or deletion (Implements: SCR-06, SCR-07, SCR-08).
+  const movedScratch = useCallback(
+    async (fromPath: string, toPath: string | null) => {
+      if (!tabsRef.current.some((t) => t.path === fromPath)) return;
+      clearScratchTimer(fromPath);
+      if (toPath === null) {
+        pristineEmptyRef.current.delete(fromPath);
+        lastSavedScratch.current.delete(fromPath);
+        states.current.delete(fromPath);
+        saved.current.delete(fromPath);
+        setTabs((ts) => {
+          const closed = new Set([fromPath]);
+          setActive((a) => afterClosing(ts, a, closed).active);
+          return ts.filter((t) => t.path !== fromPath);
+        });
+        return;
+      }
+      const parsed = parseScratchPath(toPath);
+      if (!parsed) return;
+      const prevState = states.current.get(fromPath);
+      const prevSaved = saved.current.get(fromPath);
+      const prevLast = lastSavedScratch.current.get(fromPath);
+      const wasPristine = pristineEmptyRef.current.has(fromPath);
+      const text = prevState?.doc.toString() ?? prevSaved ?? "";
+      pristineEmptyRef.current.delete(fromPath);
+      if (wasPristine) pristineEmptyRef.current.add(toPath);
+      if (prevLast !== undefined) lastSavedScratch.current.set(toPath, prevLast);
+      lastSavedScratch.current.delete(fromPath);
+      states.current.delete(fromPath);
+      saved.current.delete(fromPath);
+      // Rebuild EditorState so CodeMirror reloads syntax highlighting for the new extension (SCR-06).
+      const rebuilt = await makeState(toPath, text, false);
+      if (!mountedRef.current || dirRef.current !== dir) return;
+      if (prevSaved !== undefined) saved.current.set(toPath, prevSaved);
+      if (prevState) {
+        const sel = prevState.selection.main;
+        const maxPos = rebuilt.doc.length;
+        const clamped = rebuilt.update({ selection: { anchor: Math.min(sel.anchor, maxPos), head: Math.min(sel.head, maxPos) } }).state;
+        states.current.set(toPath, clamped);
+      }
+      setTabs((ts) =>
+        ts.map((t) =>
+          t.path === fromPath
+            ? {
+                ...t,
+                path: toPath,
+                name: parsed.name,
+                scratch: {
+                  scope: parsed.scope,
+                  workspaceId: parsed.scope === ScratchScope.WORKSPACE ? dir : "",
+                  name: parsed.name,
+                  pristineEmpty: wasPristine,
+                },
+              }
+            : t,
+        ),
+      );
+      setActive((a) => (a === fromPath ? toPath : a));
+    },
+    [dir, clearScratchTimer, makeState],
+  );
+
+  // Syncs open scratch tabs with WatchScratches while suppressing self-triggered reload loops (Implements: SCR-05).
+  const handleScratchEvent = useCallback(
+    (ev: WatchScratchesResponse) => {
+      const entry = ev.entry;
+      const ref = entry?.ref;
+      if (!entry || !ref) return;
+      if (ref.scope === ScratchScope.WORKSPACE && ref.workspaceId && ref.workspaceId !== dirRef.current) return;
+      const path = scratchPath(ref.scope, ref.name);
+      const tab = tabsRef.current.find((t) => t.path === path);
+      if (!tab || tab.loading) return;
+      if (ev.type === WatchScratchesResponse_EventType.DELETED) {
+        patch(path, { disk: "deleted" });
+        return;
+      }
+      if (ev.type !== WatchScratchesResponse_EventType.UPDATED && ev.type !== WatchScratchesResponse_EventType.CREATED) return;
+      void scratches
+        .readScratch({ ref })
+        .then(async (res) => {
+          if (!mountedRef.current || dirRef.current !== dir) return;
+          const nextText = decoder.decode(res.content);
+          const curDoc = states.current.get(path)?.doc.toString();
+          if (nextText === lastSavedScratch.current.get(path) || nextText === curDoc) {
+            if (tabsRef.current.find((t) => t.path === path)?.disk) patch(path, { disk: undefined });
+            return;
+          }
+          const latestTab = tabsRef.current.find((t) => t.path === path);
+          if (!latestTab) return;
+          if (latestTab.dirty || scratchTimers.current.has(path)) {
+            patch(path, { disk: "changed" });
+            return;
+          }
+          if (nextText.length > 0) pristineEmptyRef.current.delete(path);
+          lastSavedScratch.current.set(path, nextText);
+          await makeState(path, nextText, false);
+          if (!mountedRef.current || dirRef.current !== dir) return;
+          const version = `${res.entry?.updatedAt?.seconds ?? 0n}:${res.entry?.updatedAt?.nanos ?? 0}`;
+          patch(path, {
+            version,
+            size: Number(res.entry?.sizeBytes ?? res.content.byteLength),
+            dirty: false,
+            disk: undefined,
+            error: undefined,
+          });
+        })
+        .catch(() => {});
+    },
+    [dir, makeState, patch],
+  );
+
+  // Captures active editor selection + source file extension for "Create from Selection" (Implements: SCR-04).
+  const activeSelection = useCallback((): { text: string; ext: string } | null => {
+    const path = activeRef.current;
+    if (!path) return null;
+    const st = states.current.get(path);
+    if (!st) return null;
+    const sel = st.selection.main;
+    if (sel.empty) return null;
+    return { text: st.sliceDoc(sel.from, sel.to), ext: extensionFromPath(path) };
+  }, []);
+
   const openWeb = useCallback((url: string, profile?: string, reach?: PageReach) => {
     const path = webPath(newWebId());
     setTabs((ts) => [...ts, { path, name: webTabName(url, ""), loading: false, version: "", size: 0, binary: false, tooLarge: false, agentRule: "", readOnly: false, dirty: false, web: { url, title: "", loading: true, back: false, forward: false, ...(profile ? { profile } : {}), ...(reach ? { reach } : {}) } }]);
@@ -373,6 +697,8 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      for (const timer of scratchTimers.current.values()) clearTimeout(timer);
+      scratchTimers.current.clear();
       for (const t of tabsRef.current) if (t.web) closePreview(webId(t.path));
       endLanguageSession(dirRef.current);
       for (const [d, snap] of byDir.current) {
@@ -387,7 +713,7 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
   useEffect(() => onPreviewState(({ id, ...page }) => setWeb(webPath(id), page)), [setWeb]);
 
   const refreshMeta = useCallback(async () => {
-    const openTabs = tabsRef.current.filter((t) => !t.loading && !t.error && !t.web);
+    const openTabs = tabsRef.current.filter((t) => !t.loading && !t.error && !t.web && !t.scratch);
     for (const tab of openTabs) {
       try {
         const f = await files.readFile({ workspace: dir, path: tab.path });
@@ -422,11 +748,23 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       }
       const next = s.update({ changes: { from: start, to: curEnd, insert: text.slice(start, nextEnd) }, userEvent: "input.visual" }).state;
       states.current.set(path, next);
-      languageSession(dir).change(path, text);
+      const isScratch = isScratchPath(path);
+      if (!isScratch) languageSession(dir).change(path, text);
       const dirty = text !== saved.current.get(path);
+      if (isScratch) {
+        if (pristineEmptyRef.current.has(path)) {
+          pristineEmptyRef.current.delete(path);
+          const existingTab = tabsRef.current.find((t) => t.path === path);
+          if (existingTab?.scratch?.pristineEmpty) {
+            patch(path, { scratch: { ...existingTab.scratch, pristineEmpty: false }, dirty });
+          }
+        }
+        if (dirty) scheduleScratchSave(path);
+        else clearScratchTimer(path);
+      }
       if (tabsRef.current.find((t) => t.path === path)?.dirty !== dirty) patch(path, { dirty });
     },
-    [dir, patch],
+    [dir, patch, scheduleScratchSave, clearScratchTimer],
   );
 
   return useMemo(
@@ -441,6 +779,7 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       keepState: (p: string, s: EditorState) => void states.current.set(p, s),
       clearTarget: () => setTarget(null),
       open,
+      openScratch,
       activate: setActive,
       close,
       closeMany,
@@ -449,13 +788,16 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       check,
       refreshMeta,
       moved,
+      movedScratch,
+      handleScratchEvent,
+      activeSelection,
       openWeb,
       openAgentWeb,
       setWeb,
       setText,
       language: languageHooks,
-      dirtyCount: tabs.filter((t) => t.dirty).length,
+      dirtyCount: tabs.filter((t) => t.dirty && !t.scratch).length,
     }),
-    [dir, tabs, active, target, wrap, open, close, closeMany, save, reload, check, refreshMeta, moved, openWeb, openAgentWeb, setWeb, setText, languageHooks],
+    [dir, tabs, active, target, wrap, open, openScratch, close, closeMany, save, reload, check, refreshMeta, moved, movedScratch, handleScratchEvent, activeSelection, openWeb, openAgentWeb, setWeb, setText, languageHooks],
   );
 }

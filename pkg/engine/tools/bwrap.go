@@ -30,8 +30,19 @@ func bwrapArgs(bwrap string, spec OSSandboxSpec, blockedFiles, blockedDirs []str
 	for _, f := range blockedFiles {
 		args = append(args, "--ro-bind", "/dev/null", f)
 	}
+	scratchRO := resolvedScratchReadOnlyDir(spec)
 	for _, d := range blockedDirs {
+		if scratchRO != "" && canonicalPath(d) == scratchRO {
+			continue
+		}
 		args = append(args, "--tmpfs", d, "--remount-ro", d)
+	}
+	if scratchRO != "" {
+		if _, err := os.Stat(scratchRO); err == nil {
+			// Implements: SCR-13 — opt-in read-only mount for this workspace's
+			// scratches directory only; never writable, never global scratches.
+			args = append(args, "--ro-bind", scratchRO, scratchRO)
+		}
 	}
 	args = hideServiceSockets(args)
 	if !spec.AllowNetwork {

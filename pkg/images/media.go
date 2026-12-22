@@ -70,7 +70,7 @@ var Media = []MediaType{
 var textExts = []string{
 	".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".yaml", ".yml", ".toml", ".log", ".html", ".htm",
 	".go", ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".hpp", ".rs", ".rb", ".php",
-	".swift", ".cs", ".scala", ".r", ".sql", ".sh", ".css", ".ipynb", ".tex", ".bib",
+	".swift", ".cs", ".scala", ".r", ".rmd", ".qmd", ".rnw", ".rd", ".rproj", ".rprofile", ".renviron", ".sql", ".sh", ".css", ".ipynb", ".tex", ".bib",
 }
 
 // MaxTextBytes caps a text attachment; MaxMediaBytes an audio or video one

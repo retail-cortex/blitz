@@ -78,6 +78,29 @@ func WorkspaceSettingsDir(prefixDir, workspace string) string {
 	return filepath.Join(root, "workspaces", name+"-"+hex.EncodeToString(sum[:4]))
 }
 
+// WorkspaceScratchDir returns the workspace-scoped scratches directory
+// (~/.blitz/workspaces/<id>/scratches/) for workspace, or "" if invalid.
+func WorkspaceScratchDir(prefixDir, workspace string) string {
+	dir := WorkspaceSettingsDir(prefixDir, workspace)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "scratches")
+}
+
+// GlobalScratchDir returns the global scratches directory
+// (~/.blitz/scratches/ by default, or override if non-empty).
+func GlobalScratchDir(prefixDir, override string) string {
+	if override != "" {
+		return filepath.Clean(override)
+	}
+	root := ConfigDir(prefixDir)
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "scratches")
+}
+
 // LoadWorkspace is Load with the workspace's own settings over the global
 // ones. It doesn't set Tools.WorkspaceDir: the caller does.
 func LoadWorkspace(prefixDir, workspace string) (*Config, error) {
@@ -96,10 +119,13 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 	// instead (with read_only_paths winning over allowed_paths on overlap).
 	// Its MCP servers add to the global ones in the same way. Which
 	// organization Blitz connects to isn't a workspace's to say.
-	global, globalMCP, globalSandbox, enterprise := cfg.Permissions, cfg.MCP, cfg.Sandbox, cfg.Enterprise
+	global, globalMCP, globalSandbox, enterprise, globalScratchDir := cfg.Permissions, cfg.MCP, cfg.Sandbox, cfg.Enterprise, cfg.Scratches.GlobalDir
 	cfg.Permissions, cfg.MCP = PermissionsConfig{}, MCPConfig{}
 	cfg.Sandbox.AllowedPaths, cfg.Sandbox.ReadOnlyPaths = nil, nil
-	defer func() { cfg.Enterprise = enterprise }()
+	defer func() {
+		cfg.Enterprise = enterprise
+		cfg.Scratches.GlobalDir = globalScratchDir
+	}()
 	md, err := decodeSettings(path, cfg)
 	switch {
 	case errors.Is(err, os.ErrNotExist):

@@ -211,6 +211,34 @@ func settingsBlocked(dir string) []string {
 	return []string{dir + "/.env.toml", dir + "/.env.*.toml", dir + "/workspaces/*/.env.toml", dir + "/workspaces/*/.env.*.toml"}
 }
 
+// scratchBlocked returns the blocked-path patterns keeping global and
+// workspace scratch directories excluded from file tools and the OS sandbox by
+// default (Implements: SCR-11, SCR-13).
+func scratchBlocked(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		p = filepath.ToSlash(p)
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	if globalDir := config.GlobalScratchDir(cfg.Dir, cfg.Scratches.GlobalDir); globalDir != "" {
+		add(globalDir)
+	}
+	if root := config.ConfigDir(cfg.Dir); root != "" {
+		add(filepath.Join(root, "scratches"))
+		add(filepath.Join(root, "workspaces", "*", "scratches"))
+	}
+	return out
+}
+
 // ModeNote is why the configured permission mode wasn't used, or nil.
 func (r *Registry) ModeNote() error { return r.modeNote }
 
@@ -252,6 +280,7 @@ func blockedPathsForConfig(cfg *config.Config, rules *PermissionRules) []string 
 	}
 	if cfg != nil {
 		blocked = append(blocked, settingsBlocked(cfg.Dir)...)
+		blocked = append(blocked, scratchBlocked(cfg)...)
 		// The ant command's sign-in (~/.config/anthropic) is Blitz's own when
 		// Claude signs in with it, and only then readable by what the model runs.
 		if !cfg.LLM.Anthropic.UsesOAuth() {
@@ -264,6 +293,10 @@ func blockedPathsForConfig(cfg *config.Config, rules *PermissionRules) []string 
 }
 
 func buildOSSandbox(ws *Workspace, sb config.SandboxConfig) (*OSSandbox, error) {
+	return buildOSSandboxWithConfig(ws, sb, "", "")
+}
+
+func buildOSSandboxWithConfig(ws *Workspace, sb config.SandboxConfig, cfgDir, globalScratchOverride string) (*OSSandbox, error) {
 	// Shell-only writable dirs are optional; missing ones are skipped.
 	writable := append(ws.WritableDirs(), DefaultShellWritableDirs()...)
 	if len(ws.WritableDirs()) > 0 {
@@ -278,13 +311,19 @@ func buildOSSandbox(ws *Workspace, sb config.SandboxConfig) (*OSSandbox, error) 
 			writable = append(writable, real)
 		}
 	}
+	var wsScratchDir string
+	if !config.IsScratchWorkspace(cfgDir, ws.Dir()) {
+		wsScratchDir = config.WorkspaceScratchDir(cfgDir, ws.Dir())
+	}
 	return NewOSSandbox(OSSandboxSpec{
-		Mode:         ShellSandboxMode(sb.Shell),
-		WritableDirs: writable,
-		ReadOnlyDirs: append(ws.ReadOnlyDirs(), lspDriverDirs()...),
-		ScanDirs:     ws.RootDirs(),
-		Blocked:      ws.Blocked(),
-		AllowNetwork: sb.AllowNetwork,
+		Mode:                ShellSandboxMode(sb.Shell),
+		WritableDirs:        writable,
+		ReadOnlyDirs:        append(ws.ReadOnlyDirs(), lspDriverDirs()...),
+		ScanDirs:            ws.RootDirs(),
+		Blocked:             ws.Blocked(),
+		AllowNetwork:        sb.AllowNetwork,
+		WorkspaceScratchDir: wsScratchDir,
+		GlobalScratchDir:    config.GlobalScratchDir(cfgDir, globalScratchOverride),
 	})
 }
 
@@ -396,7 +435,7 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		ws.Close()
 		return nil, err
 	}
-	osb, err := buildOSSandbox(ws, sb)
+	osb, err := buildOSSandboxWithConfig(ws, sb, cfg.Dir, cfg.Scratches.GlobalDir)
 	if err != nil {
 		ws.Close()
 		return nil, err
@@ -896,7 +935,7 @@ func (r *Registry) ReloadExternalRoots(cfg *config.Config) error {
 	if err := r.workspace.UpdateExternalRoots(eff.Sandbox.AllowedPaths, eff.Sandbox.ReadOnlyPaths, blocked, eff.Sandbox.HiddenPaths); err != nil {
 		return err
 	}
-	osb, err := buildOSSandbox(r.workspace, eff.Sandbox)
+	osb, err := buildOSSandboxWithConfig(r.workspace, eff.Sandbox, eff.Dir, eff.Scratches.GlobalDir)
 	if err != nil {
 		return err
 	}

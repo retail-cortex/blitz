@@ -45,6 +45,9 @@ export const shortcutLabel = (key: string, shift = false, mac = onMac) => (mac ?
 /** The terminal drawer's key (TRM-30b), Control on every system: ⌃` on macOS, Ctrl+` elsewhere. */
 export const terminalShortcut = (mac = onMac) => (mac ? "⌃`" : "Ctrl+`");
 
+/** The New Scratch File shortcut (Implements: SCR-01): ⌥⇧⌘N on macOS, Ctrl+Shift+Alt+N elsewhere. */
+export const scratchShortcut = (mac = onMac) => (mac ? "⌥⇧⌘N" : "Ctrl+Shift+Alt+N");
+
 /** A composer line as a command, or undefined when it isn't one. */
 export function parseCommand(line: string): { name: string; args: string } | undefined {
   const t = line.trim();
@@ -377,6 +380,7 @@ export interface PaletteItem {
   group: string;
   label: string;
   detail?: string;
+  badge?: string;
   icon?: string;
   run: () => void;
 }

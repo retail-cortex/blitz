@@ -45,6 +45,43 @@ describe("nesting (FIL-48)", () => {
     expect(open.slice(1, 4).map((r) => `${r.depth}:${r.entry.name}`)).toEqual(["0:app.ts", "1:app.d.ts", "1:app.test.ts"]);
     expect(rows(tree).length).toBe(entries.length);
   });
+  it("nests R tests, literate document outputs, and DESCRIPTION package files", () => {
+    const rEntries = [
+      file("model.R"),
+      file("test-model.R"),
+      file("test_model.R"),
+      file("model_test.R"),
+      file("helper.r"),
+      file("test-helper.r"),
+      file("report.Rmd"),
+      file("report.html"),
+      file("report.pdf"),
+      file("report.md"),
+      file("slides.qmd"),
+      file("slides.html"),
+      file("DESCRIPTION"),
+      file("NAMESPACE"),
+      file("renv.lock"),
+      file(".Rbuildignore"),
+      file(".Rprofile"),
+      file(".Renviron"),
+    ];
+    expect(Object.fromEntries(nestParents(rEntries))).toEqual({
+      "test-model.R": "model.R",
+      "test_model.R": "model.R",
+      "model_test.R": "model.R",
+      "test-helper.r": "helper.r",
+      "report.html": "report.Rmd",
+      "report.pdf": "report.Rmd",
+      "report.md": "report.Rmd",
+      "slides.html": "slides.qmd",
+      NAMESPACE: "DESCRIPTION",
+      "renv.lock": "DESCRIPTION",
+      ".Rbuildignore": "DESCRIPTION",
+      ".Rprofile": "DESCRIPTION",
+      ".Renviron": "DESCRIPTION",
+    });
+  });
 });
 
 describe("compact folders (FIL-47)", () => {

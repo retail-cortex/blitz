@@ -789,7 +789,8 @@ func isCodePath(title string) bool {
 	switch strings.ToLower(path.Ext(title)) {
 	case ".go", ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
 		".rs", ".java", ".c", ".cc", ".cpp", ".h", ".hpp",
-		".sql", ".proto", ".rb", ".php", ".cs", ".kt", ".swift":
+		".sql", ".proto", ".rb", ".php", ".cs", ".kt", ".swift",
+		".r", ".rprofile", ".rnw":
 		return true
 	}
 	return false

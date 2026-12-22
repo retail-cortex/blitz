@@ -209,7 +209,7 @@ func TestStorageURIDefinitions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := skillFrom(t, "---\nname: r\nscripts:\n  - name: s\n    language: python\n    "+tt.script+"\n---\n")
+			s := skillFrom(t, "---\nname: storage-test\nscripts:\n  - name: s\n    language: python\n    "+tt.script+"\n---\n")
 			probs := strings.Join(s.Problems, "; ")
 			if tt.want == "" {
 				assert.Empty(t, probs)

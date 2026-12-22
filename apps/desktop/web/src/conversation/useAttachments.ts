@@ -112,8 +112,19 @@ export function useAttachments({
           ? t("desktop.web.added.citation", { quote: compactQuote(b.text) })
           : b.kind === "review_comment"
             ? t("desktop.web.added.review_comment", { comment: compactQuote(reviewCommentNote(b.text)) })
-            : t(`desktop.web.added.${b.kind}`, { url: b.url });
-      setAttachments((list) => [...list, { key: `${Date.now()}-${Math.random()}`, name, url: "", web: b, detail }]);
+            : b.kind === "scratch"
+              ? b.url.includes("sandbox_read_only=true")
+                ? t("desktop.web.added.scratch_sandbox")
+                : t("desktop.web.added.scratch")
+              : b.kind === "global_scratch"
+                ? t("desktop.web.added.global_scratch")
+                : t(`desktop.web.added.${b.kind}`, { url: b.url });
+      setAttachments((list) => {
+        if ((b.kind === "scratch" || b.kind === "global_scratch") && list.some((a) => a.web?.kind === b.kind && a.web.title === b.title)) {
+          return list.map((a) => (a.web?.kind === b.kind && a.web.title === b.title ? { ...a, web: b, detail } : a));
+        }
+        return [...list, { key: `${Date.now()}-${Math.random()}`, name, url: "", web: b, detail }];
+      });
     },
     [addFiles],
   );

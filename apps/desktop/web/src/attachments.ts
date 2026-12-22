@@ -49,7 +49,7 @@ export interface Attachment {
  * with the prompt as the turn's context.
  */
 export interface WebBlock {
-  kind: "web_page" | "web_selection" | "web_element" | "console" | "database" | "data_query" | "citation" | "review_comment" | "pull_request" | "issue";
+  kind: "web_page" | "web_selection" | "web_element" | "console" | "database" | "data_query" | "citation" | "review_comment" | "pull_request" | "issue" | "scratch" | "global_scratch";
   url: string;
   title: string;
   html: string;
@@ -272,3 +272,27 @@ export function webElementBlock(el: {
     text: lines.join("\n"),
   };
 }
+
+/**
+ * A workspace or global scratch file attached to a session as a turn context
+ * block (Implements: SCR-12, SCR-13). Global scratches never request sandbox
+ * read-only mounting.
+ */
+export function scratchBlock(opts: {
+  scope: "workspace" | "global";
+  name: string;
+  text?: string;
+  sandboxReadOnly?: boolean;
+}): WebBlock {
+  const isGlobal = opts.scope === "global";
+  const allowSandbox = !isGlobal && Boolean(opts.sandboxReadOnly);
+  const baseUrl = isGlobal ? `scratch:global:${opts.name}` : `scratch:workspace:${opts.name}`;
+  return {
+    kind: isGlobal ? "global_scratch" : "scratch",
+    url: allowSandbox ? `${baseUrl}?sandbox_read_only=true` : baseUrl,
+    title: opts.name,
+    html: "",
+    text: opts.text ?? "",
+  };
+}
+

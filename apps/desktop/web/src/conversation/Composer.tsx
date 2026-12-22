@@ -16,6 +16,7 @@ import {
   mdiImagePlusOutline,
   mdiKeyboardOutline,
   mdiLightningBolt,
+  mdiNoteTextOutline,
   mdiPackageVariantClosed,
   mdiPlaylistPlus,
   mdiPuzzleOutline,
@@ -25,7 +26,7 @@ import {
   mdiTableSearch,
 } from "@mdi/js";
 import { Icon, IconButton, Menu, type MenuEntry } from "@blitz/webui";
-import { files, workspaces } from "../api";
+import { files, scratches, workspaces } from "../api";
 import { failedUpload, pullRequestBlock, uploading, type Attachment, type WebBlock } from "../attachments";
 import { commandArgHint, defaultCommandPick, groupCommands, matchCommands, type CommandArgOption, type CommandSpec } from "../commands";
 import { chatConnections, DataMenu, DataResultDialog } from "../DataContext";
@@ -33,11 +34,15 @@ import { shouldFocusComposerTarget } from "../composerDock";
 import { dbOptions, wantsDb, type DbConnection } from "../dbMentions";
 import { configChangedEvent, openSettings, showView } from "../events";
 import { fileIcon } from "../files/icons";
+import { scratchMaxAttachBytes } from "../files/scratchTabs";
+import { LargeScratchAttachDialog } from "../files/ScratchTypePicker";
+import { ScratchScope } from "../gen/blitz/v1/scratch_pb";
 import type { PullRequestItem, WorkspacePlugin } from "../gen/blitz/v1/workspace_pb";
 import { language, t, tn } from "../i18n";
 import { insertMention, isAttachablePath, mentionAt } from "../mentions";
 import { pluginCompletionAt, pluginOptions, type PluginCompletion } from "../pluginComplete";
 import { filterPrItems, insertPrMention, prMentionAt } from "../prMentions";
+import { scratchOptions, wantsScratch, type ScratchMentionItem, type ScratchOption } from "../scratchMentions";
 import { useSecretSuggest } from "../SecretSuggest";
 import { shellLine } from "../shellRun";
 import { insertSkill, skillAt, skillOptions, skillsFor } from "../skillMention";
@@ -294,8 +299,42 @@ export function Composer({
     };
   }, [dbWanted, dir]);
   const dbFound = mention && dbWanted ? dbOptions(mention.query, dbConns) : [];
+  // @scratch: and @global-scratch: complete persistent scratch files (Implements: SCR-12).
+  const scratchWanted = !!mention && wantsScratch(mention.query);
+  const [scratchItems, setScratchItems] = useState<{ ws: ScratchMentionItem[]; global: ScratchMentionItem[] }>({ ws: [], global: [] });
+  const [largeScratchMention, setLargeScratchMention] = useState<{ opt: ScratchOption; token: NonNullable<typeof mention> } | null>(null);
+  useEffect(() => {
+    if (!scratchWanted || !scratches?.listScratches) return;
+    let live = true;
+    Promise.all([
+      dir
+        ? scratches.listScratches({ scope: ScratchScope.WORKSPACE, workspaceId: dir }).catch(() => ({ entries: [] }))
+        : Promise.resolve({ entries: [] }),
+      scratches.listScratches({ scope: ScratchScope.GLOBAL, workspaceId: "" }).catch(() => ({ entries: [] })),
+    ]).then(([wsRes, globRes]) => {
+      if (!live) return;
+      setScratchItems({
+        ws: wsRes.entries
+          .filter((e) => e.ref?.name)
+          .map((e) => ({ name: e.ref!.name, scope: "workspace", sizeBytes: Number(e.sizeBytes), languageId: e.languageId })),
+        global: globRes.entries
+          .filter((e) => e.ref?.name)
+          .map((e) => ({ name: e.ref!.name, scope: "global", sizeBytes: Number(e.sizeBytes), languageId: e.languageId })),
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [scratchWanted, dir]);
+  const scratchFound =
+    mention && scratchWanted
+      ? scratchOptions(mention.query, scratchItems.ws, scratchItems.global, {
+          workspace: t("desktop.scratches.badge"),
+          global: t("desktop.scratches.badge_global_full"),
+        })
+      : [];
   const paths = mention && found.query === mention.query ? found.paths : [];
-  const mentionCount = dbFound.length + paths.length;
+  const mentionCount = dbFound.length + scratchFound.length + paths.length;
   const mentionOpen = !!mention && mentionCount > 0 && dismissed !== draft;
   const choosePath = (path: string) => {
     if (!mention) return;
@@ -312,7 +351,26 @@ export function Composer({
     setCaret(r.caret);
     requestAnimationFrame(() => ref.current?.setSelectionRange(r.caret, r.caret));
   };
-  const chooseMention = (i: number) => (i < dbFound.length ? chooseDb(dbFound[i].mention) : choosePath(paths[i - dbFound.length]));
+  const insertScratchOption = (opt: ScratchOption, token: NonNullable<typeof mention>) => {
+    const r = insertMention(draft, token, opt.mention);
+    setDraft(r.text);
+    setCaret(r.caret);
+    requestAnimationFrame(() => ref.current?.setSelectionRange(r.caret, r.caret));
+  };
+  const chooseScratch = (opt: ScratchOption) => {
+    if (!mention) return;
+    if (opt.sizeBytes > scratchMaxAttachBytes) {
+      setLargeScratchMention({ opt, token: mention });
+      return;
+    }
+    insertScratchOption(opt, mention);
+  };
+  const chooseMention = (i: number) =>
+    i < dbFound.length
+      ? chooseDb(dbFound[i].mention)
+      : i < dbFound.length + scratchFound.length
+        ? chooseScratch(scratchFound[i - dbFound.length])
+        : choosePath(paths[i - dbFound.length - scratchFound.length]);
   // Completing \skill-name: the skills the workspace sees.
   const skillToken = menuOpen || mention ? null : skillAt(draft, caret);
   const [skillList, setSkillList] = useState<{ name: string; description: string }[]>([]);
@@ -536,8 +594,27 @@ export function Composer({
               <span className="spacer ellipsis muted t-body-sm">{o.detail}</span>
             </button>
           ))}
-          {paths.map((p, j) => {
+          {scratchFound.map((o, j) => {
             const i = j + dbFound.length;
+            return (
+              <button
+                key={o.mention}
+                role="option"
+                aria-selected={i === pick}
+                className={`command-option ${i === pick ? "on" : ""}`}
+                onMouseDown={(e) => {
+                  e.preventDefault(); // keep the focus in the field
+                  chooseScratch(o);
+                }}
+              >
+                <Icon path={mdiNoteTextOutline} size="sm" />
+                <code>@{o.mention}</code>
+                <span className="spacer ellipsis muted t-body-sm">{o.detail}</span>
+              </button>
+            );
+          })}
+          {paths.map((p, j) => {
+            const i = j + dbFound.length + scratchFound.length;
             return (
               <button
                 key={p}
@@ -575,7 +652,7 @@ export function Composer({
           {attachments.map((a) => (
             <div
               key={a.key}
-              className={`attachment ${a.error ? "failed" : ""} ${a.web?.table ? "clickable" : ""} ${a.web?.kind === "citation" ? "citation" : ""} ${a.web?.kind === "review_comment" ? "review-comment" : ""} ${a.web?.kind === "web_element" ? "web-element" : ""} ${a.web?.kind === "pull_request" ? "pull-request" : ""} ${a.web?.kind === "issue" ? "issue" : ""}`}
+              className={`attachment ${a.error ? "failed" : ""} ${a.web?.table ? "clickable" : ""} ${a.web?.kind === "citation" ? "citation" : ""} ${a.web?.kind === "review_comment" ? "review-comment" : ""} ${a.web?.kind === "web_element" ? "web-element" : ""} ${a.web?.kind === "pull_request" ? "pull-request" : ""} ${a.web?.kind === "issue" ? "issue" : ""} ${a.web?.kind === "scratch" ? "scratch" : ""} ${a.web?.kind === "global_scratch" ? "global-scratch" : ""}`}
               title={a.error || `${a.name}${a.detail ? ` · ${a.detail}` : ""}`}
               onClick={a.web?.table ? () => setViewing(a.web!) : undefined}
             >
@@ -590,6 +667,18 @@ export function Composer({
         </div>
       )}
       {viewing && <DataResultDialog block={viewing} onClose={() => setViewing(null)} />}
+      {largeScratchMention && (
+        <LargeScratchAttachDialog
+          name={largeScratchMention.opt.name}
+          sizeBytes={largeScratchMention.opt.sizeBytes}
+          onConfirm={() => {
+            const pending = largeScratchMention;
+            setLargeScratchMention(null);
+            insertScratchOption(pending.opt, pending.token);
+          }}
+          onClose={() => setLargeScratchMention(null)}
+        />
+      )}
       {/* The prompt mark: shown only when pinned (composerDock.ts). */}
       <span className="composer-mark" aria-hidden="true">
         ›

@@ -36,10 +36,26 @@ func (w *Workspace) detectWorkspaceStack() []string {
 		{"pyproject.toml", "python"},
 		{"requirements.txt", "python"},
 		{"Cargo.toml", "rust"},
+		{"DESCRIPTION", "r"},
+		{"NAMESPACE", "r"},
+		{"renv.lock", "r"},
+		{".Rprofile", "r"},
+		{"*.Rproj", "r"},
 	}
 	var stack []string
 	for _, c := range checks {
-		if _, err := os.Stat(filepath.Join(dir, c.file)); err == nil && !slices.Contains(stack, c.label) {
+		if slices.Contains(stack, c.label) {
+			continue
+		}
+		var found bool
+		if strings.ContainsAny(c.file, "*?[") {
+			matches, err := filepath.Glob(filepath.Join(dir, c.file))
+			found = err == nil && len(matches) > 0
+		} else {
+			_, err := os.Stat(filepath.Join(dir, c.file))
+			found = err == nil
+		}
+		if found {
 			stack = append(stack, c.label)
 		}
 	}

@@ -1,0 +1,36 @@
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "scratch",
+    srcs = [
+        "languages.go",
+        "manager.go",
+        "types.go",
+        "watch.go",
+    ],
+    importpath = "github.com/retail-cortex/blitz/pkg/scratch",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/atomicfile",
+        "//pkg/config",
+        "@com_github_fsnotify_fsnotify//:fsnotify",
+    ],
+)
+
+go_test(
+    name = "scratch_test",
+    srcs = [
+        "manager_test.go",
+        "watch_test.go",
+    ],
+    embed = [":scratch"],
+    deps = [
+        "//pkg/config",
+        "@com_github_fsnotify_fsnotify//:fsnotify",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

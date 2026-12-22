@@ -161,10 +161,10 @@ func unfence(s string) string { return fenceEnd.ReplaceAllString(s, `<\/$1`) }
 
 // addedKind is a block's kind as the agent is told it: one of those the
 // app sends, else "content".
-// Implements: DESK-09, DSK-122, DESK-11, DSK-125
+// Implements: DESK-09, DSK-122, DESK-11, DSK-125, SCR-12
 func addedKind(kind string) string {
 	switch kind {
-	case "web_page", "web_selection", "web_element", "console", "database", "data_query", "citation", "review_comment", "pull_request", "issue":
+	case "web_page", "web_selection", "web_element", "console", "database", "data_query", "citation", "review_comment", "pull_request", "issue", "scratch", "global_scratch":
 		return kind
 	}
 	return "content"
@@ -221,6 +221,20 @@ func AddedNote(blocks []api.ContextBlock) string {
 				names[i] = "element"
 			} else {
 				names[i] = "element: " + names[i]
+			}
+		case "scratch":
+			// Implements: SCR-12
+			if names[i] == "" {
+				names[i] = "scratch"
+			} else {
+				names[i] = "scratch: " + names[i]
+			}
+		case "global_scratch":
+			// Implements: SCR-12
+			if names[i] == "" {
+				names[i] = "global scratch"
+			} else {
+				names[i] = "global scratch: " + names[i]
 			}
 		}
 	}

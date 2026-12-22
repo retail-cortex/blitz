@@ -33,7 +33,18 @@ func nativeSandbox(spec OSSandboxSpec) (sandboxWrapper, error) {
 			spec.shared.probed.Store(true)
 		}
 	}
-	return prefixWrapper(sandboxExec, "-p", profile), nil
+	baseRO := resolvedScratchReadOnlyDir(spec)
+	return func(ctx context.Context, argv []string) ([]string, error) {
+		p := profile
+		if roScratch := effectiveScratchReadOnlyDir(spec, ctx); roScratch != baseRO {
+			// Implements: SCR-13 — render a turn-scoped profile permitting
+			// read-only access to this workspace's scratches directory only.
+			turnSpec := spec
+			turnSpec.ScratchReadOnlyDir = roScratch
+			p = seatbeltProfile(turnSpec)
+		}
+		return append([]string{sandboxExec, "-p", p}, argv...), nil
+	}, nil
 }
 
 // sandboxHint says how to do without the sandbox when it's required and

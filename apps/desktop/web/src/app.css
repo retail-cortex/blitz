@@ -1871,6 +1871,31 @@ fieldset.rule-form { border: none; margin: 0; padding: 0; min-width: 0; }
 .sb-sift { color: var(--md-primary); }
 .eval-filters { margin-bottom: 6px; align-items: center; }
 
+/* Scratch Pad & Typed Scratch Files (SCR-01..SCR-13). */
+.scratches-section { flex: 0 0 auto; max-height: 45%; display: flex; flex-direction: column; border-top: 1px solid var(--md-outline-variant); background: var(--md-surface-container-low); }
+.scratches-head { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 8px; min-height: 32px; }
+.scratches-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; border: none; background: none; color: var(--md-on-surface); text-align: left; cursor: pointer; padding: 2px 4px; border-radius: var(--md-shape-xs); }
+.scratches-toggle:hover { background: color-mix(in srgb, var(--md-on-surface) 6%, transparent); }
+.scratches-title { text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+.scratches-count { margin-left: 2px; }
+.scratches-actions { display: inline-flex; align-items: center; gap: 0; opacity: 0.72; }
+.scratches-section:hover .scratches-actions, .scratches-section:focus-within .scratches-actions { opacity: 1; }
+.scratches-body { overflow: auto; padding: 0 6px 8px; }
+.scratches-subgroup { margin-top: 6px; padding-top: 4px; border-top: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent); }
+.scratches-subhead { display: flex; align-items: center; gap: 2px; padding: 0 0 2px; }
+.scratch-row { padding-left: 10px; }
+.scratch-row-meta { flex: none; margin-left: 4px; }
+.scratch-empty { padding: 4px 10px; margin: 0; }
+.scratch-type-group { margin-bottom: 4px; }
+.scratch-type-group-head { padding: 4px 10px 2px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.editor-tab.scratch-tab { max-width: 280px; }
+.scratch-tab-badge { flex: none; font: 600 10px/14px var(--md-font); padding: 1px 5px; border-radius: var(--md-shape-full); background: color-mix(in srgb, var(--md-primary) 14%, transparent); color: var(--md-primary); }
+.scratch-tab-badge.global { background: color-mix(in srgb, var(--md-tertiary) 16%, transparent); color: var(--md-tertiary); }
+.scratch-sandbox-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--md-on-surface-variant); cursor: pointer; white-space: nowrap; }
+.scratch-sandbox-toggle.disabled { opacity: 0.55; cursor: not-allowed; }
+.global-scratch-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+
 
 
 

@@ -120,4 +120,14 @@ func TestRepoCodeTrust(t *testing.T) {
 	state, _ = w.RepoCodeTrust()
 	assert.Equal(t, RepoCodeDeclined, state)
 	assert.False(t, w.repoCodeTrusted())
+
+	// R's .Rprofile is also surfaced for repo-code trust (VE-43a).
+	w2 := openTest(t)
+	write(t, w2.Dir(), ".Rprofile", "options(digits = 4)\n")
+	state, code = w2.RepoCodeTrust()
+	assert.Equal(t, RepoCodeAsk, state)
+	assert.Equal(t, []string{".Rprofile"}, code)
+	require.NoError(t, w2.TrustRepoCode(true))
+	state, _ = w2.RepoCodeTrust()
+	assert.Equal(t, RepoCodeTrusted, state)
 }

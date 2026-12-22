@@ -445,7 +445,7 @@ func (r recordingEmbedder) Embed(ctx context.Context, texts []string) ([][]float
 // Text sent for embedding, the chunks and a semantic query, has its
 // secrets redacted as enrichment's has (N26 engine-sub-2#21).
 func TestEmbeddingRedactsSecrets(t *testing.T) {
-	const key = "sk-proj-embedding-secret-0123456789"
+	const key = "sk-proj-embedding-secret-0123456789" // blitz:allow-secret
 	var mu sync.Mutex
 	var texts []string
 	old := newEmbedder
@@ -523,7 +523,7 @@ func TestSearchEnrichment(t *testing.T) {
 	cfg.Tools.ApprovalsFile = filepath.Join(t.TempDir(), "a.json")
 	cfg.Search.Enrich = true
 	cfg.Search.EnrichModel = "describer"
-	write(t, cfg.Tools.WorkspaceDir, "hangar.go", "package hangar // token=sk-abcdefghijklmnopqrstuvwxyz0123456789\n")
+	write(t, cfg.Tools.WorkspaceDir, "hangar.go", "package hangar // token=sk-abcdefghijklmnopqrstuvwxyz0123456789\n") // blitz:allow-secret
 	describerLLM := runtime.NewMockLLM("describer", genai.NewContentFromText(`{"summary": "Docks airships.", "tags": ["aviation"]}`, genai.RoleModel))
 	w, err := Open(context.Background(), cfg, Options{
 		Model: runtime.NewMockLLM("gemini-3.8-flash"),
@@ -555,7 +555,7 @@ func TestSearchEnrichment(t *testing.T) {
 		}
 	}
 	assert.Contains(t, sent.String(), "package hangar", "the file was sent")
-	assert.NotContains(t, sent.String(), "sk-abcdefghijklmnopqrstuvwxyz0123456789", "its secret wasn't")
+	assert.NotContains(t, sent.String(), "sk-abcdefghijklmnopqrstuvwxyz0123456789", "its secret wasn't") // blitz:allow-secret
 }
 
 // failingLLM fails every call.
@@ -598,7 +598,7 @@ func TestSearchModelsUnavailable(t *testing.T) {
 // A secret across the describer's cut is redacted before the cut, so no
 // part of it is sent (N26 engine-top-2#13).
 func TestDescribeRedactsBeforeTheCut(t *testing.T) {
-	secret := "sk-abcdefghijklmnopqrstuvwxyz0123456789"
+	secret := "sk-abcdefghijklmnopqrstuvwxyz0123456789" // blitz:allow-secret
 	for _, tc := range []struct {
 		name string
 		at   int // where the secret starts
@@ -768,4 +768,28 @@ func TestDescribeTable(t *testing.T) {
 		}
 	}
 	assert.Contains(t, sent.String(), "- Salnty (number, 33.44 to 33.5)", "the profile, not the raw rows")
+}
+
+func TestIsCodePath(t *testing.T) {
+	tests := []struct {
+		title string
+		want  bool
+	}{
+		{"pkg/main.go", true},
+		{"R/model.R", true},
+		{"scripts/fit.r", true},
+		{".Rprofile", true},
+		{"analysis/.Rprofile", true},
+		{"vignettes/paper.Rnw", true},
+		{"vignettes/paper.rnw", true},
+		{"reports/summary.Rmd", false},
+		{"reports/summary.qmd", false},
+		{"README.md", false},
+		{"DESCRIPTION", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.title, func(t *testing.T) {
+			assert.Equal(t, tc.want, isCodePath(tc.title))
+		})
+	}
 }

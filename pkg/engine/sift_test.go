@@ -437,3 +437,30 @@ func TestBlitzCommandSIAndSchedule(t *testing.T) {
 	require.True(t, ok)
 	assert.InDelta(t, 3.0, rec.MaxCostUSD, 1e-6)
 }
+
+func TestDetectWorkspaceStack(t *testing.T) {
+	tests := []struct {
+		name  string
+		files []string
+		want  []string
+	}{
+		{name: "empty", want: nil},
+		{name: "r DESCRIPTION", files: []string{"DESCRIPTION"}, want: []string{"r"}},
+		{name: "r NAMESPACE", files: []string{"NAMESPACE"}, want: []string{"r"}},
+		{name: "r renv.lock", files: []string{"renv.lock"}, want: []string{"r"}},
+		{name: "r .Rprofile", files: []string{".Rprofile"}, want: []string{"r"}},
+		{name: "r Rproj glob", files: []string{"analysis.Rproj"}, want: []string{"r"}},
+		{name: "r deduped", files: []string{"DESCRIPTION", "NAMESPACE", "renv.lock", ".Rprofile", "pkg.Rproj"}, want: []string{"r"}},
+		{name: "mixed go and r", files: []string{"go.mod", "analysis.Rproj"}, want: []string{"go", "r"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _ := openTestWith(t, func(cfg *config.Config) {
+				for _, f := range tc.files {
+					require.NoError(t, os.WriteFile(filepath.Join(cfg.Tools.WorkspaceDir, f), []byte(""), 0o644))
+				}
+			})
+			assert.Equal(t, tc.want, w.detectWorkspaceStack())
+		})
+	}
+}

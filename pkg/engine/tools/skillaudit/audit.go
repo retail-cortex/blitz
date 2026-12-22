@@ -113,6 +113,8 @@ func Run(ctx context.Context, ws WorkspaceReader, entryPoint string, args []stri
 		rep, err = runTSAudit(ctx, ws, opts, true)
 	case "sql.audit":
 		rep, err = runSQLAudit(ctx, ws, opts)
+	case "r.audit":
+		rep, err = runRAudit(ctx, ws, opts)
 	default:
 		return "", 1, fmt.Errorf("unknown builtin entry_point %q", entryPoint)
 	}

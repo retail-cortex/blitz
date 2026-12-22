@@ -142,10 +142,38 @@ export interface EditorHooks {
 const wrapping = new Compartment();
 const readOnlyCompartment = new Compartment();
 
+const specialExtensions: Record<string, string> = {
+  ".rprofile": "x.r",
+  ".rmd": "x.md",
+  ".qmd": "x.md",
+  ".rproj": "x.yaml",
+  ".renviron": "x.sh",
+};
+
 /** The language CodeMirror knows for a file name, if any. */
 export function languageOf(path: string): LanguageDescription | null {
   const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  if (dot >= 0) {
+    const mapped = specialExtensions[name.slice(dot).toLowerCase()];
+    if (mapped) return LanguageDescription.matchFilename(languages, mapped);
+  }
   return LanguageDescription.matchFilename(languages, name);
+}
+
+/** Normalizes a Markdown fence info string, including knitr/Quarto `{r ...}` chunk headers. */
+export function normalizeFenceLang(info: string): string {
+  const trimmed = info.trim();
+  const chunk = trimmed.match(/^\{\s*([a-zA-Z][a-zA-Z0-9_+-]*)(?:[,}\s]|$)/);
+  if (chunk) return chunk[1];
+  return trimmed.split(/\s+/)[0] ?? "";
+}
+
+/** Resolves a Markdown fenced code block's language for CodeMirror, handling knitr/Quarto `{r ...}` chunks. */
+export function markdownCodeLanguage(info: string): LanguageDescription | null {
+  const normalized = normalizeFenceLang(info);
+  if (!normalized) return null;
+  return LanguageDescription.matchLanguageName(languages, normalized, true);
 }
 
 /** The file's language support (loaded on first use), or nothing. */
@@ -156,7 +184,7 @@ export async function languageSupport(path: string): Promise<Extension> {
     // Markdown highlights its fenced code too, in the fence's language.
     if (desc.name === "Markdown") {
       const { markdown, markdownLanguage } = await import("@codemirror/lang-markdown");
-      return markdown({ base: markdownLanguage, codeLanguages: languages, extensions: [markdownMath] });
+      return markdown({ base: markdownLanguage, codeLanguages: markdownCodeLanguage, extensions: [markdownMath] });
     }
     return await desc.load();
   } catch {

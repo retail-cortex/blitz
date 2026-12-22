@@ -69,9 +69,9 @@ func TestLanguageSkills(t *testing.T) {
 		entryPoint string
 	}{
 		"go": {
-			want:       []string{"go.mod", "%w", "go test -race", "gofmt", "go vet", "lsp", "outline"},
+			want:       []string{"go.mod", "%w", "go test -race", "gofmt", "go vet", "govulncheck", "lsp", "outline"},
 			kind:       KindScripts,
-			refs:       []string{"references/architecture.md", "references/testing.md"},
+			refs:       []string{"references/architecture.md", "references/sdlc.md", "references/testing.md"},
 			entryPoint: "go.audit",
 		},
 		"python": {
@@ -97,6 +97,12 @@ func TestLanguageSkills(t *testing.T) {
 			kind:       KindScripts,
 			refs:       []string{"references/design-and-performance.md", "references/testing.md"},
 			entryPoint: "sql.audit",
+		},
+		"r": {
+			want:       []string{"renv", "air", "testthat", "mirai", "devtools::check()", "audit"},
+			kind:       KindScripts,
+			refs:       []string{"references/environments-and-structure.md", "references/formatting-and-sdlc.md", "references/performance-and-parallelism.md"},
+			entryPoint: "r.audit",
 		},
 		"python-uv": {
 			want: []string{"uv init"},

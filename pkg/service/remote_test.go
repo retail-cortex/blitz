@@ -162,6 +162,16 @@ func TestRunRemoteMTLSNetwork(t *testing.T) {
 		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	})
 
+	t.Run("scratch service fails closed for remote scoped tokens (REM-01)", func(t *testing.T) {
+		runTok, _, err := tokens.Issue(remote.IssueOptions{Subject: "runner", Scopes: []remote.Scope{remote.ScopeRun}})
+		require.NoError(t, err)
+		sc := pb.NewScratchServiceClient(&http.Client{Transport: bearer{runTok, goodClient.Transport}}, base)
+		_, err = sc.ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
+			Scope: pb.ScratchScope_SCRATCH_SCOPE_GLOBAL,
+		}))
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	})
+
 	t.Run("approve token rejected on DECISION_ALWAYS by default (REM-01)", func(t *testing.T) {
 		_, err := sessClient(appTok).Approve(context.Background(), connect.NewRequest(&pb.ApproveRequest{
 			RequestId: "r1",

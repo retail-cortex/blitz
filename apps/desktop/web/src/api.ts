@@ -12,6 +12,7 @@ import { createConnectTransport } from "@connectrpc/connect-web";
 import { ConfigService } from "./gen/blitz/v1/config_pb";
 import { FileService } from "./gen/blitz/v1/file_pb";
 import { LanguageService } from "./gen/blitz/v1/language_pb";
+import { ScratchService } from "./gen/blitz/v1/scratch_pb";
 import { SessionService } from "./gen/blitz/v1/session_pb";
 import { TerminalService } from "./gen/blitz/v1/terminal_pb";
 import { VoiceService } from "./gen/blitz/v1/voice_pb";
@@ -66,6 +67,7 @@ const make = () => ({
   config: createClient(ConfigService, transport),
   files: createClient(FileService, transport),
   language: createClient(LanguageService, transport),
+  scratches: createClient(ScratchService, transport),
   terminals: createClient(TerminalService, transport),
   voices: createClient(VoiceService, transport),
 });
@@ -83,6 +85,8 @@ export const config = new Proxy({} as ReturnType<typeof make>["config"], { get: 
 export const files = new Proxy({} as ReturnType<typeof make>["files"], { get: (_, k) => Reflect.get(clients.files, k) });
 /** LanguageService: the workspace's language servers, for the editor. */
 export const language = new Proxy({} as ReturnType<typeof make>["language"], { get: (_, k) => Reflect.get(clients.language, k) });
+/** ScratchService: workspace-scoped and global persistent scratch files (Implements: SCR-01..SCR-10). */
+export const scratches = new Proxy({} as ReturnType<typeof make>["scratches"], { get: (_, k) => Reflect.get(clients.scratches, k) });
 /** TerminalService: the workspace's terminals (spec_062_terminal). */
 export const terminals = new Proxy({} as ReturnType<typeof make>["terminals"], { get: (_, k) => Reflect.get(clients.terminals, k) });
 /** VoiceService: talking to Blitz (spec_063_voice). */

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -427,6 +428,101 @@ func TestCharPositionOutOfRange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.NotPanics(t, func() { assert.Equal(t, tc.want, charPosition("héllo\n", tc.p)) })
+		})
+	}
+}
+
+func TestInstallHintAndLanguageID(t *testing.T) {
+	for _, tc := range []struct {
+		lang, want string
+	}{
+		{"go", "go install golang.org/x/tools/gopls@latest"},
+		{"typescript", "npm install -g typescript-language-server typescript"},
+		{"python", "npm install -g pyright"},
+		{"rust", "rustup component add rust-analyzer"},
+		{"r", `R -e 'install.packages("languageserver")'`},
+		{"unknown", ""},
+	} {
+		t.Run("hint/"+tc.lang, func(t *testing.T) {
+			assert.Equal(t, tc.want, InstallHint(tc.lang))
+		})
+	}
+
+	for _, tc := range []struct {
+		lang, path, want string
+	}{
+		{"r", "analysis.R", "r"},
+		{"r", "script.r", "r"},
+		{"r", ".Rprofile", "r"},
+		{"r", "/proj/.rprofile", "r"},
+		{"r", "report.Rmd", "rmd"},
+		{"r", "notes.rmd", "rmd"},
+		{"r", "slides.qmd", "rmd"},
+		{"r", "slides.QMD", "rmd"},
+		{"go", "main.go", "go"},
+		{"custom", "file.xyz", "custom"},
+	} {
+		t.Run("langid/"+tc.path, func(t *testing.T) {
+			assert.Equal(t, tc.want, languageID(tc.lang, tc.path))
+		})
+	}
+}
+
+type stderrFakeProcess struct {
+	in     *io.PipeWriter
+	out    *io.PipeReader
+	stderr string
+}
+
+func (p *stderrFakeProcess) Stdin() io.WriteCloser { return p.in }
+func (p *stderrFakeProcess) Stdout() io.ReadCloser { return p.out }
+func (p *stderrFakeProcess) Stderr() string        { return p.stderr }
+func (p *stderrFakeProcess) Stop()                 { p.in.Close(); p.out.Close() }
+
+func TestRMissingLanguageserverStartError(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		stderr    string
+		wantState State
+		wantHint  string
+	}{
+		{
+			name:      "ASCII quotes missing languageserver",
+			stderr:    "Error in loadNamespace(x) : there is no package called 'languageserver'\n",
+			wantState: StateMissing,
+			wantHint:  `R -e 'install.packages("languageserver")'`,
+		},
+		{
+			name:      "UTF-8 quotes missing languageserver",
+			stderr:    "Error in loadNamespace(x) : there is no package called \u2018languageserver\u2019\n",
+			wantState: StateMissing,
+			wantHint:  `R -e 'install.packages("languageserver")'`,
+		},
+		{
+			name:      "unrelated R stderr stays failed",
+			stderr:    "Fatal error: cannot open file\n",
+			wantState: StateFailed,
+			wantHint:  "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src := filepath.Join(dir, "a.R")
+			m := NewManager(dir, []Server{{Language: "r", Command: []string{"R"}, Extensions: []string{".r"}}},
+				func(context.Context, string, []string, []string) (Process, error) {
+					serverIn, clientOut := io.Pipe()
+					clientIn, serverOut := io.Pipe()
+					serverIn.Close()
+					serverOut.Close()
+					return &stderrFakeProcess{in: clientOut, out: clientIn, stderr: tc.stderr}, nil
+				})
+			t.Cleanup(m.Close)
+
+			_, err := m.For(context.Background(), src)
+			require.Error(t, err)
+			info := m.OpenDocument(context.Background(), "w", src, "x <- 1\n", 1)
+			assert.Equal(t, tc.wantState, info.State)
+			assert.Equal(t, tc.wantHint, info.Install)
 		})
 	}
 }

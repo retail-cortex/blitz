@@ -170,6 +170,10 @@ vi.mock("./api", () => ({
     getOrgSync: async () => ({ state: "", error: "", pairs: [], failed: false }),
     listPersonalities: async () => ({ personalities: [] }),
   },
+  scratches: {
+    listScratches: async () => ({ entries: [] }),
+    watchScratches: async function* () {},
+  },
 }));
 
 vi.mock("./state", async (orig) => {

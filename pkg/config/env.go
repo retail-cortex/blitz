@@ -58,6 +58,9 @@ func applyEnvOverrides(cfg *Config) {
 	if mode := os.Getenv("BLITZ_SANDBOX_SHELL"); mode != "" {
 		cfg.Sandbox.Shell = mode
 	}
+	if dir := os.Getenv("BLITZ_SCRATCH_DIR"); dir != "" {
+		cfg.Scratches.GlobalDir = dir
+	}
 	switch strings.ToLower(os.Getenv("BLITZ_TELEMETRY")) {
 	case "1", "true", "yes", "on":
 		cfg.Telemetry.Enabled = true

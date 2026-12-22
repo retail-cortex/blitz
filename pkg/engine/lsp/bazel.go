@@ -144,7 +144,7 @@ func (m *Manager) goDriverEnv(root string) []string {
 func hasAny(dir string, tiers [][]string) bool {
 	for _, tier := range tiers {
 		for _, f := range tier {
-			if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			if hasMarker(dir, f) {
 				return true
 			}
 		}

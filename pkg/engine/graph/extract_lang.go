@@ -34,42 +34,53 @@ var (
 // ExtractDoc extracts structural nodes and edges from d based on its file
 // extension, and appends any pre-extracted concept entities and relations.
 func ExtractDoc(d DocInput) ([]Node, []Edge) {
+	base := path.Base(d.Ref)
 	ext := strings.ToLower(path.Ext(d.Ref))
 	var nodes []Node
 	var edges []Edge
 
-	switch ext {
-	case ".go":
-		nodes, edges = extractGo(d)
-	case ".md", ".markdown", ".docx":
-		nodes, edges = extractMarkdown(d)
-	case ".pdf":
-		nodes, edges = extractPDF(d)
-	case ".ipynb":
-		nodes, edges = extractNotebook(d)
-	case ".toml":
-		nodes, edges = extractTOML(d)
-	case ".yaml", ".yml":
-		nodes, edges = extractYAML(d)
-	case ".txt":
-		nodes, edges = extractText(d)
-	case ".py":
-		nodes, edges = extractPython(d)
-	case ".ts", ".tsx", ".js", ".jsx", ".mjs":
-		nodes, edges = extractTSJS(d)
-	case ".sql":
-		nodes, edges = extractSQL(d)
-	case ".proto":
-		nodes, edges = extractProto(d)
-	default:
-		nodes = []Node{{
-			ID:     "file:" + d.Ref,
-			Label:  path.Base(d.Ref),
-			Kind:   KindFile,
-			Source: d.Source,
-			Ref:    d.Ref,
-			Line:   1,
-		}}
+	if base == "DESCRIPTION" && strings.Contains(d.Text, "Package:") {
+		nodes, edges = extractRDescription(d)
+	} else if base == "NAMESPACE" {
+		nodes, edges = extractRNamespace(d)
+	} else {
+		switch ext {
+		case ".go":
+			nodes, edges = extractGo(d)
+		case ".md", ".markdown", ".docx":
+			nodes, edges = extractMarkdown(d)
+		case ".pdf":
+			nodes, edges = extractPDF(d)
+		case ".ipynb":
+			nodes, edges = extractNotebook(d)
+		case ".toml":
+			nodes, edges = extractTOML(d)
+		case ".yaml", ".yml":
+			nodes, edges = extractYAML(d)
+		case ".txt":
+			nodes, edges = extractText(d)
+		case ".py":
+			nodes, edges = extractPython(d)
+		case ".ts", ".tsx", ".js", ".jsx", ".mjs":
+			nodes, edges = extractTSJS(d)
+		case ".sql":
+			nodes, edges = extractSQL(d)
+		case ".proto":
+			nodes, edges = extractProto(d)
+		case ".r", ".rprofile":
+			nodes, edges = extractR(d)
+		case ".rmd", ".qmd":
+			nodes, edges = extractRMarkdown(d)
+		default:
+			nodes = []Node{{
+				ID:     "file:" + d.Ref,
+				Label:  base,
+				Kind:   KindFile,
+				Source: d.Source,
+				Ref:    d.Ref,
+				Line:   1,
+			}}
+		}
 	}
 
 	// Append optional LLM-extracted concept entities & relations.

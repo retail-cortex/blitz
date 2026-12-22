@@ -16,7 +16,10 @@ describe("a code block's language", () => {
     ["py", "x.py", ".py"],
     ["python", "x.py", ".py"],
     ["rust", "x.rs", ""], // rust-analyzer needs a crate
-    ["r", "x.r", ""],
+    ["r", "x.r", ".r"],
+    ["{r}", "x.r", ".r"],
+    ["{r, echo=FALSE}", "x.r", ".r"],
+    ["{R setup, include=FALSE}", "x.r", ".r"],
     ["mermaid", "x.mermaid", ""],
     ["", "x.txt", ""],
     [null, "x.txt", ""],

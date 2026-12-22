@@ -17,6 +17,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/i18n"
 	"github.com/retail-cortex/blitz/pkg/plugins"
+	"github.com/retail-cortex/blitz/pkg/scratch"
 )
 
 // argValues are what a command's arguments complete to in the shell, by
@@ -52,6 +53,31 @@ func argValues(g *globalFlags) map[string]func(args []string) []string {
 		}
 		return nil
 	}
+	scratchNames := func(args []string) []string {
+		if len(args) > 0 {
+			return nil
+		}
+		mgr := scratch.NewManager(g.config, "")
+		seen := map[string]bool{}
+		var names []string
+		addEntries := func(entries []scratch.Entry) {
+			for _, e := range entries {
+				if !seen[e.Ref.Name] {
+					seen[e.Ref.Name] = true
+					names = append(names, e.Ref.Name)
+				}
+			}
+		}
+		if dir, err := workspaceDir(g); err == nil {
+			if entries, err := mgr.List(scratch.ScopeWorkspace, dir); err == nil {
+				addEntries(entries)
+			}
+		}
+		if entries, err := mgr.List(scratch.ScopeGlobal, ""); err == nil {
+			addEntries(entries)
+		}
+		return names
+	}
 	out := map[string]func([]string) []string{
 		"blitz do": func(args []string) []string {
 			if len(args) > 0 {
@@ -74,6 +100,13 @@ func argValues(g *globalFlags) map[string]func(args []string) []string {
 			}
 			return providers(args)
 		},
+		"blitz scratch new": func(args []string) []string {
+			if len(args) == 0 {
+				return scratchExtensions
+			}
+			return nil
+		},
+		"blitz scratch path": scratchNames,
 	}
 	for _, sub := range []string{"get", "remove", "enable", "disable", "make-global", "login", "logout"} {
 		out["blitz mcp "+sub] = mcpNames

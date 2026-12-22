@@ -47,6 +47,7 @@ var installHints = map[string]string{
 	"typescript": "npm install -g typescript-language-server typescript",
 	"python":     "npm install -g pyright",
 	"rust":       "rustup component add rust-analyzer",
+	"r":          `R -e 'install.packages("languageserver")'`,
 }
 
 // InstallHint is what to run to install language's default server ("" when

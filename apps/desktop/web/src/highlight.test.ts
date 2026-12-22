@@ -14,6 +14,15 @@ describe("highlight", () => {
     expect(languageFor("internal/cart/discount.go")).toBe("go");
     expect(languageFor("web/App.tsx")).toBe("typescript");
     expect(languageFor("Makefile")).toBe("makefile");
+    expect(languageFor("analysis.R")).toBe("r");
+    expect(languageFor(".Rprofile")).toBe("r");
+    expect(languageFor("project/.Rprofile")).toBe("r");
+    expect(languageFor("report.Rmd")).toBe("markdown");
+    expect(languageFor("slides.qmd")).toBe("markdown");
+    expect(languageFor("paper.Rnw")).toBeUndefined(); // latex is not in lowlight's common bundle
+    expect(languageFor("{r}")).toBe("r");
+    expect(languageFor("{r, echo=FALSE}")).toBe("r");
+    expect(languageFor("{R setup, include=FALSE}")).toBe("r");
     expect(languageFor("notes.unknownext")).toBeUndefined();
     expect(languageFor("")).toBeUndefined();
   });

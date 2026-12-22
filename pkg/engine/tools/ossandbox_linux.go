@@ -56,7 +56,13 @@ func nativeSandbox(spec OSSandboxSpec) (sandboxWrapper, error) {
 		if c, err := credentialsDir(); err == nil {
 			_ = privateDir(c)
 		}
-		return append(bwrapArgs(bwrap, spec, files, dirs), argv...), nil
+		turnSpec := spec
+		if roScratch := effectiveScratchReadOnlyDir(spec, ctx); roScratch != "" {
+			// Implements: SCR-13 — opt-in read-only bind for this workspace's
+			// scratches directory only.
+			turnSpec.ScratchReadOnlyDir = roScratch
+		}
+		return append(bwrapArgs(bwrap, turnSpec, files, dirs), argv...), nil
 	}, nil
 }
 

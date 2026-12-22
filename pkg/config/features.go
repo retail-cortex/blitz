@@ -400,3 +400,17 @@ type ProfileConfig struct {
 
 // MaxProfileField is how long each of the profile's fields may be.
 const MaxProfileField = 60
+
+// DefaultScratchMaxAttachBytes is [scratches] max_attach_bytes' default (5 MiB).
+const DefaultScratchMaxAttachBytes = 5 << 20
+
+// ScratchesConfig controls persistent typed scratch files
+// (.agents/specs/020-scratch-pad.md).
+type ScratchesConfig struct {
+	// GlobalDir overrides the default ~/.blitz/scratches/ directory for
+	// cross-project scratch files. Overridable via $BLITZ_SCRATCH_DIR.
+	GlobalDir string `toml:"global_dir"`
+	// MaxAttachBytes is the soft-warning threshold (in bytes) when attaching
+	// a scratch file to an agent session (SCR-12).
+	MaxAttachBytes int64 `toml:"max_attach_bytes"`
+}

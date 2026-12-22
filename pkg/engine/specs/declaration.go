@@ -41,6 +41,10 @@ var declarations = map[string][]*regexp.Regexp{
 		regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?P<name>[A-Za-z_]\w*)`),
 		regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+(?P<name>[A-Za-z_]\w*)`),
 	},
+	"r": {
+		regexp.MustCompile(`^\s*(?P<name>[A-Za-z_.][\w.]*)\s*(?:<-|=)\s*(?:function|\\)\s*\(`),
+		regexp.MustCompile(`^\s*(?:[A-Za-z_.][\w.]*\s*(?:<-|=)\s*)?(?:[A-Za-z_.][\w.]*::)?(?:setGeneric|setClass|R6Class|new_class)\s*\(\s*["'](?P<name>[A-Za-z_.][\w.]*)["']`),
+	},
 }
 
 // languageOf is the declarations' language for p ("" for none).
@@ -54,6 +58,8 @@ func languageOf(p string) string {
 		return "js"
 	case ".rs":
 		return "rust"
+	case ".r", ".rprofile":
+		return "r"
 	}
 	return ""
 }
