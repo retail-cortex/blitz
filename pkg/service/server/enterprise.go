@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -166,12 +167,20 @@ func (s *Server) startCatalog(c *enterprise.Client) {
 			// and the policy's refresh fetches again even while it's up:
 			// a stream that stays open but says nothing (to a replica on
 			// its way out, say) never keeps Blitz on what it has. One
-			// that ends or can't start is tried again later.
-			wctx, stop := context.WithTimeout(ctx, every)
+			// that ends or can't start is tried again later. Cancel (not
+			// a deadline) when every elapses so reach.RoundTrip doesn't
+			// mistake a scheduled refresh (short in tests) for a down
+			// server (EN-37).
+			wctx, stop := context.WithCancel(ctx)
+			var due atomic.Bool
+			timer := time.AfterFunc(every, func() {
+				due.Store(true)
+				stop()
+			})
 			err := c.WatchCatalog(wctx, func() { refresh() })
-			due := wctx.Err() != nil
+			timer.Stop()
 			stop()
-			if err != nil && !due && ctx.Err() == nil {
+			if err != nil && !due.Load() && ctx.Err() == nil {
 				if !wait(min(retry, every)) {
 					return
 				}

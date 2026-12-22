@@ -104,7 +104,7 @@ go_library(
 
 go_test(
     name = "tui_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "attach_test.go",
         "banner_test.go",

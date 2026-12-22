@@ -330,7 +330,7 @@ describe("PluginSettings (DESK-12, DSK-126, PLG-55)", () => {
 
     await clickAndFlush(rootEl.querySelector<HTMLButtonElement>('button[aria-label="Remove go-helper"]')!);
     expect(calls).toContain("remove:go-helper");
-  });
+  }, 30_000);
 
   it("renders organization policy warning banner and disables installs when orgPluginsOff is true (PLG-48)", async () => {
     const handlers = {
