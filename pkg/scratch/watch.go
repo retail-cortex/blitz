@@ -38,6 +38,7 @@ type watchTarget struct {
 	dirKey      string
 	attached    bool
 	watchedPath string
+	dirModTime  time.Time
 	known       map[string]fileMeta
 }
 
@@ -228,6 +229,7 @@ func (sw *scratchWatcher) detachTarget(t *watchTarget) {
 	sw.removePath(t.watchedPath)
 	t.watchedPath = ""
 	t.attached = false
+	t.dirModTime = time.Time{}
 	for name := range t.known {
 		sw.markPending(t, name, false)
 	}
@@ -235,6 +237,9 @@ func (sw *scratchWatcher) detachTarget(t *watchTarget) {
 }
 
 func (sw *scratchWatcher) seedOrScan(t *watchTarget, emitExisting bool) {
+	if info, err := os.Stat(t.dir); err == nil {
+		t.dirModTime = info.ModTime()
+	}
 	entries, err := os.ReadDir(t.dir)
 	if err != nil {
 		return
@@ -257,6 +262,17 @@ func (sw *scratchWatcher) checkUnattached() {
 	for _, t := range sw.targets {
 		if !t.attached {
 			sw.attachTarget(t, true)
+			continue
+		}
+		// Fallback for OS watchers (notably macOS kqueue when dirChange aborts on
+		// a dangling symlink) that miss creates/deletes inside an attached folder.
+		info, err := os.Stat(t.dir)
+		if err != nil {
+			sw.detachTarget(t)
+			continue
+		}
+		if !info.ModTime().Equal(t.dirModTime) {
+			sw.rescanTarget(t)
 		}
 	}
 }
@@ -285,30 +301,48 @@ func (sw *scratchWatcher) handleEvent(ev fsnotify.Event) {
 	for _, t := range sw.targets {
 		if t.attached && t.dirKey == parentKey {
 			sw.markPending(t, name, true)
+			// Re-scan on remove/rename so a sibling rename target is still
+			// observed if the OS watcher drops its create event (e.g. kqueue
+			// dirChange aborting on a dangling symlink in the same folder).
+			if ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+				sw.rescanTarget(t)
+			}
 		}
 	}
 }
 
 func (sw *scratchWatcher) rescanAll() {
 	for _, t := range sw.targets {
-		sw.attachTarget(t, true)
-		if !t.attached {
-			continue
-		}
-		seen := make(map[string]bool)
-		if entries, err := os.ReadDir(t.dir); err == nil {
-			for _, de := range entries {
-				if !isRegularScratchEntry(de) {
+		sw.rescanTarget(t)
+	}
+}
+
+func (sw *scratchWatcher) rescanTarget(t *watchTarget) {
+	sw.attachTarget(t, true)
+	if !t.attached {
+		return
+	}
+	if info, err := os.Stat(t.dir); err == nil {
+		t.dirModTime = info.ModTime()
+	}
+	seen := make(map[string]bool)
+	if entries, err := os.ReadDir(t.dir); err == nil {
+		for _, de := range entries {
+			if !isRegularScratchEntry(de) {
+				continue
+			}
+			seen[de.Name()] = true
+			if info, err := de.Info(); err == nil {
+				if prev, ok := t.known[de.Name()]; ok && prev.size == info.Size() && prev.modTime.Equal(info.ModTime()) {
 					continue
 				}
-				seen[de.Name()] = true
-				sw.markPending(t, de.Name(), false)
 			}
+			sw.markPending(t, de.Name(), false)
 		}
-		for name := range t.known {
-			if !seen[name] {
-				sw.markPending(t, name, false)
-			}
+	}
+	for name := range t.known {
+		if !seen[name] {
+			sw.markPending(t, name, false)
 		}
 	}
 }

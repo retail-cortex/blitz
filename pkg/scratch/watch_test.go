@@ -355,6 +355,38 @@ func TestScratchWatcherInternals(t *testing.T) {
 	}
 }
 
+func TestScratchWatcherRenameDiscoversTargetWithoutCreateEvent(t *testing.T) {
+	mgr, _, ws := newTestFixture(t)
+
+	orig, err := mgr.Create(ScopeWorkspace, ws, "txt", []byte("SELECT 1;"))
+	require.NoError(t, err)
+
+	sw, closeFn, err := mgr.newScratchWatcher(ws)
+	require.NoError(t, err)
+	defer closeFn()
+
+	renamed, err := mgr.Rename(orig.Ref, "renamed.sql")
+	require.NoError(t, err)
+
+	// Simulate kqueue emitting only the Rename event for the old name (for
+	// example when dirChange aborts on a dangling symlink before seeing the
+	// renamed file).
+	sw.handleEvent(fsnotify.Event{Name: orig.Path, Op: fsnotify.Rename})
+
+	var got []WatchEvent
+	require.NoError(t, sw.flush(func(ev WatchEvent) error {
+		got = append(got, ev)
+		return nil
+	}))
+
+	byKey := make(map[string]EventType, len(got))
+	for _, ev := range got {
+		byKey[ev.Entry.Ref.Name] = ev.Type
+	}
+	assert.Equal(t, EventDeleted, byKey[orig.Ref.Name])
+	assert.Equal(t, EventCreated, byKey[renamed.Ref.Name])
+}
+
 func TestScratchWatcherEdgeGuards(t *testing.T) {
 	mgr, _, ws := newTestFixture(t)
 	sw, closeFn, err := mgr.newScratchWatcher(ws)
