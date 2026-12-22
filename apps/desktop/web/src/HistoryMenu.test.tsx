@@ -10,7 +10,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { SessionInfoSchema, type SessionInfo } from "./gen/blitz/v1/session_pb";
+import { SessionInfoSchema, SkillUsageSummarySchema, type SessionInfo } from "./gen/blitz/v1/session_pb";
 
 const win = new Window({ url: "http://localhost/" });
 win.document.write("<!doctype html><html><head></head><body></body></html>");
@@ -201,5 +201,85 @@ describe("HistoryContent collapsible lifecycle grouping and actions (DESK-10, SE
     expect(reactivateItem).toBeDefined();
     act(() => reactivateItem.click());
     expect(onUpdateLifecycle).toHaveBeenLastCalledWith(settled, { lifecycle: "" });
+  });
+
+  it("renders skill pills with Type 1/2/3 badges, +N overflow tooltip, and filters sessions by skill name", () => {
+    const withSkills = makeSession("s-skills", "Refactor auth service", {
+      skills: [
+        create(SkillUsageSummarySchema, { name: "code-review", skillType: 1, appliedType: 1, activations: 1 }),
+        create(SkillUsageSummarySchema, { name: "go", skillType: 2, appliedType: 2, activations: 2, refsRead: 3 }),
+        create(SkillUsageSummarySchema, { name: "testing-tdd", skillType: 3, appliedType: 3, activations: 1, refsRead: 1, scriptsRun: 2, failures: 1 }),
+        create(SkillUsageSummarySchema, { name: "playwright", skillType: 3, appliedType: 2, activations: 1, refsRead: 2, scriptsRun: 0, meta: true }),
+      ],
+    });
+    const plain = makeSession("s-plain", "Quick note");
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <HistoryContent
+          list={[withSkills, plain]}
+          onLoad={() => {}}
+          onDelete={() => {}}
+        />,
+      ),
+    );
+
+    const pills = [...host.querySelectorAll<HTMLElement>(".history-skill-pill")];
+    expect(pills).toHaveLength(3);
+    expect(pills.map((p) => p.querySelector(".history-skill-name")?.textContent)).toEqual(["code-review", "go", "testing-tdd"]);
+    expect(pills.map((p) => p.querySelector(".history-skill-type")?.getAttribute("data-skill-type"))).toEqual(["1", "2", "3"]);
+    expect(pills[2].classList.contains("is-failed")).toBe(true);
+
+    const more = host.querySelector<HTMLElement>(".history-skill-more");
+    expect(more).not.toBeNull();
+    expect(more!.textContent).toBe("+1");
+    const fullTip = more!.getAttribute("title") ?? "";
+    expect(fullTip).toContain("code-review");
+    expect(fullTip).toContain("go");
+    expect(fullTip).toContain("3 refs");
+    expect(fullTip).toContain("testing-tdd");
+    expect(fullTip).toContain("2 scripts");
+    expect(fullTip).toContain("1 failed");
+    expect(fullTip).toContain("playwright");
+
+    // Searching by an overflowed skill name filters the list to that session.
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "playwright");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const titles = [...host.querySelectorAll(".history-item-title")].map((el) => el.textContent);
+    expect(titles).toEqual(["Refactor auth service"]);
+  });
+
+  it("exposes View reasoning in the session row menu and invokes onViewReasoning", () => {
+    const onViewReasoning = vi.fn();
+    const onClose = vi.fn();
+    const s1 = makeSession("s-1", "Inspect graph");
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <HistoryContent
+          list={[s1]}
+          onLoad={() => {}}
+          onDelete={() => {}}
+          onUpdateLifecycle={() => {}}
+          onViewReasoning={onViewReasoning}
+          onClose={onClose}
+        />,
+      ),
+    );
+
+    const more = host.querySelector<HTMLButtonElement>(".history-more")!;
+    act(() => more.click());
+    const viewItem = menuItems().find((b) => b.textContent?.includes(t("desktop.chat.view_reasoning")));
+    expect(viewItem).toBeDefined();
+    act(() => viewItem!.click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onViewReasoning).toHaveBeenCalledWith("s-1");
   });
 });

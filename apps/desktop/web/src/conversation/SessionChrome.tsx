@@ -62,6 +62,7 @@ export function SessionBar({
   onRename,
   onDelete,
   onUpdateLifecycle,
+  onViewReasoning,
   expand,
   reasoning,
   sidebar,
@@ -93,6 +94,8 @@ export function SessionBar({
   onDelete: (s: SessionInfo[]) => void;
   /** Updates a session's lifecycle state (pin/snooze/settle; Implements: DESK-10, SES-62, SES-63, DSK-124). */
   onUpdateLifecycle?: (s: SessionInfo, change: LifecycleChange) => void | Promise<void>;
+  /** Loads a session from history and opens Reasoning in Global view. */
+  onViewReasoning?: (id: string) => void | Promise<void>;
   expand?: { expanded: boolean; toggle: () => void };
   /** The Reasoning view's button (spec_066_reasoning): shown, and its toggle. */
   reasoning?: { open: boolean; toggle: () => void };
@@ -114,6 +117,13 @@ export function SessionBar({
   const wtName = session?.worktree ?? "";
   const wtBranch = session?.worktreeBranch || (wtName ? `blitz/${wtName}` : "");
   const wtPath = session?.worktreePath ?? "";
+  const sessionSkills = session?.skills ?? [];
+  const reasoningLabel =
+    sessionSkills.length > 0
+      ? tn("desktop.reasoning.open_skills", sessionSkills.length, {
+          skills: sessionSkills.map((sk) => sk.name).join(", "),
+        })
+      : t("desktop.reasoning.open");
   const runNewWorktree = async (name?: string, baseRef?: string) => {
     if (!onNewWorktree || creatingWt) return;
     setCreatingWt(true);
@@ -255,7 +265,16 @@ export function SessionBar({
           onClick={expand.toggle}
         />
       )}
-      {reasoning && <IconButton icon={mdiGraphOutline} label={t("desktop.reasoning.open")} selected={reasoning.open} disabled={!session} onClick={reasoning.toggle} />}
+      {reasoning && (
+        <span className="reasoning-trigger">
+          <IconButton icon={mdiGraphOutline} label={reasoningLabel} selected={reasoning.open} disabled={!session} onClick={reasoning.toggle} />
+          {sessionSkills.length > 0 && (
+            <span className="reasoning-skill-badge" aria-hidden="true">
+              {sessionSkills.length}
+            </span>
+          )}
+        </span>
+      )}
       <HistoryMenu
         list={list}
         current={session?.id}
@@ -266,6 +285,7 @@ export function SessionBar({
         onLoad={onLoad}
         onDelete={onDelete}
         onUpdateLifecycle={onUpdateLifecycle}
+        onViewReasoning={onViewReasoning}
         pinned={sidebar?.pinned}
         onTogglePin={sidebar?.toggle}
       />

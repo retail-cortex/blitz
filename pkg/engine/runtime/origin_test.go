@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/adk/v2/model"
@@ -964,5 +965,97 @@ func TestMaskFailedObservationAndTarget(t *testing.T) {
 				assert.Equal(t, tt.want, observationTarget("tool", tt.resp, tt.callArgs))
 			})
 		}
+	})
+}
+
+func TestStampRoutingAndMetadata(t *testing.T) {
+	t.Run("settingsModel stamps non-partial responses with tier, effort, escalation, and fallback", func(t *testing.T) {
+		st := &runState{}
+		st.promotedToFrontier.Store(true)
+		ctx := context.WithValue(context.Background(), runStateKey{}, st)
+		ctx = withActiveTier(ctx, tiers.Frontier)
+		ctx = withSettingsLookup(ctx, lookupOf(map[string]config.ModelSettings{
+			"claude-opus-5": {ReasoningEffort: ptr("high")},
+		}))
+
+		sm := &settingsModel{inner: multiChunkModel{name: "claude-opus-5"}, provider: "anthropic"}
+		req := &model.LLMRequest{Contents: []*genai.Content{genai.NewContentFromText("hi", genai.RoleUser)}}
+		var resps []*model.LLMResponse
+		for resp, err := range sm.GenerateContent(ctx, req, true) {
+			require.NoError(t, err)
+			resps = append(resps, resp)
+		}
+		require.Len(t, resps, 2)
+		assert.Nil(t, resps[0].CustomMetadata[RoutingKey], "partial chunks must not carry blitz_routing")
+		got, ok := RoutingFromMetadata(resps[1].CustomMetadata)
+		require.True(t, ok)
+		assert.Equal(t, Routing{Tier: tiers.Frontier, Effort: "high", Escalated: true}, got)
+
+		// Verify JSON round-trip matches RoutingFromMetadata.
+		raw, err := json.Marshal(resps[1].CustomMetadata)
+		require.NoError(t, err)
+		var decoded map[string]any
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		gotDecoded, ok := RoutingFromMetadata(decoded)
+		require.True(t, ok)
+		assert.Equal(t, got, gotDecoded)
+	})
+
+	t.Run("fallbackModel populates fallback_from alongside settingsModel routing", func(t *testing.T) {
+		primary := &recorder{name: "claude-sonnet-5", failing: true}
+		backup := &recorder{name: "gemini-4-hydrogen"}
+		chain := newFallbackModel([]model.LLM{
+			withModelSettings(primary, "anthropic"),
+			withModelSettings(backup, "gemini"),
+		})
+		ctx := withActiveTier(context.Background(), tiers.Mid)
+		var gotResp *model.LLMResponse
+		for resp, err := range chain.GenerateContent(ctx, &model.LLMRequest{}, false) {
+			require.NoError(t, err)
+			gotResp = resp
+		}
+		require.NotNil(t, gotResp)
+		got, ok := RoutingFromMetadata(gotResp.CustomMetadata)
+		require.True(t, ok)
+		assert.Equal(t, Routing{Tier: tiers.Mid, FallbackFrom: "claude-sonnet-5"}, got)
+	})
+
+	t.Run("strictly additive when no routing metadata applies", func(t *testing.T) {
+		sm := &settingsModel{inner: &recorder{name: "m"}, provider: "gemini"}
+		var gotResp *model.LLMResponse
+		for resp, err := range sm.GenerateContent(context.Background(), &model.LLMRequest{}, false) {
+			require.NoError(t, err)
+			gotResp = resp
+		}
+		require.NotNil(t, gotResp)
+		assert.Nil(t, gotResp.CustomMetadata[RoutingKey])
+		_, ok := RoutingFromMetadata(gotResp.CustomMetadata)
+		assert.False(t, ok)
+	})
+
+	t.Run("RoutingFromMetadata handles struct, pointer, fallback-only, and promoted without tier", func(t *testing.T) {
+		st := &runState{}
+		st.promotedToFrontier.Store(true)
+		ctx := context.WithValue(context.Background(), runStateKey{}, st)
+		resp := &model.LLMResponse{CustomMetadata: map[string]any{FallbackFromKey: "primary-m"}}
+		stampRouting(ctx, resp)
+		got, ok := RoutingFromMetadata(resp.CustomMetadata)
+		require.True(t, ok)
+		assert.Equal(t, Routing{Tier: tiers.Frontier, Escalated: true, FallbackFrom: "primary-m"}, got)
+
+		rVal, ok := RoutingFromMetadata(map[string]any{RoutingKey: Routing{Tier: "lightweight", Effort: "low"}})
+		require.True(t, ok)
+		assert.Equal(t, Routing{Tier: "lightweight", Effort: "low"}, rVal)
+
+		rPtr, ok := RoutingFromMetadata(map[string]any{RoutingKey: &Routing{Tier: "mid"}})
+		require.True(t, ok)
+		assert.Equal(t, Routing{Tier: "mid"}, rPtr)
+
+		rLegacy, ok := RoutingFromMetadata(map[string]any{FallbackFromKey: "old-primary"})
+		require.True(t, ok)
+		assert.Equal(t, Routing{FallbackFrom: "old-primary"}, rLegacy)
+
+		_, ok = RoutingFromMetadata(nil)
+		assert.False(t, ok)
 	})
 }

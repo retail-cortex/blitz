@@ -38,6 +38,13 @@ func sessionMsg(s api.SessionInfo) *pb.SessionInfo {
 	for _, m := range s.Messages {
 		out.Messages = append(out.Messages, &pb.Message{Role: m.Role, Text: m.Text, Time: timestamp(m.Time), Kind: m.Kind})
 	}
+	for _, sk := range s.Skills {
+		out.Skills = append(out.Skills, &pb.SkillUsageSummary{
+			Name: sk.Name, SkillType: int32(sk.Type), AppliedType: int32(sk.AppliedType),
+			Activations: int32(sk.Activations), RefsRead: int32(sk.RefsRead),
+			ScriptsRun: int32(sk.ScriptsRun), Failures: int32(sk.Failures), Meta: sk.Meta,
+		})
+	}
 	return out
 }
 
@@ -343,26 +350,65 @@ func choiceMsgs(list []api.Choice) []*pb.QuestionChoice {
 	return out
 }
 
-// reasoningMsg is a session's turns and one turn's reasoning graph
+// reasoningMsg is a session's turns and its reasoning graph
 // (spec_066_reasoning).
 func reasoningMsg(r api.Reasoning) *pb.GetReasoningResponse {
-	out := &pb.GetReasoningResponse{Turn: int32(r.Turn), Cut: r.Cut}
+	out := &pb.GetReasoningResponse{
+		Turn:    int32(r.Turn),
+		Cut:     r.Cut,
+		Global:  r.Global,
+		Routing: reasoningRoutingMsg(r.Routing),
+	}
 	for _, t := range r.Turns {
-		out.Turns = append(out.Turns, &pb.ReasoningTurn{Index: int32(t.Index), Prompt: t.Prompt, Start: timestamppb.New(t.Start), Calls: int32(t.Calls), Thoughts: int32(t.Thoughts), Usage: usageMsg(t.Usage)})
+		out.Turns = append(out.Turns, &pb.ReasoningTurn{
+			Index: int32(t.Index), Prompt: t.Prompt, Start: timestamp(t.Start),
+			Calls: int32(t.Calls), Thoughts: int32(t.Thoughts), Usage: usageMsg(t.Usage),
+			Skills: int32(t.Skills), SkillNames: t.SkillNames, Tiers: t.Tiers,
+		})
 	}
 	for _, n := range r.Nodes {
 		m := &pb.ReasoningNode{
-			Id: n.ID, Parent: n.Parent, Kind: n.Kind, Title: n.Title, Text: n.Text, Author: n.Author,
+			Id: n.ID, Parent: n.Parent, Kind: n.Kind, TurnIndex: int32(n.TurnIndex),
+			Title: n.Title, Text: n.Text, Author: n.Author,
 			Provider: n.Provider, Model: n.Model, Tool: n.Tool, Args: structMsg(n.Args), Result: structMsg(n.Result),
-			Status: n.Status, DurationMs: n.Duration.Milliseconds(), Hidden: n.Hidden,
-		}
-		if !n.Start.IsZero() {
-			m.Start = timestamppb.New(n.Start)
+			Status: n.Status, Start: timestamp(n.Start), DurationMs: n.Duration.Milliseconds(), Hidden: n.Hidden,
+			SkillName: n.SkillName, SkillType: int32(n.SkillType), SkillAppliedType: int32(n.SkillAppliedType),
+			SkillAction: n.SkillAction, SkillMeta: n.SkillMeta,
+			RefsAvailable: int32(n.RefsAvailable), RefsRead: int32(n.RefsRead),
+			ScriptsAvailable: int32(n.ScriptsAvailable), ScriptsRun: int32(n.ScriptsRun),
+			Tier: n.Tier, Effort: n.Effort, Escalated: n.Escalated, RoutingNote: n.RoutingNote,
 		}
 		if n.Usage != nil {
 			m.Usage = usageMsg(*n.Usage)
 		}
 		out.Nodes = append(out.Nodes, m)
+	}
+	for _, sk := range r.Skills {
+		var turns []int32
+		for _, t := range sk.Turns {
+			turns = append(turns, int32(t))
+		}
+		out.Skills = append(out.Skills, &pb.ReasoningSkillSummary{
+			Name: sk.Name, SkillType: int32(sk.SkillType), AppliedType: int32(sk.AppliedType),
+			Meta: sk.Meta, Activations: int32(sk.Activations), Mentions: int32(sk.Mentions),
+			Commands: int32(sk.Commands), RefsAvailable: int32(sk.RefsAvailable), RefsRead: int32(sk.RefsRead),
+			ScriptsAvailable: int32(sk.ScriptsAvailable), ScriptsRun: int32(sk.ScriptsRun),
+			Failures: int32(sk.Failures), Agents: sk.Agents, Turns: turns,
+			CallsAfter: int32(sk.CallsAfter), FailuresAfter: int32(sk.FailuresAfter),
+			CostAfterUsd: sk.CostAfterUSD,
+		})
+	}
+	return out
+}
+
+func reasoningRoutingMsg(rt api.ReasoningRoutingSummary) *pb.ReasoningRoutingSummary {
+	out := &pb.ReasoningRoutingSummary{
+		Escalations:        int32(rt.Escalations),
+		Fallbacks:          int32(rt.Fallbacks),
+		DynamicEffortCalls: int32(rt.DynamicEffortCalls),
+	}
+	for _, tu := range rt.ByTier {
+		out.ByTier = append(out.ByTier, &pb.TierUsage{Tier: tu.Tier, Usage: usageMsg(tu.Usage)})
 	}
 	return out
 }

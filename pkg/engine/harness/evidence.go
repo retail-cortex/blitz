@@ -209,7 +209,7 @@ func (e Evidence) About(about string) Evidence {
 	}
 	out := Evidence{Since: e.Since, NoAudit: e.NoAudit, Used: map[string]int{}}
 	for _, it := range e.Items {
-		if slices.Contains(kinds, it.Kind) || about == "skills" && it.Kind == ToolFailed && (it.Subject == "run_skill_script" || it.Subject == "activate_skill") {
+		if slices.Contains(kinds, it.Kind) || about == "skills" && it.Kind == ToolFailed && (it.Subject == "run_skill_script" || it.Subject == "activate_skill" || it.Subject == "read_skill_file") {
 			out.Items = append(out.Items, it)
 		}
 	}
@@ -334,7 +334,7 @@ func Build(in Inputs) Evidence {
 			lastCall[e.Session] = e
 			b.scratchUse(t, e)
 			switch e.Tool {
-			case "activate_skill", "run_skill_script":
+			case "activate_skill", "read_skill_file", "run_skill_script":
 				if name := audit.Arg(e.Args, "skill_name", "skill", "name"); name != "" {
 					t.used["skill/"+name] = true
 				}

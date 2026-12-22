@@ -9,7 +9,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { SessionInfoSchema, type SessionInfo } from "../gen/blitz/v1/session_pb";
+import { SessionInfoSchema, SkillUsageSummarySchema, type SessionInfo } from "../gen/blitz/v1/session_pb";
 
 const win = new Window({ url: "http://localhost/" });
 win.document.write("<!doctype html><html><head></head><body></body></html>");
@@ -354,5 +354,61 @@ describe("SessionBar worktree threads & parallel switching (DESK-07, DSK-110, DS
     const delBtn = [...document.body.querySelectorAll<HTMLButtonElement>(".dialog button")].find((b) => b.textContent === t("desktop.chat.delete"))!;
     act(() => delBtn.click());
     expect(onConfirm).toHaveBeenCalledWith([wtSession], true);
+  });
+
+  it("shows a subtle skill count badge and skill tooltip on the Reasoning button when the session has applied skills", () => {
+    const toggle = vi.fn();
+    const plain = makeSession("s-plain", "Plain chat");
+    const skilled = makeSession("s-skilled", "Skilled chat", {
+      skills: [
+        create(SkillUsageSummarySchema, { name: "go", skillType: 2, appliedType: 2, activations: 1, refsRead: 1 }),
+        create(SkillUsageSummarySchema, { name: "testing-tdd", skillType: 3, appliedType: 3, activations: 1, scriptsRun: 1 }),
+      ],
+    });
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <SessionBar
+          session={plain}
+          list={[plain]}
+          running={false}
+          onNew={() => {}}
+          onLoad={() => {}}
+          onRename={() => {}}
+          onDelete={() => {}}
+          reasoning={{ open: false, toggle }}
+        />,
+      ),
+    );
+
+    expect(host.querySelector(".reasoning-skill-badge")).toBeNull();
+    const plainBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("desktop.reasoning.open")}"]`);
+    expect(plainBtn).not.toBeNull();
+
+    act(() =>
+      root!.render(
+        <SessionBar
+          session={skilled}
+          list={[skilled]}
+          running={false}
+          onNew={() => {}}
+          onLoad={() => {}}
+          onRename={() => {}}
+          onDelete={() => {}}
+          reasoning={{ open: false, toggle }}
+        />,
+      ),
+    );
+
+    const badge = host.querySelector<HTMLElement>(".reasoning-skill-badge");
+    expect(badge).not.toBeNull();
+    expect(badge!.textContent).toBe("2");
+    const skilledBtn = host.querySelector<HTMLButtonElement>(".reasoning-trigger button")!;
+    expect(skilledBtn.getAttribute("title")).toContain("2 skills");
+    expect(skilledBtn.getAttribute("title")).toContain("go, testing-tdd");
+    act(() => skilledBtn.click());
+    expect(toggle).toHaveBeenCalledTimes(1);
   });
 });

@@ -116,21 +116,28 @@ func (w *Workspace) ListCommands() []api.CommandInfo {
 // expandCommand turns a turn whose Text is "/name args" into the
 // command's prompt and the options its frontmatter asks for.
 func (w *Workspace) expandCommand(ctx context.Context, t *api.Turn) ([]runtime.ExecOption, error) {
+	opts, _, err := w.expandCommandWithSkill(ctx, t)
+	return opts, err
+}
+
+// expandCommandWithSkill expands a slash command like expandCommand and, when
+// the command came from a skill (/skill-name), also returns that skill's name.
+func (w *Workspace) expandCommandWithSkill(ctx context.Context, t *api.Turn) ([]runtime.ExecOption, string, error) {
 	line := strings.TrimPrefix(strings.TrimSpace(t.Text), "/")
 	name, args, _ := strings.Cut(line, " ")
 	name, args = commands.Alias(strings.ToLower(name), args)
 	if strings.HasPrefix(name, "mcp__") {
 		prompt, err := w.mcpPrompt(ctx, name, args)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		t.Prompt = prompt
-		return nil, nil
+		return nil, "", nil
 	}
 	byName, _ := w.commands()
 	c, ok := byName[name]
 	if !ok {
-		return nil, fmt.Errorf("%w: /%s", api.ErrUnknownCommand, name)
+		return nil, "", fmt.Errorf("%w: /%s", api.ErrUnknownCommand, name)
 	}
 	t.Prompt = c.Expand(args)
 	if c.Plan { // read-only, with the command's own instructions
@@ -139,21 +146,42 @@ func (w *Workspace) expandCommand(ctx context.Context, t *api.Turn) ([]runtime.E
 	var opts []runtime.ExecOption
 	if c.Agent != "" {
 		if _, ok := w.agents.Get(c.Agent); !ok {
-			return nil, &api.UnknownAgentError{Name: c.Agent}
+			return nil, "", &api.UnknownAgentError{Name: c.Agent}
 		}
 		opts = append(opts, runtime.WithAgent(c.Agent))
 	}
 	if c.Model != "" {
 		llm, err := w.newModel(ctx, w.settings(), c.Model)
 		if err != nil {
-			return nil, fmt.Errorf("/%s: model %q: %s", name, c.Model, ModelErrorSummary(err, w.settings()))
+			return nil, "", fmt.Errorf("/%s: model %q: %s", name, c.Model, ModelErrorSummary(err, w.settings()))
 		}
 		opts = append(opts, runtime.WithModel(llm))
 	}
 	if c.AllowedTools != nil {
 		opts = append(opts, runtime.WithAllowedTools(c.AllowedTools))
 	}
-	return opts, nil
+	skillName := ""
+	if c.Source == "skill" {
+		skillName = w.canonicalSkillName(c.Name)
+	}
+	return opts, skillName, nil
+}
+
+// canonicalSkillName returns the canonical name of a skill matching lower
+// (case-insensitively), falling back to lower if not found.
+func (w *Workspace) canonicalSkillName(lower string) string {
+	if w.skills == nil {
+		return lower
+	}
+	if s, ok := w.skills.Get(lower); ok && s != nil {
+		return s.Name
+	}
+	for _, s := range w.skills.List() {
+		if strings.EqualFold(s.Name, lower) {
+			return s.Name
+		}
+	}
+	return lower
 }
 
 // mcpPromptWait bounds how long listing commands waits for each MCP

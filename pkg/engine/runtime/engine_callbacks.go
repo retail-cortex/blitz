@@ -16,6 +16,8 @@ import (
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/audit"
+	blitzsession "github.com/retail-cortex/blitz/pkg/engine/session"
+	"github.com/retail-cortex/blitz/pkg/engine/skills"
 	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/i18n"
@@ -484,6 +486,7 @@ func (e *Engine) afterTool(ctx agent.Context, t tool.Tool, args, result map[stri
 		out, _ := result["output"].(string)
 		entry.Decision, entry.Error, entry.Detail = "exit", fmt.Sprintf("exit code %d", code), textutil.Tail(strings.TrimSpace(out), 300)
 	}
+	e.recordSkillTool(ctx, t.Name(), args, result, entry.Decision)
 	if entry.Decision != "ok" {
 		entry.Args = args
 	} else {
@@ -571,4 +574,92 @@ func (e *Engine) sessionOf(ctx context.Context) string {
 		return st.sessionID
 	}
 	return ""
+}
+
+// recordSkillTool records OTel metrics and per-session skill usage metadata
+// when a skill tool (activate_skill, read_skill_file, or run_skill_script)
+// finishes.
+func (e *Engine) recordSkillTool(ctx agent.Context, toolName string, args, result map[string]any, decision string) {
+	var skillName, action string
+	switch toolName {
+	case "activate_skill":
+		skillName = audit.Arg(args, "skill_name", "skill", "name")
+		action = "activate"
+	case "read_skill_file":
+		skillName = audit.Arg(args, "skill_name", "skill", "name")
+		action = "reference"
+	case "run_skill_script":
+		skillName = audit.Arg(args, "skill", "skill_name", "name")
+		action = "script"
+	default:
+		return
+	}
+	if skillName == "" {
+		return
+	}
+	agentName := ""
+	if ctx != nil {
+		agentName = ctx.AgentName()
+	}
+	tier := activeTierFrom(ctx)
+	if st := stateFrom(ctx); st != nil && st.promotedToFrontier.Load() {
+		tier = tiers.Frontier
+	}
+	timedOut, _ := result["timed_out"].(bool)
+	failed := decision != "ok" || timedOut
+	outcome := "ok"
+	if failed {
+		outcome = "error"
+	}
+	skillType, isMeta := e.skillProv.EffectiveSkillType(agentName, skillName)
+	if skillType == 0 && !failed {
+		switch toolName {
+		case "run_skill_script":
+			skillType = skills.SkillTypeScripts
+		case "read_skill_file":
+			skillType = skills.SkillTypeReferences
+		default:
+			skillType = skills.SkillTypeInstructions
+		}
+	}
+	observability.RecordSkillApplication(ctx, skillName, skillType, action, agentName, tier, outcome)
+	sessionID := e.sessionOf(ctx)
+	if e.skillUsage == nil || sessionID == "" {
+		return
+	}
+	delta := blitzsession.SkillUsageDelta{
+		Name: skillName,
+		Type: skillType,
+		Meta: isMeta,
+	}
+	switch toolName {
+	case "activate_skill":
+		if failed {
+			delta.Failures = 1
+		} else {
+			delta.AppliedType = skills.SkillTypeInstructions
+			delta.Activations = 1
+		}
+	case "read_skill_file":
+		if failed {
+			delta.Failures = 1
+		} else {
+			delta.AppliedType = skills.SkillTypeReferences
+			delta.RefsRead = 1
+		}
+	case "run_skill_script":
+		if failed {
+			delta.Failures = 1
+			if decision == "exit" || timedOut {
+				delta.AppliedType = skills.SkillTypeScripts
+				delta.ScriptsRun = 1
+			}
+		} else {
+			delta.AppliedType = skills.SkillTypeScripts
+			delta.ScriptsRun = 1
+		}
+	}
+	if err := e.skillUsage.RecordSkillUsage(sessionID, delta); err != nil {
+		slog.DebugContext(ctx, "record skill usage failed", "session", sessionID, "skill", skillName, "error", err)
+	}
 }

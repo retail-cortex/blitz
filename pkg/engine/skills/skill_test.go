@@ -205,3 +205,130 @@ func TestUnknownKeysAreProblems(t *testing.T) {
 		})
 	}
 }
+
+func TestSkillTypeClassification(t *testing.T) {
+	t.Run("SkillTypeFromArtifacts", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			hasRefs    bool
+			hasScripts bool
+			want       int
+		}{
+			{"instructions only", false, false, SkillTypeInstructions},
+			{"with references", true, false, SkillTypeReferences},
+			{"with scripts only", false, true, SkillTypeScripts},
+			{"with references and scripts", true, true, SkillTypeScripts},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				assert.Equal(t, tc.want, SkillTypeFromArtifacts(tc.hasRefs, tc.hasScripts))
+			})
+		}
+	})
+
+	t.Run("Skill.SkillType", func(t *testing.T) {
+		var nilSkill *Skill
+		assert.Equal(t, SkillTypeInstructions, nilSkill.SkillType())
+		assert.Equal(t, SkillTypeInstructions, (&Skill{}).SkillType())
+		assert.Equal(t, SkillTypeReferences, (&Skill{References: []string{"references/a.md"}}).SkillType())
+		assert.Equal(t, SkillTypeScripts, (&Skill{SkillMetadata: SkillMetadata{Scripts: []ScriptDefinition{{Name: "run"}}}}).SkillType())
+		assert.Equal(t, SkillTypeScripts, (&Skill{
+			SkillMetadata: SkillMetadata{Scripts: []ScriptDefinition{{Name: "run"}}},
+			References:    []string{"references/a.md"},
+		}).SkillType())
+	})
+}
+
+func TestProviderEffectiveSkillType(t *testing.T) {
+	root := t.TempDir()
+	writeSkill := func(name, front string, refs, scripts []string) {
+		t.Helper()
+		dir := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: "+name+"\n"+front+"---\nBody\n"), 0o644))
+		for _, r := range refs {
+			p := filepath.Join(dir, "references", r)
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+			require.NoError(t, os.WriteFile(p, []byte("ref"), 0o644))
+		}
+		for _, sc := range scripts {
+			p := filepath.Join(dir, "scripts", sc)
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+			require.NoError(t, os.WriteFile(p, []byte("print(1)"), 0o644))
+		}
+	}
+
+	writeSkill("s-simple", "", nil, nil)
+	writeSkill("s-refs", "", []string{"guide.md"}, nil)
+	writeSkill("s-scripts", "", nil, []string{"run.py"})
+	writeSkill("s-both", "", []string{"guide.md"}, []string{"run.py"})
+	writeSkill("m-simple", "skills: [s-simple]\n", nil, nil)
+	writeSkill("m-refs", "skills: [s-simple, s-refs]\n", nil, nil)
+	writeSkill("m-transitive", "skills: [m-refs, s-scripts]\n", nil, nil)
+	writeSkill("m-cycle-a", "skills: [m-cycle-b, s-refs]\n", nil, nil)
+	writeSkill("m-cycle-b", "skills: [m-cycle-a, s-simple]\n", nil, nil)
+	writeSkill("m-missing", "skills: [does-not-exist, s-simple]\n", nil, nil)
+
+	// Chain exceeding maxMembers to verify traversal cap.
+	for i := range maxMembers + 4 {
+		next := ""
+		if i+1 < maxMembers+4 {
+			next = "skills: [chain-" + string(rune('a'+i+1)) + "]\n"
+		}
+		var sc []string
+		if i == maxMembers+3 {
+			sc = []string{"late.py"}
+		}
+		writeSkill("chain-"+string(rune('a'+i)), next, nil, sc)
+	}
+
+	p, err := NewProvider()
+	require.NoError(t, err)
+	require.NoError(t, p.DiscoverExternal([]string{root}))
+
+	// Agent-specific version override upgrades s-simple to Type 2 for "coder".
+	overrideDir := filepath.Join(t.TempDir(), "s-simple")
+	require.NoError(t, os.MkdirAll(filepath.Join(overrideDir, "references"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(overrideDir, "SKILL.md"), []byte("---\nname: s-simple\n---\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(overrideDir, "references", "extra.md"), []byte("x"), 0o644))
+	p.SetVersions(func(agent string) map[string]string {
+		if agent == "coder" {
+			return map[string]string{"s-simple": overrideDir}
+		}
+		return nil
+	})
+
+	var nilProv *Provider
+	gotType, gotMeta := nilProv.EffectiveSkillType("blitz", "s-simple")
+	assert.Equal(t, 0, gotType)
+	assert.False(t, gotMeta)
+
+	tests := []struct {
+		name     string
+		agent    string
+		skill    string
+		wantType int
+		wantMeta bool
+	}{
+		{"empty name", "blitz", "", 0, false},
+		{"unknown skill", "blitz", "nope", 0, false},
+		{"type 1 simple", "blitz", "s-simple", SkillTypeInstructions, false},
+		{"type 2 references", "blitz", "s-refs", SkillTypeReferences, false},
+		{"type 3 scripts", "blitz", "s-scripts", SkillTypeScripts, false},
+		{"type 3 refs+scripts", "blitz", "s-both", SkillTypeScripts, false},
+		{"meta simple", "blitz", "m-simple", SkillTypeInstructions, true},
+		{"meta refs", "blitz", "m-refs", SkillTypeReferences, true},
+		{"meta transitive scripts", "blitz", "m-transitive", SkillTypeScripts, true},
+		{"meta cycle safe", "blitz", "m-cycle-a", SkillTypeReferences, true},
+		{"meta missing member ignored", "blitz", "m-missing", SkillTypeInstructions, true},
+		{"meta bounded by maxMembers", "blitz", "chain-a", SkillTypeInstructions, true},
+		{"agent version override", "coder", "s-simple", SkillTypeReferences, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			st, meta := p.EffectiveSkillType(tc.agent, tc.skill)
+			assert.Equal(t, tc.wantType, st)
+			assert.Equal(t, tc.wantMeta, meta)
+		})
+	}
+}

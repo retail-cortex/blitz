@@ -33,6 +33,21 @@ func sessionInfo(r *session.SessionRecord) api.SessionInfo {
 	for _, m := range r.Messages {
 		info.Messages = append(info.Messages, api.Message{Role: m.Role, Text: userText(m.Role, m.Content), Time: m.Timestamp, Kind: m.Kind})
 	}
+	if len(r.Skills) > 0 {
+		info.Skills = make([]api.SkillSummary, len(r.Skills))
+		for i, s := range r.Skills {
+			info.Skills[i] = api.SkillSummary{
+				Name:        s.Name,
+				Type:        s.Type,
+				AppliedType: s.AppliedType,
+				Activations: s.Activations,
+				RefsRead:    s.RefsRead,
+				ScriptsRun:  s.ScriptsRun,
+				Failures:    s.Failures,
+				Meta:        s.Meta,
+			}
+		}
+	}
 	return info
 }
 

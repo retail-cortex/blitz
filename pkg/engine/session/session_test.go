@@ -1193,3 +1193,64 @@ func TestStorageHasReadOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordSkillUsage(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewStorage(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Release() })
+
+	a, err := s.CreateSession("skill-a", "Skills test", "blitz")
+	require.NoError(t, err)
+	require.NoError(t, s.AddMessage("user", "hello"))
+
+	// Upsert across activation, reference read, script run, and failure.
+	require.NoError(t, s.RecordSkillUsage(a.ID, SkillUsageDelta{Name: "go", Type: 2, AppliedType: 1, Activations: 1}))
+	require.NoError(t, s.RecordSkillUsage(a.ID, SkillUsageDelta{Name: "go", Type: 2, AppliedType: 2, RefsRead: 2}))
+	require.NoError(t, s.RecordSkillUsage(a.ID, SkillUsageDelta{Name: "deploy", Type: 3, AppliedType: 1, Activations: 1, Meta: true}))
+	require.NoError(t, s.RecordSkillUsage(a.ID, SkillUsageDelta{Name: "deploy", Type: 0, AppliedType: 3, ScriptsRun: 1, Failures: 1}))
+	// Empty skill name and nonexistent session are safe no-ops; invalid ID errors.
+	require.NoError(t, s.RecordSkillUsage(a.ID, SkillUsageDelta{Name: ""}))
+	require.NoError(t, s.RecordSkillUsage("missing-session", SkillUsageDelta{Name: "go", Activations: 1}))
+	assert.Error(t, s.RecordSkillUsage("../bad", SkillUsageDelta{Name: "go", Activations: 1}))
+
+	// Active snapshot clones Skills so caller mutation cannot race with storage.
+	active := s.Active()
+	require.Len(t, active.Skills, 2)
+	active.Skills[0].Activations = 999
+	assert.Equal(t, 1, s.Active().Skills[0].Activations)
+
+	// Switch active session so a is now inactive, then update a on disk.
+	_, err = s.CreateSession("skill-b", "Other", "blitz")
+	require.NoError(t, err)
+	require.NoError(t, s.AddMessage("user", "other"))
+	require.NoError(t, s.RecordSkillUsage(a.ID, SkillUsageDelta{Name: "go", Type: 2, AppliedType: 2, RefsRead: 1}))
+
+	// Sibling storage instance delegates through ownerOf for active session skill-b.
+	other, err := NewStorage(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { other.Release() })
+	require.NoError(t, other.RecordSkillUsage("skill-b", SkillUsageDelta{Name: "code-review", Type: 1, AppliedType: 1, Activations: 1}))
+
+	// Verify persistence via fresh Storage List and Load.
+	s2, err := NewStorage(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { s2.Release() })
+	listed, err := s2.List()
+	require.NoError(t, err)
+	byID := map[string]*SessionRecord{}
+	for _, r := range listed {
+		byID[r.ID] = r
+	}
+	wantA := []SkillSummary{
+		{Name: "go", Type: 2, AppliedType: 2, Activations: 1, RefsRead: 3},
+		{Name: "deploy", Type: 3, AppliedType: 3, Activations: 1, ScriptsRun: 1, Failures: 1, Meta: true},
+	}
+	assert.Equal(t, wantA, byID[a.ID].Skills)
+	assert.Equal(t, []SkillSummary{{Name: "code-review", Type: 1, AppliedType: 1, Activations: 1}}, byID["skill-b"].Skills)
+
+	// Snapshot carries Skills forward.
+	snap, err := s2.Snapshot(a.ID, "snap-skills", false)
+	require.NoError(t, err)
+	assert.Equal(t, wantA, snap.Skills)
+}

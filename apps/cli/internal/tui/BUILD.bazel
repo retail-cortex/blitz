@@ -51,6 +51,7 @@ go_library(
         "processes.go",
         "project.go",
         "reasoning.go",
+        "reasoning_filter.go",
         "render.go",
         "repl.go",
         "rewind.go",

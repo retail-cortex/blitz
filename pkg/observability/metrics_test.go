@@ -61,6 +61,11 @@ func TestMetrics(t *testing.T) {
 	RecordTierSwitchCacheTax(ctx, "", "claude-opus-5", 100)              // no-op when from empty
 	RecordTierSwitchCacheTax(ctx, "claude-sonnet-5", "", 100)            // no-op when to empty
 	RecordTierSwitchCacheTax(ctx, "claude-sonnet-5", "claude-opus-5", 0) // no-op when tokens <= 0
+	// Skill application counter.
+	RecordSkillApplication(ctx, "go", 2, "activate", "coder", "mid", "ok")
+	RecordSkillApplication(ctx, "go", 2, "reference", "coder", "mid", "ok")
+	RecordSkillApplication(ctx, "deploy", 3, "script", "blitz", "frontier", "error")
+	RecordSkillApplication(ctx, "", 1, "activate", "blitz", "", "ok") // no-op when skill empty
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(ctx, &rm))
@@ -107,6 +112,11 @@ func TestMetrics(t *testing.T) {
 	assert.Equal(t, map[string]float64{"agent=coder,model=claude-sonnet-5,tier=mid": 1}, sums["blitz.tier.calls"])
 	assert.Equal(t, map[string]float64{"from_tier=mid,reason=failures,to_tier=frontier": 1}, sums["blitz.tier.escalations"])
 	assert.Equal(t, map[string]float64{"from_model=claude-sonnet-5,to_model=claude-opus-5": 3200}, sums["blitz.tier.switch_cache_tax"])
+	assert.Equal(t, map[string]float64{
+		"action=activate,agent=coder,outcome=ok,skill=go,skill_type=2,tier=mid":           1,
+		"action=reference,agent=coder,outcome=ok,skill=go,skill_type=2,tier=mid":          1,
+		"action=script,agent=blitz,outcome=error,skill=deploy,skill_type=3,tier=frontier": 1,
+	}, sums["blitz.skill.applications"])
 	ttftPt := hists["blitz.model.ttft"]["model=gemini-3.8-flash"]
 	assert.Equal(t, uint64(1), ttftPt.Count)
 	assert.InDelta(t, 0.25, ttftPt.Sum, 1e-9)

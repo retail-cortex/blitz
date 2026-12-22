@@ -21,6 +21,7 @@ import {
   mdiDeleteOutline,
   mdiDotsVertical,
   mdiEyeOutline,
+  mdiGraphOutline,
   mdiHistory,
   mdiLoading,
   mdiMagnify,
@@ -30,13 +31,15 @@ import {
   mdiSleep,
   mdiSourceBranch,
 } from "@mdi/js";
-import type { SessionInfo } from "./gen/blitz/v1/session_pb";
+import type { SessionInfo, SkillUsageSummary } from "./gen/blitz/v1/session_pb";
 import {
   deletable,
   filterHistory,
   groupHistory,
   historyCounts,
   isSnoozeActive,
+  normalizeSkillType,
+  partitionSessionSkills,
   snoozeTarget,
   toggleAll,
   type HistoryFilter,
@@ -61,6 +64,100 @@ function formatShortTime(d: Date): string {
   return d.toLocaleString(language(), { dateStyle: "short", timeStyle: "short" });
 }
 
+function skillSummaryLine(sk: SkillUsageSummary): string {
+  const skillType = normalizeSkillType(sk.skillType);
+  const desc = t(`desktop.reasoning.skill_type.${skillType}`);
+  const type = sk.meta ? t("desktop.reasoning.skill_type_meta", { desc }) : desc;
+  const params = {
+    name: sk.name,
+    type,
+    activations: Math.max(1, sk.activations),
+    refs: String(sk.refsRead),
+    scripts: String(sk.scriptsRun),
+  };
+  return sk.failures > 0
+    ? t("desktop.reasoning.skill_chip_tip_fail", { ...params, failures: sk.failures })
+    : t("desktop.reasoning.skill_chip_tip", params);
+}
+
+function allSkillsSummary(skills: readonly SkillUsageSummary[]): string {
+  return skills.map(skillSummaryLine).join("\n");
+}
+
+function SessionSkillPills({ skills }: { skills: readonly SkillUsageSummary[] }) {
+  const { visible, overflow } = partitionSessionSkills(skills);
+  if (visible.length === 0) return null;
+  const fullTip = allSkillsSummary(skills);
+  return (
+    <span className="history-item-skills" title={fullTip}>
+      {visible.map((sk) => {
+        const skillType = normalizeSkillType(sk.skillType);
+        return (
+          <span key={sk.name} className={`history-skill-pill ${sk.failures > 0 ? "is-failed" : ""}`} title={skillSummaryLine(sk)}>
+            <span className="history-skill-name">{sk.name}</span>
+            <span className={`history-skill-type is-type-${skillType}`} data-skill-type={skillType}>
+              {skillType}
+            </span>
+          </span>
+        );
+      })}
+      {overflow > 0 && (
+        <span className="history-skill-more" title={fullTip}>
+          {t("desktop.chat.skills_more", { count: overflow })}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function buildLifecycleMenuItems(
+  s: SessionInfo,
+  snoozed: boolean,
+  onUpdateLifecycle: (s: SessionInfo, change: LifecycleChange) => void | Promise<void>,
+): MenuEntry[] {
+  const items: MenuEntry[] = [
+    {
+      label: t(s.pinned ? "desktop.chat.lifecycle.unpin" : "desktop.chat.lifecycle.pin"),
+      icon: s.pinned ? mdiPinOutline : mdiPin,
+      onSelect: () => void onUpdateLifecycle(s, { pinned: !s.pinned }),
+    },
+    "divider",
+  ];
+  if (s.lifecycle === "settled") {
+    items.push({
+      label: t("desktop.chat.lifecycle.reactivate"),
+      icon: mdiRestore,
+      onSelect: () => void onUpdateLifecycle(s, { lifecycle: "" }),
+    });
+    return items;
+  }
+  items.push(
+    {
+      label: t("desktop.chat.lifecycle.snooze_1h"),
+      icon: mdiClockOutline,
+      onSelect: () => void onUpdateLifecycle(s, { lifecycle: "snoozed", snoozeUntil: snoozeTarget("1h") }),
+    },
+    {
+      label: t("desktop.chat.lifecycle.snooze_tomorrow"),
+      icon: mdiSleep,
+      onSelect: () => void onUpdateLifecycle(s, { lifecycle: "snoozed", snoozeUntil: snoozeTarget("tomorrow") }),
+    },
+  );
+  if (snoozed) {
+    items.push({
+      label: t("desktop.chat.lifecycle.snooze_clear"),
+      icon: mdiBellOutline,
+      onSelect: () => void onUpdateLifecycle(s, { lifecycle: "" }),
+    });
+  }
+  items.push({
+    label: t("desktop.chat.lifecycle.settle"),
+    icon: mdiCheckCircleOutline,
+    onSelect: () => void onUpdateLifecycle(s, { lifecycle: "settled" }),
+  });
+  return items;
+}
+
 /**
  * Renders the contents of the history panel: search, filter tabs,
  * collapsible lifecycle sections, row actions, selection checkboxes, and batch delete controls.
@@ -76,6 +173,7 @@ export function HistoryContent({
   onLoad,
   onDelete,
   onUpdateLifecycle,
+  onViewReasoning,
   pinned,
   onTogglePin,
   onClose,
@@ -94,6 +192,8 @@ export function HistoryContent({
   onDelete: (s: SessionInfo[]) => void;
   /** Updates a session's pin/snooze/settle lifecycle state (Implements: DESK-10, SES-62, SES-63). */
   onUpdateLifecycle?: (s: SessionInfo, change: LifecycleChange) => void | Promise<void>;
+  /** Loads a session and opens the Reasoning drawer in Global view. */
+  onViewReasoning?: (id: string) => void | Promise<void>;
   pinned?: boolean;
   onTogglePin?: () => void;
   onClose?: () => void;
@@ -144,48 +244,24 @@ export function HistoryContent({
 
   const when = (s: SessionInfo) => (s.updated ? ` · ${timestampDate(s.updated).toLocaleString(language(), { dateStyle: "medium", timeStyle: "short" })}` : "");
 
+  const hasRowMenu = Boolean(onUpdateLifecycle || onViewReasoning);
+
   const rowMenuItems = (s: SessionInfo, locked: boolean, snoozed: boolean): MenuEntry[] => {
-    if (!onUpdateLifecycle) return [];
-    const settled = s.lifecycle === "settled";
-    const items: MenuEntry[] = [
-      {
-        label: t(s.pinned ? "desktop.chat.lifecycle.unpin" : "desktop.chat.lifecycle.pin"),
-        icon: s.pinned ? mdiPinOutline : mdiPin,
-        onSelect: () => void onUpdateLifecycle(s, { pinned: !s.pinned }),
-      },
-      "divider",
-    ];
-    if (!settled) {
-      items.push(
-        {
-          label: t("desktop.chat.lifecycle.snooze_1h"),
-          icon: mdiClockOutline,
-          onSelect: () => void onUpdateLifecycle(s, { lifecycle: "snoozed", snoozeUntil: snoozeTarget("1h") }),
-        },
-        {
-          label: t("desktop.chat.lifecycle.snooze_tomorrow"),
-          icon: mdiSleep,
-          onSelect: () => void onUpdateLifecycle(s, { lifecycle: "snoozed", snoozeUntil: snoozeTarget("tomorrow") }),
-        },
-      );
-      if (snoozed) {
-        items.push({
-          label: t("desktop.chat.lifecycle.snooze_clear"),
-          icon: mdiBellOutline,
-          onSelect: () => void onUpdateLifecycle(s, { lifecycle: "" }),
-        });
-      }
+    if (!hasRowMenu) return [];
+    const items: MenuEntry[] = [];
+    if (onViewReasoning) {
       items.push({
-        label: t("desktop.chat.lifecycle.settle"),
-        icon: mdiCheckCircleOutline,
-        onSelect: () => void onUpdateLifecycle(s, { lifecycle: "settled" }),
+        label: t("desktop.chat.view_reasoning"),
+        icon: mdiGraphOutline,
+        onSelect: () => {
+          onClose?.();
+          void onViewReasoning(s.id);
+        },
       });
-    } else {
-      items.push({
-        label: t("desktop.chat.lifecycle.reactivate"),
-        icon: mdiRestore,
-        onSelect: () => void onUpdateLifecycle(s, { lifecycle: "" }),
-      });
+    }
+    if (onUpdateLifecycle) {
+      if (items.length > 0) items.push("divider");
+      items.push(...buildLifecycleMenuItems(s, snoozed, onUpdateLifecycle));
     }
     if (!locked) {
       items.push("divider", {
@@ -213,7 +289,7 @@ export function HistoryContent({
     return (
       <div
         key={s.id}
-        className={`history-row ${here ? "on" : ""} ${ticked.has(s.id) && !locked ? "ticked" : ""} ${settled ? "settled" : ""} ${onUpdateLifecycle ? "has-lifecycle-actions" : ""}`}
+        className={`history-row ${here ? "on" : ""} ${ticked.has(s.id) && !locked ? "ticked" : ""} ${settled ? "settled" : ""} ${hasRowMenu ? "has-lifecycle-actions" : ""}`}
       >
         <input
           type="checkbox"
@@ -282,17 +358,20 @@ export function HistoryContent({
               {tn("desktop.messages", s.messageCount)}
               {when(s)}
             </small>
+            {s.skills && s.skills.length > 0 && <SessionSkillPills skills={s.skills} />}
           </span>
         </button>
-        {onUpdateLifecycle ? (
+        {hasRowMenu ? (
           <div className={`history-row-actions ${s.pinned ? "has-pinned" : ""}`}>
-            <IconButton
-              className={`history-pin ${s.pinned ? "pinned" : ""}`}
-              icon={s.pinned ? mdiPin : mdiPinOutline}
-              label={t(s.pinned ? "desktop.chat.lifecycle.unpin" : "desktop.chat.lifecycle.pin")}
-              small
-              onClick={() => void onUpdateLifecycle(s, { pinned: !s.pinned })}
-            />
+            {onUpdateLifecycle && (
+              <IconButton
+                className={`history-pin ${s.pinned ? "pinned" : ""}`}
+                icon={s.pinned ? mdiPin : mdiPinOutline}
+                label={t(s.pinned ? "desktop.chat.lifecycle.unpin" : "desktop.chat.lifecycle.pin")}
+                small
+                onClick={() => void onUpdateLifecycle(s, { pinned: !s.pinned })}
+              />
+            )}
             <Menu
               placement="down end"
               trigger={(p) => <IconButton className="history-more" icon={mdiDotsVertical} label={t("desktop.chat.lifecycle.actions")} small {...p} />}
@@ -407,6 +486,7 @@ export function HistoryMenu({
   onLoad,
   onDelete,
   onUpdateLifecycle,
+  onViewReasoning,
   pinned,
   onTogglePin,
 }: {
@@ -425,6 +505,8 @@ export function HistoryMenu({
   onDelete: (s: SessionInfo[]) => void;
   /** Updates a session's pin/snooze/settle lifecycle state (Implements: DESK-10, SES-62, SES-63). */
   onUpdateLifecycle?: (s: SessionInfo, change: LifecycleChange) => void | Promise<void>;
+  /** Loads a session and opens the Reasoning drawer in Global view. */
+  onViewReasoning?: (id: string) => void | Promise<void>;
   pinned?: boolean;
   onTogglePin?: () => void;
 }) {
@@ -459,6 +541,7 @@ export function HistoryMenu({
               onLoad={onLoad}
               onDelete={onDelete}
               onUpdateLifecycle={onUpdateLifecycle}
+              onViewReasoning={onViewReasoning}
               pinned={pinned}
               onTogglePin={() => {
                 close();

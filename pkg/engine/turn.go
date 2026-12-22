@@ -149,16 +149,17 @@ type flowTurn struct {
 // or with plan_review = always (side questions and read-only turns are
 // read-only already).
 func (w *Workspace) prepareTurn(ctx context.Context, t api.Turn) (tt turn, opts []runtime.ExecOption, f *flowTurn, err error) {
+	var commandSkill string
 	if t.Command {
 		if fl, input, ok := w.flowCommand(t.Text); ok {
 			return turn{}, nil, &flowTurn{flow: fl, input: input}, nil
 		}
-		if opts, err = w.expandCommand(ctx, &t); err != nil {
+		if opts, commandSkill, err = w.expandCommandWithSkill(ctx, &t); err != nil {
 			return turn{}, nil, nil, err
 		}
 	}
 	planEvery := w.tools.Hooks().Mode() == api.ModePlan || w.cfg.Blitz.PlanReview == config.PlanReviewAlways
-	return turn{Turn: t, planMode: planEvery && !t.Plan && !t.Aside && t.ReadOnly == ""}, opts, nil, nil
+	return turn{Turn: t, planMode: planEvery && !t.Plan && !t.Aside && t.ReadOnly == "", commandSkill: commandSkill}, opts, nil, nil
 }
 
 // UsageOf returns a session's usage, whichever is active.
@@ -218,6 +219,9 @@ type turn struct {
 	// agent is the agent it runs as when that isn't the active one (a
 	// job's, a workflow step's, an eval's: the run's WithAgent).
 	agent string
+	// commandSkill is the skill name when the turn expanded a /skill-name
+	// slash command.
+	commandSkill string
 }
 
 // run is Run recording the transcript in st, which holds the session as
@@ -285,7 +289,9 @@ func (w *Workspace) run(ctx context.Context, sessionID string, t turn, on func(a
 		prompt = runtime.PlanPrompt(prompt)
 	}
 	// \skill-name in the prompt: those skills' instructions go with it.
-	prompt += w.skillMentionNote(t.Text, w.turnAgent(ctx))
+	turnAgent := w.turnAgent(ctx)
+	mentions := w.skillMentions(t.Text, turnAgent)
+	prompt += skillNote(mentions)
 	// The databases and query results the user added, and @db: mentions,
 	// as the turn reads them (spec_059_data DAT-41, DAT-42).
 	t.Context = w.withData(ctx, t.Text, t.Context)
@@ -320,6 +326,12 @@ func (w *Workspace) run(ctx context.Context, sessionID string, t turn, on func(a
 		// collected (or the turn ends otherwise).
 		closeSteers = w.engine.OpenSteers(sessionID)
 		defer closeSteers()
+	}
+	if t.commandSkill != "" {
+		w.recordPromptSkill(ctx, st, sessionID, t.Aside, t.commandSkill, "command", turnAgent)
+	}
+	for _, s := range mentions {
+		w.recordPromptSkill(ctx, st, sessionID, t.Aside, s.Name, "mention", turnAgent)
 	}
 	// After recording: a front end may take steer messages from here on,
 	// and they must follow the prompt in the transcript.

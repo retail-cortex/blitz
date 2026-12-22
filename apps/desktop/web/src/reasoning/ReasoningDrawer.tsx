@@ -13,41 +13,37 @@ import {
   mdiChevronLeft,
   mdiChevronRight,
   mdiCrosshairsGps,
+  mdiFilterOutline,
   mdiGraphOutline,
-  mdiLightbulbOnOutline,
-  mdiMessageTextOutline,
-  mdiWrenchOutline,
 } from "@mdi/js";
-import { Drawer, Icon, IconButton } from "@blitz/webui";
+import { Button, Drawer, Icon, IconButton, Segmented } from "@blitz/webui";
 import { sessions } from "../api";
 import { message } from "../errors";
 import type { GetReasoningResponse } from "../gen/blitz/v1/session_pb";
 import { t, tn } from "../i18n";
-import { cost } from "../workflowRuns";
-import { ReasoningDetail } from "./ReasoningDetail";
 import { nodeTypes } from "./ReasoningCards";
-import { isOpen, layoutReasoning, liveId, readingOrder, type CardData, type GraphView } from "./reasoningGraph";
+import { ReasoningDetail } from "./ReasoningDetail";
+import { ReasoningFilterBar } from "./ReasoningFilterBar";
+import { ReasoningSummary, type GlobalTotals } from "./ReasoningSummary";
+import { isOpen, layoutReasoning, liveId, readingOrder, type CardData, type GraphScope, type GraphView } from "./reasoningGraph";
+import {
+  countActiveFilters,
+  extractFacets,
+  loadReasoningView,
+  resetReasoningFilters,
+  saveReasoningView,
+  type StoredReasoningView,
+} from "./reasoningView";
 import "./reasoning.css";
 
 /** How often a running turn's graph is asked for again, at most. */
 export const refreshMs = 700;
 
-const viewKey = "blitz.reasoning.view";
-
-function storedView(): Pick<GraphView, "thoughts" | "tools" | "words"> {
-  try {
-    const v = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Partial<GraphView>;
-    return { thoughts: v.thoughts ?? true, tools: v.tools ?? true, words: v.words ?? true };
-  } catch {
-    return { thoughts: true, tools: true, words: true };
-  }
-}
-
 /**
  * The Reasoning view (spec_066_reasoning): a session's turns as graphs of
- * their model calls, the reasoning each shared, the tools it called and
- * the sub-agents it asked, drawn as the turn runs. It fills the drawer
- * under the top menu, which stays usable.
+ * their model calls, the reasoning each shared, the skills and tools it
+ * applied and the sub-agents it asked, drawn as the turn runs. It fills the
+ * drawer under the top menu, which stays usable.
  */
 export function ReasoningDrawer({
   dir,
@@ -55,6 +51,7 @@ export function ReasoningDrawer({
   running,
   activity,
   live,
+  initialScope,
   onShowInChat,
   onClose,
 }: {
@@ -65,6 +62,8 @@ export function ReasoningDrawer({
   activity: number;
   /** The live call's streamed reasoning while a turn runs ("" before any); undefined when idle. */
   live?: string;
+  /** Optional scope override when opened from a specific action (e.g., Session Manager "View reasoning"). */
+  initialScope?: GraphScope;
   onShowInChat: (turn: number) => void;
   onClose: () => void;
 }) {
@@ -72,11 +71,29 @@ export function ReasoningDrawer({
   const [error, setError] = useState("");
   const [asked, setAsked] = useState<number>();
   const [follow, setFollow] = useState(true);
-  const [kinds, setKinds] = useState(storedView);
+  const [stored, setStored] = useState<StoredReasoningView>(() => {
+    const base = loadReasoningView();
+    return initialScope ? { ...base, scope: initialScope } : base;
+  });
+  const [filtersOpen, setFiltersOpen] = useState(true);
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState("");
   const flow = useRef<ReactFlowInstance<Node<CardData>> | null>(null);
   const shownTurn = data && data.turn >= 0 ? data.turn : undefined;
+  const isGlobal = stored.scope === "global";
+
+  useEffect(() => {
+    if (!initialScope) return;
+    setStored((prev) => (prev.scope === initialScope ? prev : { ...prev, scope: initialScope }));
+  }, [initialScope]);
+
+  const updateView = useCallback((updater: (prev: StoredReasoningView) => StoredReasoningView) => {
+    setStored((prev) => {
+      const next = updater(prev);
+      saveReasoningView(next);
+      return next;
+    });
+  }, []);
 
   // The graph, asked for again as the conversation changes; at most every refreshMs while it runs.
   const last = useRef(0);
@@ -87,7 +104,12 @@ export function ReasoningDrawer({
     const timer = window.setTimeout(async () => {
       last.current = Date.now();
       try {
-        const r = await sessions.getReasoning({ workspace: dir, sessionId, turn: follow ? undefined : asked });
+        const r = await sessions.getReasoning({
+          workspace: dir,
+          sessionId,
+          turn: isGlobal || follow ? undefined : asked,
+          global: isGlobal,
+        });
         if (gone) return;
         setData(r);
         setError("");
@@ -99,20 +121,38 @@ export function ReasoningDrawer({
       gone = true;
       window.clearTimeout(timer);
     };
-  }, [dir, sessionId, running, activity, asked, follow]);
+  }, [dir, sessionId, running, activity, asked, follow, isGlobal]);
 
-  // A new turn shown starts with its own folds and nothing selected.
+  // A new turn or scope starts with its own folds and nothing selected.
   useEffect(() => {
     setToggled(new Set());
     setSelected("");
-  }, [shownTurn, sessionId]);
+  }, [shownTurn, sessionId, stored.scope]);
 
   const following = follow && running;
-  const view: GraphView = useMemo(() => ({ ...kinds, toggled, live: following && live !== undefined ? live : undefined }), [kinds, toggled, following, live]);
+  const view: GraphView = useMemo(
+    () => ({
+      scope: stored.scope,
+      preset: stored.preset,
+      kinds: stored.kinds,
+      skillTypes: new Set(stored.skillTypes),
+      skillName: stored.skillName,
+      agent: stored.agent,
+      tier: stored.tier,
+      onlyFailed: stored.onlyFailed,
+      query: stored.query,
+      toggled,
+      live: following && live !== undefined ? live : undefined,
+    }),
+    [stored, toggled, following, live],
+  );
+
   const laid = useMemo(() => layoutReasoning(data?.nodes ?? [], view, (shownTurn ?? 0) + 1), [data, view, shownTurn]);
   const nodes = useMemo(() => laid.nodes.map((n) => (n.id === selected ? { ...n, selected: true } : n)), [laid, selected]);
   const order = useMemo(() => readingOrder(laid), [laid]);
   const node = data?.nodes.find((n) => n.id === selected);
+  const facets = useMemo(() => extractFacets(data), [data]);
+  const activeFilterCount = useMemo(() => countActiveFilters(stored), [stored]);
 
   // Each turn's canvas fits itself when it's shown (its key); while
   // following, the view keeps the newest card in sight.
@@ -127,20 +167,22 @@ export function ReasoningDrawer({
     setFollow(turn === (data?.turns.length ?? 1) - 1);
     setAsked(turn);
   };
-  const setKind = (k: "thoughts" | "tools" | "words") =>
-    setKinds((v) => {
-      const next = { ...v, [k]: !v[k] };
-      try {
-        localStorage.setItem(viewKey, JSON.stringify(next));
-      } catch {
-        // a private window: the default next time
-      }
-      return next;
-    });
+
   const foldAll = (open: boolean) => {
     const list = data?.nodes ?? [];
-    setToggled(new Set(list.filter((n) => (n.kind === "call" || n.kind === "agent") && isOpen(n, new Set()) !== open).map((n) => n.id)));
+    const turnNodes = list.filter((n) => n.kind === "turn");
+    const turnCount = turnNodes.length || 1;
+    const lastTurnId = turnNodes[turnNodes.length - 1]?.id;
+    const next = new Set<string>();
+    for (const n of list) {
+      if (n.kind === "call" || n.kind === "agent" || (isGlobal && n.kind === "turn")) {
+        const def = isOpen(n, new Set(), turnCount, n.id === lastTurnId);
+        if (def !== open) next.add(n.id);
+      }
+    }
+    setToggled(next);
   };
+
   // A sub-agent opened: the view moves to show it and its calls.
   const [focus, setFocus] = useState("");
   const toggle = useCallback(
@@ -151,18 +193,21 @@ export function ReasoningDrawer({
     },
     [data, toggled],
   );
+
   useEffect(() => {
     if (!focus || !flow.current) return;
     const ids = new Set([focus]);
-    for (const n of data?.nodes ?? []) if (ids.has(n.parent)) ids.add(n.id); // in order: children follow parents
+    for (const n of data?.nodes ?? []) if (ids.has(n.parent)) ids.add(n.id);
     const shown = laid.nodes.filter((n) => ids.has(n.id)).map((n) => ({ id: n.id }));
     void flow.current.fitView({ nodes: shown, padding: 0.2, maxZoom: 1, duration: 300 });
     setFocus("");
   }, [focus, laid, data]);
+
   const center = (id: string) => {
     const n = laid.nodes.find((x) => x.id === id);
     if (n && flow.current) void flow.current.setCenter(n.position.x + (n.width ?? 0) / 2, n.position.y + (n.height ?? 0) / 2, { zoom: flow.current.getZoom(), duration: 200 });
   };
+
   const move = (step: number) => {
     if (!order.length) return;
     const i = order.indexOf(selected);
@@ -173,46 +218,92 @@ export function ReasoningDrawer({
   };
 
   const turns = data?.turns ?? [];
-  const summary = shownTurn !== undefined ? turns[shownTurn] : undefined;
+  const summary = !isGlobal && shownTurn !== undefined ? turns[shownTurn] : undefined;
+  const globalTotals = useMemo((): GlobalTotals | undefined => {
+    if (!isGlobal || !turns.length) return undefined;
+    let calls = 0;
+    let thoughts = 0;
+    let costUsd = 0;
+    let priced = false;
+    for (const x of turns) {
+      calls += x.calls;
+      thoughts += x.thoughts;
+      if (x.usage) {
+        costUsd += x.usage.costUsd;
+        if (x.usage.priced) priced = true;
+      }
+    }
+    return { turns: turns.length, calls, thoughts, costUsd, priced };
+  }, [isGlobal, turns]);
+
+  const scopeOptions: { value: GraphScope; label: string }[] = [
+    { value: "turn", label: t("desktop.reasoning.scope.turn") },
+    { value: "global", label: t("desktop.reasoning.scope.global") },
+  ];
+
   const header = (
     <>
-      <div className="rsn-turns row">
-        <IconButton icon={mdiChevronLeft} small label={t("desktop.reasoning.prev")} disabled={!shownTurn} onClick={() => choose((shownTurn ?? 0) - 1)} />
-        <select className="select rsn-turn-select" aria-label={t("desktop.reasoning.turn")} value={shownTurn ?? ""} disabled={!turns.length} onChange={(e) => choose(Number(e.target.value))}>
-          {turns.map((x) => (
-            <option key={x.index} value={x.index}>
-              {t("desktop.reasoning.turn_option", { n: x.index + 1, prompt: x.prompt || "…" })}
-            </option>
-          ))}
-        </select>
-        <IconButton icon={mdiChevronRight} small label={t("desktop.reasoning.next")} disabled={shownTurn === undefined || shownTurn >= turns.length - 1} onClick={() => choose((shownTurn ?? 0) + 1)} />
-      </div>
-      {/* The turn by the title; the view's controls with ✕, on the right. */}
+      <Segmented<GraphScope>
+        small
+        value={stored.scope}
+        options={scopeOptions}
+        label={t("desktop.reasoning.scope")}
+        onChange={(scope) => updateView((v) => ({ ...v, scope }))}
+      />
+      {!isGlobal && (
+        <div className="rsn-turns row">
+          <IconButton icon={mdiChevronLeft} small label={t("desktop.reasoning.prev")} disabled={!shownTurn} onClick={() => choose((shownTurn ?? 0) - 1)} />
+          <select className="select rsn-turn-select" aria-label={t("desktop.reasoning.turn")} value={shownTurn ?? ""} disabled={!turns.length} onChange={(e) => choose(Number(e.target.value))}>
+            {turns.map((x) => (
+              <option key={x.index} value={x.index}>
+                {x.skills > 0
+                  ? t("desktop.reasoning.turn_option_skills", { n: x.index + 1, prompt: x.prompt || "…", skills: tn("desktop.reasoning.skills_count", x.skills) })
+                  : t("desktop.reasoning.turn_option", { n: x.index + 1, prompt: x.prompt || "…" })}
+              </option>
+            ))}
+          </select>
+          <IconButton icon={mdiChevronRight} small label={t("desktop.reasoning.next")} disabled={shownTurn === undefined || shownTurn >= turns.length - 1} onClick={() => choose((shownTurn ?? 0) + 1)} />
+        </div>
+      )}
       <span className="spacer" aria-hidden="true" />
-      <IconButton icon={mdiLightbulbOnOutline} small selected={kinds.thoughts} label={t("desktop.reasoning.show_thoughts")} onClick={() => setKind("thoughts")} />
-      <IconButton icon={mdiWrenchOutline} small selected={kinds.tools} label={t("desktop.reasoning.show_tools")} onClick={() => setKind("tools")} />
-      <IconButton icon={mdiMessageTextOutline} small selected={kinds.words} label={t("desktop.reasoning.show_words")} onClick={() => setKind("words")} />
+      <IconButton
+        icon={mdiFilterOutline}
+        small
+        selected={filtersOpen || activeFilterCount > 0}
+        label={t("desktop.reasoning.filters")}
+        onClick={() => setFiltersOpen((o) => !o)}
+      />
       <span className="rsn-head-line" aria-hidden="true" />
       <IconButton icon={mdiArrowExpandAll} small label={t("desktop.reasoning.expand_all")} onClick={() => foldAll(true)} />
       <IconButton icon={mdiArrowCollapseAll} small label={t("desktop.reasoning.collapse_all")} onClick={() => foldAll(false)} />
-      <IconButton icon={mdiCrosshairsGps} small selected={follow} label={t("desktop.reasoning.follow")} onClick={() => (follow ? setFollow(false) : choose(turns.length - 1))} disabled={!turns.length} />
+      <IconButton
+        icon={mdiCrosshairsGps}
+        small
+        selected={follow}
+        label={t("desktop.reasoning.follow")}
+        onClick={() => (follow ? setFollow(false) : isGlobal ? setFollow(true) : choose(turns.length - 1))}
+        disabled={!turns.length}
+      />
       <span className="rsn-head-line" aria-hidden="true" />
     </>
   );
 
   const empty = !sessionId || (data && !turns.length);
+  const filteredOut = !empty && (data?.nodes.length ?? 0) > 0 && laid.nodes.length === 0;
+
   return (
     <Drawer title={t("desktop.reasoning")} icon={mdiGraphOutline} onClose={onClose} className="reasoning-drawer" headerActions={header}>
-      {summary && (
-        <div className="rsn-summary row">
-          <span className="t-title-sm ellipsis spacer" title={summary.prompt}>
-            {summary.prompt}
-          </span>
-          <span className="rsn-chip">{tn("desktop.reasoning.calls", summary.calls)}</span>
-          {summary.thoughts > 0 && <span className="rsn-chip">{tn("desktop.reasoning.steps", summary.thoughts)}</span>}
-          {summary.usage && summary.usage.calls > 0 && <span className="rsn-chip" title={t("desktop.reasoning.cost_estimated")}>{cost(summary.usage.costUsd, summary.usage.priced)}</span>}
-        </div>
+      {filtersOpen && !empty && (
+        <ReasoningFilterBar view={stored} facets={facets} onChange={updateView} onReset={() => updateView(resetReasoningFilters)} />
       )}
+      <ReasoningSummary
+        summary={summary}
+        globalTotals={globalTotals}
+        skills={data?.skills ?? []}
+        routing={data?.routing}
+        view={stored}
+        onChange={updateView}
+      />
       {error && (
         <div className="card error row" role="alert">
           <Icon path={mdiAlertCircleOutline} />
@@ -222,7 +313,7 @@ export function ReasoningDrawer({
       {data?.cut && (
         <div className="card warn row">
           <Icon path={mdiAlertCircleOutline} />
-          <span className="spacer">{t("desktop.reasoning.cut")}</span>
+          <span className="spacer">{t(data.global ? "desktop.reasoning.cut_global" : "desktop.reasoning.cut")}</span>
         </div>
       )}
       {empty ? (
@@ -242,38 +333,48 @@ export function ReasoningDrawer({
               else if (e.key === "ArrowUp" || e.key === "k") (e.preventDefault(), move(-1));
               else if ((e.key === "Enter" || e.key === " ") && selected) {
                 const n = data?.nodes.find((x) => x.id === selected);
-                if (n && (n.kind === "call" || n.kind === "agent")) (e.preventDefault(), toggle(selected));
+                if (n && (n.kind === "call" || n.kind === "agent" || (isGlobal && n.kind === "turn"))) (e.preventDefault(), toggle(selected));
               }
             }}
           >
-            <ReactFlow<Node<CardData>>
-              key={`${sessionId}:${shownTurn}`}
-              fitView
-              fitViewOptions={{ padding: 0.12, maxZoom: 1, minZoom: 0.3 }}
-              nodes={nodes}
-              edges={laid.edges}
-              nodeTypes={nodeTypes}
-              nodesDraggable={false}
-              nodesConnectable={false}
-              edgesFocusable={false}
-              onlyRenderVisibleElements
-              minZoom={0.15}
-              maxZoom={1.6}
-              colorMode={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}
-              onInit={(f: ReactFlowInstance<Node<CardData>>) => (flow.current = f)}
-              onNodeClick={(e: ReactMouseEvent, n: Node<CardData>) => {
-                const fold = (e.target as HTMLElement).closest<HTMLElement>("[data-toggle]")?.dataset.toggle;
-                if (fold) return toggle(fold);
-                if (n.id !== liveId) setSelected(n.id);
-              }}
-              onPaneClick={() => setSelected("")}
-              onMoveStart={(e: MouseEvent | TouchEvent | null) => e && following && setFollow(false)}
-              proOptions={{ hideAttribution: true }}
-            >
-              <Background gap={24} />
-              <MiniMap pannable zoomable position="top-right" className="rsn-minimap" style={{ width: 168, height: 112 }} nodeClassName={(n) => `rsn-mini is-${(n.data as CardData).kind}`} />
-              <Controls showInteractive={false} position="bottom-left" />
-            </ReactFlow>
+            {filteredOut ? (
+              <div className="rsn-empty rsn-filter-empty">
+                <Icon path={mdiFilterOutline} size="lg" />
+                <span className="muted">{t("desktop.reasoning.filter.no_matches")}</span>
+                <Button small variant="tonal" onClick={() => updateView(resetReasoningFilters)}>
+                  {t("desktop.reasoning.filter.reset")}
+                </Button>
+              </div>
+            ) : (
+              <ReactFlow<Node<CardData>>
+                key={`${sessionId}:${stored.scope}:${isGlobal ? "all" : shownTurn}`}
+                fitView
+                fitViewOptions={{ padding: 0.12, maxZoom: 1, minZoom: 0.3 }}
+                nodes={nodes}
+                edges={laid.edges}
+                nodeTypes={nodeTypes}
+                nodesDraggable={false}
+                nodesConnectable={false}
+                edgesFocusable={false}
+                onlyRenderVisibleElements
+                minZoom={0.15}
+                maxZoom={1.6}
+                colorMode={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}
+                onInit={(f: ReactFlowInstance<Node<CardData>>) => (flow.current = f)}
+                onNodeClick={(e: ReactMouseEvent, n: Node<CardData>) => {
+                  const fold = (e.target as HTMLElement).closest<HTMLElement>("[data-toggle]")?.dataset.toggle;
+                  if (fold) return toggle(fold);
+                  if (n.id !== liveId) setSelected(n.id);
+                }}
+                onPaneClick={() => setSelected("")}
+                onMoveStart={(e: MouseEvent | TouchEvent | null) => e && following && setFollow(false)}
+                proOptions={{ hideAttribution: true }}
+              >
+                <Background gap={24} />
+                <MiniMap pannable zoomable position="top-right" className="rsn-minimap" style={{ width: 168, height: 112 }} nodeClassName={(n) => `rsn-mini is-${(n.data as CardData).kind}`} />
+                <Controls showInteractive={false} position="bottom-left" />
+              </ReactFlow>
+            )}
           </div>
           <ReasoningDetail node={node} turn={shownTurn} onShowInChat={onShowInChat} onClose={() => setSelected("")} />
         </div>

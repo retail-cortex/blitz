@@ -192,7 +192,7 @@ export function fakeSessionService(): ServiceImpl<typeof SessionService> {
     },
     listRewindPoints: () => ({ points: [] }),
     // The Reasoning view's graph (spec_066_reasoning): two turns, once the chat has a prompt.
-    getReasoning: ({ workspace, turn }) => fakeReasoning(active(state(workspace)).messages.filter((m) => m.role === "user" && !m.kind).length, turn),
+    getReasoning: ({ workspace, turn, global }) => fakeReasoning(active(state(workspace)).messages.filter((m) => m.role === "user" && !m.kind).length, turn, global),
     searchSession: ({ terms }) => ({ found: terms === "zzz" ? 0 : 2, prompt: `Look at these passages about ${terms}…` }),
     saveSnapshot: ({ name }) => ({ snapshot: { id: "snap-1", snapshot: name } }),
   };

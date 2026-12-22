@@ -132,7 +132,7 @@ func (h sessionService) GetReasoning(ctx context.Context, r req[pb.GetReasoningR
 	if r.Msg.Turn != nil {
 		turn = int(r.Msg.GetTurn())
 	}
-	got, err := w.Reasoning(r.Msg.SessionId, turn)
+	got, err := w.Reasoning(r.Msg.SessionId, api.ReasoningOptions{Turn: turn, Global: r.Msg.Global})
 	if err != nil {
 		return nil, apiError(connect.CodeNotFound, "SESSION_NOT_FOUND", err, "ref", r.Msg.SessionId)
 	}

@@ -4,11 +4,15 @@
 package engine
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 
+	"github.com/retail-cortex/blitz/pkg/engine/session"
 	"github.com/retail-cortex/blitz/pkg/engine/skills"
+	"github.com/retail-cortex/blitz/pkg/observability"
 )
 
 // skillMentionRE is \skill-name where a word starts (spec_013_skills
@@ -58,4 +62,29 @@ func skillNote(list []*skills.Skill) string {
 		}
 	}
 	return b.String()
+}
+
+// recordPromptSkill records a prompt-triggered skill application ("mention"
+// for \skill-name or "command" for /skill-name) to OTel metrics and, for
+// non-aside turns, persists it in the session's skill summary metadata.
+func (w *Workspace) recordPromptSkill(ctx context.Context, st *session.Storage, sessionID string, aside bool, name, action, agentName string) {
+	if name == "" {
+		return
+	}
+	skillType, isMeta := w.skills.EffectiveSkillType(agentName, name)
+	if skillType == 0 {
+		skillType = skills.SkillTypeInstructions
+	}
+	observability.RecordSkillApplication(ctx, name, skillType, action, agentName, "", "ok")
+	if !aside && st != nil && sessionID != "" {
+		if err := st.RecordSkillUsage(sessionID, session.SkillUsageDelta{
+			Name:        name,
+			Type:        skillType,
+			AppliedType: skills.SkillTypeInstructions,
+			Activations: 1,
+			Meta:        isMeta,
+		}); err != nil {
+			slog.DebugContext(ctx, "record prompt skill usage failed", "session", sessionID, "skill", name, "action", action, "error", err)
+		}
+	}
 }

@@ -377,8 +377,9 @@ type Engine struct {
 	memories  memory.Service
 
 	subagentSeq atomic.Int64
-	turns       TurnStore  // nil: turns are not chained
-	usageStore  UsageStore // nil: usage lasts as long as the process
+	turns       TurnStore       // nil: turns are not chained
+	usageStore  UsageStore      // nil: usage lasts as long as the process
+	skillUsage  SkillUsageStore // nil: skill usage is not persisted per session
 
 	steerMu sync.Mutex
 	steers  map[string][]string // session ID -> messages sent mid-turn

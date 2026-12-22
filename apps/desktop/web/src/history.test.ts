@@ -5,10 +5,34 @@
 
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
-import { deletable, filterHistory, groupHistory, historyCounts, isSnoozeActive, isWorkerRun, sessionGroup, snoozeTarget, toggleAll } from "./history";
+import {
+  deletable,
+  filterHistory,
+  groupHistory,
+  historyCounts,
+  isSnoozeActive,
+  isWorkerRun,
+  normalizeSkillType,
+  partitionSessionSkills,
+  sessionGroup,
+  snoozeTarget,
+  toggleAll,
+} from "./history";
 
-const s = (id: string, title: string, origin = "", agent = "blitz", snapshot = "") => ({ id, title, origin, agent, snapshot });
-const list = [s("1", "Fix the cart total"), s("2", "⏰ deps 2026-10-04 09:00", "worker"), s("3", "Cart tests", "background", "tester"), s("4", "", "", "blitz", "before-refactor")];
+const s = (
+  id: string,
+  title: string,
+  origin = "",
+  agent = "blitz",
+  snapshot = "",
+  skills: { name: string }[] = [],
+) => ({ id, title, origin, agent, snapshot, skills });
+const list = [
+  s("1", "Fix the cart total", "", "blitz", "", [{ name: "go" }, { name: "testing-tdd" }]),
+  s("2", "⏰ deps 2026-10-04 09:00", "worker", "blitz", "", [{ name: "code-review" }]),
+  s("3", "Cart tests", "background", "tester", "", [{ name: "playwright" }]),
+  s("4", "", "", "blitz", "before-refactor"),
+];
 const ids = (l: { id: string }[]) => l.map((x) => x.id);
 
 describe("the chat history", () => {
@@ -20,10 +44,34 @@ describe("the chat history", () => {
     ["every word, in any order", "all", "total fix", ["1"]],
     ["the agent", "all", "tester", ["3"]],
     ["a snapshot's name", "all", "refactor", ["4"]],
+    ["an applied skill name", "all", "testing-tdd", ["1"]],
+    ["an applied skill name in any case", "all", "PLAYWRIGHT", ["3"]],
+    ["skill name combined with title word", "all", "cart go", ["1"]],
+    ["skill name scoped by filter", "workers", "code-review", ["2"]],
     ["a search within a filter", "workers", "cart", []],
     ["spaces alone match everything", "chats", "  ", ["1", "3", "4"]],
   ])("shows %s", (_, filter, query, want) => {
     expect(ids(filterHistory(list, filter as "all" | "chats" | "workers", query))).toEqual(want);
+  });
+
+  it.each([
+    [0, 1],
+    [1, 1],
+    [2, 2],
+    [3, 3],
+    [99, 1],
+  ])("normalizes skill type %i to %i", (input, want) => {
+    expect(normalizeSkillType(input)).toBe(want);
+  });
+
+  it.each([
+    ["undefined", undefined, 3, [], 0],
+    ["empty", [], 3, [], 0],
+    ["within limit", ["a", "b"], 3, ["a", "b"], 0],
+    ["at limit", ["a", "b", "c"], 3, ["a", "b", "c"], 0],
+    ["overflow", ["a", "b", "c", "d", "e"], 3, ["a", "b", "c"], 2],
+  ])("partitions session skills (%s)", (_, items, max, visible, overflow) => {
+    expect(partitionSessionSkills(items, max)).toEqual({ visible, overflow });
   });
 
   it("counts each filter's sessions", () => {

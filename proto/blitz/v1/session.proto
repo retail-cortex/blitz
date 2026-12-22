@@ -199,6 +199,22 @@ message SessionInfo {
   string lifecycle = 21;
   // When a snoozed session wakes automatically; unset when not snoozed (DESK-10, SES-62).
   google.protobuf.Timestamp snooze_until = 22;
+  // Skills applied during the session.
+  repeated SkillUsageSummary skills = 23;
+}
+
+// SkillUsageSummary summarizes how one skill was applied in a session.
+message SkillUsageSummary {
+  string name = 1;
+  // Declared skill type: 1 (SKILL.md only), 2 (+references), 3 (+scripts).
+  int32 skill_type = 2;
+  // Realized depth used: 1 (instructions), 2 (reference read), 3 (script run).
+  int32 applied_type = 3;
+  int32 activations = 4;
+  int32 refs_read = 5;
+  int32 scripts_run = 6;
+  int32 failures = 7;
+  bool meta = 8;
 }
 
 // Message is one message in a transcript.
@@ -932,6 +948,8 @@ message GetReasoningRequest {
   string session_id = 2;
   // The turn to draw, from 0; unset (or past the end) is the last.
   optional int32 turn = 3;
+  // When true, returns all turns' nodes in one graph (turn is ignored).
+  bool global = 4;
 }
 
 // One node of a turn's reasoning graph: parent is the ID of the node it
@@ -939,7 +957,7 @@ message GetReasoningRequest {
 message ReasoningNode {
   string id = 1;
   string parent = 2;
-  // turn, call, thought, tool, agent or text.
+  // turn, call, thought, tool, skill, agent or text.
   string kind = 3;
   // Its short label, and its whole text (a step of reasoning, an answer,
   // the prompt; cut at 16 KiB).
@@ -964,6 +982,26 @@ message ReasoningNode {
   // A call that reasoned without sharing its reasoning: the provider
   // keeps it.
   bool hidden = 16;
+  // The 0-based turn index this node belongs to.
+  int32 turn_index = 17;
+  // Skill metadata populated on skill nodes.
+  string skill_name = 18;
+  // Declared skill type: 1 (SKILL.md), 2 (+references), 3 (+scripts).
+  int32 skill_type = 19;
+  // Realized depth used: 1 (instructions), 2 (reference read), 3 (script run).
+  int32 skill_applied_type = 20;
+  // How the skill was applied: activate, mention, command, reference, or script.
+  string skill_action = 21;
+  bool skill_meta = 22;
+  int32 refs_available = 23;
+  int32 refs_read = 24;
+  int32 scripts_available = 25;
+  int32 scripts_run = 26;
+  // Model-routing metadata populated on call and agent nodes.
+  string tier = 27;
+  string effort = 28;
+  bool escalated = 29;
+  string routing_note = 30;
 }
 
 // One turn of a session, summed up for the turn picker.
@@ -975,14 +1013,64 @@ message ReasoningTurn {
   // The steps of reasoning the model shared.
   int32 thoughts = 5;
   Usage usage = 6;
+  // Distinct skills applied in this turn.
+  int32 skills = 7;
+  repeated string skill_names = 8;
+  // Distinct model-routing tiers used in this turn.
+  repeated string tiers = 9;
+}
+
+// ReasoningSkillSummary rolls up one skill's application and downstream
+// call-stack outcomes across the active reasoning scope.
+message ReasoningSkillSummary {
+  string name = 1;
+  // Declared skill type: 1 (SKILL.md), 2 (+references), 3 (+scripts).
+  int32 skill_type = 2;
+  // Realized depth used: 1 (instructions), 2 (reference read), 3 (script run).
+  int32 applied_type = 3;
+  bool meta = 4;
+  int32 activations = 5;
+  int32 mentions = 6;
+  int32 commands = 7;
+  int32 refs_available = 8;
+  int32 refs_read = 9;
+  int32 scripts_available = 10;
+  int32 scripts_run = 11;
+  int32 failures = 12;
+  repeated string agents = 13;
+  repeated int32 turns = 14;
+  int32 calls_after = 15;
+  int32 failures_after = 16;
+  double cost_after_usd = 17;
+}
+
+// TierUsage holds aggregated model usage for one routing tier.
+message TierUsage {
+  string tier = 1;
+  Usage usage = 2;
+}
+
+// ReasoningRoutingSummary summarizes model-tier routing, escalations,
+// fallbacks, and dynamic effort calls across the active reasoning scope.
+message ReasoningRoutingSummary {
+  repeated TierUsage by_tier = 1;
+  int32 escalations = 2;
+  int32 fallbacks = 3;
+  int32 dynamic_effort_calls = 4;
 }
 
 // Response message for SessionService.GetReasoning.
 message GetReasoningResponse {
   repeated ReasoningTurn turns = 1;
-  // The turn nodes draw (-1 with no turns).
+  // The turn nodes draw (-1 when global or with no turns).
   int32 turn = 2;
   repeated ReasoningNode nodes = 3;
-  // The turn had more nodes than are drawn.
+  // The graph had more nodes than are drawn.
   bool cut = 4;
+  // Whether nodes span all turns of the session.
+  bool global = 5;
+  // Skill application and downstream outcome roll-ups for the active scope.
+  repeated ReasoningSkillSummary skills = 6;
+  // Model-tier routing summary for the active scope.
+  ReasoningRoutingSummary routing = 7;
 }

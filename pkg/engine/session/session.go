@@ -154,9 +154,36 @@ type SessionRecord struct {
 	Pinned      bool      `json:"pinned,omitempty"`
 	Lifecycle   string    `json:"lifecycle,omitempty"`
 	SnoozeUntil time.Time `json:"snooze_until,omitzero"`
+	// Skills summarizes the skills applied during the session.
+	Skills []SkillSummary `json:"skills,omitempty"`
 	// Messages is populated by Load and for the active session; List leaves it
 	// empty and reports MessageCount instead.
 	Messages []Message `json:"messages,omitempty"`
+}
+
+// SkillSummary persists per-skill application counts and types in <id>.meta.json.
+type SkillSummary struct {
+	Name        string `json:"name"`
+	Type        int    `json:"type"`
+	AppliedType int    `json:"applied_type"`
+	Activations int    `json:"activations,omitempty"`
+	RefsRead    int    `json:"refs_read,omitempty"`
+	ScriptsRun  int    `json:"scripts_run,omitempty"`
+	Failures    int    `json:"failures,omitempty"`
+	Meta        bool   `json:"meta,omitempty"`
+}
+
+// SkillUsageDelta describes one incremental skill usage event to fold into a
+// session's Skills metadata via (*Storage).RecordSkillUsage.
+type SkillUsageDelta struct {
+	Name        string
+	Type        int // declared skill type (1, 2, or 3); max is kept
+	AppliedType int // realized depth (1, 2, or 3); max is kept
+	Activations int
+	RefsRead    int
+	ScriptsRun  int
+	Failures    int
+	Meta        bool
 }
 
 // Message represents a single chat turn.
@@ -480,6 +507,7 @@ func (s *Storage) Active() *SessionRecord {
 	if !expired {
 		cp := *s.active
 		cp.Messages = append([]Message(nil), s.active.Messages...)
+		cp.Skills = slices.Clone(s.active.Skills)
 		s.mu.RUnlock()
 		return &cp
 	}
@@ -499,6 +527,7 @@ func (s *Storage) Active() *SessionRecord {
 	}
 	cp := *s.active
 	cp.Messages = append([]Message(nil), s.active.Messages...)
+	cp.Skills = slices.Clone(s.active.Skills)
 	return &cp
 }
 
@@ -546,6 +575,7 @@ func (s *Storage) Load(id string) (*SessionRecord, error) {
 		}
 		cp := *s.active
 		cp.Messages = append([]Message(nil), s.active.Messages...)
+		cp.Skills = slices.Clone(s.active.Skills)
 		return &cp, nil
 	}
 
@@ -749,6 +779,69 @@ func (s *Storage) SetUsage(id string, u api.Usage) error {
 	return s.writeMeta(rec)
 }
 
+// RecordSkillUsage atomically upserts one skill usage delta into session id's
+// metadata (<id>.meta.json). A session this store doesn't have on disk (or an
+// empty skill name) is left alone.
+func (s *Storage) RecordSkillUsage(id string, delta SkillUsageDelta) error {
+	if delta.Name == "" {
+		return nil
+	}
+	if err := ValidateID(id); err != nil {
+		return err
+	}
+	if o := s.ownerOf(id); o != nil {
+		return o.RecordSkillUsage(id, delta)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var rec *SessionRecord
+	if s.active != nil && s.active.ID == id {
+		rec = s.active
+	} else {
+		var err error
+		rec, err = s.readMeta(id)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	applySkillUsageDelta(rec, delta)
+	return s.writeMeta(rec)
+}
+
+func applySkillUsageDelta(rec *SessionRecord, delta SkillUsageDelta) {
+	idx := -1
+	for i := range rec.Skills {
+		if rec.Skills[i].Name == delta.Name {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		rec.Skills = append(rec.Skills, SkillSummary{Name: delta.Name})
+		idx = len(rec.Skills) - 1
+	}
+	cur := &rec.Skills[idx]
+	if delta.Type > cur.Type {
+		cur.Type = delta.Type
+	}
+	if delta.AppliedType > cur.AppliedType {
+		cur.AppliedType = delta.AppliedType
+	}
+	if cur.Type < cur.AppliedType {
+		cur.Type = cur.AppliedType
+	}
+	cur.Activations += delta.Activations
+	cur.RefsRead += delta.RefsRead
+	cur.ScriptsRun += delta.ScriptsRun
+	cur.Failures += delta.Failures
+	if delta.Meta {
+		cur.Meta = true
+	}
+}
+
 // Model returns session id's own model ("" when it has none).
 func (s *Storage) Model(id string) string {
 	if o := s.ownerOf(id); o != nil {
@@ -933,6 +1026,7 @@ func (s *Storage) SetLifecycle(id string, upd LifecycleUpdate) (*SessionRecord, 
 	}
 	cp := *rec
 	cp.Messages = append([]Message(nil), rec.Messages...)
+	cp.Skills = slices.Clone(rec.Skills)
 	return &cp, nil
 }
 

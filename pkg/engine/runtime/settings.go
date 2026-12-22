@@ -171,6 +171,7 @@ func (m *settingsModel) GenerateContent(ctx context.Context, req *model.LLMReque
 					sink.apply(resp)
 				}
 				stampResponse(o, resp)
+				stampRouting(ctx, resp)
 				nameCallsBack(resp, back)
 				if resp != nil && !resp.Partial {
 					tellLearned(resp, tell)

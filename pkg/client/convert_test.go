@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -15,6 +16,8 @@ import (
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // A notice from the service reaches the front end as api.Event.Notice.
@@ -187,4 +190,114 @@ func TestDataContextMsgs(t *testing.T) {
 func TestChoicesOf(t *testing.T) {
 	assert.Equal(t, []api.Choice{{Label: "Vite", Summary: "s", Details: "d", Why: "w"}}, choicesOf([]*pb.QuestionChoice{{Label: "Vite", Summary: "s", Details: "d", Why: "w"}}))
 	assert.Nil(t, choicesOf(nil))
+}
+
+func TestSessionSkillsOf(t *testing.T) {
+	got := session(&pb.SessionInfo{
+		Id: "s1",
+		Skills: []*pb.SkillUsageSummary{
+			{Name: "go", SkillType: 2, AppliedType: 2, Activations: 1, RefsRead: 2},
+			{Name: "suite", SkillType: 3, AppliedType: 3, Activations: 2, RefsRead: 1, ScriptsRun: 3, Failures: 1, Meta: true},
+		},
+	})
+	assert.Equal(t, []api.SkillSummary{
+		{Name: "go", Type: 2, AppliedType: 2, Activations: 1, RefsRead: 2},
+		{Name: "suite", Type: 3, AppliedType: 3, Activations: 2, RefsRead: 1, ScriptsRun: 3, Failures: 1, Meta: true},
+	}, got.Skills)
+}
+
+func TestReasoningOf(t *testing.T) {
+	assert.Equal(t, api.Reasoning{}, reasoningOf(nil))
+
+	start := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	args, err := structpb.NewStruct(map[string]any{"skill_name": "go"})
+	require.NoError(t, err)
+	res, err := structpb.NewStruct(map[string]any{"ok": true})
+	require.NoError(t, err)
+	pbUsage := &pb.Usage{Calls: 2, Input: 100, Output: 50, CostUsd: 0.02, Priced: true}
+
+	got := reasoningOf(&pb.GetReasoningResponse{
+		Turn:   -1,
+		Global: true,
+		Cut:    true,
+		Turns: []*pb.ReasoningTurn{
+			{
+				Index: 0, Prompt: "fix tests", Start: timestamppb.New(start),
+				Calls: 2, Thoughts: 1, Usage: pbUsage,
+				Skills: 1, SkillNames: []string{"go"}, Tiers: []string{"mid", "frontier"},
+			},
+		},
+		Nodes: []*pb.ReasoningNode{
+			{
+				Id: "n0", Parent: "n_call", Kind: api.NodeSkill, TurnIndex: 1,
+				Title: "go", Text: "instructions", Author: "coder", Status: api.NodeOK,
+				Start: timestamppb.New(start), DurationMs: 250, Args: args, Result: res,
+				SkillName: "go", SkillType: 3, SkillAppliedType: 2, SkillAction: api.SkillActionActivate,
+				SkillMeta: true, RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 0,
+			},
+			{
+				Id: "n1", Parent: "n_turn", Kind: api.NodeCall, TurnIndex: 0,
+				Provider: "anthropic", Model: "claude", Usage: pbUsage, Hidden: true,
+				Tier: "frontier", Effort: "high", Escalated: true, RoutingNote: "escalated after 2 failures",
+			},
+		},
+		Skills: []*pb.ReasoningSkillSummary{
+			{
+				Name: "go", SkillType: 3, AppliedType: 2, Meta: true,
+				Activations: 1, Mentions: 2, Commands: 1,
+				RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 1, Failures: 1,
+				Agents: []string{"coder"}, Turns: []int32{0, 1},
+				CallsAfter: 3, FailuresAfter: 1, CostAfterUsd: 0.05,
+			},
+		},
+		Routing: &pb.ReasoningRoutingSummary{
+			ByTier:             []*pb.TierUsage{{Tier: "mid", Usage: pbUsage}},
+			Escalations:        1,
+			Fallbacks:          2,
+			DynamicEffortCalls: 3,
+		},
+	})
+
+	wantUsage := api.Usage{Calls: 2, Input: 100, Output: 50, CostUSD: 0.02, Priced: true}
+	assert.Equal(t, api.Reasoning{
+		Turn:   -1,
+		Global: true,
+		Cut:    true,
+		Turns: []api.ReasoningTurn{
+			{
+				Index: 0, Prompt: "fix tests", Start: start, Calls: 2, Thoughts: 1, Usage: wantUsage,
+				Skills: 1, SkillNames: []string{"go"}, Tiers: []string{"mid", "frontier"},
+			},
+		},
+		Nodes: []api.ReasoningNode{
+			{
+				ID: "n0", Parent: "n_call", Kind: api.NodeSkill, TurnIndex: 1,
+				Title: "go", Text: "instructions", Author: "coder", Status: api.NodeOK,
+				Start: start, Duration: 250 * time.Millisecond,
+				Args: map[string]any{"skill_name": "go"}, Result: map[string]any{"ok": true},
+				SkillName: "go", SkillType: 3, SkillAppliedType: 2, SkillAction: api.SkillActionActivate,
+				SkillMeta: true, RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 0,
+			},
+			{
+				ID: "n1", Parent: "n_turn", Kind: api.NodeCall, TurnIndex: 0,
+				Provider: "anthropic", Model: "claude", Usage: &wantUsage, Hidden: true,
+				Tier: "frontier", Effort: "high", Escalated: true, RoutingNote: "escalated after 2 failures",
+			},
+		},
+		Skills: []api.ReasoningSkillSummary{
+			{
+				Name: "go", SkillType: 3, AppliedType: 2, Meta: true,
+				Activations: 1, Mentions: 2, Commands: 1,
+				RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 1, Failures: 1,
+				Agents: []string{"coder"}, Turns: []int{0, 1},
+				CallsAfter: 3, FailuresAfter: 1, CostAfterUSD: 0.05,
+			},
+		},
+		Routing: api.ReasoningRoutingSummary{
+			ByTier:             []api.TierUsage{{Tier: "mid", Usage: wantUsage}},
+			Escalations:        1,
+			Fallbacks:          2,
+			DynamicEffortCalls: 3,
+		},
+	}, got)
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -228,6 +229,7 @@ func (s *Storage) copyLocked(src, rec *SessionRecord) (err error) {
 		cp := src.SelfImproveSettings.Clone()
 		rec.SelfImproveSettings = &cp
 	}
+	rec.Skills = slices.Clone(src.Skills)
 	// The copy holds the same conversation, so the same context size; what
 	// was spent getting there is the source's.
 	if src.Usage != nil {

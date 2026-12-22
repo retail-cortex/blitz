@@ -509,6 +509,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 		runtime.WithStreaming(o.Streaming),
 		runtime.WithTurnStore(w.storage),
 		runtime.WithUsageStore(w.storage),
+		runtime.WithSkillUsageStore(w.storage),
 		runtime.WithNotice(o.Warn),
 		runtime.WithOnCompact(w.onCompacted), // background knowledge distillation after compaction (Implements: MEM-01)
 		runtime.WithTaskDone(w.taskEnded),

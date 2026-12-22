@@ -7,14 +7,51 @@
    under the top menu; the selected card reads in full beside it. Every
    colour is a theme token, so light, dark and glass all follow. */
 .reasoning-drawer > .body { padding: 12px 16px 16px; gap: 10px; overflow: hidden; }
-.reasoning-drawer .drawer-head { gap: 4px; }
-.reasoning-drawer .drawer-head > h2 { flex: 0 1 auto; margin-right: 12px; }
+.reasoning-drawer .drawer-head { gap: 6px; }
+.reasoning-drawer .drawer-head > h2 { flex: 0 1 auto; margin-right: 10px; }
 .rsn-turns { gap: 2px; min-width: 0; flex: 0 1 auto; }
-.rsn-turn-select { width: 320px; min-width: 120px; max-width: 32vw; }
-.rsn-head-line { flex: none; width: 1px; height: 24px; margin: 0 6px; background: var(--md-outline-variant); }
+.rsn-turn-select { width: 320px; min-width: 120px; max-width: 30vw; }
+.rsn-head-line { flex: none; width: 1px; height: 24px; margin: 0 4px; background: var(--md-outline-variant); }
 
-.rsn-summary { gap: 8px; min-height: 28px; padding: 0 2px; }
+/* Compact filter bar beneath the drawer header. */
+.rsn-filter-bar { flex: none; padding: 6px 10px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-md); background: var(--md-surface-container-low); }
+.rsn-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.rsn-filter-presets { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.rsn-filter-kinds { gap: 2px; }
+.rsn-filter-sep { flex: none; width: 1px; height: 20px; background: var(--md-outline-variant); }
+.rsn-filter-facets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.rsn-filter-pill { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-full, 999px); background: var(--md-surface); color: var(--md-on-surface-variant); font: 500 12px/24px var(--md-font); cursor: pointer; white-space: nowrap; transition: background-color 0.12s, border-color 0.12s, color 0.12s; }
+.rsn-filter-pill:hover { border-color: var(--md-primary); color: var(--md-on-surface); }
+.rsn-filter-pill.is-active { border-color: var(--md-primary); background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.rsn-filter-pill.is-failed-toggle.is-active { border-color: var(--md-error); background: var(--md-error-container); color: var(--md-on-error-container); }
+.rsn-filter-types { display: inline-flex; align-items: center; gap: 3px; }
+.rsn-filter-type { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-full, 999px); background: var(--md-surface); color: var(--md-on-surface-variant); font: 700 11px/1 var(--md-font); font-variant-numeric: tabular-nums; cursor: pointer; transition: border-color 0.12s, background-color 0.12s, color 0.12s; }
+.rsn-filter-type:hover { border-color: var(--md-primary); color: var(--md-on-surface); }
+.rsn-filter-type.is-type-1.is-active { border-color: var(--md-outline); background: var(--md-surface-container-highest); color: var(--md-on-surface); }
+.rsn-filter-type.is-type-2.is-active { border-color: var(--md-primary); background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.rsn-filter-type.is-type-3.is-active { border-color: var(--md-tertiary); background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+.rsn-filter-select { height: 26px; min-height: 26px; padding-top: 2px; padding-bottom: 2px; font-size: 12px; max-width: 160px; }
+.rsn-filter-search { position: relative; display: inline-flex; align-items: center; flex: 1 1 140px; min-width: 120px; max-width: 240px; }
+.rsn-filter-search > .icon { position: absolute; left: 8px; color: var(--md-on-surface-variant); pointer-events: none; }
+.rsn-filter-input { width: 100%; height: 26px; min-height: 26px; padding: 2px 8px 2px 28px; font-size: 12px; }
+.rsn-filter-reset { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-full, 999px); background: var(--md-surface-container-high); color: var(--md-on-surface); font: 500 12px/24px var(--md-font); cursor: pointer; white-space: nowrap; }
+.rsn-filter-reset:hover { border-color: var(--md-primary); color: var(--md-primary); }
+.rsn-filter-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--md-shape-full, 999px); background: var(--md-primary); color: var(--md-on-primary); font: 700 10px/16px var(--md-font); font-variant-numeric: tabular-nums; }
+
+/* Summary strip: scope totals, clickable skill chips, tier mix and cost. */
+.rsn-summary { flex-wrap: wrap; gap: 6px 8px; min-height: 28px; padding: 0 2px; }
+.rsn-summary-skills, .rsn-summary-tiers { flex-wrap: wrap; gap: 5px; }
 .rsn-chip { flex: none; padding: 2px 10px; border-radius: var(--md-shape-full, 999px); background: var(--md-surface-container-high); color: var(--md-on-surface-variant); font: 500 12px/20px var(--md-font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rsn-skill-chip { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 2px 6px 2px 9px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-full, 999px); background: var(--md-surface-container-low); color: var(--md-on-surface); font: 500 12px/18px var(--md-font); cursor: pointer; white-space: nowrap; transition: border-color 0.12s, background-color 0.12s; }
+.rsn-skill-chip:hover { border-color: var(--md-primary); background: var(--md-surface-container-high); }
+.rsn-skill-chip.is-active { border-color: var(--md-primary); background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.rsn-skill-chip.is-failed { border-color: color-mix(in srgb, var(--md-error) 60%, var(--md-outline-variant)); }
+.rsn-tier-chip { display: inline-flex; align-items: center; flex: none; padding: 2px 8px; border: 1px solid transparent; border-radius: var(--md-shape-full, 999px); background: var(--md-surface-container-high); color: var(--md-on-surface-variant); font: 500 11.5px/18px var(--md-font); font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
+.rsn-tier-chip:hover { border-color: var(--md-outline); }
+.rsn-tier-chip.is-tier-mid { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.rsn-tier-chip.is-tier-frontier { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.rsn-tier-chip.is-escalated { background: var(--md-error-container); color: var(--md-on-error-container); }
+.rsn-tier-chip.is-active { border-color: var(--md-primary); box-shadow: 0 0 0 1px var(--md-primary); }
 
 .rsn-body { display: flex; gap: 12px; flex: 1; min-height: 0; }
 .rsn-canvas { position: relative; flex: 1; min-width: 0; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-md); overflow: hidden; background: var(--md-surface-container-lowest); outline: none; }
@@ -31,6 +68,7 @@
 .rsn-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--rsn); }
 .rsn-card:hover { border-color: color-mix(in srgb, var(--rsn) 45%, var(--md-outline-variant)); box-shadow: var(--md-elevation-2); }
 .rsn-card.selected { border-color: var(--rsn); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rsn) 32%, transparent), var(--md-elevation-2); }
+.rsn-card.is-matched { border-color: var(--accent-a); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-a) 28%, transparent), var(--md-elevation-2); }
 .rsn-card.is-turn, .rsn-card-icon.is-turn, .rsn-mini.is-turn { --rsn: var(--accent-a); }
 .rsn-card.is-turn { background: color-mix(in srgb, var(--accent-a) 9%, var(--md-surface-container-low)); }
 .rsn-card.is-turn::before { width: 4px; background: var(--accent-grad); }
@@ -38,6 +76,9 @@
 .rsn-card.is-thought, .rsn-card-icon.is-thought, .rsn-mini.is-thought { --rsn: var(--accent-b); }
 .rsn-card.is-thought { background: color-mix(in srgb, var(--accent-b) 6%, var(--md-surface-container-low)); }
 .rsn-card.is-tool, .rsn-card-icon.is-tool, .rsn-mini.is-tool { --rsn: var(--md-tertiary); }
+.rsn-card.is-skill, .rsn-card-icon.is-skill, .rsn-mini.is-skill { --rsn: color-mix(in srgb, var(--accent-a) 55%, var(--md-tertiary)); }
+.rsn-card.is-skill { background: color-mix(in srgb, var(--md-tertiary) 7%, var(--md-surface-container-low)); }
+.rsn-card.is-skill.is-underused { border-style: dashed; }
 .rsn-card.is-agent, .rsn-card-icon.is-agent, .rsn-mini.is-agent { --rsn: var(--md-secondary); }
 .rsn-card.is-text, .rsn-card-icon.is-text, .rsn-mini.is-text { --rsn: var(--md-outline); }
 .rsn-card.is-live, .rsn-mini.is-live { --rsn: var(--accent-a); }
@@ -45,7 +86,7 @@
 .rsn-card.is-failed { --rsn: var(--md-error); background: color-mix(in srgb, var(--md-error-container) 35%, var(--md-surface-container-low)); }
 .rsn-card.is-hidden .rsn-card-icon { opacity: 0.7; }
 
-.rsn-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rsn-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .rsn-card > * { flex-shrink: 0; }
 .rsn-card-took { flex: none; color: var(--md-on-surface-variant); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .rsn-card-icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 8px; background: color-mix(in srgb, var(--rsn) 15%, transparent); color: var(--rsn); }
@@ -55,17 +96,35 @@
 .rsn-card-body { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--md-on-surface-variant); }
 .rsn-card-body.mono { -webkit-line-clamp: 1; font-family: var(--md-mono); font-size: 12px; word-break: break-all; }
 .rsn-card.is-text .rsn-card-body { -webkit-line-clamp: 2; }
+.rsn-card.is-skill .rsn-card-body { -webkit-line-clamp: 1; font-size: 12px; }
 .rsn-card-meta { margin-top: auto; color: var(--md-on-surface-variant); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .rsn-status { display: grid; flex: none; color: var(--rsn); }
 .rsn-status.is-hidden { color: var(--md-on-surface-variant); }
 .rsn-toggle { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 1px 4px 1px 8px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-full, 999px); background: var(--md-surface); color: var(--md-on-surface-variant); font: 500 11px/18px var(--md-font); cursor: pointer; }
 .rsn-toggle:hover, .rsn-toggle:focus-visible { border-color: var(--rsn); color: var(--rsn); outline: none; }
 
-/* Links: the calls' spine strongest; reasoning dashed; a failure red. */
+/* Skill Type 1 / 2 / 3 badge and under-utilized depth tag. */
+.rsn-skill-type { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--md-shape-full, 999px); font: 700 11px/18px var(--md-font); font-variant-numeric: tabular-nums; }
+.rsn-skill-type.is-type-1 { border: 1px solid var(--md-outline-variant); background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
+.rsn-skill-type.is-type-2 { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.rsn-skill-type.is-type-3 { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+.rsn-skill-underused { display: inline-flex; align-items: center; padding: 0 6px; border-radius: var(--md-shape-full, 999px); background: color-mix(in srgb, var(--md-tertiary-container) 75%, transparent); color: var(--md-on-tertiary-container); font: 600 10.5px/16px var(--md-font); }
+
+/* Routing tier and escalation pills on call/agent cards. */
+.rsn-tier-badge { display: inline-flex; align-items: center; flex: none; padding: 0 6px; border-radius: var(--md-shape-full, 999px); background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); font: 600 10.5px/18px var(--md-font); white-space: nowrap; }
+.rsn-tier-badge.is-tier-lightweight { background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
+.rsn-tier-badge.is-tier-mid { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.rsn-tier-badge.is-tier-frontier { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.rsn-tier-badge.is-escalated { background: var(--md-error-container); color: var(--md-on-error-container); }
+.rsn-tier-badge.is-fallback { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+
+/* Links: the calls' spine strongest; reasoning dashed; skills accented; turn-next dashed; failures red. */
 .rsn-canvas .react-flow__edge.rsn-link .react-flow__edge-path { stroke: var(--md-outline); stroke-width: 1.5; }
 .rsn-canvas .react-flow__edge.rsn-link.is-next .react-flow__edge-path { stroke: color-mix(in srgb, var(--md-primary) 65%, var(--md-outline)); stroke-width: 2; }
+.rsn-canvas .react-flow__edge.rsn-link.is-turn-next .react-flow__edge-path { stroke: var(--accent-a); stroke-width: 2; stroke-dasharray: 6 4; }
 .rsn-canvas .react-flow__edge.rsn-link.is-thought .react-flow__edge-path { stroke: var(--accent-b); stroke-dasharray: 4 4; opacity: 0.8; }
 .rsn-canvas .react-flow__edge.rsn-link.is-tool .react-flow__edge-path { stroke: var(--md-tertiary); opacity: 0.85; }
+.rsn-canvas .react-flow__edge.rsn-link.is-skill .react-flow__edge-path { stroke: color-mix(in srgb, var(--accent-a) 55%, var(--md-tertiary)); stroke-width: 1.75; }
 .rsn-canvas .react-flow__edge.rsn-link.is-agent .react-flow__edge-path { stroke: var(--md-secondary); }
 .rsn-canvas .react-flow__edge.rsn-link.is-failed .react-flow__edge-path { stroke: var(--md-error); stroke-dasharray: 5 4; }
 .rsn-canvas .react-flow__edge.rsn-link.is-live .react-flow__edge-path { stroke: var(--accent-a); }
@@ -79,14 +138,16 @@
 .rsn-canvas .react-flow__controls-button:hover { background: var(--md-surface-container-highest); }
 .rsn-canvas .react-flow__controls-button:last-child { border-bottom: none; }
 
-/* Nothing to draw yet. */
+/* Nothing to draw yet, or filters matched nothing. */
 .rsn-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--md-on-surface-variant); }
 .rsn-empty > .icon { width: 48px; height: 48px; color: var(--accent-a); opacity: 0.8; }
 .rsn-empty .t-title { color: var(--md-on-surface); }
+.rsn-filter-empty { height: 100%; }
 
 /* The card in full. */
 .rsn-side .flow-side-head { min-height: 36px; }
 .rsn-detail { gap: 12px; }
+.rsn-detail-heading { gap: 8px; align-items: center; }
 .rsn-detail-title { margin: 0; overflow-wrap: anywhere; }
 .rsn-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 13px; }
 .rsn-facts > div { display: contents; }
@@ -99,11 +160,13 @@
 .rsn-note { background: var(--md-surface-container-high); font-size: 13px; }
 .rsn-detail > .btn { align-self: flex-start; }
 
-@media (prefers-reduced-motion: reduce) { .rsn-card { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .rsn-card, .rsn-filter-pill, .rsn-filter-type, .rsn-skill-chip { transition: none; } }
 
-/* Narrow: the card in full goes under the graph. */
+/* Narrow: the card in full goes under the graph, and filter controls wrap compactly. */
 @container drawer (max-width: 860px) {
-  .rsn-turn-select { width: 180px; }
+  .rsn-turn-select { width: 160px; }
+  .rsn-filter-sep { display: none; }
+  .rsn-filter-search { max-width: none; }
   .rsn-body { flex-direction: column; }
   .rsn-body > .rsn-side { width: auto !important; max-width: none; height: 40%; }
   .rsn-body > .rsn-side.is-closed { height: 36px; }
