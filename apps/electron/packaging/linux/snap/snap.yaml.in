@@ -14,7 +14,10 @@ description: |
   approvals, changes and workers. Includes the blitz command, blitz-tray
   (the service in the system tray) and blitzd, the service, which it
   installs and starts.
-license: LicenseRef-MITNC-1.0
+# snapd's SPDX validator rejects LicenseRef-* expressions; custom licenses like
+# MITNC-1.0 must declare Proprietary in snap.yaml while LICENSE/copyright carry
+# the full LicenseRef-MITNC-1.0 terms.
+license: Proprietary
 base: core24
 confinement: classic
 grade: stable
