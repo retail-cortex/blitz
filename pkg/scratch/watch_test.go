@@ -30,12 +30,13 @@ type watchHarness struct {
 func startScratchWatch(t *testing.T, mgr *Manager, workspaceID string) *watchHarness {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
 	h := &watchHarness{
 		done:   make(chan error, 1),
 		cancel: cancel,
 	}
 	go func() {
-		h.done <- mgr.Watch(ctx, workspaceID, func(ev WatchEvent) error {
+		h.done <- mgr.watch(ctx, workspaceID, ready, func(ev WatchEvent) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.events = append(h.events, ev)
@@ -43,7 +44,13 @@ func startScratchWatch(t *testing.T, mgr *Manager, workspaceID string) *watchHar
 		})
 	}()
 	t.Cleanup(func() { _ = h.stop() })
-	time.Sleep(30 * time.Millisecond)
+	select {
+	case <-ready:
+	case err := <-h.done:
+		t.Fatalf("watch exited before ready: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("watch did not become ready in time")
+	}
 	return h
 }
 
@@ -252,18 +259,25 @@ func TestWatchValidationAndSendError(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
+		ready := make(chan struct{})
 		done := make(chan error, 1)
 		go func() {
-			done <- mgr.Watch(ctx, ws, func(WatchEvent) error { return boom })
+			done <- mgr.watch(ctx, ws, ready, func(WatchEvent) error { return boom })
 		}()
-		time.Sleep(30 * time.Millisecond)
+		select {
+		case <-ready:
+		case err := <-done:
+			t.Fatalf("watch exited before ready: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("watch did not become ready in time")
+		}
 		_, err := mgr.Create(ScopeWorkspace, ws, "txt", []byte("trigger"))
 		require.NoError(t, err)
 
 		select {
 		case err := <-done:
 			assert.ErrorIs(t, err, boom)
-		case <-time.After(3 * time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("watch did not exit after send error")
 		}
 	})

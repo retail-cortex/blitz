@@ -61,6 +61,10 @@ type scratchWatcher struct {
 // creation so the first created scratch file is observed.
 // Implements: SCR-05, SCR-06, SCR-08.
 func (m *Manager) Watch(ctx context.Context, workspaceID string, send func(WatchEvent) error) error {
+	return m.watch(ctx, workspaceID, nil, send)
+}
+
+func (m *Manager) watch(ctx context.Context, workspaceID string, ready chan<- struct{}, send func(WatchEvent) error) error {
 	if send == nil {
 		return errors.New("watch send callback is required")
 	}
@@ -69,6 +73,9 @@ func (m *Manager) Watch(ctx context.Context, workspaceID string, send func(Watch
 		return err
 	}
 	defer closeFn()
+	if ready != nil {
+		close(ready)
+	}
 	return sw.run(ctx, send)
 }
 
