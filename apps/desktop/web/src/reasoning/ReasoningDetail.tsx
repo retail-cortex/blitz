@@ -11,7 +11,7 @@ import { CodeBlock } from "../CodeBlock";
 import type { ReasoningNode } from "../gen/blitz/v1/session_pb";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
-import { costOf, duration, kindIcons, tokenLine } from "./ReasoningCards";
+import { costOf, duration, kindIcons, skillActionLabel, skillTypeDescription, tierLabel, tokenLine } from "./ReasoningCards";
 import type { CardKind } from "./reasoningGraph";
 
 const widthKey = "blitz.reasoning.side";
@@ -37,12 +37,37 @@ const store = (k: string, v: string) => {
 /** A node's facts as label and value pairs, those it has. */
 export function facts(n: ReasoningNode): [string, string][] {
   const rows: [string, string][] = [];
+  if (n.kind === "skill") {
+    if (n.skillName || n.title) rows.push([t("desktop.reasoning.kind.skill"), n.skillName || n.title]);
+    const st = n.skillType || 1;
+    rows.push([t("desktop.reasoning.skill_type"), skillTypeDescription(st, n.skillMeta)]);
+    if (n.skillAppliedType > 0) {
+      rows.push([t("desktop.reasoning.skill_applied_depth"), t("desktop.reasoning.skill_depth_ratio", { applied: n.skillAppliedType, declared: st })]);
+    }
+    rows.push([t("desktop.reasoning.skill_trigger"), skillActionLabel(n.skillAction)]);
+    if (n.skillMeta) rows.push([t("desktop.reasoning.skill_meta"), t("desktop.reasoning.skill_meta_yes")]);
+    if (n.refsAvailable > 0 || n.refsRead > 0) {
+      rows.push([t("desktop.reasoning.skill_refs"), t("desktop.reasoning.skill_ratio", { used: n.refsRead, total: n.refsAvailable })]);
+    }
+    if (n.scriptsAvailable > 0 || n.scriptsRun > 0) {
+      rows.push([t("desktop.reasoning.skill_scripts"), t("desktop.reasoning.skill_ratio", { used: n.scriptsRun, total: n.scriptsAvailable })]);
+    }
+  }
   if (n.kind === "call") {
     if (n.model) rows.push([t("desktop.reasoning.model"), n.model]);
     if (n.provider) rows.push([t("desktop.reasoning.provider"), n.provider]);
   }
+  if (n.kind === "call" || n.kind === "agent") {
+    if (n.tier) rows.push([t("desktop.reasoning.tier"), tierLabel(n.tier)]);
+    if (n.effort) rows.push([t("desktop.reasoning.effort"), n.effort]);
+    if (n.routingNote) rows.push([t("desktop.reasoning.routing"), n.routingNote]);
+    else if (n.escalated) rows.push([t("desktop.reasoning.routing"), t("desktop.reasoning.escalated")]);
+  }
   if (n.author && n.kind !== "turn") rows.push([t("desktop.reasoning.agent"), n.author]);
-  if (n.kind === "tool" || n.kind === "agent" || n.kind === "turn") rows.push([t("desktop.reasoning.status"), t(`desktop.reasoning.status.${n.status || "ok"}`)]);
+  if (n.kind === "skill" || n.turnIndex > 0) rows.push([t("desktop.reasoning.turn"), t("desktop.reasoning.turn_n", { n: n.turnIndex + 1 })]);
+  if (n.kind === "tool" || n.kind === "skill" || n.kind === "agent" || n.kind === "turn") {
+    rows.push([t("desktop.reasoning.status"), t(`desktop.reasoning.status.${n.status || "ok"}`)]);
+  }
   const tok = tokenLine(n.usage);
   if (tok) rows.push([t("desktop.reasoning.tokens_label"), tok]);
   const c = costOf(n.usage);
@@ -61,8 +86,15 @@ export function withoutHeading(text: string, title: string): string {
 /** What a node holds, in full: the copy button's text. */
 export function fullText(n: ReasoningNode): string {
   const json = (v: unknown) => JSON.stringify(v, null, 2);
-  if (n.kind === "tool" || n.kind === "agent") return [n.title, n.args && json(n.args), n.result && json(n.result)].filter(Boolean).join("\n\n");
+  if (n.kind === "tool" || n.kind === "skill" || n.kind === "agent") {
+    return [n.title, n.text, n.args && json(n.args), n.result && json(n.result)].filter(Boolean).join("\n\n");
+  }
   return n.text || n.title;
+}
+
+/** Resolves the 0-based turn index to jump to in chat for the selected node or active turn. */
+export function chatTargetTurn(node: ReasoningNode | undefined, shownTurn: number | undefined): number | undefined {
+  return node?.turnIndex ?? shownTurn;
 }
 
 /** The selected card in full, beside the graph: folds to a rail, and resizes. */
@@ -76,6 +108,9 @@ export function ReasoningDetail({ node, turn, onShowInChat, onClose }: { node?: 
   };
   const kind = (node?.kind ?? "turn") as CardKind;
   const label = node ? t(`desktop.reasoning.kind.${kind}`) : t("desktop.reasoning.detail");
+  const targetTurn = chatTargetTurn(node, turn);
+  const nodeFacts = node ? facts(node) : [];
+
   if (!open)
     return (
       <aside className="flow-side rsn-side is-closed" aria-label={t("desktop.reasoning.detail")}>
@@ -112,11 +147,24 @@ export function ReasoningDetail({ node, turn, onShowInChat, onClose }: { node?: 
           <p className="muted">{t("desktop.reasoning.pick")}</p>
         ) : (
           <>
-            {node.kind !== "text" && node.kind !== "thought" && <h3 className="t-title-sm rsn-detail-title">{node.kind === "call" ? node.model || label : node.title}</h3>}
+            {node.kind !== "text" && node.kind !== "thought" && (
+              <div className="row rsn-detail-heading">
+                <h3 className="t-title-sm rsn-detail-title">{node.kind === "call" ? node.model || label : node.title}</h3>
+                {node.kind === "skill" && (
+                  <span
+                    className={`rsn-skill-type is-type-${node.skillType || 1}`}
+                    data-skill-type={node.skillType || 1}
+                    title={skillTypeDescription(node.skillType || 1, node.skillMeta)}
+                  >
+                    {node.skillType || 1}
+                  </span>
+                )}
+              </div>
+            )}
             {node.kind === "thought" && <h3 className="t-title-sm rsn-detail-title">{node.title}</h3>}
-            {facts(node).length > 0 && (
+            {nodeFacts.length > 0 && (
               <dl className="rsn-facts">
-                {facts(node).map(([k, v]) => (
+                {nodeFacts.map(([k, v]) => (
                   <div key={k}>
                     <dt>{k}</dt>
                     <dd>{v}</dd>
@@ -126,7 +174,7 @@ export function ReasoningDetail({ node, turn, onShowInChat, onClose }: { node?: 
             )}
             {node.hidden && <div className="card row rsn-note">{t("desktop.reasoning.hidden")}</div>}
             {node.kind === "call" && !node.hidden && <p className="muted t-body-sm">{t("desktop.reasoning.call_hint")}</p>}
-            {(node.kind === "thought" || node.kind === "text" || node.kind === "turn") && node.text && (
+            {(node.kind === "thought" || node.kind === "text" || node.kind === "turn" || node.kind === "skill") && node.text && (
               <div className="rsn-text markdown">
                 <Markdown text={node.kind === "thought" ? withoutHeading(node.text, node.title) : node.text} />
               </div>
@@ -145,8 +193,8 @@ export function ReasoningDetail({ node, turn, onShowInChat, onClose }: { node?: 
             )}
           </>
         )}
-        {turn !== undefined && (
-          <Button small variant="tonal" icon={mdiMessageArrowLeftOutline} onClick={() => onShowInChat(turn)}>
+        {targetTurn !== undefined && (
+          <Button small variant="tonal" icon={mdiMessageArrowLeftOutline} onClick={() => onShowInChat(targetTurn)}>
             {t("desktop.reasoning.show_in_chat")}
           </Button>
         )}

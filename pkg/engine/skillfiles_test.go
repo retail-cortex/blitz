@@ -57,11 +57,44 @@ func TestSkillMentions(t *testing.T) {
 		})
 	}
 
-	// A turn sends it; the transcript keeps the prompt as typed.
+	// A turn sends it; the transcript keeps the prompt as typed, and the
+	// session records the mention application in its persisted skill summary.
 	s := newSession(t, w)
 	_, err = w.Run(context.Background(), s.ID, api.Turn{Text: `Draft \release-notes`}, func(api.Event) {})
 	require.NoError(t, err)
 	assert.Equal(t, "user: Draft \\release-notes", transcript(t, w)[0])
+
+	active, ok := w.ActiveSession()
+	require.True(t, ok)
+	require.Equal(t, []api.SkillSummary{{
+		Name:        "release-notes",
+		Type:        skills.SkillTypeReferences,
+		AppliedType: skills.SkillTypeInstructions,
+		Activations: 1,
+	}}, active.Skills)
+
+	// /skill-name slash command also records skill usage (and ListSessions maps it).
+	_, err = w.Run(context.Background(), s.ID, api.Turn{Text: `/combo ship it`, Command: true}, func(api.Event) {})
+	require.NoError(t, err)
+
+	listed, err := w.ListSessions(false)
+	require.NoError(t, err)
+	require.NotEmpty(t, listed)
+	assert.Equal(t, []api.SkillSummary{
+		{
+			Name:        "release-notes",
+			Type:        skills.SkillTypeReferences,
+			AppliedType: skills.SkillTypeInstructions,
+			Activations: 1,
+		},
+		{
+			Name:        "combo",
+			Type:        skills.SkillTypeReferences,
+			AppliedType: skills.SkillTypeInstructions,
+			Activations: 1,
+			Meta:        true,
+		},
+	}, listed[0].Skills)
 }
 
 // A workspace's own skill is editable; a built-in isn't, and is copied

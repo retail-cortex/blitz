@@ -69,8 +69,7 @@ func newSessionsCommand(g *globalFlags) *cobra.Command {
 			return err
 		},
 	}
-	var all, asJSON, full bool
-	var turn int
+	var all, asJSON bool
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List this workspace's saved sessions (--all: every workspace's), newest first",
@@ -100,31 +99,60 @@ func newSessionsCommand(g *globalFlags) *cobra.Command {
 	}
 	list.Flags().BoolVarP(&all, "all", "a", false, "Every workspace's sessions")
 	list.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
+
+	cmd.AddCommand(export, usage, list, newSessionsReasoningCommand(g))
+	return cmd
+}
+
+// newSessionsReasoningCommand is `blitz sessions reasoning <id>`: renders a
+// turn's or full session's (--all) reasoning tree with optional skill/tier/
+// failure filters and Skill & Routing Summary, or JSON for scripts.
+func newSessionsReasoningCommand(g *globalFlags) *cobra.Command {
+	var rAll, rJSON, full, skillsOnly, onlyFailed bool
+	var turn, skillType int
+	var tier string
 	reasoning := &cobra.Command{
 		Use:   "reasoning <session-id>",
-		Short: "Show a turn's reasoning as a tree: its model calls, the steps they shared, tools and sub-agents (the last turn unless --turn)",
+		Short: "Show a turn's (or with --all, the whole session's) reasoning as a tree: model calls, skills, tools, sub-agents and a Skill & Routing Summary",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if skillType != 0 && !tui.ValidSkillType(skillType) {
+				return withCode(exitUsage, fmt.Errorf("invalid --skill-type %d: want 1, 2, or 3", skillType))
+			}
+			if tier != "" && !tui.ValidReasoningTier(tier) {
+				return withCode(exitUsage, fmt.Errorf("invalid --tier %q: want lightweight, mid, frontier, or escalated", tier))
+			}
 			r, err := attachWorkspace(cmd.Context(), g)
 			if err != nil {
 				return err
 			}
-			got, err := r.Reasoning(args[0], turn-1)
+			got, err := r.Reasoning(args[0], api.ReasoningOptions{Turn: turn - 1, Global: rAll})
 			if err != nil {
 				return withCode(exitUsage, err)
 			}
-			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), got)
+			filter := tui.ReasoningFilter{
+				Full:       full,
+				SkillsOnly: skillsOnly,
+				SkillType:  skillType,
+				Tier:       strings.ToLower(strings.TrimSpace(tier)),
+				OnlyFailed: onlyFailed,
 			}
-			tui.PrintReasoning(cmd.OutOrStdout(), got, full)
+			if rJSON {
+				return writeJSON(cmd.OutOrStdout(), tui.FilterReasoning(got, filter))
+			}
+			tui.PrintReasoningFiltered(cmd.OutOrStdout(), got, filter)
 			return nil
 		},
 	}
 	reasoning.Flags().IntVar(&turn, "turn", 0, "The turn, from 1 (default: the last)")
+	reasoning.Flags().BoolVar(&rAll, "all", false, "All turns in one global multi-turn tree")
 	reasoning.Flags().BoolVar(&full, "full", false, "Each step's text too")
-	reasoning.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
-	cmd.AddCommand(export, usage, list, reasoning)
-	return cmd
+	reasoning.Flags().BoolVar(&skillsOnly, "skills", false, "Only skill applications and their call stack")
+	reasoning.Flags().IntVar(&skillType, "skill-type", 0, "Filter to skill type: 1 (SKILL.md), 2 (+references), or 3 (+scripts)")
+	reasoning.Flags().StringVar(&tier, "tier", "", "Filter to a model-routing tier: lightweight, mid, frontier, or escalated")
+	reasoning.Flags().BoolVar(&onlyFailed, "failed", false, "Only failed nodes and their call stack")
+	reasoning.Flags().BoolVar(&rJSON, "json", false, "Print JSON")
+	return reasoning
 }
 
 // sessionUsageText is a session's ledger as `blitz sessions usage` prints

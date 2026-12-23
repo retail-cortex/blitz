@@ -104,12 +104,12 @@ func (r *Remote) ExportSession(id string) (string, error) {
 	return res.Msg.Markdown, nil
 }
 
-// Reasoning is session id's turns and one turn's reasoning graph
+// Reasoning is session id's turns and the reasoning graph selected by opts
 // (SessionService.GetReasoning).
-func (r *Remote) Reasoning(id string, turn int) (api.Reasoning, error) {
-	req := &pb.GetReasoningRequest{Workspace: r.dir, SessionId: id}
-	if turn >= 0 {
-		t := int32(turn)
+func (r *Remote) Reasoning(id string, opts api.ReasoningOptions) (api.Reasoning, error) {
+	req := &pb.GetReasoningRequest{Workspace: r.dir, SessionId: id, Global: opts.Global}
+	if !opts.Global && opts.Turn >= 0 {
+		t := int32(opts.Turn)
 		req.Turn = &t
 	}
 	res, err := r.sessions.GetReasoning(context.Background(), connect.NewRequest(req))

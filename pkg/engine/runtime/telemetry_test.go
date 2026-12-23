@@ -14,6 +14,8 @@ import (
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/session"
+	"github.com/retail-cortex/blitz/pkg/engine/skills"
+	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/retail-cortex/blitz/pkg/observability"
 	"github.com/retail-cortex/blitz/pkg/redact"
 	"github.com/stretchr/testify/assert"
@@ -389,4 +391,150 @@ func TestSettingsModelRecordsTTFT(t *testing.T) {
 		count++
 	}
 	assert.Equal(t, 2, count)
+}
+
+type recordingSkillStore struct {
+	mu      sync.Mutex
+	records []struct {
+		sessionID string
+		delta     session.SkillUsageDelta
+	}
+}
+
+func (r *recordingSkillStore) RecordSkillUsage(sessionID string, delta session.SkillUsageDelta) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.records = append(r.records, struct {
+		sessionID string
+		delta     session.SkillUsageDelta
+	}{sessionID: sessionID, delta: delta})
+	return nil
+}
+
+func TestAfterToolRecordsSkillUsage(t *testing.T) {
+	skillRoot := t.TempDir()
+	skillDir := filepath.Join(skillRoot, "refskill")
+	require.NoError(t, os.MkdirAll(filepath.Join(skillDir, "references"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: refskill\ndescription: has ref\n---\nInstructions.\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "references", "guide.md"), []byte("Guide content."), 0o644))
+
+	store, err := session.NewStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Release() })
+	rec, err := store.CreateSession("s-skill-tools", "Skill tools", "blitz")
+	require.NoError(t, err)
+	require.NoError(t, store.AddMessage("user", "use refskill"))
+
+	f := newEngineWith(t, fixtureOpts{
+		opts: []Option{WithSkillUsageStore(store)},
+	},
+		toolCall("activate_skill", map[string]any{"skill_name": "refskill"}),
+		toolCall("read_skill_file", map[string]any{"skill_name": "refskill", "path": "references/guide.md"}),
+		toolCall("read_skill_file", map[string]any{"skill_name": "refskill", "path": "references/missing.md"}),
+		textContent("done"),
+	)
+	require.NoError(t, f.eng.skillProv.DiscoverExternal([]string{skillRoot}))
+
+	_, err = collect(t, f.eng, rec.ID, "use refskill")
+	require.NoError(t, err)
+
+	active := store.Active()
+	require.NotNil(t, active)
+	require.Len(t, active.Skills, 1)
+	assert.Equal(t, session.SkillSummary{
+		Name:        "refskill",
+		Type:        skills.SkillTypeReferences,
+		AppliedType: skills.SkillTypeReferences,
+		Activations: 1,
+		RefsRead:    1,
+		Failures:    1,
+	}, active.Skills[0])
+}
+
+func TestRecordSkillToolUnit(t *testing.T) {
+	recStore := &recordingSkillStore{}
+	prov, err := skills.NewProvider()
+	require.NoError(t, err)
+	eng := &Engine{skillProv: prov, skillUsage: recStore}
+
+	st := &runState{sessionID: "s-unit"}
+	st.promotedToFrontier.Store(true)
+	baseCtx := withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tiers.Mid)
+	actx := fakeAgentCtx{ctx: baseCtx, agentName: "coder", sessionID: "s-unit"}
+
+	tests := []struct {
+		name      string
+		tool      string
+		args      map[string]any
+		result    map[string]any
+		decision  string
+		wantDelta *session.SkillUsageDelta
+	}{
+		{
+			name:     "non-skill tool ignored",
+			tool:     "read_file",
+			args:     map[string]any{"path": "a.go"},
+			decision: "ok",
+		},
+		{
+			name:     "empty skill name ignored",
+			tool:     "activate_skill",
+			args:     map[string]any{},
+			decision: "ok",
+		},
+		{
+			name:      "failed activate_skill records failure",
+			tool:      "activate_skill",
+			args:      map[string]any{"skill_name": "ghost"},
+			decision:  "error",
+			wantDelta: &session.SkillUsageDelta{Name: "ghost", Failures: 1},
+		},
+		{
+			name:      "run_skill_script ok",
+			tool:      "run_skill_script",
+			args:      map[string]any{"skill": "deploy", "script": "check"},
+			result:    map[string]any{"exit_code": 0},
+			decision:  "ok",
+			wantDelta: &session.SkillUsageDelta{Name: "deploy", Type: skills.SkillTypeScripts, AppliedType: skills.SkillTypeScripts, ScriptsRun: 1},
+		},
+		{
+			name:      "run_skill_script nonzero exit counts run and failure",
+			tool:      "run_skill_script",
+			args:      map[string]any{"skill": "deploy", "script": "check"},
+			result:    map[string]any{"exit_code": 1},
+			decision:  "exit",
+			wantDelta: &session.SkillUsageDelta{Name: "deploy", AppliedType: skills.SkillTypeScripts, ScriptsRun: 1, Failures: 1},
+		},
+		{
+			name:      "run_skill_script timed out counts run and failure",
+			tool:      "run_skill_script",
+			args:      map[string]any{"skill": "deploy", "script": "check"},
+			result:    map[string]any{"timed_out": true},
+			decision:  "ok",
+			wantDelta: &session.SkillUsageDelta{Name: "deploy", AppliedType: skills.SkillTypeScripts, ScriptsRun: 1, Failures: 1},
+		},
+		{
+			name:      "run_skill_script refused before running counts failure only",
+			tool:      "run_skill_script",
+			args:      map[string]any{"skill": "deploy", "script": "check"},
+			result:    map[string]any{"error": "blocked"},
+			decision:  "error",
+			wantDelta: &session.SkillUsageDelta{Name: "deploy", Failures: 1},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(recStore.records)
+			eng.recordSkillTool(actx, tc.tool, tc.args, tc.result, tc.decision)
+			if tc.wantDelta == nil {
+				assert.Len(t, recStore.records, before)
+				return
+			}
+			require.Len(t, recStore.records, before+1)
+			got := recStore.records[len(recStore.records)-1]
+			assert.Equal(t, "s-unit", got.sessionID)
+			assert.Equal(t, *tc.wantDelta, got.delta)
+		})
+	}
 }

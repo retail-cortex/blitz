@@ -53,6 +53,20 @@ type SessionInfo struct {
 	// Messages are filled in for the active session and for sessions
 	// opened by OpenSession or LoadSession; lists leave them out.
 	Messages []Message
+	// Skills summarizes the skills applied during the session.
+	Skills []SkillSummary
+}
+
+// SkillSummary summarizes how one skill was applied in a session.
+type SkillSummary struct {
+	Name        string
+	Type        int // declared skill type: 1 (instructions), 2 (+references), 3 (+scripts)
+	AppliedType int // realized depth used: 1 (instructions), 2 (reference read), 3 (script run)
+	Activations int
+	RefsRead    int
+	ScriptsRun  int
+	Failures    int
+	Meta        bool
 }
 
 // Message is one message in a session's transcript.

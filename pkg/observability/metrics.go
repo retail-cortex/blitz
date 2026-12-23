@@ -31,6 +31,7 @@ var (
 		tierCalls          metric.Int64Counter
 		tierEscalations    metric.Int64Counter
 		tierSwitchCacheTax metric.Int64Counter
+		skillApplications  metric.Int64Counter
 		ttft               metric.Float64Histogram
 		cacheHitRatio      metric.Float64Histogram
 		taskCost           metric.Float64Histogram
@@ -52,6 +53,7 @@ func meter() {
 		instruments.tierCalls, _ = m.Int64Counter("blitz.tier.calls", metric.WithDescription("Model calls routed by complexity tier, agent, and model"), metric.WithUnit("{call}"))
 		instruments.tierEscalations, _ = m.Int64Counter("blitz.tier.escalations", metric.WithDescription("Model tier escalations, by source tier, target tier, and reason"), metric.WithUnit("{escalation}"))
 		instruments.tierSwitchCacheTax, _ = m.Int64Counter("blitz.tier.switch_cache_tax", metric.WithDescription("Uncached prefill tokens incurred when switching models mid-session"), metric.WithUnit("{token}"))
+		instruments.skillApplications, _ = m.Int64Counter("blitz.skill.applications", metric.WithDescription("Skill applications, by skill, skill type, action, agent, tier, and outcome"), metric.WithUnit("{application}"))
 		instruments.approvals, _ = m.Int64Counter("blitz.approval.decisions", metric.WithDescription("Approval decisions, by action kind and how they were made"), metric.WithUnit("{decision}"))
 		instruments.ttft, _ = m.Float64Histogram("blitz.model.ttft", metric.WithDescription("Time to first token from model calls, by model"), metric.WithUnit("s"))
 		instruments.cacheHitRatio, _ = m.Float64Histogram("blitz.cache.hit_ratio", metric.WithDescription("Fraction of input tokens served from prompt cache, by model"), metric.WithUnit("1"))
@@ -201,5 +203,23 @@ func RecordTierSwitchCacheTax(ctx context.Context, fromModel, toModel string, to
 	instruments.tierSwitchCacheTax.Add(ctx, tokens, metric.WithAttributes(
 		attribute.String("from_model", fromModel),
 		attribute.String("to_model", toModel),
+	))
+}
+
+// RecordSkillApplication counts a skill application (activate, mention,
+// command, reference, or script) by skill name, skill type (1, 2, or 3),
+// action, agent, active tier, and outcome (ok or error).
+func RecordSkillApplication(ctx context.Context, skill string, skillType int, action, agent, tier, outcome string) {
+	if skill == "" {
+		return
+	}
+	meter()
+	instruments.skillApplications.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("skill", skill),
+		attribute.Int("skill_type", skillType),
+		attribute.String("action", action),
+		attribute.String("agent", agent),
+		attribute.String("tier", tier),
+		attribute.String("outcome", outcome),
 	))
 }

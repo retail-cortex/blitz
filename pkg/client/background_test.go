@@ -142,7 +142,7 @@ func TestRemoteReasoning(t *testing.T) {
 		_, err = r.Run(context.Background(), s.ID, api.Turn{Text: p, Timeout: time.Minute}, func(api.Event) {})
 		require.NoError(t, err)
 	}
-	got, err := r.Reasoning(s.ID, -1)
+	got, err := r.Reasoning(s.ID, api.ReasoningOptions{Turn: -1})
 	require.NoError(t, err)
 	require.Len(t, got.Turns, 2)
 	assert.Equal(t, 1, got.Turn, "the last")
@@ -153,10 +153,25 @@ func TestRemoteReasoning(t *testing.T) {
 		kinds[n.Kind] = true
 	}
 	assert.True(t, kinds["turn"] && kinds["call"], "%v", kinds)
-	first, err := r.Reasoning(s.ID, 0)
+	first, err := r.Reasoning(s.ID, api.ReasoningOptions{Turn: 0})
 	require.NoError(t, err)
 	assert.Equal(t, 0, first.Turn)
-	none, err := r.Reasoning("nope", -1)
+	assert.False(t, first.Global)
+
+	glob, err := r.Reasoning(s.ID, api.ReasoningOptions{Global: true})
+	require.NoError(t, err)
+	assert.True(t, glob.Global)
+	assert.Equal(t, -1, glob.Turn)
+	require.Len(t, glob.Turns, 2)
+	turnIndices := map[int]bool{}
+	for _, n := range glob.Nodes {
+		if n.Kind == api.NodeTurn {
+			turnIndices[n.TurnIndex] = true
+		}
+	}
+	assert.Equal(t, map[int]bool{0: true, 1: true}, turnIndices)
+
+	none, err := r.Reasoning("nope", api.ReasoningOptions{Turn: -1})
 	require.NoError(t, err)
 	assert.Empty(t, none.Turns, "a session without a log has no turns")
 }

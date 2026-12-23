@@ -25,6 +25,7 @@ import { useBackgroundTasks } from "./conversation/useBackgroundTasks";
 import { useConversationEvents } from "./conversation/useConversationEvents";
 import { liveThought, showPrompt } from "./reasoning/chatLink";
 import { ReasoningDrawer } from "./reasoning/ReasoningDrawer";
+import type { GraphScope } from "./reasoning/reasoningGraph";
 import { ConversationStream } from "./conversation/ConversationStream";
 import { useConversationRun, type SessionRunState } from "./conversation/useConversationRun";
 import { useConversationShell } from "./conversation/useConversationShell";
@@ -152,6 +153,7 @@ export function Conversation({
   const [deleting, setDeleting] = useState<SessionInfo[] | null>(null);
   // The Reasoning view (spec_066_reasoning), asked to look again as the conversation changes.
   const [reasoningOpen, setReasoningOpen] = useState(false);
+  const [reasoningScope, setReasoningScope] = useState<GraphScope | undefined>();
   const [changes, setChanges] = useState(0);
   useEffect(() => setChanges((n) => n + 1), [entries]);
   const [forceRewind, setForceRewind] = useState<{ index: number; mode: string; error: string } | null>(null);
@@ -503,6 +505,15 @@ export function Conversation({
   });
   loadRef.current = load;
 
+  const viewReasoning = useCallback(
+    async (id: string) => {
+      if (id !== session?.id) await load(id);
+      setReasoningScope("global");
+      setReasoningOpen(true);
+    },
+    [session?.id, load],
+  );
+
   // A /loop's firing: a command runs as typed, anything else is sent (the
   // loop skips a firing while a turn runs).
   const sendRef = useRef<(text: string) => void>(() => {});
@@ -761,8 +772,15 @@ export function Conversation({
             onRename={rename}
             onDelete={setDeleting}
             onUpdateLifecycle={updateLifecycle}
+            onViewReasoning={viewReasoning}
             expand={expand}
-            reasoning={{ open: reasoningOpen, toggle: () => setReasoningOpen((o) => !o) }}
+            reasoning={{
+              open: reasoningOpen,
+              toggle: () => {
+                setReasoningScope(undefined);
+                setReasoningOpen((o) => !o);
+              },
+            }}
             sidebar={{
               pinned: prefs.chat_sidebar_pinned,
               toggle: () => update((p) => ({ ...p, chat_sidebar_pinned: !p.chat_sidebar_pinned })),
@@ -848,6 +866,7 @@ export function Conversation({
               onLoad={load}
               onDelete={setDeleting}
               onUpdateLifecycle={updateLifecycle}
+              onViewReasoning={viewReasoning}
               pinned={true}
               onTogglePin={() => update((p) => ({ ...p, chat_sidebar_pinned: false }))}
             />
@@ -861,11 +880,16 @@ export function Conversation({
           running={running}
           activity={changes}
           live={liveThought(entries, running)}
+          initialScope={reasoningScope}
           onShowInChat={(turn) => {
             setReasoningOpen(false);
+            setReasoningScope(undefined);
             requestAnimationFrame(() => showPrompt(scroller.current, turn));
           }}
-          onClose={() => setReasoningOpen(false)}
+          onClose={() => {
+            setReasoningOpen(false);
+            setReasoningScope(undefined);
+          }}
         />
       )}
       {deleting && <DeleteSessionsDialog deleting={deleting} onCancel={() => setDeleting(null)} onConfirm={(l, removeWorktrees) => void remove(l, removeWorktrees)} />}

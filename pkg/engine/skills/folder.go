@@ -28,6 +28,31 @@ const (
 	KindMeta = "meta"
 )
 
+// Numeric skill type identifiers classify a skill by the artifacts it ships:
+// 1 (SKILL.md only), 2 (with references), or 3 (with scripts, with or without
+// references).
+const (
+	// SkillTypeInstructions is a SKILL.md-only skill.
+	SkillTypeInstructions = 1
+	// SkillTypeReferences is a skill with a references/ folder and no scripts.
+	SkillTypeReferences = 2
+	// SkillTypeScripts is a skill with scripts (with or without references).
+	SkillTypeScripts = 3
+)
+
+// SkillTypeFromArtifacts returns the numeric skill type (1, 2, or 3) from
+// whether a skill includes references and/or scripts.
+func SkillTypeFromArtifacts(hasRefs, hasScripts bool) int {
+	switch {
+	case hasScripts:
+		return SkillTypeScripts
+	case hasRefs:
+		return SkillTypeReferences
+	default:
+		return SkillTypeInstructions
+	}
+}
+
 // The folders a skill's files are kept in, beside SKILL.md.
 const (
 	ReferencesDir = "references"
@@ -223,6 +248,16 @@ func (s *Skill) Kind() string {
 		return KindReferences
 	}
 	return KindSimple
+}
+
+// SkillType returns the numeric skill type (1, 2, or 3) for s's own artifacts:
+// 3 if it has scripts, 2 if it has references, else 1. For meta skills that
+// combine other skills, use Provider.EffectiveSkillType.
+func (s *Skill) SkillType() int {
+	if s == nil {
+		return SkillTypeInstructions
+	}
+	return SkillTypeFromArtifacts(len(s.References) > 0, len(s.Scripts) > 0)
 }
 
 // OfferedTo reports whether the skill is offered to the named agent

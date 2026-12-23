@@ -188,6 +188,13 @@ func session(s *pb.SessionInfo) api.SessionInfo {
 	for _, m := range s.Messages {
 		out.Messages = append(out.Messages, api.Message{Role: m.Role, Text: m.Text, Time: timeOf(m.Time), Kind: m.Kind})
 	}
+	for _, sk := range s.Skills {
+		out.Skills = append(out.Skills, api.SkillSummary{
+			Name: sk.GetName(), Type: int(sk.GetSkillType()), AppliedType: int(sk.GetAppliedType()),
+			Activations: int(sk.GetActivations()), RefsRead: int(sk.GetRefsRead()),
+			ScriptsRun: int(sk.GetScriptsRun()), Failures: int(sk.GetFailures()), Meta: sk.GetMeta(),
+		})
+	}
 	return out
 }
 
@@ -408,18 +415,25 @@ func choicesOf(list []*pb.QuestionChoice) []api.Choice {
 
 // reasoningOf is a reasoning graph from the service (spec_066_reasoning).
 func reasoningOf(m *pb.GetReasoningResponse) api.Reasoning {
-	out := api.Reasoning{Turn: int(m.GetTurn()), Cut: m.GetCut()}
+	out := api.Reasoning{Turn: int(m.GetTurn()), Global: m.GetGlobal(), Cut: m.GetCut()}
 	for _, t := range m.GetTurns() {
 		out.Turns = append(out.Turns, api.ReasoningTurn{
 			Index: int(t.GetIndex()), Prompt: t.GetPrompt(), Start: timeOf(t.GetStart()),
 			Calls: int(t.GetCalls()), Thoughts: int(t.GetThoughts()), Usage: usage(t.GetUsage()),
+			Skills: int(t.GetSkills()), SkillNames: t.GetSkillNames(), Tiers: t.GetTiers(),
 		})
 	}
 	for _, n := range m.GetNodes() {
 		node := api.ReasoningNode{
-			ID: n.GetId(), Parent: n.GetParent(), Kind: n.GetKind(), Title: n.GetTitle(), Text: n.GetText(), Author: n.GetAuthor(),
+			ID: n.GetId(), Parent: n.GetParent(), Kind: n.GetKind(), TurnIndex: int(n.GetTurnIndex()),
+			Title: n.GetTitle(), Text: n.GetText(), Author: n.GetAuthor(),
 			Provider: n.GetProvider(), Model: n.GetModel(), Tool: n.GetTool(), Status: n.GetStatus(),
 			Start: timeOf(n.GetStart()), Duration: time.Duration(n.GetDurationMs()) * time.Millisecond, Hidden: n.GetHidden(),
+			SkillName: n.GetSkillName(), SkillType: int(n.GetSkillType()), SkillAppliedType: int(n.GetSkillAppliedType()),
+			SkillAction: n.GetSkillAction(), SkillMeta: n.GetSkillMeta(),
+			RefsAvailable: int(n.GetRefsAvailable()), RefsRead: int(n.GetRefsRead()),
+			ScriptsAvailable: int(n.GetScriptsAvailable()), ScriptsRun: int(n.GetScriptsRun()),
+			Tier: n.GetTier(), Effort: n.GetEffort(), Escalated: n.GetEscalated(), RoutingNote: n.GetRoutingNote(),
 		}
 		if a := n.GetArgs(); a != nil {
 			node.Args = a.AsMap()
@@ -432,6 +446,34 @@ func reasoningOf(m *pb.GetReasoningResponse) api.Reasoning {
 			node.Usage = &x
 		}
 		out.Nodes = append(out.Nodes, node)
+	}
+	for _, sk := range m.GetSkills() {
+		var turns []int
+		for _, t := range sk.GetTurns() {
+			turns = append(turns, int(t))
+		}
+		out.Skills = append(out.Skills, api.ReasoningSkillSummary{
+			Name: sk.GetName(), SkillType: int(sk.GetSkillType()), AppliedType: int(sk.GetAppliedType()),
+			Meta: sk.GetMeta(), Activations: int(sk.GetActivations()), Mentions: int(sk.GetMentions()),
+			Commands: int(sk.GetCommands()), RefsAvailable: int(sk.GetRefsAvailable()), RefsRead: int(sk.GetRefsRead()),
+			ScriptsAvailable: int(sk.GetScriptsAvailable()), ScriptsRun: int(sk.GetScriptsRun()),
+			Failures: int(sk.GetFailures()), Agents: sk.GetAgents(), Turns: turns,
+			CallsAfter: int(sk.GetCallsAfter()), FailuresAfter: int(sk.GetFailuresAfter()),
+			CostAfterUSD: sk.GetCostAfterUsd(),
+		})
+	}
+	if rt := m.GetRouting(); rt != nil {
+		out.Routing = api.ReasoningRoutingSummary{
+			Escalations:        int(rt.GetEscalations()),
+			Fallbacks:          int(rt.GetFallbacks()),
+			DynamicEffortCalls: int(rt.GetDynamicEffortCalls()),
+		}
+		for _, tu := range rt.GetByTier() {
+			out.Routing.ByTier = append(out.Routing.ByTier, api.TierUsage{
+				Tier:  tu.GetTier(),
+				Usage: usage(tu.GetUsage()),
+			})
+		}
 	}
 	return out
 }

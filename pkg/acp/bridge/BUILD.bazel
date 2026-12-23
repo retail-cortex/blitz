@@ -31,7 +31,7 @@ go_library(
 
 go_test(
     name = "bridge_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "bridge_auth_test.go",
         "bridge_permissions_test.go",

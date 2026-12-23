@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
 	"github.com/retail-cortex/blitz/pkg/engine/session"
+	"github.com/retail-cortex/blitz/pkg/engine/skills"
 	"github.com/retail-cortex/blitz/pkg/redact"
 	adksession "google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
@@ -24,15 +26,23 @@ const maxThoughtSteps = 8
 // maxAgentDepth bounds how deep sub-agents nest in the graph.
 const maxAgentDepth = 3
 
+// maxMetaLookupMembers bounds transitive member traversal in lookupSkill.
+const maxMetaLookupMembers = 16
+
 // priceFunc estimates one call's usage: model answered, um its tokens.
 type priceFunc func(model string, um *genai.GenerateContentResponseUsageMetadata) api.Usage
 
-// Reasoning is session id's turns and the reasoning graph of its turn-th
-// (from 0; a negative or past-the-end turn is the last), read from its
-// event log and its sub-agents' (spec_066_reasoning RSN-01). The
-// reasoning is masked as the conversation's is (spec_056 CA-29a), and
-// costs are estimated at today's prices.
-func (w *Workspace) Reasoning(id string, turn int) (api.Reasoning, error) {
+// skillLookupFunc resolves a skill's effective type (1, 2, or 3), whether it
+// is a meta skill, and its available reference and script counts for agent.
+// Returns skillType == 0 when the skill is unknown.
+type skillLookupFunc func(agent, name string) (skillType int, isMeta bool, refs, scripts int)
+
+// Reasoning is session id's turns and the reasoning graph selected by opts
+// (a single turn, or all turns when opts.Global is true), read from its event
+// log and its sub-agents' (spec_066_reasoning RSN-01). The reasoning is masked
+// as the conversation's is (spec_056 CA-29a), and costs are estimated at
+// today's prices.
+func (w *Workspace) Reasoning(id string, opts api.ReasoningOptions) (api.Reasoning, error) {
 	dir := w.cfg.Session.StorageDir
 	evs, err := session.ReadEvents(dir, id)
 	if err != nil {
@@ -48,7 +58,45 @@ func (w *Workspace) Reasoning(id string, turn int) (api.Reasoning, error) {
 		}
 		return w.engine.EstimateUsage(model, um)
 	}
-	return buildReasoning(evs, subs, turn, price), nil
+	return buildReasoning(evs, subs, opts, price, w.lookupSkill), nil
+}
+
+// lookupSkill resolves a skill's effective type and artifact counts from w.skills.
+func (w *Workspace) lookupSkill(agent, name string) (skillType int, isMeta bool, refs, scripts int) {
+	if w.skills == nil || name == "" {
+		return 0, false, 0, 0
+	}
+	skillType, isMeta = w.skills.EffectiveSkillType(agent, name)
+	if skillType == 0 {
+		return 0, false, 0, 0
+	}
+	root, ok := w.skills.GetFor(agent, name)
+	if !ok || root == nil {
+		return skillType, isMeta, 0, 0
+	}
+	refs, scripts = len(root.References), len(root.Scripts)
+	if !isMeta {
+		return skillType, false, refs, scripts
+	}
+	seen := map[string]bool{name: true, root.Name: true}
+	queue := append([]string(nil), root.Members...)
+	for len(queue) > 0 {
+		mName := queue[0]
+		queue = queue[1:]
+		if seen[mName] || len(seen) > maxMetaLookupMembers {
+			continue
+		}
+		seen[mName] = true
+		member, ok := w.skills.GetFor(agent, mName)
+		if !ok || member == nil {
+			continue
+		}
+		seen[member.Name] = true
+		refs += len(member.References)
+		scripts += len(member.Scripts)
+		queue = append(queue, member.Members...)
+	}
+	return skillType, true, refs, scripts
 }
 
 // tokensOnly is um's tokens, unpriced.
@@ -69,7 +117,17 @@ type turnSpan struct {
 	evs    []*adksession.Event
 }
 
-func buildReasoning(evs, subs []*adksession.Event, want int, price priceFunc) api.Reasoning {
+// turnAgentName returns the author of the first model call in evs, or "".
+func turnAgentName(evs []*adksession.Event) string {
+	for _, ev := range evs {
+		if isCall(ev) && ev.Author != "" {
+			return ev.Author
+		}
+	}
+	return ""
+}
+
+func buildReasoning(evs, subs []*adksession.Event, opts api.ReasoningOptions, price priceFunc, lookup skillLookupFunc) api.Reasoning {
 	var turns []turnSpan
 	for _, ev := range evs {
 		if ev == nil || ev.Content == nil || ev.Partial {
@@ -83,22 +141,41 @@ func buildReasoning(evs, subs []*adksession.Event, want int, price priceFunc) ap
 			turns[len(turns)-1].evs = append(turns[len(turns)-1].evs, ev)
 		}
 	}
-	out := api.Reasoning{Turn: -1}
+	out := api.Reasoning{Turn: -1, Global: opts.Global}
 	for i, t := range turns {
 		end := time.Time{}
 		if i+1 < len(turns) {
 			end = turns[i+1].start
 		}
 		s := api.ReasoningTurn{Index: i, Prompt: firstLine(t.prompt, 120), Start: t.start}
+		seenSkill := map[string]bool{}
+		seenTier := map[string]bool{}
+		addSkill := func(name string) {
+			if name == "" || seenSkill[name] {
+				return
+			}
+			seenSkill[name] = true
+			s.SkillNames = append(s.SkillNames, name)
+		}
+		for _, ps := range promptSkills(t.prompt, turnAgentName(t.evs), lookup) {
+			addSkill(ps.name)
+		}
 		sum := func(ev *adksession.Event) {
 			if !isCall(ev) {
 				return
 			}
 			s.Calls++
 			s.Usage.Add(callUsage(ev, price))
+			if rt, ok := runtime.RoutingFromMetadata(ev.CustomMetadata); ok && rt.Tier != "" && !seenTier[rt.Tier] {
+				seenTier[rt.Tier] = true
+				s.Tiers = append(s.Tiers, rt.Tier)
+			}
 			for _, p := range ev.Content.Parts {
 				if p.Thought && strings.TrimSpace(p.Text) != "" {
 					s.Thoughts += len(thoughtSteps(p.Text))
+				}
+				if fc := p.FunctionCall; fc != nil {
+					addSkill(skillArgName(fc.Name, fc.Args))
 				}
 			}
 		}
@@ -110,48 +187,138 @@ func buildReasoning(evs, subs []*adksession.Event, want int, price priceFunc) ap
 				sum(ev)
 			}
 		}
+		s.Skills = len(s.SkillNames)
+		if len(s.Tiers) > 1 {
+			sortTiers(s.Tiers)
+		}
 		out.Turns = append(out.Turns, s)
 	}
 	if len(turns) == 0 {
 		return out
 	}
+	if opts.Global {
+		b := newReasoningBuilder(subs, api.MaxReasoningGlobalNodes, price, lookup)
+		for i, t := range turns {
+			b.turnIndex = i
+			b.turn(t)
+		}
+		out.Global = true
+		out.Turn = -1
+		out.Nodes = b.nodes
+		out.Cut = b.cut
+		out.Skills = summarizeSkills(b.nodes)
+		out.Routing = summarizeRouting(b.nodes, b.fallbackIdx)
+		return out
+	}
+	want := opts.Turn
 	if want < 0 || want >= len(turns) {
 		want = len(turns) - 1
 	}
-	b := &reasoningBuilder{subs: subs, used: map[int]bool{}, price: price}
+	b := newReasoningBuilder(subs, api.MaxReasoningNodes, price, lookup)
+	b.seedPriorSkills(turns[:want], subs, turns[want].start)
+	b.turnIndex = want
 	b.turn(turns[want])
-	out.Turn, out.Nodes, out.Cut = want, b.nodes, b.cut
+	out.Turn = want
+	out.Nodes = b.nodes
+	out.Cut = b.cut
+	out.Skills = summarizeSkills(b.nodes)
+	out.Routing = summarizeRouting(b.nodes, b.fallbackIdx)
 	return out
 }
 
-// reasoningBuilder draws one turn's graph.
+type agentSkillKey struct {
+	agent string
+	skill string
+}
+
+// reasoningBuilder draws one turn's or a full session's reasoning graph.
 type reasoningBuilder struct {
-	nodes []api.ReasoningNode
-	cut   bool
-	subs  []*adksession.Event
-	used  map[int]bool // sub-agent events already drawn
-	price priceFunc
+	nodes       []api.ReasoningNode
+	maxNodes    int
+	turnIndex   int
+	cut         bool
+	subs        []*adksession.Event
+	used        map[int]bool // sub-agent events already drawn
+	price       priceFunc
+	lookup      skillLookupFunc
+	fallbackIdx map[int]bool
+
+	// activeNode tracks the latest activation/prompt node index for a skill
+	// so subsequent read_skill_file / run_skill_script calls upgrade its
+	// realized applied depth and artifact counters.
+	activeNode       map[agentSkillKey]int
+	latestActiveNode map[string]int
+	// knownMeta caches resolved skill capability metadata across turns and
+	// sub-agents (populated from activate_skill responses and prompt skills).
+	knownMeta       map[agentSkillKey]skillMeta
+	latestKnownMeta map[string]skillMeta
+}
+
+func newReasoningBuilder(subs []*adksession.Event, maxNodes int, price priceFunc, lookup skillLookupFunc) *reasoningBuilder {
+	return &reasoningBuilder{
+		maxNodes:         maxNodes,
+		subs:             subs,
+		used:             map[int]bool{},
+		price:            price,
+		lookup:           lookup,
+		fallbackIdx:      map[int]bool{},
+		activeNode:       map[agentSkillKey]int{},
+		latestActiveNode: map[string]int{},
+		knownMeta:        map[agentSkillKey]skillMeta{},
+		latestKnownMeta:  map[string]skillMeta{},
+	}
 }
 
 // add appends n with the next ID, unless the graph is full; it returns
 // the node's index, or -1.
 func (b *reasoningBuilder) add(n api.ReasoningNode) int {
-	if len(b.nodes) >= api.MaxReasoningNodes {
+	if len(b.nodes) >= b.maxNodes {
 		b.cut = true
 		return -1
 	}
 	n.ID = fmt.Sprintf("n%d", len(b.nodes))
+	n.TurnIndex = b.turnIndex
 	b.nodes = append(b.nodes, n)
 	return len(b.nodes) - 1
 }
 
 func (b *reasoningBuilder) turn(t turnSpan) {
 	root := b.add(api.ReasoningNode{Kind: api.NodeTurn, Title: firstLine(t.prompt, 120), Text: clipText(t.prompt), Author: "user", Start: t.start, Status: api.NodeOK, Usage: &api.Usage{}})
+	if root < 0 {
+		return
+	}
+	rootID := b.nodes[root].ID
+	turnAgent := turnAgentName(t.evs)
+	for _, ps := range promptSkills(t.prompt, turnAgent, b.lookup) {
+		m := b.resolveSkillMeta(turnAgent, ps.name)
+		if m.skillType == 0 {
+			m.skillType = skills.SkillTypeInstructions
+		}
+		author := cmp.Or(turnAgent, "user")
+		idx := b.add(api.ReasoningNode{
+			Parent:           rootID,
+			Kind:             api.NodeSkill,
+			Title:            ps.name,
+			Author:           author,
+			Status:           api.NodeOK,
+			Start:            t.start,
+			SkillName:        ps.name,
+			SkillType:        m.skillType,
+			SkillAppliedType: skills.SkillTypeInstructions,
+			SkillAction:      ps.action,
+			SkillMeta:        m.isMeta,
+			RefsAvailable:    m.refs,
+			ScriptsAvailable: m.scripts,
+		})
+		if idx >= 0 {
+			b.recordActiveSkill(author, ps.name, idx, m)
+		}
+	}
 	end := t.start
 	if n := len(t.evs); n > 0 {
 		end = t.evs[n-1].Timestamp
 	}
-	running := b.calls(t.evs, b.nodes[root].ID, t.start, 0, b.nodes[root].Usage)
+	running := b.calls(t.evs, rootID, t.start, 0, b.nodes[root].Usage)
 	b.nodes[root].Duration = max(end.Sub(t.start), 0)
 	if running {
 		b.nodes[root].Status = api.NodeRunning
@@ -186,9 +353,30 @@ func (b *reasoningBuilder) call(ev *adksession.Event, parent string, since time.
 	o := originOf(ev)
 	u := callUsage(ev, b.price)
 	total.Add(u)
-	c := b.add(api.ReasoningNode{Parent: parent, Kind: api.NodeCall, Author: ev.Author, Provider: o.Provider, Model: o.Model, Status: api.NodeOK, Start: since, Duration: max(ev.Timestamp.Sub(since), 0), Usage: &u})
+	rt, hasRouting := runtime.RoutingFromMetadata(ev.CustomMetadata)
+	callNode := api.ReasoningNode{
+		Parent:   parent,
+		Kind:     api.NodeCall,
+		Author:   ev.Author,
+		Provider: o.Provider,
+		Model:    o.Model,
+		Status:   api.NodeOK,
+		Start:    since,
+		Duration: max(ev.Timestamp.Sub(since), 0),
+		Usage:    &u,
+	}
+	if hasRouting {
+		callNode.Tier = rt.Tier
+		callNode.Effort = rt.Effort
+		callNode.Escalated = rt.Escalated
+		callNode.RoutingNote = routingNote(rt)
+	}
+	c := b.add(callNode)
 	if c < 0 {
 		return
+	}
+	if hasRouting && rt.FallbackFrom != "" {
+		b.fallbackIdx[c] = true
 	}
 	id := b.nodes[c].ID
 	var thought, said strings.Builder
@@ -210,12 +398,39 @@ func (b *reasoningBuilder) call(ev *adksession.Event, parent string, since time.
 		if fc == nil {
 			continue
 		}
-		n := api.ReasoningNode{Parent: id, Kind: api.NodeTool, Tool: fc.Name, Title: fc.Name, Args: clipValues(fc.Args), Author: ev.Author, Status: api.NodeRunning, Start: ev.Timestamp}
-		if fc.Name == "invoke_agent" {
+		var n api.ReasoningNode
+		switch fc.Name {
+		case "activate_skill", "read_skill_file", "run_skill_script":
+			n = b.skillCallNode(fc, id, ev.Author, ev.Timestamp)
+		case "invoke_agent":
 			name, _ := fc.Args["agent_name"].(string)
-			n.Kind, n.Title, n.Usage = api.NodeAgent, name, &api.Usage{}
+			title := name
 			if bg, _ := fc.Args["background"].(bool); bg {
-				n.Title = name + " (background)"
+				title = name + " (background)"
+			}
+			tier, _ := fc.Args["tier"].(string)
+			n = api.ReasoningNode{
+				Parent: id,
+				Kind:   api.NodeAgent,
+				Tool:   fc.Name,
+				Title:  title,
+				Args:   clipValues(fc.Args),
+				Author: ev.Author,
+				Status: api.NodeRunning,
+				Start:  ev.Timestamp,
+				Usage:  &api.Usage{},
+				Tier:   tier,
+			}
+		default:
+			n = api.ReasoningNode{
+				Parent: id,
+				Kind:   api.NodeTool,
+				Tool:   fc.Name,
+				Title:  fc.Name,
+				Args:   clipValues(fc.Args),
+				Author: ev.Author,
+				Status: api.NodeRunning,
+				Start:  ev.Timestamp,
 			}
 		}
 		if i := b.add(n); i >= 0 {
@@ -235,6 +450,10 @@ func (b *reasoningBuilder) result(i int, res map[string]any, end time.Time, dept
 	if e, _ := res["error"].(string); e != "" {
 		n.Status = api.NodeFailed
 	}
+	if n.Kind == api.NodeSkill {
+		b.finishSkill(i, res)
+		return
+	}
 	if n.Kind != api.NodeAgent || depth >= maxAgentDepth {
 		return
 	}
@@ -249,8 +468,18 @@ func (b *reasoningBuilder) result(i int, res map[string]any, end time.Time, dept
 		own = append(own, ev)
 	}
 	agent := &api.Usage{}
+	beforeChildren := len(b.nodes)
 	b.calls(own, id, start, depth+1, agent)
 	b.nodes[i].Usage = agent // b.nodes may have grown: index, not n
+	for _, child := range b.nodes[beforeChildren:] {
+		if (child.Kind == api.NodeCall || child.Kind == api.NodeAgent) && child.Escalated {
+			b.nodes[i].Escalated = true
+			if b.nodes[i].RoutingNote == "" {
+				b.nodes[i].RoutingNote = "escalated to frontier"
+			}
+			break
+		}
+	}
 	total.Add(*agent)
 }
 

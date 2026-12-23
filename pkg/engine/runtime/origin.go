@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/retail-cortex/blitz/pkg/textutil"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
@@ -36,10 +37,100 @@ import (
 // records (CA-02).
 const OriginKey = "blitz_origin"
 
+// RoutingKey is the CustomMetadata key of the model-routing metadata a
+// non-partial model response records (tier, effort, escalation, fallback).
+const RoutingKey = "blitz_routing"
+
 // Origin is the model a part came from: the wire API it speaks, the
 // provider as configured, and the model.
 type Origin struct {
 	API, Provider, Model string
+}
+
+// Routing records the model-routing metadata for one non-partial model
+// response: its complexity tier, effective reasoning effort, whether the run
+// was escalated to Frontier, and the primary model name on fallback.
+type Routing struct {
+	Tier         string `json:"tier,omitempty"`
+	Effort       string `json:"effort,omitempty"`
+	Escalated    bool   `json:"escalated,omitempty"`
+	FallbackFrom string `json:"fallback_from,omitempty"`
+}
+
+// RoutingFromMetadata extracts Routing metadata from a response or event
+// CustomMetadata map, falling back to FallbackFromKey when present.
+func RoutingFromMetadata(meta map[string]any) (Routing, bool) {
+	if len(meta) == 0 {
+		return Routing{}, false
+	}
+	var r Routing
+	var ok bool
+	switch v := meta[RoutingKey].(type) {
+	case map[string]any:
+		r.Tier, _ = v["tier"].(string)
+		r.Effort, _ = v["effort"].(string)
+		r.Escalated, _ = v["escalated"].(bool)
+		r.FallbackFrom, _ = v["fallback_from"].(string)
+		ok = true
+	case Routing:
+		r = v
+		ok = true
+	case *Routing:
+		if v != nil {
+			r = *v
+			ok = true
+		}
+	}
+	if r.FallbackFrom == "" {
+		if fb, _ := meta[FallbackFromKey].(string); fb != "" {
+			r.FallbackFrom = fb
+			ok = true
+		}
+	}
+	return r, ok
+}
+
+// stampRouting stamps RoutingKey onto a non-partial model response's
+// CustomMetadata using activeTierFrom(ctx), effortFrom(ctx),
+// st.promotedToFrontier.Load(), and FallbackFromKey when present. It is
+// strictly additive and leaves responses without routing metadata untouched.
+func stampRouting(ctx context.Context, resp *model.LLMResponse) {
+	if resp == nil || resp.Partial {
+		return
+	}
+	tier := activeTierFrom(ctx)
+	escalated := false
+	if st := stateFrom(ctx); st != nil && st.promotedToFrontier.Load() {
+		escalated = true
+		if tier == "" {
+			tier = tiers.Frontier
+		}
+	}
+	effort := effortFrom(ctx)
+	fallbackFrom, _ := resp.CustomMetadata[FallbackFromKey].(string)
+	if tier == "" && effort == "" && !escalated && fallbackFrom == "" {
+		return
+	}
+	if resp.CustomMetadata == nil {
+		resp.CustomMetadata = map[string]any{}
+	}
+	m, _ := resp.CustomMetadata[RoutingKey].(map[string]any)
+	if m == nil {
+		m = map[string]any{}
+	}
+	if tier != "" {
+		m["tier"] = tier
+	}
+	if effort != "" {
+		m["effort"] = effort
+	}
+	if escalated {
+		m["escalated"] = true
+	}
+	if fallbackFrom != "" {
+		m["fallback_from"] = fallbackFrom
+	}
+	resp.CustomMetadata[RoutingKey] = m
 }
 
 func (o Origin) key() string { return o.API + "|" + o.Provider + "|" + o.Model }

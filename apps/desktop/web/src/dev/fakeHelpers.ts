@@ -7,7 +7,7 @@ import { create, type DescService } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, type ConnectRouter } from "@connectrpc/connect";
 import { withKeepalives } from "./fakeChecks";
-import { MessageSchema, SessionInfoSchema, type Message, type SessionInfo } from "../gen/blitz/v1/session_pb";
+import { MessageSchema, SessionInfoSchema, SkillUsageSummarySchema, type Message, type SessionInfo } from "../gen/blitz/v1/session_pb";
 import { ErrorInfoSchema, UsageSchema, type Usage } from "../gen/blitz/v1/turn_pb";
 
 /** Whether the page's address has ?name (the fake's switches). */
@@ -116,9 +116,26 @@ export function state(dir: string): State {
       created: now(),
       updated: now(),
       messages: dir.endsWith("shop") ? [msg("user", "Explain how this project is organised, and how to build and test it."), msg("model", intro)] : [],
+      skills: dir.endsWith("shop")
+        ? [
+            create(SkillUsageSummarySchema, { name: "code-review", skillType: 1, appliedType: 1, activations: 1 }),
+            create(SkillUsageSummarySchema, { name: "go", skillType: 2, appliedType: 2, activations: 1, refsRead: 2 }),
+            create(SkillUsageSummarySchema, { name: "testing-tdd", skillType: 3, appliedType: 3, activations: 1, scriptsRun: 2, failures: 1 }),
+          ]
+        : [],
     });
     first.messageCount = first.messages.length;
-    const other = create(SessionInfoSchema, { id: "session-0", title: "Fix the flaky checkout test", workspace: dir, messageCount: 14, updated: now() });
+    const other = create(SessionInfoSchema, {
+      id: "session-0",
+      title: "Fix the flaky checkout test",
+      workspace: dir,
+      messageCount: 14,
+      updated: now(),
+      skills: [
+        create(SkillUsageSummarySchema, { name: "go", skillType: 2, appliedType: 2, activations: 2, refsRead: 1 }),
+        create(SkillUsageSummarySchema, { name: "testing-tdd", skillType: 3, appliedType: 3, activations: 1, scriptsRun: 1 }),
+      ],
+    });
     s = {
       sessions: [
         first,

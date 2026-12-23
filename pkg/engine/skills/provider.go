@@ -442,6 +442,56 @@ func (p *Provider) GetFor(agent, name string) (*Skill, bool) {
 	return p.Get(name)
 }
 
+// maxMembers bounds transitive member expansion for meta skills (matching
+// activate_skill's member cap).
+const maxMembers = 16
+
+// EffectiveSkillType returns the effective numeric skill type (1, 2, or 3) for
+// the named skill as agent runs it, taking the maximum across the skill and
+// its transitive Members (bounded by maxMembers and cycle-safe), and reports
+// whether the skill is a meta skill (has Members). Returns (0, false) when the
+// provider is nil or the skill is not found.
+func (p *Provider) EffectiveSkillType(agent, name string) (skillType int, isMeta bool) {
+	if p == nil || name == "" {
+		return 0, false
+	}
+	root, ok := p.GetFor(agent, name)
+	if !ok || root == nil {
+		return 0, false
+	}
+	isMeta = len(root.Members) > 0
+	best := root.SkillType()
+	if !isMeta || best == SkillTypeScripts {
+		return best, isMeta
+	}
+	seen := map[string]bool{name: true, root.Name: true}
+	queue := append([]string(nil), root.Members...)
+	for len(queue) > 0 {
+		mName := queue[0]
+		queue = queue[1:]
+		if seen[mName] {
+			continue
+		}
+		if len(seen) > maxMembers {
+			break
+		}
+		seen[mName] = true
+		member, ok := p.GetFor(agent, mName)
+		if !ok || member == nil {
+			continue
+		}
+		seen[member.Name] = true
+		if t := member.SkillType(); t > best {
+			best = t
+			if best == SkillTypeScripts {
+				return best, isMeta
+			}
+		}
+		queue = append(queue, member.Members...)
+	}
+	return best, isMeta
+}
+
 // ListFor is every skill as agent runs it: the provider's, with each its
 // own version replaces.
 func (p *Provider) ListFor(agent string) []*Skill {

@@ -297,6 +297,31 @@ func TestAbout(t *testing.T) {
 	assert.Len(t, ev.About("").Items, len(ev.Items), "everything")
 }
 
+func TestBuildTracksReadSkillFile(t *testing.T) {
+	log := []audit.Entry{
+		prompt(0, "s", "check go style"),
+		call(1, "s", "read_skill_file", map[string]any{"skill_name": "go", "path": "references/missing.md"}),
+		{Time: at(2), Session: "s", Kind: audit.KindToolResult, Tool: "read_skill_file", Decision: "error", Error: "not found", Args: map[string]any{"skill_name": "go", "path": "references/missing.md"}},
+		prompt(10, "s", "check again"),
+		call(11, "s", "read_skill_file", map[string]any{"skill_name": "go", "path": "references/testing.md"}),
+	}
+	ev := Build(Inputs{Since: t0, Audit: log, Sessions: map[string]Session{"s": {Agent: "coder"}}})
+
+	assert.Equal(t, map[string]int{"skill/go": 2}, ev.Used)
+	sk := find(ev, Skill, "go")
+	require.NotNil(t, sk)
+	assert.Equal(t, 1, sk.Count, "only the first turn failed")
+
+	aboutSkills := ev.About("skills")
+	assert.Equal(t, map[string]int{"skill/go": 2}, aboutSkills.Used)
+	var subjects []string
+	for _, it := range aboutSkills.Items {
+		subjects = append(subjects, string(it.Kind)+" "+it.Subject)
+	}
+	slices.Sort(subjects)
+	assert.Equal(t, []string{"skill go", "tool_failed read_skill_file"}, subjects)
+}
+
 func TestTextWithoutTheAuditLog(t *testing.T) {
 	assert.Contains(t, Build(Inputs{Since: t0, NoAudit: true}).Text(), "the audit log is off")
 }

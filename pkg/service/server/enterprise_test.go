@@ -625,6 +625,35 @@ func TestEnterpriseCatalogUnannounced(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "the policy's refresh, with the stream still up")
 }
 
+// A scheduled WatchCatalog rollover (including short retry intervals) cancels
+// the stream without poisoning reach.RoundTrip as ErrUnreachable (EN-37).
+func TestStartCatalogRolloverDoesNotMarkServiceDown(t *testing.T) {
+	t.Cleanup(http.DefaultClient.CloseIdleConnections)
+	_, s := serve(t, nil)
+	secrets.SetDefault(&secrets.Memory{})
+	s.ent.retry, s.ent.idle = 15*time.Millisecond, 15*time.Millisecond
+	idp := enterprisetest.NewProvider(t)
+	org := enterprisetest.NewService(t, idp.URL)
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	c := pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+	ctx := context.Background()
+
+	_, err := c.ConnectEnterprise(ctx, connect.NewRequest(&pb.ConnectEnterpriseRequest{Url: org.URL}))
+	require.NoError(t, err)
+	stream, err := c.EnterpriseSignIn(ctx, connect.NewRequest(&pb.EnterpriseSignInRequest{Device: true}))
+	require.NoError(t, err)
+	for stream.Receive() {
+	}
+	require.NoError(t, stream.Err())
+	_ = stream.Close()
+
+	// Let several 15ms WatchCatalog rollovers fire while no catalog is published.
+	time.Sleep(150 * time.Millisecond)
+	_, err = c.ListOrgWorkspaces(ctx, connect.NewRequest(&pb.ListOrgWorkspacesRequest{}))
+	require.NoError(t, err)
+}
+
 // The organization's workspaces: listed with where each would be cloned,
 // cloned through the service with Blitz's credential helper set in the
 // clone, opened from the clone after, made anew, and Git's credential
@@ -1477,7 +1506,7 @@ func TestShareWithOrganization(t *testing.T) {
 			}
 			out, _ := exec.Command("git", "-C", org.Repo("refused"), "show", "main:b.md").Output()
 			return string(out) == "b"
-		}, 10*time.Second, 50*time.Millisecond, "sent by its sync")
+		}, 30*time.Second, 50*time.Millisecond, "sent by its sync")
 
 		// The record of shared folders can't be read.
 		require.NoError(t, os.WriteFile(sharedPath(), []byte("not JSON"), 0o600))

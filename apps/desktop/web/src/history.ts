@@ -8,7 +8,27 @@
 // sections (Pinned, Working, Active, Snoozed, Settled), and which can be
 // ticked to delete (Implements: DESK-10, SES-62, SES-63, DSK-124).
 import { timestampDate } from "@bufbuild/protobuf/wkt";
-import type { SessionInfo } from "./gen/blitz/v1/session_pb";
+import type { SessionInfo, SkillUsageSummary } from "./gen/blitz/v1/session_pb";
+
+/** Maximum number of skill pills shown inline per session row before a +N overflow badge. */
+export const MAX_INLINE_SKILL_PILLS = 3;
+
+/** Clamps a skill type number into the canonical 1 | 2 | 3 identifier. */
+export function normalizeSkillType(skillType: number): 1 | 2 | 3 {
+  if (skillType === 3) return 3;
+  if (skillType === 2) return 2;
+  return 1;
+}
+
+/** Splits a session's applied skills into inline pills and a +N overflow count. */
+export function partitionSessionSkills<T>(skills: readonly T[] | undefined, max = MAX_INLINE_SKILL_PILLS): { visible: T[]; overflow: number } {
+  if (!skills || skills.length === 0) return { visible: [], overflow: 0 };
+  const limit = Math.max(0, max);
+  return {
+    visible: skills.slice(0, limit),
+    overflow: Math.max(0, skills.length - limit),
+  };
+}
 
 /** What the history shows: every session, chats, or workers' runs. */
 export type HistoryFilter = "all" | "chats" | "workers";
@@ -117,14 +137,19 @@ export function snoozeTarget(preset: SnoozePreset, now: Date = new Date()): Date
 /**
  * The sessions a filter and a search show, in the list's order. Every word
  * of the search must appear, in any case, in the title, the snapshot's
- * name or the agent.
+ * name, the agent, or any applied skill name.
  */
-export function filterHistory<T extends Pick<SessionInfo, "title" | "snapshot" | "agent" | "origin">>(list: T[], filter: HistoryFilter, query: string): T[] {
+export function filterHistory<
+  T extends Pick<SessionInfo, "title" | "snapshot" | "agent" | "origin"> & {
+    skills?: readonly Pick<SkillUsageSummary, "name">[];
+  },
+>(list: T[], filter: HistoryFilter, query: string): T[] {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   return list.filter((s) => {
     if (filter === "chats" && isWorkerRun(s)) return false;
     if (filter === "workers" && !isWorkerRun(s)) return false;
-    const text = `${s.title} ${s.snapshot} ${s.agent}`.toLocaleLowerCase();
+    const skillNames = s.skills?.map((sk) => sk.name).join(" ") ?? "";
+    const text = `${s.title} ${s.snapshot} ${s.agent} ${skillNames}`.toLocaleLowerCase();
     return words.every((w) => text.includes(w));
   });
 }

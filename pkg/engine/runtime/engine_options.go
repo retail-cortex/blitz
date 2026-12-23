@@ -9,6 +9,7 @@ import (
 
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/engine/optimizer"
+	blitzsession "github.com/retail-cortex/blitz/pkg/engine/session"
 	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"google.golang.org/adk/v2/model"
@@ -55,6 +56,15 @@ type LedgerStore interface {
 // WithUsageStore keeps sessions' usage in s (and their ledgers, when s is
 // a LedgerStore too).
 func WithUsageStore(s UsageStore) Option { return func(e *Engine) { e.usageStore = s } }
+
+// SkillUsageStore persists per-session skill application summaries.
+// session.Storage implements it.
+type SkillUsageStore interface {
+	RecordSkillUsage(sessionID string, delta blitzsession.SkillUsageDelta) error
+}
+
+// WithSkillUsageStore persists per-session skill usage deltas in s.
+func WithSkillUsageStore(s SkillUsageStore) Option { return func(e *Engine) { e.skillUsage = s } }
 
 // WithProjectTrusted says whether the workspace's project settings are
 // trusted: until they are, the project's own agents may only tighten the

@@ -206,4 +206,12 @@ func markFallback(resp *model.LLMResponse, served, primary, reason string) {
 	if reason != "" {
 		resp.CustomMetadata[FallbackReasonKey] = reason
 	}
+	if !resp.Partial && primary != "" {
+		m, _ := resp.CustomMetadata[RoutingKey].(map[string]any)
+		if m == nil {
+			m = map[string]any{}
+		}
+		m["fallback_from"] = primary
+		resp.CustomMetadata[RoutingKey] = m
+	}
 }

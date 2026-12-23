@@ -240,3 +240,128 @@ func TestSessionPricingHelpers(t *testing.T) {
 	require.NoError(t, os.WriteFile(ledgerPath, []byte("not-json\n"), 0o600))
 	assert.Empty(t, readLedgerCalls(ledgerPath, time.Now().Add(-time.Hour), time.Now()))
 }
+
+func TestSessionSkillsMsg(t *testing.T) {
+	msg := sessionMsg(api.SessionInfo{
+		ID: "s1",
+		Skills: []api.SkillSummary{
+			{Name: "go", Type: 2, AppliedType: 2, Activations: 1, RefsRead: 2, ScriptsRun: 0, Failures: 0, Meta: false},
+			{Name: "suite", Type: 3, AppliedType: 3, Activations: 2, RefsRead: 1, ScriptsRun: 3, Failures: 1, Meta: true},
+		},
+	})
+	require.Len(t, msg.Skills, 2)
+	assert.Equal(t, &pb.SkillUsageSummary{
+		Name: "go", SkillType: 2, AppliedType: 2, Activations: 1, RefsRead: 2,
+	}, msg.Skills[0])
+	assert.Equal(t, &pb.SkillUsageSummary{
+		Name: "suite", SkillType: 3, AppliedType: 3, Activations: 2, RefsRead: 1, ScriptsRun: 3, Failures: 1, Meta: true,
+	}, msg.Skills[1])
+}
+
+func TestReasoningMsg(t *testing.T) {
+	start := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	u := api.Usage{Calls: 2, Input: 100, Output: 50, CostUSD: 0.02, Priced: true}
+	msg := reasoningMsg(api.Reasoning{
+		Turn:   -1,
+		Global: true,
+		Cut:    true,
+		Turns: []api.ReasoningTurn{
+			{
+				Index: 0, Prompt: "fix tests", Start: start, Calls: 2, Thoughts: 1, Usage: u,
+				Skills: 1, SkillNames: []string{"go"}, Tiers: []string{"mid", "frontier"},
+			},
+			{Index: 1, Prompt: "zero start"},
+		},
+		Nodes: []api.ReasoningNode{
+			{
+				ID: "n0", Parent: "n_call", Kind: api.NodeSkill, TurnIndex: 1,
+				Title: "go", Text: "instructions", Author: "coder", Status: api.NodeOK,
+				Start: start, Duration: 250 * time.Millisecond,
+				Args: map[string]any{"skill_name": "go"}, Result: map[string]any{"ok": true},
+				SkillName: "go", SkillType: 3, SkillAppliedType: 2, SkillAction: api.SkillActionActivate,
+				SkillMeta: true, RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 0,
+			},
+			{
+				ID: "n1", Parent: "n_turn", Kind: api.NodeCall, TurnIndex: 0,
+				Provider: "anthropic", Model: "claude", Usage: &u, Hidden: true,
+				Tier: "frontier", Effort: "high", Escalated: true, RoutingNote: "escalated after 2 failures",
+			},
+		},
+		Skills: []api.ReasoningSkillSummary{
+			{
+				Name: "go", SkillType: 3, AppliedType: 2, Meta: true,
+				Activations: 1, Mentions: 2, Commands: 1,
+				RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 1, Failures: 1,
+				Agents: []string{"coder"}, Turns: []int{0, 1},
+				CallsAfter: 3, FailuresAfter: 1, CostAfterUSD: 0.05,
+			},
+		},
+		Routing: api.ReasoningRoutingSummary{
+			ByTier:             []api.TierUsage{{Tier: "mid", Usage: u}},
+			Escalations:        1,
+			Fallbacks:          2,
+			DynamicEffortCalls: 3,
+		},
+	})
+
+	assert.Equal(t, int32(-1), msg.GetTurn())
+	assert.True(t, msg.GetGlobal())
+	assert.True(t, msg.GetCut())
+
+	require.Len(t, msg.GetTurns(), 2)
+	assert.Equal(t, int32(1), msg.Turns[0].GetSkills())
+	assert.Equal(t, []string{"go"}, msg.Turns[0].GetSkillNames())
+	assert.Equal(t, []string{"mid", "frontier"}, msg.Turns[0].GetTiers())
+	assert.Equal(t, start, msg.Turns[0].GetStart().AsTime())
+	assert.Nil(t, msg.Turns[1].GetStart())
+
+	require.Len(t, msg.GetNodes(), 2)
+	skNode := msg.Nodes[0]
+	assert.Equal(t, int32(1), skNode.GetTurnIndex())
+	assert.Equal(t, "go", skNode.GetSkillName())
+	assert.Equal(t, int32(3), skNode.GetSkillType())
+	assert.Equal(t, int32(2), skNode.GetSkillAppliedType())
+	assert.Equal(t, api.SkillActionActivate, skNode.GetSkillAction())
+	assert.True(t, skNode.GetSkillMeta())
+	assert.Equal(t, int32(4), skNode.GetRefsAvailable())
+	assert.Equal(t, int32(2), skNode.GetRefsRead())
+	assert.Equal(t, int32(1), skNode.GetScriptsAvailable())
+	assert.Equal(t, int32(0), skNode.GetScriptsRun())
+
+	callNode := msg.Nodes[1]
+	assert.Equal(t, "frontier", callNode.GetTier())
+	assert.Equal(t, "high", callNode.GetEffort())
+	assert.True(t, callNode.GetEscalated())
+	assert.Equal(t, "escalated after 2 failures", callNode.GetRoutingNote())
+	assert.True(t, callNode.GetHidden())
+	require.NotNil(t, callNode.GetUsage())
+	assert.Equal(t, int32(2), callNode.GetUsage().GetCalls())
+
+	require.Len(t, msg.GetSkills(), 1)
+	sum := msg.Skills[0]
+	assert.Equal(t, "go", sum.GetName())
+	assert.Equal(t, int32(3), sum.GetSkillType())
+	assert.Equal(t, int32(2), sum.GetAppliedType())
+	assert.True(t, sum.GetMeta())
+	assert.Equal(t, int32(1), sum.GetActivations())
+	assert.Equal(t, int32(2), sum.GetMentions())
+	assert.Equal(t, int32(1), sum.GetCommands())
+	assert.Equal(t, int32(4), sum.GetRefsAvailable())
+	assert.Equal(t, int32(2), sum.GetRefsRead())
+	assert.Equal(t, int32(1), sum.GetScriptsAvailable())
+	assert.Equal(t, int32(1), sum.GetScriptsRun())
+	assert.Equal(t, int32(1), sum.GetFailures())
+	assert.Equal(t, []string{"coder"}, sum.GetAgents())
+	assert.Equal(t, []int32{0, 1}, sum.GetTurns())
+	assert.Equal(t, int32(3), sum.GetCallsAfter())
+	assert.Equal(t, int32(1), sum.GetFailuresAfter())
+	assert.InDelta(t, 0.05, sum.GetCostAfterUsd(), 1e-9)
+
+	require.NotNil(t, msg.GetRouting())
+	assert.Equal(t, int32(1), msg.Routing.GetEscalations())
+	assert.Equal(t, int32(2), msg.Routing.GetFallbacks())
+	assert.Equal(t, int32(3), msg.Routing.GetDynamicEffortCalls())
+	require.Len(t, msg.Routing.GetByTier(), 1)
+	assert.Equal(t, "mid", msg.Routing.ByTier[0].GetTier())
+	assert.Equal(t, int64(100), msg.Routing.ByTier[0].GetUsage().GetInput())
+}
