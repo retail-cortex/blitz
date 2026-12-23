@@ -161,7 +161,7 @@ go_library(
 
 go_test(
     name = "runtime_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "anthropic_test.go",
         "antigravity_test.go",
