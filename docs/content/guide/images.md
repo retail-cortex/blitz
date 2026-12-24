@@ -86,7 +86,7 @@ Ask for a picture ("draw a poster for the study group", "make our logo blue") an
 
 ```toml
 [images]
-model = "gemini/gemini-3.1-flash-image"   # or gemini-3.1-flash-lite-image, gemini-3-pro-image
+model = "gemini/gemini-nano-banana-3"   # or gemini-nano-banana-2.1, gemini-3.1-flash-image, gemini-3-pro-image
 # model = "openai/gpt-image-2"            # or gpt-image-2.5-sunburst, gpt-image-2.5-flare, gpt-image-1.5, gpt-image-1
 ```
 
@@ -106,9 +106,9 @@ In the desktop app it's **Image model** in a workspace's settings, under **Agent
 
 For more than one picture in passing, open **Pictures**: the brush icon in the chat box, `/picture` (with what to draw, to start there), or in the file tree **Edit in Pictures** on a picture or **Make a picture here** on a folder. It's a place to work on pictures, with everything the model can do:
 
-- **Model**: Gemini's image models (Nano Banana 2.1, 3.1 Flash Image, 3 Pro Image, the Lite and 2.5 ones) and Imagen, with what a picture costs. The settings below follow the model: what it doesn't take is hidden or locked, and a model change says what it put back.
+- **Model**: Gemini's image models (Nano Banana 3, Nano Banana 2.1, 3.1 Flash Image, 3 Pro Image, the Lite and 2.5 ones) and Imagen, with what a picture costs. The settings below follow the model: what it doesn't take is hidden or locked, and a model change says what it put back.
 - **Start from or match**: drop pictures from the computer or the file tree, paste one, or pick one from the workspace, and say what each is for: a **Character** to keep the same, an **Object** to keep faithful, a **Style** to take the look of (up to 14 with the larger Gemini models).
-- **Pictures** (1 to 4 with Imagen), **Shape** (drawn as itself, panoramic 4:1 and 8:1 included where the model has them), **Size** (0.5K to 4K), **Thinking**, and **Search the web** (and image search) to ground a picture in real places and things.
+- **Pictures** (1 to 4 with Imagen), **Shape** (drawn as itself, panoramic 4:1 and 8:1 included where the model has them), **Size** (0.5K to 8K, depending on model), **Thinking**, and **Search the web** (and image search) to ground a picture in real places and things.
 - **Advanced**: what to avoid, people, the format and quality, a seed, and prompt improvement (Imagen).
 
 Each turn shows what it will cost before you make it. With a Gemini model a session is a conversation: say what to change ("make the sky darker") and the next picture changes the last, or **Start from this** on any picture. With Imagen or OpenAI's models each turn stands on its own: **Try again** under a turn makes it again as it was, and **Vary** (Imagen) makes it again with a new seed. Every picture can be **Saved** into the workspace (`pictures/`, or `[images] folder`), saved somewhere else, opened, used as a reference, copied or added to the chat. Sessions are kept: **Sessions** at the top reopens them.

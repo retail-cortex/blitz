@@ -1,20 +1,3 @@
----
-name: python-uv
-description: Start or change a Python project with uv, asking first which layout it needs (app, packaged app, library, single script or workspace) instead of assuming a flat project
-tags: [python, uv, packaging, project-setup]
-version: "1.0.0"
-author: "Blitz"
-category: development
-agents: [blitz, coder]
-trigger_phrases:
-  - new python project
-  - start a uv project
-  - uv init
-  - set up a python package
-  - create a python library
-  - python cli with uv
-  - python monorepo with uv workspaces
----
 # Python projects with uv
 
 uv makes very different projects from the same command, and the layout is hard to change once code and imports depend on it. **Never assume a simple project: ask first.**

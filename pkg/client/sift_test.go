@@ -141,6 +141,8 @@ func TestRemoteSelfImproveErrors(t *testing.T) {
 		{"ListSelfImproveRuns canceled context", func() error { _, err := r.ListSelfImproveRuns(canceledCtx, 5); return err }},
 		{"GetSelfImproveDiff missing run", func() error { _, err := r.GetSelfImproveDiff(ctx, "missing", 1); return err }},
 		{"ApplySelfImproveNode missing run", func() error { _, err := r.ApplySelfImproveNode(ctx, "missing", 1); return err }},
+		{"DeleteSelfImproveRun missing run", func() error { return r.DeleteSelfImproveRun(ctx, "missing") }},
+		{"DeleteSelfImproveRun canceled context", func() error { return r.DeleteSelfImproveRun(canceledCtx, "r1") }},
 	}
 
 	for _, tc := range cases {
@@ -462,4 +464,11 @@ func TestRemoteSelfImproveBackgroundWatchAndStop(t *testing.T) {
 	assert.Equal(t, "stopped", stopped2.Status)
 
 	assertStoppedSelfImproveWatch(t, ctx, r, runID, <-watched)
+
+	// DeleteSelfImproveRun removes the stopped run and subsequent calls fail.
+	require.NoError(t, r.DeleteSelfImproveRun(ctx, runID))
+	afterDelete, err := r.ListSelfImproveRuns(ctx, 5)
+	require.NoError(t, err)
+	assert.Empty(t, afterDelete)
+	assert.Error(t, r.DeleteSelfImproveRun(ctx, runID))
 }

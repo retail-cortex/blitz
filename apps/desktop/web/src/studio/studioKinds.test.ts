@@ -9,10 +9,11 @@ import { isStudioKind, studioEntriesShown, studioEntryOf, studioGroups, studioKi
 // Proves SIFTU-10: Studio left rail and menu include "sift" (Self-Improve) in advanced mode
 // while remaining directly reachable from Overview, Status Bar pill, and completion alerts.
 describe("Studio's entries", () => {
-  it("groups the workspace, its resources and what runs (including Self-Improve), and what it follows (SIFTU-10)", () => {
-    expect(studioGroups).toEqual([["overview", "settings", "specs"], ["resources", "workers", "workflows", "sift"], ["rules", "guardrails"]]);
+  it("groups the workspace, its resources and what runs (including Self-Improve), and what it follows and protects (SIFTU-10)", () => {
+    expect(studioGroups).toEqual([["overview", "settings", "specs"], ["resources", "plugins", "workers", "workflows", "sift"], ["rules", "guardrails", "secrets"]]);
     expect(studioEntriesShown(true)).toEqual(studioGroups.flat());
     expect(studioEntriesShown(true)).toContain("sift");
+    expect(studioEntriesShown(true)).toContain("plugins");
     expect(studioEntriesShown(false)).toEqual(["settings", "resources"]);
     expect(studioEntriesShown(false)).not.toContain("sift");
   });
@@ -26,6 +27,8 @@ describe("Studio's entries", () => {
     { asked: "workers" as StudioKind, advanced: false, want: "settings" },
     { asked: "connectors" as StudioKind, advanced: false, want: "connectors" },
     { asked: "workflows" as StudioKind, advanced: false, want: "settings" },
+    { asked: "secrets" as StudioKind, advanced: true, want: "secrets" },
+    { asked: "secrets" as StudioKind, advanced: false, want: "settings" },
     { asked: "sift" as StudioKind, advanced: true, want: "sift" },
     { asked: "sift" as StudioKind, advanced: false, want: "sift" },
     { asked: "settings" as StudioKind, advanced: false, want: "settings" },
@@ -34,8 +37,10 @@ describe("Studio's entries", () => {
     expect(studioKindShown(asked, advanced)).toBe(want);
   });
 
-  it("shows Resources' tabs under Resources, and knows every kind including sift (SIFTU-10)", () => {
-    for (const k of ["agents", "skills", "evals", "connectors", "secrets"] as const) expect(studioEntryOf(k)).toBe("resources");
+  it("shows Resources' tabs under Resources, and knows every kind including sift and secrets (SIFTU-10)", () => {
+    for (const k of ["agents", "skills", "evals", "connectors"] as const) expect(studioEntryOf(k)).toBe("resources");
+    expect(studioEntryOf("secrets")).toBe("secrets");
+    expect(studioEntryOf("plugins")).toBe("plugins");
     expect(studioEntryOf("workers")).toBe("workers");
     expect(studioEntryOf("workflows")).toBe("workflows");
     expect(studioEntryOf("sift")).toBe("sift");

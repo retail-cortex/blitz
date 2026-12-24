@@ -24,9 +24,22 @@ import (
 type PickItem struct {
 	Label  string // shown, and matched by typing
 	Detail string // shown dim after the label, and matched too
+	// Tone highlights the item when set: "warn" (yellow) or "danger" (red).
+	Tone string
 	// Key selects the item at once when typed before any filter text (the
 	// approval answers y, s, a, n). 0 for none.
 	Key rune
+}
+
+func toneColor(tone string) string {
+	switch tone {
+	case "warn":
+		return Yellow
+	case "danger":
+		return Red
+	default:
+		return ""
+	}
 }
 
 // ErrPickCancelled is returned when the user leaves a picker without
@@ -271,13 +284,34 @@ func (p *pickState) render(w io.Writer, title string, width int) int {
 	end := min(p.top+pickRows, len(p.visible))
 	for row := p.top; row < end; row++ {
 		it := p.items[p.visible[row]]
-		text := clip(oneLine(it.Label), width-4)
-		if it.Detail != "" && utf8.RuneCountInString(text) < width-8 {
-			text += "  " + Dim + clip(oneLine(it.Detail), width-8-utf8.RuneCountInString(text)) + Reset
+		label := clip(oneLine(it.Label), width-4)
+		detail := ""
+		if it.Detail != "" && utf8.RuneCountInString(label) < width-8 {
+			detail = clip(oneLine(it.Detail), width-8-utf8.RuneCountInString(label))
+		}
+		tc := toneColor(it.Tone)
+		detailColor := Dim
+		if tc != "" {
+			detailColor = tc
 		}
 		if row == p.cursor {
-			line(Cyan + Bold + "❯ " + Reset + Cyan + text + Reset)
+			accent := Cyan
+			if tc != "" {
+				accent = tc
+			}
+			text := label
+			if detail != "" {
+				text += "  " + detailColor + detail + Reset
+			}
+			line(accent + Bold + "❯ " + Reset + accent + text + Reset)
 		} else {
+			text := label
+			if tc != "" {
+				text = tc + label + Reset
+			}
+			if detail != "" {
+				text += "  " + detailColor + detail + Reset
+			}
 			line("  " + text)
 		}
 	}
@@ -412,9 +446,17 @@ func pickByNumber(ctx context.Context, ask func(context.Context, string) (string
 		if i == current {
 			mark = "› "
 		}
-		fmt.Fprintf(&sb, "%s%2d. %s", mark, i+1, safe(it.Label))
-		if it.Detail != "" {
-			fmt.Fprintf(&sb, "  %s%s%s", Dim, safe(it.Detail), Reset)
+		tc := toneColor(it.Tone)
+		if tc != "" {
+			fmt.Fprintf(&sb, "%s%2d. %s%s%s", mark, i+1, tc, safe(it.Label), Reset)
+			if it.Detail != "" {
+				fmt.Fprintf(&sb, "  %s%s%s", tc, safe(it.Detail), Reset)
+			}
+		} else {
+			fmt.Fprintf(&sb, "%s%2d. %s", mark, i+1, safe(it.Label))
+			if it.Detail != "" {
+				fmt.Fprintf(&sb, "  %s%s%s", Dim, safe(it.Detail), Reset)
+			}
 		}
 		sb.WriteString("\n")
 	}

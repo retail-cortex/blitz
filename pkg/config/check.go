@@ -58,6 +58,9 @@ func decodeSettings(path string, cfg *Config) (toml.MetaData, error) {
 	if err != nil {
 		return md, fmt.Errorf("%s: %w", path, err)
 	}
+	if extracted := extractPluginSettings(text, md); len(extracted) > 0 {
+		cfg.Plugins.Settings = mergePluginSettings(cfg.Plugins.Settings, extracted)
+	}
 	return md, nil
 }
 
@@ -126,6 +129,9 @@ func decryptSlice(s []any) error {
 func unknownSettings(path string, md toml.MetaData) []string {
 	var out []string
 	for _, k := range md.Undecoded() {
+		if isPluginSettingsKey(md, k) {
+			continue
+		}
 		out = append(out, fmt.Sprintf("%s: unknown setting %s (ignored)", path, k))
 	}
 	return out
@@ -144,6 +150,9 @@ func CheckSettings(text string) []Problem {
 	var out []Problem
 	out = append(out, checkPermissionSettings(text, &cfg)...)
 	for _, k := range md.Undecoded() {
+		if isPluginSettingsKey(md, k) {
+			continue
+		}
 		out = append(out, Problem{Line: keyLine(text, k), Message: fmt.Sprintf("unknown setting %s", k)})
 	}
 	out = append(out, checkLLMSettings(text, md, &cfg)...)

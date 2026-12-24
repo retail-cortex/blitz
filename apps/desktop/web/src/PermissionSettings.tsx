@@ -3,16 +3,16 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useOnConfigChanged } from "./workspaceSettings";
-import { mdiAlertCircleOutline, mdiDeleteOutline, mdiPlus } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiDeleteOutline, mdiInformationOutline, mdiPlus } from "@mdi/js";
 import { config, workspaces } from "./api";
 import { message } from "./errors";
 import { configChanged } from "./events";
 import type { CheckPermissionResponse, DescribePermissionsResponse, PermissionEntry } from "./gen/blitz/v1/config_pb";
 import type { PermissionRule } from "./gen/blitz/v1/workspace_pb";
 import { t } from "./i18n";
-import { Button, Icon, IconButton, Switch, useSnackbar } from "@blitz/webui";
+import { Button, Icon, IconButton, Switch, useDismiss, useSnackbar } from "@blitz/webui";
 
 const effects = ["allow", "ask", "deny"];
 
@@ -40,6 +40,11 @@ export function PermissionSettings({ workspace, compact, onChanged }: { workspac
   const [rule, setRule] = useState("");
   const [sample, setSample] = useState("");
   const [check, setCheck] = useState<CheckPermissionResponse>();
+  const [tipOpen, setTipOpen] = useState(false);
+  const tipWrapRef = useRef<HTMLSpanElement>(null);
+  const tipId = useId();
+  const closeTip = useCallback(() => setTipOpen(false), []);
+  useDismiss(tipOpen, tipWrapRef, closeTip);
 
   const load = useCallback(async () => {
     try {
@@ -117,6 +122,9 @@ export function PermissionSettings({ workspace, compact, onChanged }: { workspac
     </div>
   );
   const defaultsState = desc.readOnlyDefaultsOn ? t("desktop.perm.on") : t("desktop.perm.off");
+  const builtinDetail = desc.readOnlyDefaultsOn
+    ? t("desktop.perm.builtin_detail", { commands: desc.readOnlyCommands.join(", "), guards: desc.readOnlyGuards.join(", ") })
+    : t("desktop.perm.builtin_none", { state: defaultsState });
   return (
     <div className="stack permission-settings" style={{ gap: 12 }}>
       <p className="t-body-sm muted">{t(workspace ? "desktop.perm.intro_workspace" : "desktop.perm.intro")}</p>
@@ -127,7 +135,54 @@ export function PermissionSettings({ workspace, compact, onChanged }: { workspac
           <span>{t("desktop.perm.problem", { reason: problem })}</span>
         </p>
       )}
-      {desc.rules.length ? list(desc.rules, true) : <p className="t-body-sm muted">{t("desktop.perm.none")}</p>}
+
+      <div className="card outlined perm-builtin-row">
+        <div className="perm-builtin-label">
+          <span className="t-title-sm">{t("desktop.perm.builtin")}</span>
+          <span
+            className="perm-tip-wrap"
+            ref={tipWrapRef}
+            onMouseEnter={() => setTipOpen(true)}
+            onMouseLeave={() => setTipOpen(false)}
+          >
+            <IconButton
+              icon={mdiInformationOutline}
+              label={t("desktop.perm.builtin_info")}
+              title={builtinDetail}
+              small
+              aria-expanded={tipOpen}
+              aria-describedby={tipOpen ? tipId : undefined}
+              onFocus={() => setTipOpen(true)}
+              onBlur={() => setTipOpen(false)}
+              onClick={() => setTipOpen((open) => !open)}
+            />
+            {tipOpen && (
+              <div id={tipId} role="tooltip" className="perm-tooltip t-body-sm">
+                {builtinDetail}
+              </div>
+            )}
+          </span>
+        </div>
+        {workspace ? (
+          <select
+            className="select"
+            value={desc.readOnlyDefaults}
+            disabled={busy}
+            aria-label={t("desktop.perm.builtin")}
+            onChange={(e) => act(() => config.setReadOnlyDefaults({ workspace, value: e.target.value }), t("desktop.perm.builtin_saved"))}
+          >
+            <option value="">{t("desktop.perm.builtin_global")}</option>
+            <option value="on">{t("desktop.perm.builtin_on")}</option>
+            <option value="off">{t("desktop.perm.builtin_off")}</option>
+          </select>
+        ) : (
+          <Switch
+            label={t("desktop.perm.builtin")}
+            checked={desc.readOnlyDefaultsOn}
+            onChange={(on) => act(() => config.setReadOnlyDefaults({ workspace, value: on ? "" : "off" }), t("desktop.perm.builtin_saved"))}
+          />
+        )}
+      </div>
 
       <section className={`card rule-add ${compact ? "compact" : ""}`}>
         {/* The effect, then the rule on a line of its own: beside the
@@ -173,35 +228,7 @@ export function PermissionSettings({ workspace, compact, onChanged }: { workspac
         </div>
       </section>
 
-      <div className="stack" style={{ gap: 6 }}>
-        <div className="row" style={{ gap: 12 }}>
-          <span className="t-title-sm spacer">{t("desktop.perm.builtin")}</span>
-          {workspace ? (
-            <select
-              className="select"
-              value={desc.readOnlyDefaults}
-              disabled={busy}
-              aria-label={t("desktop.perm.builtin")}
-              onChange={(e) => act(() => config.setReadOnlyDefaults({ workspace, value: e.target.value }), t("desktop.perm.builtin_saved"))}
-            >
-              <option value="">{t("desktop.perm.builtin_global")}</option>
-              <option value="on">{t("desktop.perm.builtin_on")}</option>
-              <option value="off">{t("desktop.perm.builtin_off")}</option>
-            </select>
-          ) : (
-            <Switch
-              label={t("desktop.perm.builtin")}
-              checked={desc.readOnlyDefaultsOn}
-              onChange={(on) => act(() => config.setReadOnlyDefaults({ workspace, value: on ? "" : "off" }), t("desktop.perm.builtin_saved"))}
-            />
-          )}
-        </div>
-        <p className="t-body-sm muted">
-          {desc.readOnlyDefaultsOn
-            ? t("desktop.perm.builtin_detail", { commands: desc.readOnlyCommands.join(", "), guards: desc.readOnlyGuards.join(", ") })
-            : t("desktop.perm.builtin_none", { state: defaultsState })}
-        </p>
-      </div>
+      {desc.rules.length ? list(desc.rules, true) : <p className="t-body-sm muted">{t("desktop.perm.none")}</p>}
 
       {workspace && desc.inherited.length > 0 && (
         <div className="stack" style={{ gap: 6 }}>

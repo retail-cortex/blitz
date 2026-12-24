@@ -137,11 +137,15 @@ type AutoReviewConfig struct {
 // ReadOnlyCommands are the commands that read and don't change anything,
 // with any arguments: allowed without asking unless read_only_defaults is
 // false. Commands that can write through an option (find -delete, sort -o,
-// tree -o, git branch -D) aren't among them; a redirection to a file
-// always asks.
+// tree -o, git branch -D) or collide with mutating Unix/PowerShell commands
+// (bare fc, find, where) aren't among them; a redirection to a file always
+// asks.
 var ReadOnlyCommands = []string{
 	"ls", "pwd", "cat", "head", "tail", "wc", "stat", "du", "df", "which", "grep", "rg", "diff",
 	"git status", "git log", "git show", "git diff", "git blame", "git rev-parse",
+	"dir", "type", "findstr", "where.exe",
+	"Get-ChildItem", "Get-Content", "Get-Location", "Get-Item", "Get-Command",
+	"Select-String", "Measure-Object", "Compare-Object", "Test-Path", "Get-FileHash",
 }
 
 // ReadOnlyGuards are the options with which ReadOnlyCommands write a file

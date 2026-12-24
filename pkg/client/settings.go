@@ -48,6 +48,10 @@ type ListedModel struct {
 	DisplayName string
 	Default     bool
 	Caps        *pb.ModelCapabilities
+	// DeprecationDate is the model's announced shutdown date (ISO YYYY-MM-DD,
+	// UTC), and ReplacementModel the suggested replacement.
+	DeprecationDate  string
+	ReplacementModel string
 }
 
 // ListModels lists the models of the providers named, or of every one
@@ -72,8 +76,17 @@ func (s *Settings) listModels(ctx context.Context, req *pb.ListModelsRequest) ([
 	for i, p := range res.Msg.Providers {
 		out[i] = ProviderModels{Provider: p.Provider, Note: p.Note, Err: p.Error}
 		for _, m := range p.Models {
-			out[i].Models = append(out[i].Models, ListedModel{ID: m.Id, HasPrice: m.HasPrice, InputPerMTok: m.InputPerMtok, OutputPerMTok: m.OutputPerMtok,
-				DisplayName: m.DisplayName, Default: m.IsDefault, Caps: m.Capabilities})
+			out[i].Models = append(out[i].Models, ListedModel{
+				ID:               m.Id,
+				HasPrice:         m.HasPrice,
+				InputPerMTok:     m.InputPerMtok,
+				OutputPerMTok:    m.OutputPerMtok,
+				DisplayName:      m.DisplayName,
+				Default:          m.IsDefault,
+				Caps:             m.Capabilities,
+				DeprecationDate:  m.DeprecationDate,
+				ReplacementModel: m.ReplacementModel,
+			})
 		}
 	}
 	return out, nil

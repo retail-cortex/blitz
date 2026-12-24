@@ -452,8 +452,20 @@ func TestPictureSessionsOverTheAPI(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, models.Msg.Models)
 	nano := models.Msg.Models[0]
-	assert.Equal(t, "gemini/gemini-nano-banana-2.1", nano.Ref)
-	assert.EqualValues(t, 3767, nano.SizeTokens["4K"])
+	assert.Equal(t, "gemini/gemini-nano-banana-3", nano.Ref)
+	assert.Empty(t, nano.DeprecationDate)
+	assert.EqualValues(t, 3780, nano.SizeTokens["4K"])
+	assert.EqualValues(t, 11340, nano.SizeTokens["8K"])
+	var foundDeprecated *pb.PictureModel
+	for _, pm := range models.Msg.Models {
+		if pm.Id == "gemini-3.1-flash-image" {
+			foundDeprecated = pm
+			break
+		}
+	}
+	require.NotNil(t, foundDeprecated)
+	assert.Equal(t, "2027-05-28", foundDeprecated.DeprecationDate)
+	assert.Equal(t, "gemini-nano-banana-3", foundDeprecated.ReplacementModel)
 	est, err := c.workspaces.MakePicture(ctx, connect.NewRequest(&pb.MakePictureRequest{Workspace: dir, Model: nano.Ref, Prompt: "a fox", Size: "4K", Estimate: true,
 		References: []*pb.PictureReference{{Data: []byte("\x89PNG\r\n\x1a\nx"), Mime: "image/png", Role: "style"}}}))
 	require.NoError(t, err)

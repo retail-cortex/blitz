@@ -15,7 +15,7 @@ import { connectionFromForm, queryForm, type ConnectorForm, type QueryForm } fro
 /**
  * The query builder (the query-builder capability): the user says what
  * they're looking for; the service reads the connection's tables, failing
- * when it can read none, and the sql-query skill writes a query. The draft
+ * when it can read none, and the sql skill writes a query. The draft
  * is shown with its notes, and Use adds it to the form, unsaved.
  */
 export function QueryBuilder({ api, form, prefix, onClose, onUse }: { api: ConnectorApi; form: ConnectorForm; prefix: string; onClose: () => void; onUse: (q: QueryForm) => void }) {

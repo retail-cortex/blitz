@@ -255,6 +255,7 @@ go_test(
         "permrules_test.go",
         "plan_cov_test.go",
         "plan_test.go",
+        "plugincli_config_test.go",
         "plugincli_test.go",
         "plugincli_unit_test.go",
         "posthooks_test.go",

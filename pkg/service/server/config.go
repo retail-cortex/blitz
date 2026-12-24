@@ -173,6 +173,7 @@ func (h configService) reloadWorkspace(ctx context.Context, w *workspace, proble
 	w.ReloadSearch(cfg)
 	w.ReloadPersonality(ctx, cfg)
 	w.ReloadWorkerPolicy(cfg)
+	w.ReloadPluginsConfig(ctx, cfg)
 	if merr := w.ReloadMCP(ctx, cfg); merr != nil {
 		problem("MCP servers not reloaded", merr)
 	}

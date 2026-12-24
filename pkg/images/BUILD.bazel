@@ -17,6 +17,7 @@ go_library(
     importpath = "github.com/retail-cortex/blitz/pkg/images",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/config",
         "//pkg/i18n",
         "//pkg/pdftext",
         "@org_golang_google_genai//:genai",

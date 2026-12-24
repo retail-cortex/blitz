@@ -317,14 +317,16 @@ describe("PluginSettings (DESK-12, DSK-126, PLG-55)", () => {
     await clickAndFlush(findButton(document.body.querySelector('[role="dialog"]')!, "Install plugin"));
     expect(calls).toContain("install:sql-lint@official:true:sha256:cccc3333");
 
-    const marketInput = rootEl.querySelector<HTMLInputElement>('input[placeholder*="marketplace.toml"]')!;
-    await act(async () => setInputValue(marketInput, "https://team.example.com/marketplace.toml"));
+    const marketInput = () => rootEl.querySelector<HTMLInputElement>('input[placeholder*="marketplace.toml"]')!;
+    await clickAndFlush(findButton(rootEl, "Marketplaces"));
+    await act(async () => setInputValue(marketInput(), "https://team.example.com/marketplace.toml"));
     await clickAndFlush(findButton(rootEl, "Add marketplace"));
     expect(calls).toContain("addMarket:https://team.example.com/marketplace.toml");
 
     await clickAndFlush(rootEl.querySelector<HTMLButtonElement>('button[aria-label="Remove marketplace official"]')!);
     expect(calls).toContain("rmMarket:official");
 
+    await clickAndFlush(findButton(rootEl, "Installed"));
     await clickAndFlush(findButton(rootEl, "Update all"));
     expect(calls).toContain("update:");
 

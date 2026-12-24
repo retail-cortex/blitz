@@ -264,7 +264,7 @@ func TestApplyBrokenAndEnv(t *testing.T) {
 	assert.Empty(t, loaded)
 	assert.Contains(t, strings.Join(problems, "\n"), "plugin bad: plugin.toml: version")
 
-	got := rootedServer(config.MCPServerConfig{Env: map[string]string{"ROOT": RootVar + "/x"}}, "/p")
+	got := rootedServer(config.MCPServerConfig{Env: map[string]string{"ROOT": RootVar + "/x"}}, "/p", "{}")
 	assert.Equal(t, map[string]string{"ROOT": "/p/x"}, got.Env)
 }
 

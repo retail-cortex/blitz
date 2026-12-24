@@ -394,7 +394,13 @@ func (w *Workspace) ListModels(ctx context.Context, refresh bool) (api.ModelList
 			p.Error, fresh = pm.Err.Error(), time.Minute // a key may be added meanwhile
 		}
 		for _, m := range pm.Models {
-			lm := api.ListedModel{ID: m.ID, DisplayName: m.DisplayName, Default: m.Default}
+			lm := api.ListedModel{
+				ID:               m.ID,
+				DisplayName:      m.DisplayName,
+				Default:          m.Default,
+				DeprecationDate:  m.DeprecationDate,
+				ReplacementModel: m.ReplacementModel,
+			}
 			if m.Price != nil {
 				lm.HasPrice, lm.InputPerMTok, lm.OutputPerMTok = true, m.Price.InputPerMTok, m.Price.OutputPerMTok
 			}

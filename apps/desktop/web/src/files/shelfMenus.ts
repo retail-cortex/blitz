@@ -7,6 +7,7 @@ import type { MutableRefObject } from "react";
 import {
   mdiArrowCollapseUp,
   mdiAt,
+  mdiAutoFix,
   mdiBrushVariant,
   mdiConsole,
   mdiContentCopy,
@@ -31,7 +32,7 @@ import {
 import type { MenuEntry } from "@blitz/webui";
 import { canCall, openURL, revealPath, servePage } from "../desktop";
 import { message } from "../errors";
-import { addToContext, openWeb, searchWorkspace, showHistory, showView } from "../events";
+import { addToContext, openSiftConfig, openWeb, searchWorkspace, showHistory, showView } from "../events";
 import { GitAction, type FileEntry } from "../gen/blitz/v1/file_pb";
 import { t, tn } from "../i18n";
 import { includeAll } from "../includeAll";
@@ -163,6 +164,12 @@ export function buildShelfMenuItems(e: FileEntry | null, ctx: ShelfMenuContext):
       items.push(
         { label: tn("desktop.files.add_n_to_context", shared.length), icon: mdiAt, onSelect: () => contextPaths(shared).forEach((path) => addToContext({ dir, path })) },
       );
+      const siftPaths = shared
+        .filter((p) => !isAbsPath(p))
+        .map((p) => (isFolder(findEntry(treeRef.current, p, externalRoots) ?? { kind: 0 }) ? `${p}/**` : p));
+      if (advanced && siftPaths.length > 0) {
+        items.push({ label: t("desktop.sift.improve_with_sift"), icon: mdiAutoFix, onSelect: () => openSiftConfig({ dir, target: "code", mode: "code", allowPaths: siftPaths }) });
+      }
     }
     const clipEntries = clipItems(paths, null);
     if (clipEntries.length > 0) {
@@ -225,6 +232,13 @@ export function buildShelfMenuItems(e: FileEntry | null, ctx: ShelfMenuContext):
       { label: t(isFolder(e) ? "desktop.files.add_folder_to_context" : "desktop.files.add_file_to_context"), icon: mdiAt, onSelect: () => addToContext({ dir, path }) },
       { label: t(isFolder(e) ? "desktop.files.new_chat_about_folder" : "desktop.files.new_chat_about"), icon: mdiMessagePlusOutline, onSelect: () => addToContext({ dir, path, fresh: true }) },
     );
+    if (advanced && !isExternal) {
+      items.push({
+        label: t("desktop.sift.improve_with_sift"),
+        icon: mdiAutoFix,
+        onSelect: () => openSiftConfig({ dir, target: "code", mode: "code", allowPaths: [isFolder(e) ? `${e.path}/**` : e.path] }),
+      });
+    }
   }
   // A terminal in the folder, or the file's folder (TRM-31).
   if (onTerminal) items.push({ label: t("desktop.terminal.open_here"), icon: mdiConsole, onSelect: () => onTerminal(folder) });

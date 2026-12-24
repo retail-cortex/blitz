@@ -425,6 +425,8 @@ func assertNilConfigServiceRequests(t *testing.T, cfgSvc configService) {
 		"RevokePluginTrust nil msg":       unary(cfgSvc.RevokePluginTrust, (*pb.RevokePluginTrustRequest)(nil)),
 		"AddPluginMarketplace nil msg":    unary(cfgSvc.AddPluginMarketplace, (*pb.AddPluginMarketplaceRequest)(nil)),
 		"RemovePluginMarketplace nil msg": unary(cfgSvc.RemovePluginMarketplace, (*pb.RemovePluginMarketplaceRequest)(nil)),
+		"GetPluginConfig nil msg":         unary(cfgSvc.GetPluginConfig, (*pb.GetPluginConfigRequest)(nil)),
+		"SetPluginConfig nil msg":         unary(cfgSvc.SetPluginConfig, (*pb.SetPluginConfigRequest)(nil)),
 	})
 }
 

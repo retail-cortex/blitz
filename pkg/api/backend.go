@@ -308,6 +308,7 @@ type SelfImproveBackend interface {
 	ListSelfImproveRuns(ctx context.Context, limit int) ([]SelfImproveRun, error)
 	GetSelfImproveDiff(ctx context.Context, runID string, nodeID int) (SelfImproveDiff, error)
 	ApplySelfImproveNode(ctx context.Context, runID string, nodeID int) (SelfImproveDiff, error)
+	DeleteSelfImproveRun(ctx context.Context, runID string) error
 }
 
 // Backend is what a front end drives: a *Workspace in this process, or a

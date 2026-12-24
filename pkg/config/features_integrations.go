@@ -44,6 +44,9 @@ type HookConfig struct {
 	// Source is the project file a hook came from ("": the user's own
 	// settings).
 	Source string `toml:"-" json:"-"`
+	// Env holds runtime environment variables injected for the hook (such as
+	// BLITZ_PLUGIN_CONFIG for plugin hooks; never read from a file).
+	Env map[string]string `toml:"-" json:"-"`
 }
 
 // Hook types.
@@ -324,7 +327,8 @@ type NetworkConfig struct {
 
 // PluginsConfig chooses plugins beyond those enabled in the store
 // (blitz plugin enable): Enable turns installed ones on (from the user, or
-// a trusted project), Disable off (the user, or any project).
+// a trusted project), Disable off (the user, or any project), and Settings
+// holds per-plugin dynamic configuration from [plugins.<plugin-name>] tables.
 type PluginsConfig struct {
 	// Enable turns installed plugins on, by name.
 	Enable []string `toml:"enable"`
@@ -332,6 +336,23 @@ type PluginsConfig struct {
 	Disable []string `toml:"disable"`
 	// Dirs are plugins loaded from directories for a run (--plugin-dir).
 	Dirs []string `toml:"-"`
+	// Settings holds per-plugin configuration tables decoded from
+	// [plugins.<plugin-name>], keyed by plugin name then parameter key.
+	Settings map[string]map[string]any `toml:"-"`
+}
+
+// PluginSettings returns a defensive copy of the configured settings map for
+// plugin name, or nil when no settings are configured for that plugin.
+func (p PluginsConfig) PluginSettings(name string) map[string]any {
+	raw := p.Settings[name]
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(raw))
+	for k, v := range raw {
+		out[k] = clonePluginValue(v)
+	}
+	return out
 }
 
 // PluginDir is a plugin's command directory.

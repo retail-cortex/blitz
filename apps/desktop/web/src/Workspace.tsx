@@ -89,10 +89,8 @@ export function Workspace({
   const [drawer, setDrawer] = useState<{ kind: "changes"; source: ChangesSource } | { kind: "history"; path: string; folder: boolean } | { kind: "processes"; process?: number; processIn?: string } | { kind: "pictures"; start?: PicturesStart; n: number } | { kind: "worktrees" } | null>(null);
   const [studio, setStudio] = useState<StudioOpen | null>(null);
   const [siftConfig, setSiftConfig] = useState<OpenSiftConfigDetail | null>(null);
-  // The menu's Close Studio closes it as its ✕ does; its kinds, picked
-  // while it's open, show in it (the kind shown is ticked).
+  // The top bar's workspace settings button and status bar can close Studio as its ✕ does.
   const [studioClose, setStudioClose] = useState(0);
-  const [studioAsk, setStudioAsk] = useState<{ kind: StudioKind; n: number }>({ kind: "overview", n: 0 });
   const [studioKind, setStudioKind] = useState<StudioKind | null>(null);
   // What Studio shows now, while it's open (the status bar's toggle).
   const shownKind = useRef<StudioKind | null>(null);
@@ -396,8 +394,7 @@ export function Workspace({
           onProtect={() => void protectRepository()}
           onHistory={() => setDrawer({ kind: "history", path: "", folder: true })}
           onWorktrees={() => setDrawer({ kind: "worktrees" })}
-          onStudio={(kind) => (studio ? setStudioAsk((a) => ({ kind, n: a.n + 1 })) : setStudio({ kind }))}
-          studioKind={studio ? studioKind : null}
+          studioOpen={!!studio}
           onCloseStudio={() => setStudioClose((n) => n + 1)}
           onSearch={onSearch}
           onSettings={onSettings}
@@ -496,13 +493,14 @@ export function Workspace({
       {visible && drawer?.kind === "processes" && <ProcessesDrawer key={`${drawer.processIn ?? ""}#${drawer.process ?? ""}`} dir={dir} expand={drawer.process} expandIn={drawer.processIn} onClose={() => setDrawer(null)} />}
       {visible && drawer?.kind === "changes" && <ChangesDrawer key={`${effectiveDir}#${drawer.source}`} dir={effectiveDir} initial={drawer.source} onClose={() => setDrawer(null)} />}
       {visible && drawer?.kind === "worktrees" && <WorktreesDrawer dir={dir} onClose={() => setDrawer(null)} />}
-      {visible && studio && <StudioDrawer key={studio.kind === "workflows" || studio.kind === "sift" ? studio.kind : `${studio.kind}-${studio.intent?.n ?? 0}`} dir={dir} initial={studio} onClose={() => setStudio(null)} onWorkers={seeWorkers} closeRequest={studioClose} ask={studioAsk} onKind={setStudioKind} />}
+      {visible && studio && <StudioDrawer key={studio.kind === "workflows" || studio.kind === "sift" ? studio.kind : `${studio.kind}-${studio.intent?.n ?? 0}`} dir={dir} initial={studio} onClose={() => setStudio(null)} onWorkers={seeWorkers} closeRequest={studioClose} onKind={setStudioKind} />}
       {visible && siftConfig && (
         <SiftConfigPanel
           workspace={dir}
           sessionId={siftConfig.sessionId ?? activeSession?.id ?? ""}
           target={siftConfig.target}
           mode={siftConfig.mode}
+          allowPaths={siftConfig.allowPaths}
           onClose={() => setSiftConfig(null)}
           onStarted={(run) => setStudio({ kind: "sift", run: run.runId })}
         />

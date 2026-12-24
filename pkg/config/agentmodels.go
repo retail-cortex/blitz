@@ -78,7 +78,7 @@ func removeTOMLKey(doc, table, key string) string {
 	in := false
 	for i, l := range lines {
 		if m := tableRE.FindStringSubmatch(l); m != nil {
-			in = m[1] == table && !strings.HasPrefix(strings.TrimSpace(l), "[[")
+			in = tableHeaderMatches(m[1], table) && !strings.HasPrefix(strings.TrimSpace(l), "[[")
 			continue
 		}
 		if in && keyRE.MatchString(l) {

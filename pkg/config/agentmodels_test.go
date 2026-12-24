@@ -56,7 +56,7 @@ func TestSaveAgentModelPinsAndUnpins(t *testing.T) {
 func TestWorkspacePinsOverlayTheGlobalOnes(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	dir := WorkspaceSettingsDir(root, ws)
-	for agent, ref := range map[string]string{"qa": "openai/gpt-5", "helios": "gemini-3.8-flash", "planning-agent": "anthropic/claude-opus-5"} {
+	for agent, ref := range map[string]string{"qa": "openai/gpt-5", "helios": "gemini-3.8-flash", "model-judge": "anthropic/claude-opus-5"} {
 		_, err := SaveAgentModel(root, agent, ref)
 		require.NoError(t, err)
 	}
@@ -67,7 +67,7 @@ func TestWorkspacePinsOverlayTheGlobalOnes(t *testing.T) {
 
 	cfg, err := LoadWorkspace(root, ws)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"qa": "anthropic/claude-haiku-4-5", "helios": "", "planning-agent": "anthropic/claude-opus-5"}, cfg.AgentModels)
+	assert.Equal(t, map[string]string{"qa": "anthropic/claude-haiku-4-5", "helios": "", "model-judge": "anthropic/claude-opus-5"}, cfg.AgentModels)
 	global, err := Load(root)
 	require.NoError(t, err)
 	assert.Equal(t, "openai/gpt-5", global.AgentModels["qa"], "the global pin changed")

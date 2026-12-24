@@ -403,6 +403,7 @@ export interface OpenSiftConfigDetail {
   target: string;
   sessionId?: string;
   mode?: string;
+  allowPaths?: string[];
 }
 
 /** Opens the SIFT configuration panel for an artifact target in dir (Implements: SIFTU-05, SIFTU-08, SIFTU-09). */

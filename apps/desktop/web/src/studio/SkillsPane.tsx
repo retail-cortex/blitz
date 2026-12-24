@@ -327,6 +327,18 @@ export function SkillsPane({
             )}
             {tab === "general" && (
               <div className="worker agent-form skill-form">
+                <DraftButton
+                  workspace={workspace}
+                  kind="skill"
+                  name={form.name}
+                  description={form.description}
+                  current={form.instructions}
+                  onUse={(v) => set("instructions", v)}
+                  entry={{
+                    title: t(form.instructions.trim() ? "desktop.draft.redraft_title" : "desktop.draft.title"),
+                    subtitle: t("desktop.draft.entry_skill"),
+                  }}
+                />
                 <div className="pair">
                   <Field label={t("desktop.skills.description")} supporting={t("desktop.skills.description_hint")}>
                     {(id) => (
@@ -393,7 +405,6 @@ export function SkillsPane({
                   onValue={(v) => set("instructions", v)}
                   dir={workspace}
                   workspace={workspace}
-                  tools={<DraftButton workspace={workspace} kind="skill" name={form.name} description={form.description} current={form.instructions} onUse={(v) => set("instructions", v)} />}
                 />
                 <div className="stack" style={{ gap: 6 }}>
                   <span className="t-label">{t("desktop.skills.members")}</span>

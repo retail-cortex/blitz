@@ -14,6 +14,7 @@ import {
   mdiShieldAlertOutline,
   mdiShieldCheckOutline,
   mdiShieldOffOutline,
+  mdiTuneVariant,
 } from "@mdi/js";
 import { Button, Chip, Icon, IconButton, Switch } from "@blitz/webui";
 import type { InstalledPlugin } from "./gen/blitz/v1/config_pb";
@@ -31,6 +32,7 @@ export interface InstalledPluginCardProps {
   onRevoke: () => void;
   onSetReviewWrites: (on: boolean) => void;
   onSetAllowAgentTools: (on: boolean) => void;
+  onConfigure?: () => void;
   onUpdate: () => void;
   onRemove: () => void;
 }
@@ -167,8 +169,10 @@ function PluginCardActions({
   busy,
   orgDisabled,
   expanded,
+  hasParams,
   isTrustedClean,
   onToggleExpand,
+  onConfigure,
   onReview,
   onRevoke,
   onUpdate,
@@ -178,8 +182,10 @@ function PluginCardActions({
   busy: boolean;
   orgDisabled: boolean;
   expanded: boolean;
+  hasParams: boolean;
   isTrustedClean: boolean;
   onToggleExpand: () => void;
+  onConfigure?: () => void;
   onReview: () => void;
   onRevoke: () => void;
   onUpdate: () => void;
@@ -190,6 +196,11 @@ function PluginCardActions({
       <Button small icon={expanded ? mdiChevronDown : mdiChevronRight} onClick={onToggleExpand}>
         {t(expanded ? "desktop.settings.plugins.details_hide" : "desktop.settings.plugins.details_show")}
       </Button>
+      {hasParams && onConfigure && (
+        <Button small icon={mdiTuneVariant} disabled={busy} onClick={onConfigure}>
+          {t("desktop.settings.plugins.configure")}
+        </Button>
+      )}
       <span className="spacer" />
       {isTrustedClean ? (
         <>
@@ -259,8 +270,10 @@ export function InstalledPluginCard(props: InstalledPluginCardProps) {
         busy={busy}
         orgDisabled={orgDisabled}
         expanded={expanded}
+        hasParams={p.configParams.length > 0}
         isTrustedClean={isTrustedClean}
         onToggleExpand={props.onToggleExpand}
+        onConfigure={props.onConfigure}
         onReview={props.onReview}
         onRevoke={props.onRevoke}
         onUpdate={props.onUpdate}

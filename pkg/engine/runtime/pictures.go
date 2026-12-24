@@ -93,8 +93,10 @@ func NewPictureMaker(ctx context.Context, cfg *config.Config, ref string) (Pictu
 		}
 		if !ok || info.Kind != images.KindGemini {
 			// An alias (or a kind the gateway doesn't serve): a Gemini image model's most careful values.
+			depDate, depRepl := info.DeprecationDate, info.ReplacementModel
 			info, _ = images.Lookup("image")
 			info.ID, info.Name = name, name
+			info.DeprecationDate, info.ReplacementModel = depDate, depRepl
 		}
 		info.Thinking, info.ThinkingAlways, info.Search, info.Formats, info.People, info.MaxPictures = nil, false, "", nil, false, 1
 		return &orgPictures{painter: p, info: info}, nil

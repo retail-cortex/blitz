@@ -164,6 +164,8 @@ func TestConfigServicePermissions(t *testing.T) {
 	assert.Equal(t, []string{"deny shell(git push)"}, entryStrings(desc.Msg.Inherited))
 	assert.True(t, desc.Msg.ReadOnlyDefaultsOn)
 	assert.Contains(t, desc.Msg.ReadOnlyCommands, "git log")
+	assert.Contains(t, desc.Msg.ReadOnlyCommands, "Get-ChildItem")
+	assert.Contains(t, desc.Msg.ReadOnlyCommands, "findstr")
 
 	got := permissionRuleSources(t, c.workspaces, dir)
 	assert.Equal(t, "workspace", got["shell(make)"])

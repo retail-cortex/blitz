@@ -50,6 +50,7 @@ func (w *Workspace) EligiblePlugins() []tools.AgentPlugin {
 		out = append(out, tools.AgentPlugin{
 			Plugin:       l.Plugin,
 			Hash:         liveHash,
+			Config:       w.pluginSettingsFor(l.Plugin),
 			ReviewWrites: reviewWrites,
 		})
 	}
@@ -85,8 +86,22 @@ func (w *Workspace) ResolveForAgent(pluginName string) (tools.AgentPlugin, error
 	return tools.AgentPlugin{
 		Plugin:       l.Plugin,
 		Hash:         liveHash,
+		Config:       w.pluginSettingsFor(l.Plugin),
 		ReviewWrites: reviewWrites,
 	}, nil
+}
+
+func (w *Workspace) pluginSettingsFor(p *plugins.Plugin) map[string]any {
+	if p == nil {
+		return nil
+	}
+	w.cfgMu.RLock()
+	var raw map[string]any
+	if w.cfg != nil {
+		raw = w.cfg.Plugins.PluginSettings(p.Name)
+	}
+	w.cfgMu.RUnlock()
+	return plugins.ResolvePluginSettings(p.ConfigParams, raw)
 }
 
 // OnPluginApplied implements tools.PluginCommandProvider: triggers

@@ -231,7 +231,16 @@ func (r *Remote) ListModels(ctx context.Context, refresh bool) (api.ModelList, e
 	for _, p := range res.Msg.Providers {
 		pm := api.ProviderModels{Provider: p.Provider, Error: p.Error, Note: p.Note}
 		for _, m := range p.Models {
-			lm := api.ListedModel{ID: m.Id, DisplayName: m.DisplayName, Default: m.IsDefault, HasPrice: m.HasPrice, InputPerMTok: m.InputPerMtok, OutputPerMTok: m.OutputPerMtok}
+			lm := api.ListedModel{
+				ID:               m.Id,
+				DisplayName:      m.DisplayName,
+				Default:          m.IsDefault,
+				HasPrice:         m.HasPrice,
+				InputPerMTok:     m.InputPerMtok,
+				OutputPerMTok:    m.OutputPerMtok,
+				DeprecationDate:  m.DeprecationDate,
+				ReplacementModel: m.ReplacementModel,
+			}
 			if c := m.Capabilities; c != nil {
 				lm.Tools, lm.Images, lm.Thinking, lm.Context = c.Tools, c.Images, c.Thinking, int(c.Context)
 			}

@@ -41,24 +41,38 @@ func editConfigFile(dir string, edit func(doc string) string, verify func(map[st
 		return "", errors.New("no configuration directory")
 	}
 	path := filepath.Join(dir, ".env.toml")
+	if err := editTOMLFile(path, edit, verify); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// editTOMLFile applies edit to path (created mode 600 if missing), refuses
+// results that aren't valid TOML or fail verify, and replaces the file
+// atomically with its permissions kept.
+func editTOMLFile(path string, edit func(doc string) string, verify func(map[string]any) error) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("no configuration file path")
+	}
+	dir := filepath.Dir(path)
 	// One edit at a time across processes (the service, the CLI, the
 	// tray): each reads what the last wrote, so none is lost (N26
 	// api-client-config#20).
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return err
 	}
 	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer lock.Close()
 	if err := lockFile(lock); err != nil {
-		return "", err
+		return err
 	}
 	defer unlockFile(lock)
 	orig, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return err
 	}
 	perm := os.FileMode(0o600)
 	if info, err := os.Stat(path); err == nil {
@@ -68,12 +82,12 @@ func editConfigFile(dir string, edit func(doc string) string, verify func(map[st
 	updated := edit(string(orig))
 	var check map[string]any
 	if _, err := toml.Decode(updated, &check); err != nil {
-		return "", fmt.Errorf("%s would not be valid TOML after the change: %w", path, err)
+		return fmt.Errorf("%s would not be valid TOML after the change: %w", path, err)
 	}
 	if err := verify(check); err != nil {
-		return "", fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	return path, atomicfile.MkdirWrite(path, []byte(updated), 0o700, perm)
+	return atomicfile.MkdirWrite(path, []byte(updated), 0o700, perm)
 }
 
 // setTOMLKey sets key = value in [table], replacing an existing assignment,
@@ -101,6 +115,10 @@ func setTOMLKey(doc, table, key, value string) string {
 	return strings.Join(lines, "\n")
 }
 
+func tableHeaderMatches(header, table string) bool {
+	return header == table || slices.Equal(splitKey(header), splitKey(table))
+}
+
 func findTOMLTable(lines []string, table string) (start, end int) {
 	start, end = -1, len(lines)
 	for i, l := range lines {
@@ -111,7 +129,7 @@ func findTOMLTable(lines []string, table string) (start, end int) {
 		if start >= 0 {
 			return start, i
 		}
-		if m[1] == table && !strings.HasPrefix(strings.TrimSpace(l), "[[") {
+		if tableHeaderMatches(m[1], table) && !strings.HasPrefix(strings.TrimSpace(l), "[[") {
 			start = i
 		}
 	}

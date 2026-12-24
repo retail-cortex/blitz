@@ -15,6 +15,8 @@ export interface MenuItem {
   iconColor?: string;
   on?: boolean;
   danger?: boolean;
+  /** Visual urgency tone for the row (amber warning or red danger), distinct from destructive-action `danger`. */
+  tone?: "warn" | "danger";
   disabled?: boolean;
   onSelect: () => void;
   /**

@@ -184,3 +184,81 @@ func TestBestNodeIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteCheckpoint(t *testing.T) {
+	t.Run("valid delete removes only target run directory", func(t *testing.T) {
+		storageDir := t.TempDir()
+		storeID := "ws-abc123"
+		runsDir := filepath.Join(storageDir, "sift", storeID, "runs")
+		require.NoError(t, SaveCheckpoint(runsDir, Checkpoint{RunID: "si-del-1", Status: StatusCompleted}))
+		require.NoError(t, SaveCheckpoint(runsDir, Checkpoint{RunID: "si-keep-2", Status: StatusCompleted}))
+		require.NoError(t, os.WriteFile(filepath.Join(runsDir, "si-del-1", "extra.log"), []byte("log"), 0o600))
+
+		require.NoError(t, DeleteCheckpoint(storageDir, storeID, "si-del-1"))
+
+		assert.NoDirExists(t, filepath.Join(runsDir, "si-del-1"))
+		assert.DirExists(t, filepath.Join(runsDir, "si-keep-2"))
+		_, err := LoadCheckpoint(runsDir, "si-keep-2")
+		require.NoError(t, err)
+	})
+
+	t.Run("missing run returns os.ErrNotExist", func(t *testing.T) {
+		storageDir := t.TempDir()
+		err := DeleteCheckpoint(storageDir, "ws-abc123", "si-does-not-exist")
+		require.Error(t, err)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		assert.True(t, os.IsNotExist(err))
+	})
+
+	t.Run("rejects symlink and non-directory target", func(t *testing.T) {
+		storageDir := t.TempDir()
+		storeID := "ws-abc123"
+		runsDir := filepath.Join(storageDir, "sift", storeID, "runs")
+		require.NoError(t, os.MkdirAll(runsDir, 0o700))
+
+		outside := t.TempDir()
+		require.NoError(t, os.Symlink(outside, filepath.Join(runsDir, "si-link")))
+		err := DeleteCheckpoint(storageDir, storeID, "si-link")
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrInvalidRunID)
+		assert.DirExists(t, outside)
+
+		require.NoError(t, os.WriteFile(filepath.Join(runsDir, "si-file"), []byte("x"), 0o600))
+		err = DeleteCheckpoint(storageDir, storeID, "si-file")
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrInvalidRunID)
+		assert.FileExists(t, filepath.Join(runsDir, "si-file"))
+	})
+
+	storageDir := t.TempDir()
+	invalidCases := []struct {
+		name       string
+		storageDir string
+		storeID    string
+		runID      string
+	}{
+		{name: "empty storageDir", storageDir: "", storeID: "ws-1", runID: "si-1"},
+		{name: "whitespace storageDir", storageDir: "   ", storeID: "ws-1", runID: "si-1"},
+		{name: "empty storeID", storageDir: storageDir, storeID: "", runID: "si-1"},
+		{name: "traversal storeID", storageDir: storageDir, storeID: "../escape", runID: "si-1"},
+		{name: "empty runID", storageDir: storageDir, storeID: "ws-1", runID: ""},
+		{name: "whitespace runID", storageDir: storageDir, storeID: "ws-1", runID: "   "},
+		{name: "padded runID", storageDir: storageDir, storeID: "ws-1", runID: " si-1"},
+		{name: "dot runID", storageDir: storageDir, storeID: "ws-1", runID: "."},
+		{name: "dotdot runID", storageDir: storageDir, storeID: "ws-1", runID: ".."},
+		{name: "forward slash traversal", storageDir: storageDir, storeID: "ws-1", runID: "../other"},
+		{name: "nested forward slash", storageDir: storageDir, storeID: "ws-1", runID: "a/b"},
+		{name: "backslash traversal", storageDir: storageDir, storeID: "ws-1", runID: `..\other`},
+		{name: "nested backslash", storageDir: storageDir, storeID: "ws-1", runID: `a\b`},
+		{name: "absolute path", storageDir: storageDir, storeID: "ws-1", runID: "/tmp/si-1"},
+		{name: "nul byte", storageDir: storageDir, storeID: "ws-1", runID: "si-1\x00x"},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			err := DeleteCheckpoint(tc.storageDir, tc.storeID, tc.runID)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrInvalidRunID)
+		})
+	}
+}

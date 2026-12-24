@@ -236,7 +236,7 @@ func removeEmptyTable(doc, table string) string {
 
 func isTableHeader(line, table string) bool {
 	m := tableRE.FindStringSubmatch(line)
-	return m != nil && m[1] == table && !strings.HasPrefix(strings.TrimSpace(line), "[[")
+	return m != nil && tableHeaderMatches(m[1], table) && !strings.HasPrefix(strings.TrimSpace(line), "[[")
 }
 
 func tableHasContent(rest []string) bool {

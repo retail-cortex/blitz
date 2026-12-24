@@ -80,7 +80,8 @@ func TestGenerateImage(t *testing.T) {
 		{name: "the new name is taken", files: map[string]string{"o.jpg": "old"}, args: map[string]any{"prompt": "x", "path": "o.png", "overwrite": true}, mime: "image/jpeg", network: true, wantOut: "o-2.jpg"},
 		{name: "no prompt", args: map[string]any{"prompt": " ", "path": "o.png"}, network: true, wantErr: "prompt is empty"},
 		{name: "a strange shape", args: map[string]any{"prompt": "x", "path": "o.png", "aspect_ratio": "5:1"}, network: true, wantErr: "aspect_ratio is one of"},
-		{name: "a strange size", args: map[string]any{"prompt": "x", "path": "o.png", "size": "8K"}, network: true, wantErr: "size is 1K, 2K or 4K"},
+		{name: "a strange size", args: map[string]any{"prompt": "x", "path": "o.png", "size": "16K"}, network: true, wantErr: "size is 1K, 2K, 4K or 8K"},
+		{name: "8K fallback size", args: map[string]any{"prompt": "x", "path": "o.png", "size": "8k"}, network: true, wantOut: "o.png"},
 		{name: "too many pictures", args: map[string]any{"prompt": "x", "path": "o.png", "images": []any{"a", "b", "c", "d"}}, network: true, wantErr: "at most 3"},
 		{name: "a missing picture", args: map[string]any{"prompt": "x", "path": "o.png", "images": []any{"nope.png"}}, network: true, wantErr: "failed to read nope.png"},
 		{name: "not a picture", files: map[string]string{"n.txt": "notes"}, args: map[string]any{"prompt": "x", "path": "o.png", "images": []any{"n.txt"}}, network: true, wantErr: "isn't a PNG, JPEG or WebP"},
@@ -277,6 +278,7 @@ func (c *catalogPainter) Paint(ctx context.Context, req PaintRequest) (*Picture,
 // Pictures session.
 func TestGenerateImageOnTheCatalog(t *testing.T) {
 	imagen, _ := images.Lookup("imagen-4.0-generate-preview")
+	nano3, _ := images.Lookup("gemini-nano-banana-3")
 	nano, _ := images.Lookup("gemini-nano-banana-2.1")
 	many := map[string]string{}
 	var refs []any
@@ -294,6 +296,7 @@ func TestGenerateImageOnTheCatalog(t *testing.T) {
 		want    []string
 	}{
 		{name: "four with Imagen", info: imagen, args: map[string]any{"prompt": "a fox", "path": "fox.png", "count": 4, "aspect_ratio": "9:16"}, want: []string{"fox.png", "fox-2.png", "fox-3.png", "fox-4.png"}},
+		{name: "nano banana 3 at 8K", info: nano3, files: many, args: map[string]any{"prompt": "a skyline", "path": "nb3.png", "aspect_ratio": "8:1", "size": "8K", "images": refs}, want: []string{"nb3.png"}},
 		{name: "more references than three", info: nano, files: many, args: map[string]any{"prompt": "a collage", "path": "collage.png", "images": refs}, want: []string{"collage.png"}},
 		{name: "a panoramic shape", info: nano, args: map[string]any{"prompt": "a skyline", "path": "s.png", "aspect_ratio": "8:1", "size": "4K"}, want: []string{"s.png"}},
 		{name: "Imagen takes no pictures to start from", info: imagen, files: many, args: map[string]any{"prompt": "x", "path": "o.png", "images": []any{"a.png"}}, wantErr: "doesn't start from pictures"},

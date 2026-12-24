@@ -4,7 +4,7 @@
  */
 
 import { useState } from "react";
-import { mdiAlertCircleOutline, mdiAutoFix, mdiBrain, mdiCogOutline, mdiPinOutline, mdiRefresh, mdiStarOutline } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiAlertOutline, mdiAutoFix, mdiBrain, mdiCogOutline, mdiPinOutline, mdiRefresh, mdiStarOutline } from "@mdi/js";
 import { Icon, Menu, useSnackbar, type MenuEntry } from "@blitz/webui";
 import { config, sessions, workspaces } from "./api";
 import { message } from "./errors";
@@ -12,6 +12,7 @@ import { configChanged, openSettings } from "./events";
 import type { ListModelsResponse, ListedModel } from "./gen/blitz/v1/config_pb";
 import type { AgentInfo } from "./gen/blitz/v1/workspace_pb";
 import { t } from "./i18n";
+import { deprecationNoticeText, deprecationSeverity } from "./models";
 import { modelNotice } from "./slashCommands";
 import { publishStatus, tiersOf, type Tiers } from "./status";
 
@@ -28,14 +29,15 @@ export function providerName(p: string): string {
 /** With this many models or more, the menu has a filter (spec_061 MOD-12). */
 const searchAt = 12;
 
-/** A model's line: its price in and out per million tokens, its context, and "no tools" when it can't call them. */
-export function modelDetail(m: ListedModel): string {
+/** A model's line: its price in and out per million tokens, its context, "no tools" when it can't call them, and any deprecation date. */
+export function modelDetail(m: ListedModel, now = new Date()): string {
   const parts: string[] = [];
   if (m.displayName && m.displayName !== m.id) parts.push(m.id);
   if (m.hasPrice) parts.push(t("desktop.models.price", { input: price(m.inputPerMtok), output: price(m.outputPerMtok) }));
   const c = m.capabilities;
   if (c?.context) parts.push(t("desktop.models.context", { tokens: contextText(c.context) }));
   if (c && c.context && !c.tools) parts.push(t("desktop.models.no_tools"));
+  if (m.deprecationDate) parts.push(deprecationNoticeText(m.deprecationDate, m.replacementModel, now));
   return parts.join(" · ");
 }
 
@@ -67,6 +69,7 @@ export function modelEntries(
   pin: { agent: string; model: string } | null,
   act: { choose: (ref: string) => void; chooseDynamic?: () => void; makeDefault: () => void; refresh: () => void; setUp: (provider: string) => void },
   dynamic?: Tiers,
+  now = new Date(),
 ): MenuEntry[] {
   const out: MenuEntry[] = [];
   if (pin) out.push({ label: t("desktop.models.pinned", { agent: pin.agent, model: pin.model }), icon: mdiPinOutline, disabled: true, onSelect: () => {} });
@@ -81,7 +84,15 @@ export function modelEntries(
     for (const m of p.models) {
       const ref = refOf(p.provider, m);
       const on = !isDynamic && (ref === current || m.id === current);
-      out.push({ label: m.displayName || m.id, detail: modelDetail(m), icon: m.isDefault ? mdiStarOutline : mdiBrain, on, onSelect: () => act.choose(ref) });
+      const tone = m.deprecationDate ? deprecationSeverity(m.deprecationDate, now) : "";
+      out.push({
+        label: m.displayName || m.id,
+        detail: modelDetail(m, now),
+        icon: tone ? mdiAlertOutline : m.isDefault ? mdiStarOutline : mdiBrain,
+        tone: tone || undefined,
+        on,
+        onSelect: () => act.choose(ref),
+      });
     }
   }
   out.push("divider");
@@ -162,10 +173,22 @@ export function ModelMenu({ dir, model, provider, sessionId, tiers, pinned }: { 
       snack(message(e), { error: true });
     }
   };
-  const buttonClass = isDynamic ? "sb-item sb-button sb-model sb-accent" : "sb-item sb-button sb-model";
-  const buttonIcon = isDynamic ? mdiAutoFix : pinned ? mdiPinOutline : mdiBrain;
+  const activeListed = !isDynamic
+    ? list?.providers.flatMap((p) => p.models.map((m) => ({ m, ref: refOf(p.provider, m) }))).find((x) => x.ref === current || x.m.id === current)?.m
+    : undefined;
+  const activeTone = activeListed?.deprecationDate ? deprecationSeverity(activeListed.deprecationDate) : "";
+  const activeDepNotice = activeListed?.deprecationDate ? deprecationNoticeText(activeListed.deprecationDate, activeListed.replacementModel) : "";
+  const buttonClass = isDynamic
+    ? "sb-item sb-button sb-model sb-accent"
+    : activeTone === "danger"
+    ? "sb-item sb-button sb-model sb-error"
+    : activeTone === "warn"
+    ? "sb-item sb-button sb-model sb-warn"
+    : "sb-item sb-button sb-model";
+  const buttonIcon = isDynamic ? mdiAutoFix : pinned ? mdiPinOutline : activeTone ? mdiAlertOutline : mdiBrain;
   const buttonLabel = isDynamic ? t("desktop.models.dynamic") : model;
-  const buttonTitle = isDynamic ? t("desktop.models.dynamic_title", { detail: dynamicDetail(tiers) }) : pinned ? t("desktop.models.pinned_title", { model: current }) : t("desktop.models.title", { model: current });
+  const baseTitle = isDynamic ? t("desktop.models.dynamic_title", { detail: dynamicDetail(tiers) }) : pinned ? t("desktop.models.pinned_title", { model: current }) : t("desktop.models.title", { model: current });
+  const buttonTitle = activeDepNotice ? `${baseTitle} (${activeDepNotice})` : baseTitle;
   return (
     <Menu
       placement="up end"

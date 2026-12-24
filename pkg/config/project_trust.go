@@ -26,6 +26,11 @@ func pendingItems(workspace string, pf *projectFile) []ProjectItem {
 	for _, name := range pf.Plugins.Enable {
 		out = append(out, ProjectItem{File: pf.file, Kind: ProjectPlugin, Key: name})
 	}
+	for _, name := range sortedKeysOf(pf.Plugins.Settings) {
+		for _, k := range sortedKeysOf(pf.Plugins.Settings[name]) {
+			out = append(out, ProjectItem{File: pf.file, Kind: ProjectPluginSetting, Key: name + "." + k, Value: fmt.Sprint(pf.Plugins.Settings[name][k])})
+		}
+	}
 	out = appendProjectValues(out, pf.file, ProjectWritable, pf.Sandbox.ShellWritablePaths)
 	if pf.Blitz.DefaultModel != "" {
 		out = append(out, ProjectItem{File: pf.file, Kind: ProjectModel, Value: pf.Blitz.DefaultModel})
@@ -347,6 +352,9 @@ func (p *Project) applyTrustedLists(cfg *Config, pf projectFile) {
 	}
 	for _, name := range pf.Plugins.Enable {
 		cfg.Plugins.Enable = appendNew(cfg.Plugins.Enable, name)
+	}
+	if len(pf.Plugins.Settings) > 0 {
+		cfg.Plugins.Settings = mergePluginSettings(cfg.Plugins.Settings, pf.Plugins.Settings)
 	}
 	for _, d := range pf.Sandbox.ShellWritablePaths {
 		if _, ok := inWorkspace(p.dir, d); !ok {

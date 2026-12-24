@@ -75,6 +75,7 @@ type StudioMethods = Pick<
   | "startSelfImprove"
   | "watchSelfImproveRun"
   | "stopSelfImprove"
+  | "deleteSelfImproveRun"
   | "listSelfImproveRuns"
   | "getSelfImproveDiff"
   | "applySelfImproveNode"
@@ -324,6 +325,7 @@ export function fakeWorkspaceStudioHandlers(): StudioMethods {
     stopSelfImprove: ({ workspace, runId }) => ({
       run: { runId, workspace, target: "habits", mode: "harness", status: "stopped", stopReason: "stopped", allowPaths: [], bestNodeId: 0, judgeBestId: 0, nodes: [], active: false, background: true },
     }),
+    deleteSelfImproveRun: () => ({ stopped: false }),
     listSelfImproveRuns: () => ({ runs: [] }),
     getSelfImproveDiff: ({ runId, nodeId }) => ({
       runId,
@@ -569,8 +571,8 @@ export function fakeWorkspaceStudioHandlers(): StudioMethods {
     listAgents: ({ workspace }) => ({
       agents: [
         { name: "blitz", displayName: "Blitz", description: "General agent: does the work and hands code changes to the coder", active: state(workspace).settings.agent === "blitz" },
+        { name: "coder", displayName: "Coder", description: "Coding specialist", active: state(workspace).settings.agent === "coder" },
         { name: "qa", displayName: "QA", description: "Testing specialist", active: state(workspace).settings.agent === "qa", pinnedModel: "anthropic/claude-sonnet-5" },
-        { name: "planning-agent", displayName: "Planner", description: "Plans before changing", active: false },
       ],
     }),
     setAgent: ({ workspace, name }) => {

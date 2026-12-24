@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/retail-cortex/blitz/pkg/config"
 )
 
 // The kinds of image model (spec_058_pictures §2).
@@ -87,13 +89,20 @@ type Model struct {
 	SearchPerCall float64
 	// Assumed marks a model the catalog doesn't know: its family's values.
 	Assumed bool
+	// DeprecationDate is the model's announced shutdown date (ISO YYYY-MM-DD,
+	// UTC), and ReplacementModel the suggested replacement.
+	DeprecationDate  string
+	ReplacementModel string
 }
 
 var gemini3Ratios = append(slices.Clone(StandardRatios), PanoramicRatios...)
 
 // catalog is what each known model can do, as the owner gave it on
-// 2026-11-07 (spec_058 PIC-02).
+// 2026-11-07 and updated for Gemini Nano Banana 3 (GA 2026-12-08, spec_058 PIC-02).
 var catalog = []Model{
+	{ID: "gemini-nano-banana-3", Name: "Gemini Nano Banana 3", Kind: KindGemini, MaxReferences: 14, MaxCharacters: 4, MaxObjects: 10, MaxPictures: 1,
+		Sizes: []string{"1K", "2K", "4K", "8K"}, Ratios: gemini3Ratios, Thinking: []string{"MINIMAL", "MEDIUM", "HIGH"}, Search: "image",
+		Formats: []string{"image/png", "image/jpeg"}, SizeTokens: map[string]int{"1K": 1120, "2K": 1680, "4K": 3780, "8K": 11340}, SearchPerCall: 0.014},
 	{ID: "gemini-nano-banana-2.1", Name: "Gemini Nano Banana 2.1", Kind: KindGemini, MaxReferences: 14, MaxCharacters: 4, MaxObjects: 10, MaxPictures: 1,
 		Sizes: []string{"1K", "2K", "4K"}, Ratios: gemini3Ratios, Thinking: []string{"MINIMAL", "MEDIUM", "HIGH"}, Search: "image",
 		Formats: []string{"image/png", "image/jpeg", "image/webp"}, SizeTokens: map[string]int{"1K": 1120, "2K": 1680, "4K": 3767}, SearchPerCall: 0.014},
@@ -142,8 +151,22 @@ func (m Model) ProviderOf() string {
 	return "gemini"
 }
 
+// withDeprecation populates m's deprecation fields from config.DefaultDeprecations.
+func withDeprecation(m Model) Model {
+	if dep, ok := config.DeprecationFor(m.ID); ok {
+		m.DeprecationDate, m.ReplacementModel = dep.Date, dep.Replacement
+	}
+	return m
+}
+
 // Models are the catalog's models, in its order (the default first).
-func Models() []Model { return slices.Clone(catalog) }
+func Models() []Model {
+	out := slices.Clone(catalog)
+	for i := range out {
+		out[i] = withDeprecation(out[i])
+	}
+	return out
+}
 
 // Lookup is what the model id ("provider/" prefix and all) can do: its
 // catalog entry, else its family's most conservative values, marked
@@ -155,19 +178,19 @@ func Lookup(id string) (Model, bool) {
 	}
 	for _, m := range catalog {
 		if m.ID == name {
-			return m, true
+			return withDeprecation(m), true
 		}
 	}
 	switch {
 	case strings.HasPrefix(name, "gpt-image-") || strings.HasPrefix(name, "dall-e"):
 		m := openAIModel(name, name)
-		return m, true
+		return withDeprecation(m), true
 	case strings.HasPrefix(name, "imagen-"):
-		return Model{ID: name, Name: name, Kind: KindImagen, MaxPictures: 4, Ratios: ImagenRatios, NegativePrompt: true, People: true, Seed: true,
-			Formats: []string{"image/png", "image/jpeg"}, PerPicture: 0.04, Assumed: true}, true
+		return withDeprecation(Model{ID: name, Name: name, Kind: KindImagen, MaxPictures: 4, Ratios: ImagenRatios, NegativePrompt: true, People: true, Seed: true,
+			Formats: []string{"image/png", "image/jpeg"}, PerPicture: 0.04, Assumed: true}), true
 	case strings.Contains(name, "image") || strings.Contains(name, "nano-banana"):
-		return Model{ID: name, Name: name, Kind: KindGemini, MaxReferences: 3, MaxPictures: 1, Ratios: StandardRatios,
-			Formats: []string{"image/png"}, SizeTokens: map[string]int{"": 1290}, Assumed: true}, true
+		return withDeprecation(Model{ID: name, Name: name, Kind: KindGemini, MaxReferences: 3, MaxPictures: 1, Ratios: StandardRatios,
+			Formats: []string{"image/png"}, SizeTokens: map[string]int{"": 1290}, Assumed: true}), true
 	}
 	return Model{}, false
 }

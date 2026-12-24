@@ -136,6 +136,7 @@ func TestPainterCatalog(t *testing.T) {
 		return p
 	}
 	for model, want := range map[string]string{
+		"gemini/gemini-nano-banana-3":        "gemini-nano-banana-3",
 		"gemini/gemini-nano-banana-2.1":      "gemini-nano-banana-2.1",
 		"gemini/imagen-4.0-generate-preview": "imagen-4.0-generate-preview",
 	} {

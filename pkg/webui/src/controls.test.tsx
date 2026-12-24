@@ -164,16 +164,24 @@ describe("MultiSelect and Menu", () => {
     expect(onChange).toHaveBeenCalledWith(["go", "legacy", "ts"]);
   });
 
-  it("opens Menu with filter box and calls onSelect", async () => {
+  it("opens Menu with filter box and calls onSelect, and applies warn/danger tone classes", async () => {
     const onPick = vi.fn();
-    const items: MenuEntry[] = [{ heading: "Actions" }, { label: "Alpha", onSelect: onPick }, "divider", { label: "Beta", onSelect: vi.fn() }];
+    const items: MenuEntry[] = [
+      { heading: "Actions" },
+      { label: "Alpha", tone: "warn", onSelect: onPick },
+      "divider",
+      { label: "Beta", tone: "danger", onSelect: vi.fn() },
+    ];
     const el = await mount(<Menu items={items} searchAt={2} trigger={(props) => <button {...props}>Open</button>} />);
     await act(async () => {
       el.querySelector("button")!.click();
     });
     expect(document.body.querySelector("input.menu-filter")).not.toBeNull();
+    const rendered = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    expect(rendered[0].className).toContain("is-warn");
+    expect(rendered[1].className).toContain("is-danger");
     await act(async () => {
-      document.body.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click();
+      rendered[0].click();
     });
     expect(onPick).toHaveBeenCalledTimes(1);
   });

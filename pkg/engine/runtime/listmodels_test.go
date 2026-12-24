@@ -35,6 +35,8 @@ func TestChatModel(t *testing.T) {
 		"text-embedding-004":                false,
 		"gemini-embedding-001":              false,
 		"imagen-4.0-generate-001":           false,
+		"gemini-nano-banana-3":              false,
+		"gemini-nano-banana-2.1":            false,
 		"gemini-3.1-flash-image":            false,
 		"gemini-2.0-flash-image-generation": false,
 		"veo-3.0-generate":                  false,
@@ -701,4 +703,57 @@ func TestDiscoveryModelCandidates(t *testing.T) {
 	assert.Empty(t, discoveryModelCandidates(cfg2))
 	cfg2.LLM.Ollama.Model = "qwen3:8b"
 	assert.Equal(t, []string{"ollama/qwen3:8b"}, discoveryModelCandidates(cfg2))
+}
+
+func TestListModelsDeprecations(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-4o"},{"id":"gpt-5.4"},{"id":"gemini-4-argon"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := config.DefaultConfig()
+	cfg.LLM.Gemini.APIKey = ""
+	cfg.LLM.OpenAI.APIKey = "sk-test"
+	cfg.LLM.OpenAI.BaseURL = srv.URL + "/v1"
+
+	listed := ListModels(context.Background(), cfg, "openai")
+	require.Len(t, listed, 1)
+	require.NoError(t, listed[0].Err)
+	byID := map[string]ListedModel{}
+	for _, m := range listed[0].Models {
+		byID[m.ID] = m
+	}
+	assert.Equal(t, "2027-01-14", byID["gpt-4o"].DeprecationDate)
+	assert.Equal(t, "gpt-6-luna", byID["gpt-4o"].ReplacementModel)
+	assert.Equal(t, "2026-12-15", byID["gemini-4-argon"].DeprecationDate)
+	assert.Equal(t, "gemini-4-carbon", byID["gemini-4-argon"].ReplacementModel)
+	assert.Empty(t, byID["gpt-5.4"].DeprecationDate)
+
+	// Custom API listing also populates deprecation metadata.
+	cfgAPI := config.DefaultConfig()
+	cfgAPI.LLM.Gemini.APIKey = ""
+	cfgAPI.LLM.API = config.APIConfig{
+		BaseURL: srv.URL,
+		Headers: map[string]string{"X-Api-Key": "k"},
+	}
+	apiListed := ListModels(context.Background(), cfgAPI, "api")
+	require.Len(t, apiListed, 1)
+	require.NoError(t, apiListed[0].Err)
+	apiByID := map[string]ListedModel{}
+	for _, m := range apiListed[0].Models {
+		apiByID[m.ID] = m
+	}
+	assert.Equal(t, "2027-01-14", apiByID["gpt-4o"].DeprecationDate)
+	assert.Equal(t, "gpt-6-luna", apiByID["gpt-4o"].ReplacementModel)
+	assert.Empty(t, apiByID["gpt-5.4"].DeprecationDate)
+
+	// MenuModels preserves deprecation on chosen models not returned by the provider.
+	cfgMenu := config.DefaultConfig()
+	cfgMenu.LLM.OpenAI.Models = []string{"gpt-5"}
+	menu := MenuModels(cfgMenu, []ProviderModels{{Provider: "openai"}}, "")
+	require.Len(t, menu, 1)
+	require.Len(t, menu[0].Models, 1)
+	assert.Equal(t, "2026-12-11", menu[0].Models[0].DeprecationDate)
+	assert.Equal(t, "gpt-6.2-sol", menu[0].Models[0].ReplacementModel)
 }

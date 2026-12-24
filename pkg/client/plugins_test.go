@@ -128,9 +128,10 @@ func setupClientPluginEnv(t *testing.T) *clientPluginEnv {
 
 	mktDir := t.TempDir()
 	plugDir := writeClientPluginDir(t, filepath.Join(mktDir, "starter"), map[string]string{
-		"plugin.toml": "name = \"starter\"\nversion = \"1.0.0\"\ndescription = \"Client starter\"\n",
-		"cli.toml":    clientPluginCLI,
-		"cli/main.py": clientPluginPy,
+		"plugin.toml":            "name = \"starter\"\nversion = \"1.0.0\"\ndescription = \"Client starter\"\n",
+		"cli.toml":               clientPluginCLI,
+		"cli/main.py":            clientPluginPy,
+		plugins.ConfigParamsFile: `[{"display_name":"Retries","description":"Max retries","key":"retries","type":"number","default_value":3}]`,
 	})
 	indexPath := filepath.Join(mktDir, "marketplace.toml")
 	writeClientMarketplaceIndex(t, plugDir, indexPath, "1.0.0")
@@ -191,6 +192,26 @@ func TestPluginsClientSettingsLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, prefs.ReviewWrites)
 	assert.True(t, prefs.AllowAgentTools)
+
+	cfgBefore, err := env.settings.GetPluginConfig(ctx, "starter", "")
+	require.NoError(t, err)
+	assert.Equal(t, "starter", cfgBefore.Name)
+	assert.True(t, cfgBefore.GlobalEnabled)
+	require.Len(t, cfgBefore.Params, 1)
+	assert.Equal(t, "3", cfgBefore.Params[0].ValueJSON)
+	assert.False(t, cfgBefore.Params[0].IsOverridden)
+
+	cfgAfter, err := env.settings.SetPluginConfig(ctx, "starter", "", map[string]string{"retries": "7"}, nil, "")
+	require.NoError(t, err)
+	require.Len(t, cfgAfter.Params, 1)
+	assert.Equal(t, "7", cfgAfter.Params[0].ValueJSON)
+	assert.True(t, cfgAfter.Params[0].IsOverridden)
+
+	cfgReset, err := env.settings.SetPluginConfig(ctx, "starter", "", nil, []string{"retries"}, "")
+	require.NoError(t, err)
+	require.Len(t, cfgReset.Params, 1)
+	assert.Equal(t, "3", cfgReset.Params[0].ValueJSON)
+	assert.False(t, cfgReset.Params[0].IsOverridden)
 
 	upd, err := env.settings.UpdatePlugins(ctx, nil, true)
 	require.NoError(t, err)
@@ -320,6 +341,8 @@ func TestPluginsSettingsErrors(t *testing.T) {
 		{"ListPluginMarketplaces", func() error { _, err := settings.ListPluginMarketplaces(ctx); return err }},
 		{"AddPluginMarketplace", func() error { _, err := settings.AddPluginMarketplace(ctx, "http://invalid"); return err }},
 		{"RemovePluginMarketplace", func() error { return settings.RemovePluginMarketplace(ctx, "x") }},
+		{"GetPluginConfig", func() error { _, err := settings.GetPluginConfig(ctx, "x", ""); return err }},
+		{"SetPluginConfig", func() error { _, err := settings.SetPluginConfig(ctx, "x", "", nil, nil, ""); return err }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

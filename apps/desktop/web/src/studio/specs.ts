@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-// The project's specification, as /spec (the project-spec agent) writes
+// The project's specification, as /spec (the spec-writer skill) writes
 // it: .agents/specs/NNN-<name>.md in order of execution, and README.md,
 // the index (spec_040_studio STU-11, spec_057_spec_driven). The service
 // reads and checks it (ListSpecs, ReviewSpec); these are what the page

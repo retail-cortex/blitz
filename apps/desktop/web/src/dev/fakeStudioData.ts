@@ -11,7 +11,7 @@ import { fakeParam, sleep } from "./fakeHelpers";
 
 /** Agent files, by folder: the user's (~/.blitz/agents) and each workspace's (.agents/agents). */
 export const fakeAgentFiles = new Map<string, Map<string, MessageInitShape<typeof AgentFileSchema>>>();
-const builtinAgents = ["blitz", "qa", "planning-agent", "helios", "web-retriever", "model-judge", "agent-creator"];
+const builtinAgents = ["blitz", "coder", "qa", "helios", "web-retriever", "model-judge"];
 
 /** Returns and lazily seeds the agent directory for a workspace/scope. */
 export function agentFolder(workspace: string, scope: AgentScope): string {

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/retail-cortex/blitz/apps/cli/internal/tui"
+	"github.com/retail-cortex/blitz/pkg/client"
 	"github.com/retail-cortex/blitz/pkg/modelfacts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,4 +88,89 @@ func TestModelsServiceDown(t *testing.T) {
 	t.Cleanup(func() { startShared = inner })
 	_, err := runCLI(t, "models")
 	assert.ErrorContains(t, err, "service down")
+}
+
+func TestModelDeprecationFormattingAndColor(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name     string
+		model    client.ListedModel
+		wantSub  string
+		wantWarn bool
+		wantRed  bool
+	}{
+		{
+			name:    "retired model with replacement",
+			model:   client.ListedModel{ID: "gemini-4-argon", DeprecationDate: "2026-12-15", ReplacementModel: "gemini-4-carbon"},
+			wantSub: "retired 2026-12-15 -> gemini-4-carbon",
+			wantRed: true,
+		},
+		{
+			name:    "imminent model within 30 days",
+			model:   client.ListedModel{ID: "gpt-4o", DeprecationDate: "2027-01-14", ReplacementModel: "gpt-6-luna"},
+			wantSub: "deprecated 2027-01-14 -> gpt-6-luna",
+			wantRed: true,
+		},
+		{
+			name:     "upcoming model over 30 days away",
+			model:    client.ListedModel{ID: "gemini-3.1-flash-lite", DeprecationDate: "2027-05-07", ReplacementModel: "gemini-helium"},
+			wantSub:  "deprecated 2027-05-07 -> gemini-helium",
+			wantWarn: true,
+		},
+		{
+			name:     "deprecated without replacement",
+			model:    client.ListedModel{ID: "legacy", DeprecationDate: "2027-06-01"},
+			wantSub:  "deprecated 2027-06-01",
+			wantWarn: true,
+		},
+		{
+			name:    "active model",
+			model:   client.ListedModel{ID: "gemini-helium"},
+			wantSub: "",
+		},
+	}
+
+	prevColor := tui.ColorOn()
+	tui.SetColor(true, nil)
+	t.Cleanup(func() { tui.SetColor(prevColor, nil) })
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			about := modelAboutAt(tc.model, now)
+			if tc.wantSub == "" {
+				assert.Empty(t, about)
+				assert.Empty(t, deprecationANSI(tc.model.DeprecationDate, now))
+			} else {
+				assert.Contains(t, about, tc.wantSub)
+				gotANSI := deprecationANSI(tc.model.DeprecationDate, now)
+				if tc.wantRed {
+					assert.Equal(t, tui.Red, gotANSI)
+				} else if tc.wantWarn {
+					assert.Equal(t, tui.Yellow, gotANSI)
+				}
+			}
+		})
+	}
+
+	// With color disabled, deprecationANSI returns empty so piped output has no escapes.
+	tui.SetColor(false, nil)
+	assert.Empty(t, deprecationANSI("2026-12-15", now))
+	assert.Empty(t, deprecationANSI("2027-05-07", now))
+
+	// End-to-end `blitz models --color=always` emits ANSI color around deprecated rows.
+	home := isolate(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"object":"list","data":[{"id":"gemini-helium"},{"id":"gpt-4o"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".blitz"), 0o700))
+	settings := fmt.Sprintf("[llm]\nprovider = \"openai\"\n[llm.openai]\napi_key = \"sk-test\"\nbase_url = %q\nmodels = [\"gemini-helium\", \"gpt-4o\"]\n", srv.URL+"/v1")
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".blitz", ".env.toml"), []byte(settings), 0o600))
+
+	out, err := runCLI(t, "--color=always", "models", "openai")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "2027-01-14 -> gpt-6-luna")
+	assert.Contains(t, out, "\033[31m")
 }

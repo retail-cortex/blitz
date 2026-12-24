@@ -117,7 +117,7 @@ function Section({
 
 /** Speech models to suggest for [audio] model: Gemini's and OpenAI's. */
 const speechModels = ["gemini/gemini-2.5-flash-preview-tts", "gemini/gemini-2.5-pro-preview-tts", "openai/gpt-4o-mini-tts", "openai/tts-1-hd"];
-const imageModels = ["gemini/gemini-3.1-flash-image", "gemini/gemini-3.1-flash-lite-image", "gemini/gemini-3-pro-image"];
+const imageModels = ["gemini/gemini-nano-banana-3", "gemini/gemini-nano-banana-2.1", "gemini/gemini-3.1-flash-image", "gemini/gemini-3.1-flash-lite-image", "gemini/gemini-3-pro-image"];
 
 /** The reserved browser profile that browses signed out (spec_049_browser_profiles BP-03e). */
 export const anonymousProfile = "anonymous";
@@ -359,7 +359,7 @@ export function WorkspaceSettingsForm({
                 />
                 <datalist id={`${id}-image`}>
                   {/* The image models the providers list (the organization's too), then Gemini's. */}
-                  {[...new Set([...catalog.all.filter((m) => /image/i.test(m)), ...imageModels])].map((m) => (
+                  {[...new Set([...catalog.all.filter((m) => /image|nano-banana|imagen/i.test(m)), ...imageModels])].map((m) => (
                     <option key={m} value={m} />
                   ))}
                 </datalist>

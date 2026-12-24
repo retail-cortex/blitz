@@ -36,11 +36,13 @@ func TestListModelsWorkspaceMenuAndMetadata(t *testing.T) {
 		return []runtime.ProviderModels{{
 			Provider: "gemini",
 			Models: []runtime.ListedModel{{
-				ID:          "gemini-2.5-pro",
-				DisplayName: "Gemini 2.5 Pro",
-				Default:     true,
-				Caps:        &enterprise.Capabilities{Tools: true, Images: true, Thinking: true, Context: 128000},
-				Price:       &config.ModelPrice{InputPerMTok: 1.25, OutputPerMTok: 5.0},
+				ID:               "gemini-2.5-pro",
+				DisplayName:      "Gemini 2.5 Pro",
+				Default:          true,
+				Caps:             &enterprise.Capabilities{Tools: true, Images: true, Thinking: true, Context: 128000},
+				Price:            &config.ModelPrice{InputPerMTok: 1.25, OutputPerMTok: 5.0},
+				DeprecationDate:  "2026-12-01",
+				ReplacementModel: "gemini-3.1-pro-preview",
 			}},
 		}}
 	}
@@ -63,6 +65,8 @@ func TestListModelsWorkspaceMenuAndMetadata(t *testing.T) {
 	assert.True(t, m.HasPrice)
 	assert.InDelta(t, 1.25, m.InputPerMtok, 1e-6)
 	assert.InDelta(t, 5.0, m.OutputPerMtok, 1e-6)
+	assert.Equal(t, "2026-12-01", m.DeprecationDate)
+	assert.Equal(t, "gemini-3.1-pro-preview", m.ReplacementModel)
 }
 
 func TestCheckApiKeyWorkspaceScope(t *testing.T) {

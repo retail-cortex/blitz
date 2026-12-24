@@ -13,6 +13,7 @@ import {
   mdiCheckCircleOutline,
   mdiClockOutline,
   mdiCloseCircleOutline,
+  mdiDeleteOutline,
   mdiFileCompare,
   mdiLoading,
   mdiPlus,
@@ -78,12 +79,12 @@ export function SiftRunsPane({
   /** Optional run ID to focus immediately (e.g. from Status Bar pill or completion alert). */
   initialRunId?: string;
   /** Opens SiftConfigPanel to start a new run. */
-  onConfigure?: (target: string) => void;
+  onConfigure?: (target: string, mode?: string) => void;
   /** Called after applying a node and reloading workspace agent files. */
   onApplied?: () => void;
 }) {
   const snack = useSnackbar();
-  const { runs, events, stop, refresh } = useSiftRuns(workspace);
+  const { runs, events, stop, remove, refresh } = useSiftRuns(workspace);
   const [selectedRunId, setSelectedRunId] = useState(initialRunId);
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
   const [diff, setDiff] = useState<GetSelfImproveDiffResponse | null>(null);
@@ -92,6 +93,8 @@ export function SiftRunsPane({
   const [stopping, setStopping] = useState(false);
   const [confirmApply, setConfirmApply] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<SelfImproveRun | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (initialRunId) setSelectedRunId(initialRunId);
@@ -177,6 +180,23 @@ export function SiftRunsPane({
     }
   };
 
+  const handleDelete = async () => {
+    if (!confirmDelete || deleting) return;
+    const targetRun = confirmDelete;
+    const wasActive = isSiftRunActive(targetRun);
+    setConfirmDelete(null);
+    setDeleting(true);
+    try {
+      await remove(targetRun.runId, wasActive);
+      if (selectedRunId === targetRun.runId) setSelectedRunId("");
+      snack(t("desktop.sift.deleted_toast", { run: targetRun.runId }));
+    } catch (e) {
+      snack(message(e), { error: true });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const selectedNode = selectedRun?.nodes.find((n) => n.id === selectedNodeId);
   const parsedFiles = diff?.diff ? parseDiff(diff.diff) : [];
 
@@ -186,7 +206,7 @@ export function SiftRunsPane({
         <div className="row side-head">
           <span className="t-title-sm spacer">{t("desktop.sift.runs_title")}</span>
           {onConfigure && (
-            <Button small variant="tonal" icon={mdiPlus} onClick={() => onConfigure("habits")}>
+            <Button small variant="tonal" icon={mdiPlus} onClick={() => onConfigure("code", "code")}>
               {t("desktop.sift.new_run")}
             </Button>
           )}
@@ -204,17 +224,20 @@ export function SiftRunsPane({
             const spent = (r.cost?.totalUsd ?? 0).toFixed(2);
             const cap = (r.cost?.maxCostUsd ?? r.settings?.maxCostUsd ?? 5).toFixed(2);
             return (
-              <button key={r.runId} type="button" className="list-item" onClick={() => setSelectedRunId(r.runId)}>
-                <Icon path={going ? mdiLoading : r.status === "failed" ? mdiCloseCircleOutline : mdiAutoFix} spin={going} className={r.status === "failed" ? "error-text" : undefined} />
-                <span className="lines spacer">
-                  <span className="ellipsis">
-                    <span className="mono">{r.target || "habits"}</span> · {r.runId}
+              <div key={r.runId} className="row sift-run-row" style={{ gap: 4 }}>
+                <button type="button" className="list-item spacer" onClick={() => setSelectedRunId(r.runId)}>
+                  <Icon path={going ? mdiLoading : r.status === "failed" ? mdiCloseCircleOutline : mdiAutoFix} spin={going} className={r.status === "failed" ? "error-text" : undefined} />
+                  <span className="lines spacer">
+                    <span className="ellipsis">
+                      <span className="mono">{r.target || "habits"}</span> · {r.runId}
+                    </span>
+                    <small className="ellipsis">
+                      {[going ? t("desktop.sift.active_badge") : "", phaseLabel(ev?.phase || r.status), `${r.nodes.length}/${r.settings?.maxNodes || 12}`, `$${spent}/$${cap}`].filter(Boolean).join(" · ")}
+                    </small>
                   </span>
-                  <small className="ellipsis">
-                    {[going ? t("desktop.sift.active_badge") : "", phaseLabel(ev?.phase || r.status), `${r.nodes.length}/${r.settings?.maxNodes || 12}`, `$${spent}/$${cap}`].filter(Boolean).join(" · ")}
-                  </small>
-                </span>
-              </button>
+                </button>
+                <IconButton small icon={mdiDeleteOutline} label={`${t("desktop.sift.delete_run")} ${r.runId}`} disabled={deleting} onClick={() => setConfirmDelete(r)} />
+              </div>
             );
           })}
         </div>
@@ -237,6 +260,7 @@ export function SiftRunsPane({
                   {stopping ? t("desktop.sift.stopping") : t("desktop.sift.stop")}
                 </Button>
               )}
+              <IconButton small icon={mdiDeleteOutline} label={t("desktop.sift.delete_run")} disabled={deleting} onClick={() => setConfirmDelete(selectedRun)} />
             </div>
 
             <div className="card outlined row wrap mono t-body-sm" style={{ gap: 14 }}>
@@ -371,6 +395,23 @@ export function SiftRunsPane({
               node: selectedNodeId,
               branch: diff?.branch || selectedNode?.branch || "",
               files: (diff?.changedFiles ?? selectedNode?.changedFiles ?? []).join(", ") || "—",
+            })}
+          </p>
+        </ConfirmDialog>
+      )}
+      {confirmDelete && (
+        <ConfirmDialog
+          title={t("desktop.sift.delete_confirm_title", { run: confirmDelete.runId })}
+          icon={mdiDeleteOutline}
+          danger
+          confirm={t(isSiftRunActive(confirmDelete) ? "desktop.sift.delete_active_btn" : "desktop.sift.delete_confirm_btn")}
+          onConfirm={() => void handleDelete()}
+          onClose={() => setConfirmDelete(null)}
+        >
+          <p>
+            {t(isSiftRunActive(confirmDelete) ? "desktop.sift.delete_confirm_active" : "desktop.sift.delete_confirm_body", {
+              run: confirmDelete.runId,
+              target: confirmDelete.target || "habits",
             })}
           </p>
         </ConfirmDialog>

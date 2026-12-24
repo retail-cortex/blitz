@@ -4,11 +4,14 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
+	"time"
 
+	"github.com/retail-cortex/blitz/apps/cli/internal/tui"
 	"github.com/retail-cortex/blitz/pkg/client"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/i18n"
@@ -60,19 +63,32 @@ func newModelsCommand(g *globalFlags) *cobra.Command {
 				if pm.Note != "" {
 					fmt.Fprintf(out, "  (%s)\n", pm.Note)
 				}
-				tw := tabwriter.NewWriter(out, 2, 4, 2, ' ', 0)
-				for _, m := range pm.Models {
+				var buf bytes.Buffer
+				tw := tabwriter.NewWriter(&buf, 2, 4, 2, ' ', 0)
+				now := time.Now()
+				colors := make([]string, len(pm.Models))
+				for i, m := range pm.Models {
 					price := "-"
 					if m.HasPrice {
 						price = i18n.T("model.cli_price", "input", fmt.Sprintf("$%.2f", m.InputPerMTok), "output", fmt.Sprintf("$%.2f", m.OutputPerMTok))
 					}
 					line := fmt.Sprintf("  %s/%s\t%s", pm.Provider, m.ID, price)
-					if about := modelAbout(m); about != "" {
+					if about := modelAboutAt(m, now); about != "" {
 						line += "\t" + about
 					}
+					colors[i] = deprecationANSI(m.DeprecationDate, now)
 					fmt.Fprintln(tw, line)
 				}
 				tw.Flush()
+				if len(pm.Models) > 0 {
+					for i, line := range strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n") {
+						if i < len(colors) && colors[i] != "" {
+							fmt.Fprintf(out, "%s%s%s\n", colors[i], line, tui.Reset)
+						} else {
+							fmt.Fprintln(out, line)
+						}
+					}
+				}
 				fmt.Fprintln(out)
 			}
 			if failed > 0 {
@@ -111,8 +127,12 @@ func newModelsForgetCommand() *cobra.Command {
 }
 
 // modelAbout is what the organization says of one of its models (EN-21):
-// its name, whether it's the default, and what it can do.
+// its name, whether it's the default, what it can do, and any deprecation date.
 func modelAbout(m client.ListedModel) string {
+	return modelAboutAt(m, time.Now())
+}
+
+func modelAboutAt(m client.ListedModel, now time.Time) string {
 	var parts []string
 	if m.DisplayName != "" && m.DisplayName != m.ID {
 		parts = append(parts, m.DisplayName)
@@ -137,5 +157,34 @@ func modelAbout(m client.ListedModel) string {
 			parts = append(parts, strings.Join(can, ", "))
 		}
 	}
+	if notice := deprecationNotice(m.DeprecationDate, m.ReplacementModel, now); notice != "" {
+		parts = append(parts, notice)
+	}
 	return strings.Join(parts, " · ")
+}
+
+func deprecationNotice(date, replacement string, now time.Time) string {
+	date = strings.TrimSpace(date)
+	if date == "" {
+		return ""
+	}
+	label := "deprecated " + date
+	if config.IsRetired(date, now) {
+		label = "retired " + date
+	}
+	if replacement != "" {
+		label += " -> " + replacement
+	}
+	return label
+}
+
+func deprecationANSI(date string, now time.Time) string {
+	switch config.DeprecationSeverity(date, now) {
+	case config.DeprecationWarn:
+		return tui.Yellow
+	case config.DeprecationDanger:
+		return tui.Red
+	default:
+		return ""
+	}
 }

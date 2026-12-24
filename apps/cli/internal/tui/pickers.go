@@ -9,8 +9,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/retail-cortex/blitz/pkg/api"
+	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/i18n"
 )
 
@@ -48,18 +50,23 @@ func pickModel(ctx context.Context, app *App, refresh bool) (string, bool) {
 	current := currentModelRef(app)
 	refs := []string{current}
 	detail := map[string]string{current: i18n.T("picker.model_current")}
+	tone := map[string]string{}
 	seen := map[string]bool{current: true}
+	now := time.Now()
 	if list, err := app.Workspace.ListModels(ctx, refresh); err == nil {
 		for _, pm := range list.Providers {
 			for _, m := range pm.Models {
 				r := m.Ref(pm.Provider)
+				if sev := config.DeprecationSeverity(m.DeprecationDate, now); sev != "" {
+					tone[r] = sev
+				}
 				if seen[r] {
-					detail[r] = i18n.T("picker.model_current") + " · " + modelDetail(pm.Provider, m)
+					detail[r] = i18n.T("picker.model_current") + " · " + modelDetailAt(pm.Provider, m, now)
 					continue
 				}
 				seen[r] = true
 				refs = append(refs, r)
-				detail[r] = modelDetail(pm.Provider, m)
+				detail[r] = modelDetailAt(pm.Provider, m, now)
 			}
 		}
 	} else {
@@ -84,7 +91,7 @@ func pickModel(ctx context.Context, app *App, refresh bool) (string, bool) {
 	refs = append(refs, more...)
 	items := make([]PickItem, len(refs))
 	for i, r := range refs {
-		items[i] = PickItem{Label: r, Detail: detail[r]}
+		items[i] = PickItem{Label: r, Detail: detail[r], Tone: tone[r]}
 	}
 	i, err := p.Pick(ctx, i18n.T("picker.model"), items, 0)
 	if err != nil || i == 0 { // the current one: just show it
@@ -107,9 +114,13 @@ func currentModelRef(app *App) string {
 }
 
 // modelDetail is a listed model's line: its provider, price per million
-// tokens in and out, context window, and "no tools" when it can't call
-// them (spec_061_models MOD-12).
+// tokens in and out, context window, "no tools" when it can't call them,
+// and any deprecation notice (spec_061_models MOD-12).
 func modelDetail(provider string, m api.ListedModel) string {
+	return modelDetailAt(provider, m, time.Now())
+}
+
+func modelDetailAt(provider string, m api.ListedModel, now time.Time) string {
 	parts := []string{provider}
 	if m.DisplayName != "" && m.DisplayName != m.ID {
 		parts = append(parts, m.DisplayName)
@@ -123,7 +134,25 @@ func modelDetail(provider string, m api.ListedModel) string {
 	if m.Context > 0 && !m.Tools {
 		parts = append(parts, i18n.T("picker.model_no_tools"))
 	}
+	if notice := deprecationNotice(m.DeprecationDate, m.ReplacementModel, now); notice != "" {
+		parts = append(parts, notice)
+	}
 	return strings.Join(parts, " · ")
+}
+
+func deprecationNotice(date, replacement string, now time.Time) string {
+	date = strings.TrimSpace(date)
+	if date == "" {
+		return ""
+	}
+	label := "deprecated " + date
+	if config.IsRetired(date, now) {
+		label = "retired " + date
+	}
+	if replacement != "" {
+		label += " -> " + replacement
+	}
+	return label
 }
 
 // contextText is a context window as people say it: 128K, 1M, 2.5M.
@@ -201,13 +230,19 @@ func printModels(ctx context.Context, app *App, refresh bool) {
 		fmt.Printf("%s%s%s\n", Dim, i18n.T("model.list_failed", "error", safe(err.Error())), Reset)
 		return
 	}
+	now := time.Now()
 	for _, pm := range list.Providers {
 		fmt.Printf("\n%s%s%s\n", Bold, safe(pm.Provider), Reset)
 		if pm.Error != "" {
 			fmt.Printf("  %s%s%s\n", Yellow, safe(pm.Error), Reset)
 		}
 		for _, m := range pm.Models {
-			fmt.Printf("  %s  %s%s%s\n", safe(m.Ref(pm.Provider)), Dim, safe(modelDetail(pm.Provider, m)), Reset)
+			detail := safe(modelDetailAt(pm.Provider, m, now))
+			if tc := toneColor(config.DeprecationSeverity(m.DeprecationDate, now)); tc != "" {
+				fmt.Printf("  %s%s%s  %s%s%s\n", tc, safe(m.Ref(pm.Provider)), Reset, tc, detail, Reset)
+			} else {
+				fmt.Printf("  %s  %s%s%s\n", safe(m.Ref(pm.Provider)), Dim, detail, Reset)
+			}
 		}
 	}
 	if len(list.NotSetUp) > 0 {

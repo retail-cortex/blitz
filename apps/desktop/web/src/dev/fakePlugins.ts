@@ -55,6 +55,7 @@ interface FakePluginRecord {
   mcpServers: string[];
   summary: string[];
   cli?: FakeCLI;
+  configParams?: { key: string; displayName: string; description: string; type: string; defaultValueJson: string; listValues: string[] }[];
   problem: string;
 }
 
@@ -126,6 +127,11 @@ const initialPlugins: FakePluginRecord[] = [
       ],
     },
     problem: "",
+    configParams: [
+      { key: "strict", displayName: "Strict Mode", description: "Fail on missing doc comments", type: "boolean", defaultValueJson: "false", listValues: [] },
+      { key: "max_depth", displayName: "Max Depth", description: "Directory scan depth", type: "number", defaultValueJson: "3", listValues: [] },
+      { key: "profile", displayName: "Target Profile", description: "Formatting preset", type: "select", defaultValueJson: "\"standard\"", listValues: ["standard", "strict"] },
+    ],
   },
   {
     name: "go-scaffold",
@@ -229,12 +235,49 @@ function toReview(p: FakePluginRecord) {
   };
 }
 
+const fakePluginValues = new Map<string, Record<string, string>>();
+const fakePluginWsEnabled = new Map<string, string>();
+
+function fakeParamScopeKey(workspace: string, name: string): string {
+  return `${workspace}::${name}`;
+}
+
+function buildFakePluginConfig(name: string, workspace: string) {
+  const p = findPlugin(name);
+  const globalVals = fakePluginValues.get(fakeParamScopeKey("", name)) ?? {};
+  const wsVals = workspace ? (fakePluginValues.get(fakeParamScopeKey(workspace, name)) ?? {}) : {};
+  const params = (p.configParams ?? []).map((spec) => {
+    const inheritedValueJson = workspace ? (globalVals[spec.key] ?? spec.defaultValueJson) : spec.defaultValueJson;
+    const scopeVals = workspace ? wsVals : globalVals;
+    const isOverridden = Object.prototype.hasOwnProperty.call(scopeVals, spec.key);
+    const valueJson = isOverridden ? scopeVals[spec.key] : inheritedValueJson;
+    return {
+      key: spec.key,
+      displayName: spec.displayName,
+      description: spec.description,
+      type: spec.type,
+      defaultValueJson: spec.defaultValueJson,
+      listValues: spec.listValues,
+      valueJson,
+      inheritedValueJson,
+      isOverridden,
+    };
+  });
+  return {
+    name: p.name,
+    params,
+    workspaceEnabled: workspace ? (fakePluginWsEnabled.get(fakeParamScopeKey(workspace, name)) ?? "inherit") : "inherit",
+    globalEnabled: p.enabled,
+  };
+}
+
 function toInstalled(p: FakePluginRecord) {
   return {
     ...toReview(p),
     enabled: p.enabled,
     installed: now(),
     problem: p.problem,
+    configParams: buildFakePluginConfig(p.name, "").params,
   };
 }
 
@@ -386,6 +429,17 @@ export function fakeConfigPluginHandlers(): Partial<ServiceImpl<typeof ConfigSer
       if (idx < 0) throw new ConnectError(`marketplace "${name}" not found`, Code.NotFound);
       fakeMarketplaces.splice(idx, 1);
       return {};
+    },
+    getPluginConfig: ({ name, workspace }) => buildFakePluginConfig(name, workspace),
+    setPluginConfig: ({ name, workspace, valuesJson, resetKeys, workspaceEnabled }) => {
+      findPlugin(name);
+      const scopeKey = fakeParamScopeKey(workspace, name);
+      const cur = { ...(fakePluginValues.get(scopeKey) ?? {}) };
+      for (const k of resetKeys) delete cur[k];
+      for (const [k, v] of Object.entries(valuesJson)) cur[k] = v;
+      fakePluginValues.set(scopeKey, cur);
+      if (workspace && workspaceEnabled) fakePluginWsEnabled.set(scopeKey, workspaceEnabled);
+      return buildFakePluginConfig(name, workspace);
     },
   };
 }

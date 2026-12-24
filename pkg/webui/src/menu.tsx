@@ -174,7 +174,7 @@ function MenuRow({ it, onPick }: { it: MenuItem; onPick: () => void }) {
     <button
       type="button"
       role="menuitem"
-      className={`menu-item ${it.on ? "on" : ""}`}
+      className={["menu-item", it.on ? "on" : "", it.tone ? `is-${it.tone}` : ""].filter(Boolean).join(" ")}
       disabled={it.disabled}
       style={it.danger ? { color: "var(--md-error)" } : undefined}
       onClick={() => {

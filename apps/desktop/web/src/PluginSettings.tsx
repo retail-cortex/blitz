@@ -6,8 +6,8 @@
 // Implements: DESK-12, DSK-126, PLG-55
 
 import { useCallback, useEffect, useState } from "react";
-import { mdiAlertCircleOutline, mdiRefresh } from "@mdi/js";
-import { Button, Icon, useSnackbar } from "@blitz/webui";
+import { mdiAlertCircleOutline, mdiPackageVariantClosed, mdiRefresh, mdiStoreOutline, mdiTuneVariant } from "@mdi/js";
+import { Button, Chip, Icon, Tabs, useSnackbar } from "@blitz/webui";
 import { config } from "./api";
 import { message } from "./errors";
 import { configChanged } from "./events";
@@ -15,6 +15,7 @@ import type { InstalledPlugin, PluginMarketplace } from "./gen/blitz/v1/config_p
 import type { PluginReview } from "./gen/blitz/v1/workspace_pb";
 import { t, tn } from "./i18n";
 import { InstalledPluginCard } from "./InstalledPluginCard";
+import { PluginConfigForm } from "./PluginConfigForm";
 import { PluginTrustDialog } from "./PluginDialog";
 import { InstallPreviewDialog, InstallSourceSection, PluginMarketplacesSection } from "./PluginMarketplacesSection";
 
@@ -153,7 +154,13 @@ function updatePluginsAction(act: ReturnType<typeof usePluginSettings>["act"], n
   });
 }
 
-function InstalledPluginsSection({ state }: { state: ReturnType<typeof usePluginSettings> }) {
+function InstalledPluginsSection({
+  state,
+  onConfigure,
+}: {
+  state: ReturnType<typeof usePluginSettings>;
+  onConfigure: (name: string) => void;
+}) {
   const { plugins, busy, orgPluginsOff, expanded, toggleExpand, act, openReview } = state;
   const setEnabled = (name: string, enabled: boolean) =>
     void act(async () => {
@@ -198,6 +205,7 @@ function InstalledPluginsSection({ state }: { state: ReturnType<typeof usePlugin
               orgDisabled={orgPluginsOff}
               expanded={!!expanded[p.name]}
               onToggleExpand={() => toggleExpand(p.name)}
+              onConfigure={() => onConfigure(p.name)}
               onToggleEnabled={(on) => setEnabled(p.name, on)}
               onReview={() => void openReview(p.name)}
               onRevoke={() => revoke(p.name)}
@@ -213,13 +221,50 @@ function InstalledPluginsSection({ state }: { state: ReturnType<typeof usePlugin
   );
 }
 
+type PluginSettingsTab = "installed" | "settings" | "marketplaces";
+
+function PluginSettingsTabPane({
+  plugins,
+  selectedPlugin,
+  onSelectPlugin,
+}: {
+  plugins: InstalledPlugin[];
+  selectedPlugin: string;
+  onSelectPlugin: (name: string) => void;
+}) {
+  const configurable = plugins.filter((p) => p.configParams.length > 0);
+  const current = configurable.find((p) => p.name === selectedPlugin) ?? configurable[0];
+  return (
+    <section className="stack" style={{ gap: 12 }}>
+      <p className="t-body-sm muted">{t("desktop.settings.plugins.settings_intro")}</p>
+      {configurable.length === 0 ? (
+        <p className="t-body-sm muted">{t("desktop.settings.plugins.settings_none")}</p>
+      ) : (
+        <>
+          <div className="row wrap" style={{ gap: 6 }}>
+            {configurable.map((p) => (
+              <Chip key={p.name} selected={current?.name === p.name} onClick={() => onSelectPlugin(p.name)}>
+                {p.name}
+              </Chip>
+            ))}
+          </div>
+          {current && <PluginConfigForm key={current.name} pluginName={current.name} />}
+        </>
+      )}
+    </section>
+  );
+}
+
 /**
- * Settings › Resources › Plugins (spec_033_plugins PLG-55; spec_024_desktop DSK-126):
+ * Settings › Plugins (spec_033_plugins PLG-55, PLG-56; spec_024_desktop DSK-126):
  * install, enable/disable, update, remove, review/trust/revoke plugins, configure
- * `review_writes` and `allow_agent_tools` switches, and manage marketplaces.
+ * `review_writes`, `allow_agent_tools`, and dynamic `config-parameters.json`
+ * settings (`plugins.<name>.<key>`), and manage marketplaces.
  */
 export function PluginSettings() {
   const state = usePluginSettings();
+  const [tab, setTab] = useState<PluginSettingsTab>("installed");
+  const [selectedPlugin, setSelectedPlugin] = useState("");
   const addMarketplace = () =>
     void state.act(async () => {
       const res = await config.addPluginMarketplace({ url: state.marketUrl.trim() });
@@ -251,23 +296,46 @@ export function PluginSettings() {
           onConfirm={() => void state.confirmInstall()}
         />
       )}
-      <InstalledPluginsSection state={state} />
-      <InstallSourceSection
-        value={state.installSource}
-        disabled={state.busy || state.orgPluginsOff}
-        onChange={state.setInstallSource}
-        onPreview={() => void state.previewInstall(state.installSource)}
+      <Tabs<PluginSettingsTab>
+        label={t("desktop.settings.entry.plugins")}
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { value: "installed", label: t("desktop.settings.plugins.tab_installed"), icon: mdiPackageVariantClosed },
+          { value: "settings", label: t("desktop.settings.plugins.tab_settings"), icon: mdiTuneVariant },
+          { value: "marketplaces", label: t("desktop.settings.plugins.tab_marketplaces"), icon: mdiStoreOutline },
+        ]}
       />
-      <PluginMarketplacesSection
-        marketplaces={state.marketplaces}
-        marketUrl={state.marketUrl}
-        busy={state.busy}
-        orgDisabled={state.orgPluginsOff}
-        onMarketUrlChange={state.setMarketUrl}
-        onAdd={addMarketplace}
-        onRemove={removeMarketplace}
-        onInstall={(source) => void state.previewInstall(source)}
-      />
+      {tab === "installed" && (
+        <>
+          <InstalledPluginsSection
+            state={state}
+            onConfigure={(name) => {
+              setSelectedPlugin(name);
+              setTab("settings");
+            }}
+          />
+          <InstallSourceSection
+            value={state.installSource}
+            disabled={state.busy || state.orgPluginsOff}
+            onChange={state.setInstallSource}
+            onPreview={() => void state.previewInstall(state.installSource)}
+          />
+        </>
+      )}
+      {tab === "settings" && <PluginSettingsTabPane plugins={state.plugins} selectedPlugin={selectedPlugin} onSelectPlugin={setSelectedPlugin} />}
+      {tab === "marketplaces" && (
+        <PluginMarketplacesSection
+          marketplaces={state.marketplaces}
+          marketUrl={state.marketUrl}
+          busy={state.busy}
+          orgDisabled={state.orgPluginsOff}
+          onMarketUrlChange={state.setMarketUrl}
+          onAdd={addMarketplace}
+          onRemove={removeMarketplace}
+          onInstall={(source) => void state.previewInstall(source)}
+        />
+      )}
     </div>
   );
 }

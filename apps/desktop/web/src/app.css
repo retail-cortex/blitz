@@ -195,10 +195,12 @@
 .menubar-badge { margin-left: 2px; background: var(--md-primary); color: var(--md-on-primary); }
 .menubar-badge.waiting { background: var(--md-error); color: var(--md-on-error); }
 .menubar-dot { flex: none; width: 7px; height: 7px; margin-left: 2px; border-radius: 50%; background: var(--md-error); }
+.menubar-ws-label { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menubar-ws-settings { position: relative; display: inline-flex; align-items: center; flex: none; }
+.menubar-ws-settings .menubar-dot { position: absolute; top: 6px; right: 6px; margin-left: 0; pointer-events: none; }
 /* The search fills the room between the menus and the icons at the right. */
 .menubar .toolbar-search { margin: 0 4px 0 8px; flex: 1 1 auto; width: auto; min-width: 40px; }
 .menubar-menu { min-width: 260px; max-width: min(420px, calc(100vw - 32px)); }
-.studio-menu { min-width: 220px; max-width: min(320px, calc(100vw - 32px)); }
 .title-edit { opacity: 0; color: var(--md-on-surface-variant); transition: opacity 0.1s; }
 .session-title:hover .title-edit { opacity: 1; }
 
@@ -718,6 +720,16 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 }
 .setting { display: flex; align-items: center; gap: 24px; padding: 16px 0; border-bottom: 1px solid var(--md-outline-variant); }
 .setting > .stack { flex: 1; min-width: 200px; }
+/* Categorized settings cards (Appearance): clean group title, divider between rows, none after the last. */
+.settings-group { padding: 12px 16px 4px; }
+.settings-group-title { margin: 0 0 4px; color: var(--md-on-surface-variant); text-transform: uppercase; letter-spacing: 0.04em; }
+.settings-group .setting { padding: 12px 0; }
+.settings-group .setting:last-child { border-bottom: none; }
+/* Permissions: read-only defaults row and hover/click info tooltip. */
+.perm-builtin-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.perm-builtin-label { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.perm-tip-wrap { position: relative; display: inline-flex; align-items: center; }
+.perm-tooltip { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: min(440px, 72vw); padding: 10px 12px; border-radius: var(--r-md); background: var(--md-surface-container-highest); color: var(--md-on-surface); border: 1px solid var(--md-outline-variant); box-shadow: var(--elev-2); line-height: 1.45; white-space: normal; }
 /* A control takes what it needs, up to about half the row; a long value
    (a path) wraps inside it rather than squeezing the description. */
 .setting-control { flex: 0 1 auto; min-width: 0; max-width: 55%; }
@@ -1385,11 +1397,8 @@ fieldset.rule-form { border: none; margin: 0; padding: 0; min-width: 0; }
 .studio-drawer .settings { height: 100%; min-height: 0; gap: 24px; }
 .studio-drawer .settings-pane { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
 /* Resources: its tabs on top, the tab's pane in the rest of the height (not all of it). */
-.studio-drawer .settings-pane.studio-resources > :is(.tabs, .agents-switch) { flex: none; }
-.studio-drawer .settings-pane.studio-resources > :not(.tabs, .agents-switch) { flex: 1; min-height: 0; height: auto; }
-/* Agents' two tabs (Agents, Evals), under Resources' tabs, in Studio and Settings. */
-.agents-switch { padding: 12px 12px 4px; }
-.settings-pane > .tabs + .agents-switch { padding-top: 0; }
+.studio-drawer .settings-pane.studio-resources > .tabs { flex: none; }
+.studio-drawer .settings-pane.studio-resources > :not(.tabs) { flex: 1; min-height: 0; height: auto; }
 /* The editor answers to its pane, not the window: in a narrow pane (the
    Agents view beside a wide chat, Settings on a small screen) the list
    goes above the form, and then the form's pairs become one column. */
@@ -1880,6 +1889,16 @@ fieldset.rule-form { border: none; margin: 0; padding: 0; min-width: 0; }
 .sift-badge-best { background-color: color-mix(in srgb, var(--md-primary) 16%, transparent); color: var(--md-primary); }
 .sift-badge-judge { background-color: color-mix(in srgb, var(--md-tertiary) 16%, transparent); color: var(--md-tertiary); }
 .sb-sift { color: var(--md-primary); }
+.sift-run-row { align-items: center; }
+.sift-run-row .list-item { min-width: 0; }
+.sift-tree-picker { padding: 8px; }
+.sift-tree-scroll { max-height: 210px; overflow: auto; }
+.sift-tree-row { cursor: default; gap: 4px; }
+.sift-tree-row.is-locked { opacity: 0.55; }
+.sift-tree-chevron { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--md-on-surface-variant); cursor: pointer; flex: none; }
+.sift-tree-chevron-spacer { width: 18px; flex: none; }
+.sift-tree-check-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1; cursor: pointer; }
+.sift-tree-row.is-locked .sift-tree-check-label { cursor: not-allowed; }
 .eval-filters { margin-bottom: 6px; align-items: center; }
 
 /* Scratch Pad & Typed Scratch Files (SCR-01..SCR-13). */

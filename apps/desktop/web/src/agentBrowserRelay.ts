@@ -48,8 +48,11 @@ export function relayEnds(dir: string, showTab: (id: string) => void): RelayEnds
     openFile: (path, line) => openFile({ dir, path, line: line || undefined }),
     openView: (view) => {
       const [where, section] = view.split(":", 2);
-      // Updates are About's (Settings › System › About).
-      if (where === "settings") return openSettings({ section: section === "updates" ? "about" : section });
+      // Updates are About's (Settings › About); workspaces open Studio › Settings.
+      if (where === "settings") {
+        if (section === "workspaces") return showView({ dir, view: "studio", studio: "settings" });
+        return openSettings({ section: section === "updates" ? "about" : section });
+      }
       if (where === "studio") return showView({ dir, view: "studio", studio: section === "jobs" ? "workers" : section });
       if (view === "changes" || view === "processes" || view === "pictures") return showView({ dir, view });
     },

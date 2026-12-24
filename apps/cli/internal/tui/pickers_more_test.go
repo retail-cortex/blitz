@@ -287,6 +287,73 @@ func TestModelPickerListsEveryProvidersModels(t *testing.T) {
 	assert.Contains(t, out, "Not set up yet: anthropic")
 }
 
+func TestModelPickerAndDetailDeprecationTones(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+	retired := api.ListedModel{ID: "gemini-4-argon", DeprecationDate: "2026-12-15", ReplacementModel: "gemini-4-carbon"}
+	upcoming := api.ListedModel{ID: "gemini-3.1-flash-lite", DeprecationDate: "2027-05-07", ReplacementModel: "gemini-helium"}
+	active := api.ListedModel{ID: "gemini-helium"}
+
+	assert.Contains(t, modelDetailAt("gemini", retired, now), "retired 2026-12-15 -> gemini-4-carbon")
+	assert.Contains(t, modelDetailAt("gemini", upcoming, now), "deprecated 2027-05-07 -> gemini-helium")
+	assert.NotContains(t, modelDetailAt("gemini", active, now), "deprecated")
+	assert.NotContains(t, modelDetailAt("gemini", active, now), "retired")
+
+	// Picker renders yellow for "warn" and red for "danger".
+	prevColor := ColorOn()
+	SetColor(true, nil)
+	t.Cleanup(func() { SetColor(prevColor, nil) })
+
+	st := newPickState([]PickItem{
+		{Label: "gemini/gemini-helium", Detail: "gemini"},
+		{Label: "gemini/gemini-3.1-flash-lite", Detail: "deprecated 2027-05-07 -> gemini-helium", Tone: config.DeprecationWarn},
+		{Label: "gemini/gemini-4-argon", Detail: "retired 2026-12-15 -> gemini-4-carbon", Tone: config.DeprecationDanger},
+	}, 2)
+	var sb strings.Builder
+	st.render(&sb, "Model", 120)
+	rendered := sb.String()
+	assert.Contains(t, rendered, Yellow+"gemini/gemini-3.1-flash-lite")
+	assert.Contains(t, rendered, Red+Bold+"❯ ")
+
+	var numbered string
+	_, err := pickByNumber(context.Background(), func(_ context.Context, s string) (string, error) {
+		numbered = s
+		return "1", nil
+	}, "Model", st.items, 0)
+	require.NoError(t, err)
+	assert.Contains(t, numbered, Yellow+"gemini/gemini-3.1-flash-lite")
+	assert.Contains(t, numbered, Red+"gemini/gemini-4-argon")
+
+	// Full /model picker and printModels color deprecated entries.
+	app, s := stubApp(t, "")
+	f, keys := pickTerminal(t)
+	app.Input = f.in
+	s.listModels = func(bool) (api.ModelList, error) {
+		return api.ModelList{
+			Providers: []api.ProviderModels{{
+				Provider: "gemini",
+				Models: []api.ListedModel{
+					{ID: "gemini-helium"},
+					{ID: "gemini-3.1-flash-lite", DeprecationDate: "2099-05-07", ReplacementModel: "gemini-helium"},
+					{ID: "gemini-4-argon", DeprecationDate: "2020-01-01", ReplacementModel: "gemini-4-carbon"},
+				},
+			}},
+		}, nil
+	}
+	keys.in <- []byte("\x1b")
+	runCmd(t, app, "/model")
+	screen := f.output()
+	assert.Contains(t, screen, Yellow+"gemini/gemini-3.1-flash-lite")
+	assert.Contains(t, screen, Red+"gemini/gemini-4-argon")
+
+	app.Input = &ctrlCInput{}
+	printed := runCmd(t, app, "/model")
+	assert.Contains(t, printed, Yellow+"gemini/gemini-3.1-flash-lite")
+	assert.Contains(t, printed, Red+"gemini/gemini-4-argon")
+	assert.Contains(t, printed, "deprecated 2099-05-07 -> gemini-helium")
+	assert.Contains(t, printed, "retired 2020-01-01 -> gemini-4-carbon")
+}
+
 // The session picker leaves out the active session, empty ones and
 // snapshots (offered by name), and says when there's nothing to resume.
 func TestSessionPickerChoices(t *testing.T) {

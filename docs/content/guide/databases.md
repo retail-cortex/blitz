@@ -37,11 +37,11 @@ Each database offers **ready-made tools**, named `db__<database>_<tool>`: `db__s
 
 ### Write a query from a description
 
-Don't want to write the SQL? Press **Write a query** and say what you're looking for: *the 10 customers who spent the most last month*. Blitz reads the database's tables and columns (with their comments), and the built-in **sql-query** skill writes the query: a tool name, what it's for, the SQL in the database's dialect, and its parameters, with the assumptions it made (which column means "spent"). **Use** adds it to Your queries; try it, then save.
+Don't want to write the SQL? Press **Write a query** and say what you're looking for: *the 10 customers who spent the most last month*. Blitz reads the database's tables and columns (with their comments), and the built-in **sql** skill (`references/connector-query.md`) writes the query: a tool name, what it's for, the SQL in the database's dialect, and its parameters, with the assumptions it made (which column means "spent"). **Use** adds it to Your queries; try it, then save.
 
 - It needs to read the tables: if it can't connect, or the connection can see no table, it says so and writes nothing.
 - The table and column names go to your model; no rows do.
-- Write a skill of your own named `sql-query` in the workspace to change how queries are written (your naming rules, a house style).
+- Write a skill of your own named `sql` (or legacy `sql-query`) in the workspace to change how queries are written (your naming rules, a house style).
 
 ## In a chat
 

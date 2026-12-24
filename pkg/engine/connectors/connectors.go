@@ -43,7 +43,7 @@ const (
 	// Schema reads what a connection holds: its tables and their columns.
 	Schema Capability = "schema"
 	// QueryBuilder drafts a query from what the user describes, from the
-	// schema, with the sql-query skill (needs Schema and Queries).
+	// schema, with the sql skill (needs Schema and Queries).
 	QueryBuilder Capability = "query-builder"
 )
 

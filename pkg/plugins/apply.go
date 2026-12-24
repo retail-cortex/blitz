@@ -106,6 +106,7 @@ func loadPluginDirs(dirs []string) ([]Loaded, []string) {
 func add(cfg *config.Config, p *Plugin) []string {
 	var problems []string
 	source := "plugin " + p.Name
+	configJSON := MarshalPluginSettings(ResolvePluginSettings(p.ConfigParams, cfg.Plugins.PluginSettings(p.Name)))
 	if len(p.Skills) > 0 {
 		cfg.Skills.Paths = append(cfg.Skills.Paths, filepath.Join(p.Dir, SkillsDir))
 	}
@@ -115,9 +116,9 @@ func add(cfg *config.Config, p *Plugin) []string {
 	if isDir(filepath.Join(p.Dir, CommandsDir)) {
 		cfg.PluginCommandDirs = append(cfg.PluginCommandDirs, config.PluginDir{Dir: filepath.Join(p.Dir, CommandsDir), Plugin: p.Name})
 	}
-	cfg.Hooks = config.AppendHooks(cfg.Hooks, config.WithSource(rooted(p.Hooks, p.Dir), source))
+	cfg.Hooks = config.AppendHooks(cfg.Hooks, config.WithSource(rooted(p.Hooks, p.Dir, configJSON), source))
 	for _, s := range p.MCP {
-		s = rootedServer(s, p.Dir)
+		s = rootedServer(s, p.Dir, configJSON)
 		switch err := cfg.AddMCPServer(s); {
 		case errors.Is(err, config.ErrOrgMCP):
 			problems = append(problems, fmt.Sprintf("plugin %s: MCP server %s isn't used: %v", p.Name, s.Name, err))
@@ -131,38 +132,60 @@ func add(cfg *config.Config, p *Plugin) []string {
 // RootVar in a plugin's hooks and MCP servers is its directory.
 const RootVar = "${BLITZ_PLUGIN_ROOT}"
 
-// rooted puts the plugin's directory in its hooks' commands.
-func rooted(h config.HooksConfig, dir string) config.HooksConfig {
+// ConfigVar in a plugin's hooks and MCP servers is its resolved JSON settings.
+const ConfigVar = "${BLITZ_PLUGIN_CONFIG}"
+
+// ConfigEnvVar is the environment variable carrying resolved plugin settings JSON.
+const ConfigEnvVar = "BLITZ_PLUGIN_CONFIG"
+
+func expandPluginVars(s, dir, configJSON string) string {
+	s = strings.ReplaceAll(s, RootVar, dir)
+	return strings.ReplaceAll(s, ConfigVar, configJSON)
+}
+
+// rooted puts the plugin's directory and resolved settings in its hooks.
+func rooted(h config.HooksConfig, dir, configJSON string) config.HooksConfig {
 	return h.Map(func(list []config.HookConfig) []config.HookConfig {
 		out := slices.Clone(list)
 		for i := range out {
-			out[i].Command = strings.ReplaceAll(out[i].Command, RootVar, dir)
-			out[i].Args = replaceAll(out[i].Args, dir)
+			out[i].Command = expandPluginVars(out[i].Command, dir, configJSON)
+			out[i].Args = replaceAll(out[i].Args, dir, configJSON)
+			env := make(map[string]string, len(out[i].Env)+1)
+			for k, v := range out[i].Env {
+				env[k] = expandPluginVars(v, dir, configJSON)
+			}
+			env[ConfigEnvVar] = configJSON
+			out[i].Env = env
 		}
 		return out
 	})
 }
 
-func rootedServer(s config.MCPServerConfig, dir string) config.MCPServerConfig {
-	s.Command = strings.ReplaceAll(s.Command, RootVar, dir)
-	s.Args = replaceAll(s.Args, dir)
-	if len(s.Env) > 0 {
-		env := make(map[string]string, len(s.Env))
+func rootedServer(s config.MCPServerConfig, dir, configJSON string) config.MCPServerConfig {
+	s.Command = expandPluginVars(s.Command, dir, configJSON)
+	s.Args = replaceAll(s.Args, dir, configJSON)
+	if len(s.Env) > 0 || s.Command != "" {
+		env := make(map[string]string, len(s.Env)+1)
 		for k, v := range s.Env {
-			env[k] = strings.ReplaceAll(v, RootVar, dir)
+			env[k] = expandPluginVars(v, dir, configJSON)
+		}
+		if s.Command != "" {
+			if _, exists := env[ConfigEnvVar]; !exists {
+				env[ConfigEnvVar] = configJSON
+			}
 		}
 		s.Env = env
 	}
 	return s
 }
 
-func replaceAll(list []string, dir string) []string {
+func replaceAll(list []string, dir, configJSON string) []string {
 	if list == nil {
 		return nil
 	}
 	out := make([]string, len(list))
 	for i, v := range list {
-		out[i] = strings.ReplaceAll(v, RootVar, dir)
+		out[i] = expandPluginVars(v, dir, configJSON)
 	}
 	return out
 }

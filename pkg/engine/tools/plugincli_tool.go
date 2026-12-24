@@ -20,6 +20,7 @@ import (
 type AgentPlugin struct {
 	Plugin       *plugins.Plugin
 	Hash         string
+	Config       map[string]any
 	ReviewWrites bool
 }
 
@@ -86,6 +87,7 @@ func newRunPluginCommandTool(get func() (*PluginCLI, PluginCommandProvider)) (to
 				Hash:         ap.Hash,
 				Command:      in.Command,
 				Args:         in.Args,
+				Config:       ap.Config,
 				ReviewWrites: ap.ReviewWrites,
 				FromAgent:    true,
 			})

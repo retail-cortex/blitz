@@ -249,7 +249,7 @@ func TestNewCompleter(t *testing.T) {
 	assert.Contains(t, complete("/search "), "reindex")
 	// Styles, personalities and skills complete from the workspace's own
 	// lists, built-ins too (CLP-11).
-	for line, want := range map[string]string{"/style ": "default", "/personality ": "friendly", "/skills show ": "blitz"} {
+	for line, want := range map[string]string{"/style ": "default", "/personality ": "friendly", "/skills show ": "blitz-config"} {
 		assert.Contains(t, complete(line), want, line)
 	}
 	assert.Empty(t, complete("/tasks show "), "no background tasks yet")

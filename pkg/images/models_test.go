@@ -19,7 +19,16 @@ func TestLookup(t *testing.T) {
 	assert.Contains(t, m.Sizes, "0.5K")
 	assert.Contains(t, m.Ratios, "8:1")
 	assert.False(t, m.Assumed)
-	assert.Equal(t, "gemini-nano-banana-2.1", Models()[0].ID, "the default first")
+	assert.Equal(t, "gemini-nano-banana-3", Models()[0].ID, "the default first")
+
+	nb3, ok := Lookup("gemini/gemini-nano-banana-3")
+	require.True(t, ok)
+	assert.Equal(t, "Gemini Nano Banana 3", nb3.Name)
+	assert.Equal(t, []string{"1K", "2K", "4K", "8K"}, nb3.Sizes)
+	assert.Equal(t, []string{"image/png", "image/jpeg"}, nb3.Formats)
+	assert.Equal(t, 11340, nb3.OutputTokens("8K"))
+	assert.Equal(t, 3780, nb3.OutputTokens("4K"))
+	assert.InDelta(t, 0.014, nb3.SearchPerCall, 1e-9)
 
 	im, ok := Lookup("imagen-5.0-generate")
 	require.True(t, ok)
@@ -48,6 +57,7 @@ func TestModelPricingProviderAndOpenAILookup(t *testing.T) {
 		wantPerPic   bool
 		wantAssumed  bool
 	}{
+		{name: "gemini nano banana 3", id: "gemini-nano-banana-3", wantKind: KindGemini, wantProvider: "gemini", wantPerPic: false, wantAssumed: false},
 		{name: "gemini catalog", id: "gemini-nano-banana-2.1", wantKind: KindGemini, wantProvider: "gemini", wantPerPic: false, wantAssumed: false},
 		{name: "imagen catalog", id: "imagen-3.0-generate-002", wantKind: KindImagen, wantProvider: "gemini", wantPerPic: true, wantAssumed: false},
 		{name: "openai catalog", id: "openai/gpt-image-1", wantKind: KindOpenAI, wantProvider: "openai", wantPerPic: true, wantAssumed: true},
@@ -66,11 +76,52 @@ func TestModelPricingProviderAndOpenAILookup(t *testing.T) {
 	}
 }
 
+func TestModelDeprecations(t *testing.T) {
+	cases := []struct {
+		id          string
+		wantDate    string
+		wantReplace string
+	}{
+		{id: "gemini-nano-banana-3", wantDate: "", wantReplace: ""},
+		{id: "gemini-nano-banana-2.1", wantDate: "", wantReplace: ""},
+		{id: "gpt-image-2.5-sunburst", wantDate: "", wantReplace: ""},
+		{id: "gemini/gemini-2.5-flash-image", wantDate: "2027-03-15", wantReplace: "gemini-3.1-flash-lite-image"},
+		{id: "gemini-3.1-flash-image", wantDate: "2027-05-28", wantReplace: "gemini-nano-banana-3"},
+		{id: "gemini-3-pro-image", wantDate: "2027-05-28", wantReplace: "gemini-nano-banana-3"},
+		{id: "gemini-3.1-flash-lite-image", wantDate: "2027-06-28", wantReplace: "gemini-nano-banana-3"},
+		{id: "imagen-3.0-generate-002", wantDate: "2025-11-10", wantReplace: "gemini-nano-banana-3"},
+		{id: "imagen-4.0-generate-001", wantDate: "2026-08-17", wantReplace: "gemini-nano-banana-3"},
+		{id: "openai/gpt-image-1", wantDate: "2026-10-23", wantReplace: "gpt-image-2.5-sunburst"},
+		{id: "openai/gpt-image-1.5", wantDate: "2026-12-01", wantReplace: "gpt-image-2.5-sunburst"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			m, ok := Lookup(tc.id)
+			require.True(t, ok)
+			assert.Equal(t, tc.wantDate, m.DeprecationDate)
+			assert.Equal(t, tc.wantReplace, m.ReplacementModel)
+		})
+	}
+
+	byID := map[string]Model{}
+	for _, m := range Models() {
+		byID[m.ID] = m
+	}
+	assert.Equal(t, "2027-05-28", byID["gemini-3.1-flash-image"].DeprecationDate)
+	assert.Equal(t, "gemini-nano-banana-3", byID["gemini-3.1-flash-image"].ReplacementModel)
+	assert.Empty(t, byID["gemini-nano-banana-3"].DeprecationDate)
+}
+
 // What a model doesn't take, said with what it does (PIC-62).
 func TestCheck(t *testing.T) {
+	nb3, _ := Lookup("gemini-nano-banana-3")
 	nano, _ := Lookup("gemini-nano-banana-2.1")
 	imagen, _ := Lookup("imagen-3.0-generate-002")
 	lite, _ := Lookup("gemini-3.1-flash-lite-image")
+	assert.Empty(t, nb3.Check(Request{Prompt: "a city", AspectRatio: "21:9", Size: "8K", Thinking: "HIGH", Search: true, SearchImages: true, Format: "image/png",
+		References: []Reference{{Role: RoleCharacter, MIME: "image/png"}, {Role: RoleStyle, MIME: "image/webp"}}}))
+	assert.Contains(t, strings.Join(nb3.Check(Request{Prompt: "x", Size: "0.5K", Format: "image/webp"}), "; "), "doesn't make 0.5K")
+	assert.Contains(t, strings.Join(nb3.Check(Request{Prompt: "x", Format: "image/webp"}), "; "), "doesn't make image/webp")
 	assert.Empty(t, nano.Check(Request{Prompt: "a city", AspectRatio: "21:9", Size: "4K", Thinking: "HIGH", Search: true, SearchImages: true, Format: "image/webp", Quality: 90,
 		References: []Reference{{Role: RoleCharacter, MIME: "image/png"}, {Role: RoleStyle, MIME: "image/webp"}}}))
 	assert.Empty(t, imagen.Check(Request{Prompt: "a fox", Count: 4, AspectRatio: "16:9", Avoid: "blur", People: "ALLOW_ADULT", Seed: true, Enhance: true}))

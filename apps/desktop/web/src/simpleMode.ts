@@ -11,40 +11,40 @@
 
 /** The Settings dialog's sections, each a tab of an entry (settingsEntries) or, MCP servers, inside one. */
 // Implements: DESK-12, DSK-126, PLG-55
-export const allSections = ["providers", "organization", "personality", "voice", "appearance", "agents", "skills", "plugins", "evals", "workers", "connectors", "mcp", "secrets", "browser", "workspaces", "permissions", "service", "logs", "about"] as const;
+export const allSections = ["providers", "organization", "personality", "voice", "appearance", "agents", "skills", "evals", "connectors", "mcp", "plugins", "browser", "workers", "permissions", "secrets", "service", "logs", "about"] as const;
 /** A section of the Settings dialog. */
 export type SectionId = (typeof allSections)[number];
 
 /**
- * Resources' tabs, the same in Settings (every workspace's) and Studio
- * (this workspace's): who does the work (with the evals that prove them,
- * Agents' second tab), what they know, installed plugins, what they reach,
- * the browser they sign in with, and what they need.
+ * Resources' tabs in Settings (every workspace's): agents, skills, evals
+ * (for both agents and skills), and connectors (with MCP servers).
  */
-export const resourceTabs = ["agents", "skills", "plugins", "connectors", "browser", "secrets"] as const;
+export const resourceTabs = ["agents", "skills", "evals", "connectors"] as const;
 /** A tab of Resources. */
 export type ResourceTab = (typeof resourceTabs)[number];
 
 /**
- * Settings' side list: six entries, each holding its sections as tabs
- * (desktop.settings.entry.<id>): the models and who provides them; how
- * Blitz talks; how the app looks; the Resources every workspace shares;
- * the global jobs; where Blitz works and what it may do; the system.
+ * Settings' side list (desktop.settings.entry.<id>): AI Providers, AI
+ * Personalization, Appearance, Resources, Plugins, Browser, Jobs,
+ * Permissions (rules and secrets), System (service and logs), and About.
  */
 export const settingsEntries = [
   { id: "providers", tabs: ["providers", "organization"] },
   { id: "personality", tabs: ["personality", "voice"] },
   { id: "appearance", tabs: ["appearance"] },
   { id: "resources", tabs: resourceTabs },
+  { id: "plugins", tabs: ["plugins"] },
+  { id: "browser", tabs: ["browser"] },
   { id: "jobs", tabs: ["workers"] },
-  { id: "access", tabs: ["workspaces", "permissions"] },
-  { id: "system", tabs: ["service", "logs", "about"] },
+  { id: "permissions", tabs: ["permissions", "secrets"] },
+  { id: "system", tabs: ["service", "logs"] },
+  { id: "about", tabs: ["about"] },
 ] as const satisfies readonly { id: string; tabs: readonly SectionId[] }[];
 /** An entry of Settings' side list. */
 export type EntryId = (typeof settingsEntries)[number]["id"];
 
-/** The tab a section shows in: its own, but MCP servers' is Connectors' and the evals' is Agents' (their second tab). */
-export const tabOf = (s: SectionId): SectionId => (s === "mcp" ? "connectors" : s === "evals" ? "agents" : s);
+/** The tab a section shows in: its own, with MCP servers inside Connectors. */
+export const tabOf = (s: SectionId): SectionId => (s === "mcp" ? "connectors" : s);
 
 /** The side list's entry a section is shown under. */
 export function entryOf(s: SectionId): EntryId {
@@ -52,7 +52,7 @@ export function entryOf(s: SectionId): EntryId {
   return settingsEntries.find((e) => (e.tabs as readonly SectionId[]).includes(tab))?.id ?? "providers";
 }
 
-const simpleSections: ReadonlySet<SectionId> = new Set(["providers", "organization", "appearance", "personality", "voice", "plugins", "connectors", "workspaces", "about"]);
+const simpleSections: ReadonlySet<SectionId> = new Set(["providers", "organization", "appearance", "personality", "voice", "plugins", "connectors", "about"]);
 
 /** An entry's tabs shown: every one, or what a newcomer needs. */
 export function shownTabs(entry: EntryId, advanced: boolean): SectionId[] {
@@ -75,29 +75,29 @@ export function sectionShown(asked: SectionId, advanced: boolean): SectionId {
 }
 
 /**
- * Studio's Resources tabs: Settings' but Browser, since browser profiles
- * are every workspace's, made only in Settings (a workspace picks its
- * profile in Studio › Settings).
+ * Studio's Resources tabs: agents, skills, evals, and connectors
+ * (workspace secrets sit under Guardrails in Studio's vertical menu;
+ * browser profiles live in global Settings).
  */
-export const studioTabs = ["agents", "skills", "connectors", "secrets"] as const satisfies readonly ResourceTab[];
+export const studioTabs = ["agents", "skills", "evals", "connectors"] as const satisfies readonly SectionId[];
 /** A tab of Studio's Resources. */
 export type StudioTab = (typeof studioTabs)[number];
 
 /**
  * Studio's Resources tabs shown: every one with advanced settings; a
- * newcomer, who opens Studio only on its Settings (the Workspaces menu's
- * pencil, the status bar), sees the connectors, as Settings shows them.
+ * newcomer, who opens Studio only on its Settings (the workspace settings
+ * icon, the status bar), sees the connectors, as Settings shows them.
  */
 export function studioResourceTabs(advanced: boolean): StudioTab[] {
   return studioTabs.filter((s) => advanced || simpleSections.has(s));
 }
 
 /** The top bar's menus, in order. */
-export type MenuId = "workspaces" | "changes" | "studio" | "help";
+export type MenuId = "workspaces" | "changes" | "help";
 
-/** The top bar's menus shown: simple keeps Workspaces, Changes and Help; Studio (agents, skills, workflows… and workers) is advanced. */
-export function menuIds(advanced: boolean): MenuId[] {
-  return advanced ? ["workspaces", "changes", "studio", "help"] : ["workspaces", "changes", "help"];
+/** The top bar's menus shown: Workspaces (or the active workspace's name), Changes and Help (Studio opens from the workspace settings icon). */
+export function menuIds(_advanced: boolean): MenuId[] {
+  return ["workspaces", "changes", "help"];
 }
 
 /**

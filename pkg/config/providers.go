@@ -114,8 +114,10 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 	// Its MCP servers add to the global ones in the same way. Which
 	// organization Blitz connects to isn't a workspace's to say.
 	global, globalMCP, globalSandbox, enterprise, globalScratchDir := cfg.Permissions, cfg.MCP, cfg.Sandbox, cfg.Enterprise, cfg.Scratches.GlobalDir
+	globalPluginSettings := cfg.Plugins.Settings
 	cfg.Permissions, cfg.MCP = PermissionsConfig{}, MCPConfig{}
 	cfg.Sandbox.AllowedPaths, cfg.Sandbox.ReadOnlyPaths = nil, nil
+	cfg.Plugins.Settings = nil
 	defer func() {
 		cfg.Enterprise = enterprise
 		cfg.Scratches.GlobalDir = globalScratchDir
@@ -126,6 +128,7 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 	case err != nil:
 		cfg.Permissions, cfg.MCP = global, globalMCP
 		cfg.Sandbox.AllowedPaths, cfg.Sandbox.ReadOnlyPaths = globalSandbox.AllowedPaths, globalSandbox.ReadOnlyPaths
+		cfg.Plugins.Settings = globalPluginSettings
 		return fmt.Errorf("the workspace's settings: %w", err)
 	default:
 		cfg.Warnings = append(cfg.Warnings, unknownSettings(path, md)...)
@@ -133,6 +136,7 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: [enterprise] is ignored here: only the global settings connect to an organization", path))
 		}
 	}
+	cfg.Plugins.Settings = mergePluginSettings(globalPluginSettings, cfg.Plugins.Settings)
 	cfg.Permissions = global.Merge(cfg.Permissions)
 	cfg.MCP.Servers = mergeMCP(globalMCP.Servers, cfg.MCP.Servers, cfg.MCP.Off)
 	cfg.Sandbox.AllowedPaths, cfg.Sandbox.ReadOnlyPaths = MergeSandboxPaths(

@@ -1,10 +1,3 @@
----
-name: sql-query
-description: Write one correct, safe SQL query for a database connector from its schema and what the user is looking for, with parameters for the values that change
-tags: [sql, databases, connectors, query]
-version: "1.0.0"
-author: "Blitz"
----
 # Writing a SQL query from a schema
 
 Use this when someone describes data they want from a database the agents are connected to (a Blitz connector under Connectors › Databases), and the query should become a tool of its own, or be run once.
