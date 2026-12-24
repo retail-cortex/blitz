@@ -43,7 +43,7 @@ func TestSkillsReportThePolicyVerdict(t *testing.T) {
 	assert.False(t, ok, "found a missing skill")
 	i := slices.IndexFunc(w.ListSkills(), func(s api.SkillInfo) bool { return s.Name == "tidy" })
 	assert.GreaterOrEqual(t, i, 0, "tidy not listed")
-	got := w.SearchSkills("imports")
+	got := w.SearchSkills("tidies imports")
 	assert.Len(t, got, 1, "search %+v", got)
 	assert.Equal(t, "tidy", got[0].Name, "search %+v", got)
 }

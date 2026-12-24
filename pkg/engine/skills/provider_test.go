@@ -37,48 +37,57 @@ func TestEmbeddedSkills(t *testing.T) {
 	assert.NotEqual(t, 0, len(matches), "expected search for 'git' to return at least 1 match")
 }
 
-// python-uv asks which layout before it makes a uv project, and is the
-// blitz agent's, found by the requests that need it.
-func TestPythonUVSkill(t *testing.T) {
+// python's uv-project reference asks which layout before it makes a uv project,
+// and python's trigger phrases match new uv project requests.
+func TestPythonUVReference(t *testing.T) {
 	p, err := NewProvider()
 	require.NoError(t, err)
-	s, ok := p.Get("python-uv")
-	require.True(t, ok, "the python-uv skill is built in")
+	s, ok := p.Get("python")
+	require.True(t, ok, "the python skill is built in")
+	_, oldOK := p.Get("python-uv")
+	assert.False(t, oldOK, "python-uv was merged into python")
 	assert.True(t, s.OfferedTo("blitz"))
-	assert.False(t, s.OfferedTo("qa"), "only the agent that makes projects")
+	assert.True(t, s.OfferedTo("coder"))
+	assert.True(t, s.OfferedTo("qa"))
+	assert.True(t, s.OfferedTo("helios"))
 	for _, request := range []string{"start a new Python project with uv", "uv init a CLI tool", "set up a python package for our library", "create a python library"} {
 		assert.True(t, slices.ContainsFunc(s.TriggerPhrases, func(ph string) bool { return TriggerMatches(request, ph) }), "%q finds it", request)
 	}
 	assert.False(t, slices.ContainsFunc(s.TriggerPhrases, func(ph string) bool { return TriggerMatches("fix the checkout bug", ph) }))
+	data, err := s.ReadScript("references/uv-project.md")
+	require.NoError(t, err)
 	for _, layout := range []string{"uv init --app", "uv init --package", "uv init --lib", "uv init --script", "[tool.uv.workspace]", "ask_user_question", "Never assume a simple project"} {
-		assert.Contains(t, s.Content, layout)
+		assert.Contains(t, string(data), layout)
 	}
 }
 
 // The stack's skills are the coder's (and Blitz's, for a small change),
-// each with its checks; python-uv is shared with the coder too.
+// each with its checks; playwright is also offered to qa.
 func TestLanguageSkills(t *testing.T) {
 	p, err := NewProvider()
 	require.NoError(t, err)
 	policy := config.DefaultConfig().Skills.Policy
 
 	tests := map[string]struct {
-		want       []string
-		kind       string
-		refs       []string
-		entryPoint string
+		want          []string
+		kind          string
+		refs          []string
+		entryPoint    string
+		offeredHelios bool
 	}{
 		"go": {
-			want:       []string{"go.mod", "%w", "go test -race", "gofmt", "go vet", "govulncheck", "lsp", "outline"},
-			kind:       KindScripts,
-			refs:       []string{"references/architecture.md", "references/sdlc.md", "references/testing.md"},
-			entryPoint: "go.audit",
+			want:          []string{"go.mod", "%w", "go test -race", "gofmt", "go vet", "govulncheck", "lsp", "outline"},
+			kind:          KindScripts,
+			refs:          []string{"references/architecture.md", "references/sdlc.md", "references/testing.md"},
+			entryPoint:    "go.audit",
+			offeredHelios: true,
 		},
 		"python": {
-			want:       []string{"pyproject.toml", "python-uv", "pytest", "ruff", "lsp", "outline"},
-			kind:       KindScripts,
-			refs:       []string{"references/architecture.md", "references/testing.md"},
-			entryPoint: "python.audit",
+			want:          []string{"pyproject.toml", "references/uv-project.md", "pytest", "ruff", "lsp", "outline"},
+			kind:          KindScripts,
+			refs:          []string{"references/architecture.md", "references/testing.md", "references/uv-project.md"},
+			entryPoint:    "python.audit",
+			offeredHelios: true,
 		},
 		"typescript": {
 			want:       []string{"package.json", "tsconfig.json", "tsc --noEmit", "lsp", "outline"},
@@ -93,26 +102,25 @@ func TestLanguageSkills(t *testing.T) {
 			entryPoint: "react.audit",
 		},
 		"sql": {
-			want:       []string{"CTEs", "sql-query", "audit"},
-			kind:       KindScripts,
-			refs:       []string{"references/design-and-performance.md", "references/testing.md"},
-			entryPoint: "sql.audit",
+			want:          []string{"CTEs", "references/connector-query.md", "audit"},
+			kind:          KindScripts,
+			refs:          []string{"references/connector-query.md", "references/design-and-performance.md", "references/testing.md"},
+			entryPoint:    "sql.audit",
+			offeredHelios: true,
 		},
 		"r": {
 			want:       []string{"renv", "air", "testthat", "mirai", "devtools::check()", "audit"},
 			kind:       KindScripts,
-			refs:       []string{"references/environments-and-structure.md", "references/formatting-and-sdlc.md", "references/performance-and-parallelism.md"},
+			refs:       []string{"references/environments-and-structure.md", "references/formatting-and-sdlc.md", "references/performance-and-parallelism.md", "references/testing.md"},
 			entryPoint: "r.audit",
-		},
-		"python-uv": {
-			want: []string{"uv init"},
-			kind: KindSimple,
 		},
 		// The built-in browser explores; Playwright keeps it as tests.
 		"playwright": {
 			want: []string{"`browser` tool", "Don't connect Playwright to the built-in browser", "getByRole", "browser.allow_local", "never `waitForTimeout`", "--repeat-each=3",
 				"offer to write one", "defineConfig", "webServer", "reuseExistingServer", "npx playwright test --list", "playwright-report/"},
-			kind: KindSimple,
+			kind:       KindScripts,
+			refs:       []string{"references/patterns-and-fixtures.md"},
+			entryPoint: "playwright.audit",
 		},
 	}
 	for name, tc := range tests {
@@ -122,7 +130,8 @@ func TestLanguageSkills(t *testing.T) {
 			assert.Empty(t, s.Problems, "no definition problems")
 			assert.True(t, s.OfferedTo("coder"))
 			assert.True(t, s.OfferedTo("blitz"))
-			assert.False(t, s.OfferedTo("qa"))
+			assert.True(t, s.OfferedTo("qa"))
+			assert.Equal(t, tc.offeredHelios, s.OfferedTo("helios"))
 			assert.Equal(t, tc.kind, s.Kind())
 			for _, w := range tc.want {
 				assert.Contains(t, s.Content, w)
@@ -156,15 +165,65 @@ func TestLanguageSkills(t *testing.T) {
 	t.Run("testing-tdd", func(t *testing.T) {
 		s, ok := p.Get("testing-tdd")
 		require.True(t, ok)
+		assert.Equal(t, KindReferences, s.Kind())
+		assert.Contains(t, s.References, "references/testability-and-frameworks.md")
 		assert.Contains(t, s.Content, "declarative assertions")
 		assert.Contains(t, s.Content, "parameterized tables")
 	})
 
-	t.Run("sql-query", func(t *testing.T) {
-		s, ok := p.Get("sql-query")
+	t.Run("sql connector-query reference", func(t *testing.T) {
+		_, oldOK := p.Get("sql-query")
+		assert.False(t, oldOK, "sql-query was merged into sql")
+		s, ok := p.Get("sql")
 		require.True(t, ok)
+		data, err := s.ReadScript("references/connector-query.md")
+		require.NoError(t, err)
+		assert.Contains(t, string(data), "named CTEs")
+	})
+
+	t.Run("blitz-config", func(t *testing.T) {
+		_, oldOK := p.Get("blitz")
+		assert.False(t, oldOK, "blitz skill was renamed to blitz-config")
+		s, ok := p.Get("blitz-config")
+		require.True(t, ok)
+		assert.Empty(t, s.Problems)
 		assert.Equal(t, KindSimple, s.Kind())
-		assert.Contains(t, s.Content, "named CTEs")
+	})
+
+	t.Run("workflow skills", func(t *testing.T) {
+		workflows := map[string]struct {
+			kind string
+			refs []string
+			want []string
+		}{
+			"planning":         {kind: KindSimple, want: []string{"OBJECTIVE", "PROJECT ANALYSIS", "PROPOSED IMPLEMENTATION PLAN", "VERIFICATION GATES", "exit_plan_mode"}},
+			"project-setup":    {kind: KindSimple, want: []string{"spec-writer", "references/uv-project.md", "@EXPERIENCE.md", "install_secret_hook"}},
+			"spec-writer":      {kind: KindSimple, want: []string{"001-overview.md", "Kind: software|research|analysis|writing|other", "project-setup"}},
+			"agent-creator":    {kind: KindSimple, want: []string{".agents/agents/", "agency_level", "low", "medium", "high", "extreme"}},
+			"harness-maintain": {kind: KindReferences, refs: []string{"references/reflect.md", "references/update.md"}, want: []string{"references/reflect.md", "references/update.md"}},
+		}
+		for name, tc := range workflows {
+			t.Run(name, func(t *testing.T) {
+				s, ok := p.Get(name)
+				require.True(t, ok, "workflow skill %s built in", name)
+				assert.Empty(t, s.Problems)
+				assert.True(t, s.OfferedTo("blitz"))
+				assert.False(t, s.OfferedTo("coder"))
+				assert.Equal(t, tc.kind, s.Kind())
+				assert.NotContains(t, s.Content, "{agency_instructions}")
+				for _, w := range tc.want {
+					assert.Contains(t, s.Content, w)
+				}
+				for _, ref := range tc.refs {
+					assert.Contains(t, s.References, ref)
+					data, err := s.ReadScript(ref)
+					require.NoError(t, err, ref)
+					assert.NotEmpty(t, data, ref)
+					assert.NotContains(t, string(data), "{agency_instructions}")
+				}
+			})
+		}
+		assert.Len(t, p.List(), 17, "expected 17 built-in skills")
 	})
 }
 

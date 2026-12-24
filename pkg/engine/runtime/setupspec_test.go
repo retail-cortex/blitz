@@ -11,27 +11,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// /setup leads with the specification (spec_012_memory MEM-43): with none,
-// the setup agent invokes project-spec in the foreground, whose questions
-// reach the person in the same turn, and carries on with what it wrote.
-func TestSetupRunsTheSpecAgentAndItsQuestionsReachThePerson(t *testing.T) {
-	spec := NewMockLLM("gemini-3.8-flash",
-		toolCall("ask_user_question", map[string]any{"question": "What kind of project is this?"}),
-		textContent("Wrote .agents/specs/001-overview.md (Kind: software)."))
-	f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("project-spec", spec)}},
-		toolCall("invoke_agent", map[string]any{"agent_name": "project-spec", "prompt": "Write this project's specification. You're running inside /setup."}),
-		textContent("Set up: .agents/AGENTS.md, from the specification."))
+// When the primary agent invokes a sub-agent in the foreground, its
+// ask_user_question calls reach the person in the same turn and the primary
+// agent carries on with its response.
+func TestSubagentQuestionsReachThePerson(t *testing.T) {
+	sub := NewMockLLM("gemini-3.8-flash",
+		toolCall("ask_user_question", map[string]any{"question": "Which target should I verify?"}),
+		textContent("Verified the target."))
+	f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("qa", sub)}},
+		toolCall("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "Verify the release target."}),
+		textContent("Verification complete."))
 	var asked []string
 	f.tools.Hooks().SetUserPrompter(func(_ context.Context, q string, _ []string) (string, error) {
 		asked = append(asked, q)
 		return "Software", nil
 	})
 
-	got, err := functionResponses(t, f.eng, "s", "/setup", WithAgent("project-setup"))
+	got, err := functionResponses(t, f.eng, "s", "check it", WithAgent("blitz"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"What kind of project is this?"}, asked, "the spec agent's question reached the person")
+	assert.Equal(t, []string{"Which target should I verify?"}, asked, "the sub-agent's question reached the person")
 	require.NotNil(t, got["invoke_agent"], "no invoke_agent response")
-	assert.Contains(t, got["invoke_agent"]["response"], "001-overview.md", "setup got the spec agent's summary: %v", got["invoke_agent"])
-	assert.Equal(t, 2, spec.Calls(), "the spec agent asked, then wrote")
-	assert.Equal(t, 2, f.llm.Calls(), "setup invoked it, then carried on")
+	assert.Contains(t, got["invoke_agent"]["response"], "Verified the target.", "caller got the sub-agent's summary: %v", got["invoke_agent"])
+	assert.Equal(t, 2, sub.Calls(), "the sub-agent asked, then finished")
+	assert.Equal(t, 2, f.llm.Calls(), "caller invoked it, then carried on")
 }

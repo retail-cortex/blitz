@@ -135,6 +135,11 @@ func TestRunDispatchAndErrors(t *testing.T) {
 	assert.Equal(t, "sub", repSub.Root)
 	assert.Equal(t, 1, repSub.FilesScanned)
 
+	helpOut, helpCode, err := Run(context.Background(), ws, "go.audit", []string{"--help"})
+	require.NoError(t, err)
+	assert.Equal(t, 0, helpCode)
+	assert.Contains(t, helpOut, "--max-lines")
+
 	_, _, err = Run(context.Background(), ws, "unknown.audit", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown builtin entry_point")

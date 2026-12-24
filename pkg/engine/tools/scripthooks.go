@@ -718,6 +718,16 @@ func (s *ScriptHooks) command(ctx context.Context, h config.HookConfig, payload 
 		return "", nil, err
 	}
 	cmd.Dir = s.workspace
+	if len(h.Env) > 0 {
+		env := cmd.Env
+		if env == nil {
+			env = os.Environ()
+		}
+		for _, k := range slices.Sorted(maps.Keys(h.Env)) {
+			env = append(env, k+"="+h.Env[k])
+		}
+		cmd.Env = env
+	}
 	cmd.Stdin = bytes.NewReader(payload)
 	stdout, stderr := newCappedBuffer(64*1024), newCappedBuffer(16*1024)
 	cmd.Stdout, cmd.Stderr = stdout, stderr

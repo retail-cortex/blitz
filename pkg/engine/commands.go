@@ -121,7 +121,8 @@ func (w *Workspace) expandCommand(ctx context.Context, t *api.Turn) ([]runtime.E
 }
 
 // expandCommandWithSkill expands a slash command like expandCommand and, when
-// the command came from a skill (/skill-name), also returns that skill's name.
+// the command came from a skill (/skill-name) or declares a skill in its
+// frontmatter, also returns that skill's canonical name.
 func (w *Workspace) expandCommandWithSkill(ctx context.Context, t *api.Turn) ([]runtime.ExecOption, string, error) {
 	line := strings.TrimPrefix(strings.TrimSpace(t.Text), "/")
 	name, args, _ := strings.Cut(line, " ")
@@ -156,12 +157,21 @@ func (w *Workspace) expandCommandWithSkill(ctx context.Context, t *api.Turn) ([]
 			return nil, "", fmt.Errorf("/%s: model %q: %s", name, c.Model, ModelErrorSummary(err, w.settings()))
 		}
 		opts = append(opts, runtime.WithModel(llm))
+	} else if c.Tier != "" {
+		opts = append(opts, runtime.WithTierOverride(c.Tier))
 	}
 	if c.AllowedTools != nil {
 		opts = append(opts, runtime.WithAllowedTools(c.AllowedTools))
 	}
 	skillName := ""
-	if c.Source == "skill" {
+	if c.Skill != "" {
+		skillName = w.canonicalSkillName(c.Skill)
+		if w.skills != nil {
+			if s, ok := w.skills.Get(skillName); ok && s != nil {
+				t.Prompt += skillNote([]*skills.Skill{s})
+			}
+		}
+	} else if c.Source == "skill" {
 		skillName = w.canonicalSkillName(c.Name)
 	}
 	return opts, skillName, nil

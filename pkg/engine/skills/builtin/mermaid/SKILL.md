@@ -2,9 +2,15 @@
 name: mermaid
 description: Draw Mermaid diagrams that read well (ER diagrams, flowcharts, sequence, class and state diagrams), and style their nodes with classes and theme colors whose text always contrasts with its background, light or dark, following Material 3's color roles
 tags: [mermaid, diagrams, er-diagram, flowchart, documentation, accessibility]
-version: "1.0.0"
+version: "1.1.0"
 author: "Blitz"
 category: documentation
+trigger_phrases:
+  - draw a mermaid diagram
+  - create an architecture flowchart
+  - sequence diagram
+  - entity relationship diagram
+  - style mermaid nodes
 ---
 # Mermaid diagrams that read well
 
@@ -124,6 +130,12 @@ The rules that follow from them:
 - **Color means something, or isn't used.** One accent (primary) for what matters, containers for kinds of thing, surfaces for the rest. Don't color every node differently.
 - **The diagram may be read in light or dark mode.** A light palette with its own dark text stays readable on either, as long as every background is set; a palette that leaves a background to the theme is not.
 - Colored text on a colored background (primary `#6750a4` on primary-container, 5.0:1) passes for large text only: keep body text to the "on" colors.
+
+## Syntax hygiene that prevents parse errors
+
+- **Quote every label holding punctuation:** parentheses, brackets, braces, colons, slashes, `<`/`>`, or semicolons inside an unquoted node label (`A[parse (v2)]`) break Mermaid's parser. Always quote them: `A["parse (v2)"]`, `B["GET /api/v1/items"]`, `C{"valid token?"}`.
+- **Keep node IDs plain alphanumeric:** use clean identifiers (`API_GW`, `AuthSvc`) and put human text in the quoted label (`API_GW["API Gateway"]`); avoid reserved keywords (`end`, `subgraph`, `class`, `style`, `default`) as bare lowercase node IDs (`END_NODE["End"]`, never `end[End]`).
+- **Pick the diagram type that matches the structure:** `flowchart LR`/`TD` for pipelines and architecture, `sequenceDiagram` for request/response lifecycles across actors (`autonumber`, balanced `alt`/`else`/`end` and `activate`/`deactivate`), `stateDiagram-v2` for state machines, `classDiagram` for type relationships, and `erDiagram` for database schemas.
 
 ## Before you finish
 

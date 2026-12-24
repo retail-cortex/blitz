@@ -19,6 +19,9 @@ var (
 	rDetectCoresRE   = regexp.MustCompile(`\b(?:parallel::)?detectCores\s*\(`)
 	rPkgDaemonsRE    = regexp.MustCompile(`\b(?:mirai::daemons|future::plan)\s*\(`)
 	rShorthandBoolRE = regexp.MustCompile(`(?:<-|=|,|\()\s*(?:T|F)\s*(?:,|\)|$)`)
+	rTestThatRE      = regexp.MustCompile(`\btest_that\s*\(`)
+	rControlIfElseRE = regexp.MustCompile(`\bif\s*\(|\belse\b`)
+	rUnscopedStateRE = regexp.MustCompile(`\b(?:Sys\.setenv|options)\s*\(`)
 )
 
 func runRAudit(ctx context.Context, ws WorkspaceReader, opts auditOptions) (Report, error) {
@@ -75,6 +78,9 @@ func auditRFile(rel, src string, opts auditOptions, fc *findingCollector, lits *
 		baseDepth int
 	}
 	var curFn *fnTrack
+	inTestThat := false
+	testThatDepth := 0
+	testBranchReported := false
 
 	for idx, raw := range lines {
 		lineNum := idx + 1
@@ -150,6 +156,30 @@ func auditRFile(rel, src string, opts auditOptions, fc *findingCollector, lits *
 				Message:  "use TRUE/FALSE instead of T/F shorthand, which can be shadowed by variables",
 			})
 		}
+		if isTestFile && hasStandaloneCall(code, rUnscopedStateRE) {
+			fc.add(Finding{
+				File:     rel,
+				Line:     lineNum,
+				Rule:     "test-unscoped-state",
+				Severity: "info",
+				Message:  "avoid bare Sys.setenv()/options() in tests; use withr::local_envvar() or withr::local_options() for automatic teardown",
+			})
+		}
+		if isTestFile && !inTestThat && rTestThatRE.MatchString(code) {
+			inTestThat = true
+			testThatDepth = braceDepth
+			testBranchReported = false
+		}
+		if isTestFile && inTestThat && !testBranchReported && rControlIfElseRE.MatchString(trimmed) {
+			testBranchReported = true
+			fc.add(Finding{
+				File:     rel,
+				Line:     lineNum,
+				Rule:     "test-branching",
+				Severity: "info",
+				Message:  "if/else branching inside test_that(); prefer patrick::with_parameters_test_that() or separate test_that() blocks",
+			})
+		}
 
 		if curFn == nil {
 			if m := rFnStartRE.FindStringSubmatch(trimmed); m != nil {
@@ -182,6 +212,9 @@ func auditRFile(rel, src string, opts auditOptions, fc *findingCollector, lits *
 				})
 			}
 			curFn = nil
+		}
+		if inTestThat && braceDepth <= testThatDepth && strings.Contains(code, "}") {
+			inTestThat = false
 		}
 	}
 }

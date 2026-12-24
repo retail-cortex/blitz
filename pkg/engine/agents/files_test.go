@@ -4,6 +4,7 @@
 package agents
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/engine/agents/builtin"
+	skillsbuiltin "github.com/retail-cortex/blitz/pkg/engine/skills/builtin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -250,28 +252,43 @@ func TestRefresh(t *testing.T) {
 	assert.False(t, reg.IsBuiltin("two"))
 }
 
-// A built-in agent that has a model write agent files (setup, the
-// harness's update, the agent creator) names the levels agency_level
+// A built-in agent or skill prompt that has a model write agent files (setup,
+// the harness's update, the agent creator) names the levels agency_level
 // takes: left to guess, a model wrote "autonomous", and the agent it
 // made didn't load.
 func TestPromptsThatWriteAgentsNameTheLevels(t *testing.T) {
+	telling := 0
+	checkPrompt := func(name, text string) {
+		at := strings.Index(text, "`agency_level`")
+		if at < 0 {
+			return
+		}
+		telling++
+		after := text[at:min(at+160, len(text))]
+		for _, level := range AgencyLevels {
+			assert.Contains(t, after, level, "%s tells a model to write agency_level without saying it may be %s", name, level)
+		}
+	}
+
 	entries, err := builtin.FS.ReadDir(".")
 	require.NoError(t, err)
-	telling := 0
 	for _, e := range entries {
 		data, err := builtin.FS.ReadFile(e.Name())
 		require.NoError(t, err)
 		spec, err := ParseMarkdownSpec(data)
 		require.NoError(t, err, e.Name())
-		at := strings.Index(spec.SystemPrompt, "`agency_level`")
-		if at < 0 {
-			continue
-		}
-		telling++
-		after := spec.SystemPrompt[at:min(at+160, len(spec.SystemPrompt))]
-		for _, level := range AgencyLevels {
-			assert.Contains(t, after, level, "%s tells a model to write agency_level without saying it may be %s", e.Name(), level)
-		}
+		checkPrompt("agents/"+e.Name(), spec.SystemPrompt)
 	}
-	assert.GreaterOrEqual(t, telling, 3, "setup, the harness's update and the agent creator")
+
+	err = fs.WalkDir(skillsbuiltin.FS, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
+			return err
+		}
+		data, err := skillsbuiltin.FS.ReadFile(p)
+		require.NoError(t, err)
+		checkPrompt("skills/"+p, string(data))
+		return nil
+	})
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, telling, 3, "project-setup, harness-maintain/references/update.md, and agent-creator")
 }

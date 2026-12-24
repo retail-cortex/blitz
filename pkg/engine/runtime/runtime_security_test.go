@@ -300,7 +300,7 @@ func TestSubagentDepthLimitPropagatesThroughTools(t *testing.T) {
 	// If the depth value were lost, the chain would go one level deeper.
 	invoke := func() *genai.Content {
 		return &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
-			Name: "invoke_agent", Args: map[string]any{"agent_name": "planning-agent", "prompt": "again"},
+			Name: "invoke_agent", Args: map[string]any{"agent_name": "blitz", "prompt": "again"},
 		}}}}
 	}
 	f := newEngine(t, invoke(), invoke(), invoke(), invoke())

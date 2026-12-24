@@ -1,11 +1,11 @@
 ---
 name: typescript
-description: Write and change TypeScript code cleanly (modular files, LSP AST navigation, strict types, DRY/KISS helper reuse, declarative Vitest/Jest tests, tsc and lint)
-tags: [typescript, javascript, node, development]
-version: "2.0.0"
+description: Write, test, and refactor TypeScript code cleanly (modular files, LSP AST navigation, strict types & discriminated unions, testable structural ports, DRY/KISS helper reuse, declarative Vitest/Jest + MSW + fast-check tests, tsc and lint)
+tags: [typescript, javascript, node, vitest, testing, development]
+version: "2.2.0"
 author: "Blitz"
 category: development
-agents: [blitz, coder]
+agents: [blitz, coder, qa, model-judge]
 trigger_phrases:
   - write this in typescript
   - change the typescript code
@@ -20,25 +20,32 @@ scripts:
     language: builtin
     entry_point: typescript.audit
 ---
-# TypeScript
+# TypeScript Engineering & Testability
 
-## 1. Look first (`lsp` AST & project conventions)
+## 1. Look First (`lsp` AST & Project Conventions)
 
-- Read `package.json` (scripts, package manager from `pnpm-lock.yaml`/`yarn.lock`/`package-lock.json`), `tsconfig.json` (`strict`, path aliases, module target), and nearby modules.
-- **Navigate with `lsp` (`typescript-language-server`) first:** use `lsp` `outline` to inspect exported symbols and line ranges before reading large files; use `symbols`, `definition`, and `references` to reuse existing utilities and types. Fall back to `search_workspace`/`grep` if the server isn't available.
-- Read `references/architecture.md` (`read_skill_file`) when structuring modules or designing types; read `references/testing.md` when writing or fixing tests. (For UI components, activate `react` too.)
+- Read `package.json` (scripts, runtime, test runner Vitest/Jest, package manager from `pnpm-lock.yaml`/`yarn.lock`/`package-lock.json`), `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, path aliases, ESM/CJS module target), and nearby modules.
+- **Navigate with `lsp` (`typescript-language-server`) and `graph_workspace` first:** use `lsp` `outline` to inspect exported symbols and line ranges before reading large files; use `symbols`, `definition`, `references`, and `graph_workspace` to reuse existing utilities and types safely. Fall back to `search_workspace`/`grep` if the server isn't available.
+- Load progressive references via `read_skill_file`:
+  - `references/architecture.md`: modular file decomposition, testable structural ports, strict discriminated unions, boundary schema validation, and async/resource hygiene.
+  - `references/testing.md`: Vitest and Jest patterns, `it.each` declarative tables, `expectTypeOf`, MSW boundary interception, fake timers, and `fast-check` property testing.
+  - (For React UI components and hooks, activate `react` too; for browser E2E suites, activate `playwright`.)
 
-## 2. Write it cleanly
+## 2. Design for Testability & Clean Architecture
 
-- **Modular files & flat functions:** keep files focused (~300–450 lines max) with one clear responsibility; keep functions short using early returns and low nesting.
-- **DRY & KISS:** search for existing utilities before writing helpers; extract shared functions, typed constants, or template helpers instead of repeating call sequences or long inline strings/queries.
-- **Strict typing:** prefer discriminated unions, `unknown` + type guards/schema validation (e.g., Zod if already used), and `readonly` data over `any`, unsafe `as` casts, or `@ts-ignore`.
+- **Modular files & zero load-time side effects:** keep files focused (~300–450 lines max) with one cohesive responsibility; separate pure domain logic and data transformations from HTTP, DB, filesystem, and process-env adapters so unit tests never require `vi.mock()` module-hoisting hacks.
+- **Narrow structural ports & DI:** pass narrow interface dependencies (`{ fetch, now, clock, logger }`) into factories or functions rather than importing global singletons directly.
+- **DRY, KISS & flat functions:** search for existing workspace helpers first; keep functions short with early returns; extract shared helpers, typed constants, or template builders instead of repeating call chains or long inline strings/queries.
+- **Strict typing without ceremony:** prefer discriminated unions, `satisfies`, `readonly` data, and `unknown` narrowed via type guards or schema validators (Zod/Valibot at untrusted JSON/HTTP/env boundaries) over `any`, unsafe `as` casts, or unexplained `@ts-ignore` / `@ts-expect-error`.
 
-## 3. Test & Audit
+## 3. Test & Audit (Vitest / Jest, MSW, `fast-check`)
 
-- Use the project's runner (Vitest or Jest) with declarative matchers (`toEqual`, `toMatchObject`, `toThrow`, `rejects.toThrow`), `it.each` tables, and shared fixture factories—avoid `if`/`else` branching inside tests. See `references/testing.md`.
-- Run `run_skill_script` (`skill: "typescript", script: "audit"`, optional `args: ["<dir>"]`) when refactoring or reviewing TypeScript code.
+- Use the project's test runner (Vitest preferred for new projects, or Jest) with rich matchers (`toEqual`, `toStrictEqual`, `toMatchObject`, `rejects.toThrowError`), `it.each` typed object tables, shared factory builders, MSW (`msw/node`) at HTTP boundaries, and `expectTypeOf` / `fast-check` where valuable — with zero `if`/`else` branching inside test bodies. Read `references/testing.md`.
+- Run `run_skill_script` (`skill: "typescript", script: "audit"`, optional `args: ["<dir>"]`) when authoring, reviewing, or refactoring TypeScript code.
 
-## 4. Check it
+## 4. Check It (SDLC Gates)
 
-Before saying it's done: `tsc --noEmit` (or project typecheck script) passes, the linter/formatter (ESLint/Biome/Prettier) is clean, `lsp` `diagnostics` shows no errors, and all tests pass.
+Before calling work done:
+1. `tsc --noEmit` (or project typecheck script) and `lsp` `diagnostics` pass with zero errors.
+2. Linter and formatter (Biome / ESLint / Prettier) pass cleanly.
+3. Full Vitest/Jest test suite passes with coverage meeting the project's threshold.

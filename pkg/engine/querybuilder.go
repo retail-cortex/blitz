@@ -28,14 +28,33 @@ import (
 
 // The query builder (spec_047_connectors CON-12): a connection whose kind
 // has the query-builder capability reads its schema (failing when it can
-// read no table), and the sql-query skill, given the schema and what the
+// read no table), and the sql skill (references/connector-query.md, or a
+// workspace's custom sql-query / sql override), given the schema and what the
 // user is looking for, writes one of the connection's queries: its name,
 // description, statement and parameters. Nothing is saved: the form
 // offers it, to try and keep.
 
-// SQLSkill is the skill that writes the queries: the built-in one, or the
-// workspace's own of that name.
-const SQLSkill = "sql-query"
+// SQLSkill is the skill that writes the queries: the built-in sql skill (via
+// references/connector-query.md), or a workspace override.
+const SQLSkill = "sql"
+
+const (
+	legacySQLSkill    = "sql-query"
+	connectorQueryRef = "references/connector-query.md"
+)
+
+// loadQuerySkillContent returns the connector query-drafting instructions from
+// s: its references/connector-query.md reference when present, falling back to
+// s.Content for custom workspace skill overrides.
+func loadQuerySkillContent(s *skills.Skill) string {
+	if s == nil {
+		return ""
+	}
+	if data, err := s.ReadScript(connectorQueryRef); err == nil && strings.TrimSpace(string(data)) != "" {
+		return string(data)
+	}
+	return s.Content
+}
 
 // MaxSchemaText bounds the schema the model is given, in bytes.
 var MaxSchemaText = 48 << 10
@@ -54,7 +73,7 @@ const queryReply = `
 
 Reply with JSON only, no fences: {"name": "<tool name>", "description": "<what it returns and when to use it>", "statement": "<the SQL>", "params": [{"name": "<name>", "type": "string|integer|float|boolean", "description": "<what it is>"}], "notes": ["<an assumption you made, one short line each, at most five>"]}. When the schema can't answer it, reply {"problem": "<what's missing>"} instead.`
 
-// DraftConnectorQuery has the sql-query skill write a query for c, as
+// DraftConnectorQuery has the sql skill write a query for c, as
 // written, from what the user is looking for (request) and c's schema.
 // A schema that can't be read, or holds no table, is the draft's
 // problem; so is a model that fails.
@@ -67,11 +86,16 @@ func (w *Workspace) DraftConnectorQuery(ctx context.Context, c connectors.Connec
 		schema, key = func(ctx context.Context) ([]connectors.Table, error) { return w.orgTables(ctx, c.Name) }, "org-shared:"+cfg.Enterprise.URL+":"+c.Name
 	}
 	return draftQuery(ctx, queryBuilder{
-		cfg:       cfg,
-		catalog:   w.ConnectorCatalog(),
-		model:     func(ctx context.Context) (model.LLM, error) { return suggestionsLLM(ctx, cfg, w.newModel) },
-		redact:    SecretRedactor(cfg).String,
-		skill:     func() (*skills.Skill, bool) { return w.skills.Get(SQLSkill) },
+		cfg:     cfg,
+		catalog: w.ConnectorCatalog(),
+		model:   func(ctx context.Context) (model.LLM, error) { return suggestionsLLM(ctx, cfg, w.newModel) },
+		redact:  SecretRedactor(cfg).String,
+		skill: func() (*skills.Skill, bool) {
+			if s, ok := w.skills.Get(legacySQLSkill); ok {
+				return s, true
+			}
+			return w.skills.Get(SQLSkill)
+		},
 		schema:    schema,
 		schemaKey: key,
 	}, c, request)
@@ -119,7 +143,7 @@ func draftQuery(ctx context.Context, qb queryBuilder, c connectors.Connection, r
 	if err != nil {
 		return QueryDraft{Tables: len(tables), Problem: ModelErrorSummary(err, qb.cfg)}, nil
 	}
-	reply, served, usage, err := runtime.Ask(ctx, llm, skill.Content+queryReply, qb.redact(queryPrompt(kind, c, tables, request)))
+	reply, served, usage, err := runtime.Ask(ctx, llm, loadQuerySkillContent(skill)+queryReply, qb.redact(queryPrompt(kind, c, tables, request)))
 	if err != nil {
 		return QueryDraft{Tables: len(tables), Problem: ModelErrorSummary(err, qb.cfg)}, nil
 	}

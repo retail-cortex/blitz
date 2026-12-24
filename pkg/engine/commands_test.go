@@ -92,30 +92,56 @@ func TestCustomCommands(t *testing.T) {
 	assert.ErrorIs(t, err, api.ErrUnknownCommand, "unknown command: %v", err)
 }
 
-// /spec runs Project Spec with what to build; /skills update and /agents
-// update are /skills-update and /agents-update, run by Harness Update.
+// /spec injects the spec-writer skill at frontier tier; /skills update and
+// /agents update are /skills-update and /agents-update, injecting
+// harness-maintain at mid tier.
 func TestSpecAndUpdateCommands(t *testing.T) {
 	w := openTest(t)
 	ctx := context.Background()
 	for _, tc := range []struct {
-		line, want, args string
+		line, want, args, wantSkill, wantSkillBody string
+		wantOpts                                   int
 	}{
-		{"/spec a recipe-sharing web app", "Write this project's specification", "a recipe-sharing web app"},
-		{"/skills update the auth spec", "Update the skills", "the auth spec"},
-		{"/agents Update", "Update the agents", ""},
-		{"/skills-update deploys", "Update the skills", "deploys"},
+		{"/spec a recipe-sharing web app", "Write this project's specification", "a recipe-sharing web app", "spec-writer", "# Spec Writer", 2},
+		{"/skills update the auth spec", "Update the skills", "the auth spec", "harness-maintain", "# Harness Maintain", 1},
+		{"/agents Update", "Update the agents", "", "harness-maintain", "# Harness Maintain", 1},
+		{"/skills-update deploys", "Update the skills", "deploys", "harness-maintain", "# Harness Maintain", 1},
 	} {
 		t.Run(tc.line, func(t *testing.T) {
 			turn := &api.Turn{Text: tc.line}
-			opts, err := w.expandCommand(ctx, turn)
+			opts, skillName, err := w.expandCommandWithSkill(ctx, turn)
 			require.NoError(t, err)
 			assert.Contains(t, turn.Prompt, tc.want)
-			assert.True(t, strings.HasSuffix(strings.TrimSpace(turn.Prompt), "."+strings.TrimRight(" "+tc.args, " ")), "the arguments, without the subcommand, end the prompt: %q", turn.Prompt)
-			assert.Len(t, opts, 1, "its agent")
+			if tc.args != "" {
+				assert.Contains(t, turn.Prompt, ". "+tc.args)
+			}
+			assert.Contains(t, turn.Prompt, tc.wantSkillBody)
+			assert.Equal(t, tc.wantSkill, skillName)
+			assert.Len(t, opts, tc.wantOpts)
 		})
 	}
 	_, err := w.expandCommand(ctx, &api.Turn{Text: "/skills list"})
 	assert.ErrorIs(t, err, api.ErrUnknownCommand, "only update is a command; the rest is the front end's")
+}
+
+// /plan and plan mode automatically inject the built-in planning skill
+// alongside PlanPrompt without duplicating it when \planning is also mentioned.
+func TestPlanInjectsPlanningSkill(t *testing.T) {
+	w, llm := openTestWith(t, nil, text("plan 1"), text("plan 2"))
+	s, err := w.NewSession()
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = w.Run(ctx, s.ID, api.Turn{Text: "add caching", Plan: true}, ignore)
+	require.NoError(t, err)
+	req1 := userTextAt(llm.Requests[0].Contents)
+	assert.Contains(t, req1, "plan-only mode")
+	assert.Equal(t, 1, strings.Count(req1, `The user asked for the skill "planning"`))
+
+	_, err = w.Run(ctx, s.ID, api.Turn{Text: "add caching with \\planning", Plan: true}, ignore)
+	require.NoError(t, err)
+	req2 := userTextAt(llm.Requests[1].Contents)
+	assert.Equal(t, 1, strings.Count(req2, `The user asked for the skill "planning"`), "no duplicate planning skill injection")
 }
 
 // A command's frontmatter picks the agent and model of its turn; an

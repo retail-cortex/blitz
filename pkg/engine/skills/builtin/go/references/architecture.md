@@ -58,7 +58,14 @@ enterprise-app/
   - Omit `Get` on getters (`u.Name()`, not `u.GetName()`).
   - Name single-method interfaces with `-er` (`Reader`, `Validator`, `Store`).
   - Keep initialisms consistent (`userID`, `httpClient`, `URL`, not `userId` or `Url`).
-- **Modern stdlib (Go 1.21+):** prefer `slices`, `maps`, `cmp.Or`, `errors.Join`, `log/slog` for structured logging, `sync.OnceFunc`/`OnceValue`, and `http.ServeMux` method/path patterns (`"GET /items/{id}"`).
+- **Modern stdlib (Go 1.22+):** prefer `slices`, `maps`, `cmp.Or`, `errors.Join`, `log/slog` for structured logging, `sync.OnceFunc`/`OnceValue`, `os.Root` for directory-confined file access, and `http.ServeMux` method/path patterns (`"GET /items/{id}"`).
+
+## Designing for Testability (Ports, Seams & Pure Cores)
+
+- **Functional core, imperative shell:** keep parsing, validation, state transitions, and policy evaluation as pure functions taking values and returning `(Result, error)` so 80%+ of domain edge cases test in microseconds without I/O.
+- **Consumer-owned narrow interfaces:** declare 1–3 method interfaces next to the caller (`type TokenVerifier interface { Verify(ctx context.Context, tok string) (Claims, error) }`). Never export giant 15-method "service interfaces" next to the concrete implementation just for mocking.
+- **Stream & `fs.FS` boundaries over raw file paths:** accept `io.Reader`, `io.Writer`, or `fs.FS` in parsers and loaders (wrapping `os.Open` / `os.DirFS` in a thin outer helper) so unit tests pass `strings.NewReader` or `fstest.MapFS` without touching disk.
+- **Deterministic seams for time, randomness, and backoff:** inject `now func() time.Time` (defaulting to `time.Now` when `nil`) and jitter/sleep hooks on structs so retry, expiry, and circuit-breaker logic can be tested deterministically without real sleeps.
 
 ## Complexity, DRY & KISS
 

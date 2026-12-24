@@ -3,7 +3,7 @@ title: Blitz 1.8.0
 weight: 1
 ---
 
-Blitz 1.8.0 delivers a **workspace-wide `pkg/` modularity and code-quality pass**, **circuit-breaker and backoff observability hooks**, **PTY terminal `-race` hardening**, **graph-verified `code-review` skill checks**, and **94.9% Linux race-enabled test coverage**.
+Blitz 1.8.0 delivers **orthogonal 6-agent consolidation and progressive skills with execution-tree validation**, **Gemini Nano Banana 3 (8K) & model deprecation indicators**, **Desktop Settings, MenuBar & Studio refinements (SIFT run deletion, dynamic plugin parameters)**, a **workspace-wide `pkg/` modularity pass**, **circuit-breaker and backoff observability hooks**, and **PTY terminal `-race` hardening**.
 
 ### Get started
 
@@ -12,6 +12,14 @@ Blitz 1.8.0 delivers a **workspace-wide `pkg/` modularity and code-quality pass*
 
 ### What's new & better
 
+- **Orthogonal 6-Agent Architecture, Progressive Skills & Execution-Tree Harness.**
+  - Consolidated built-in agents into 6 non-overlapping specialists (`blitz` default orchestrator, `coder`, `qa`, `helios`, `web-retriever`, and `model-judge`) with strict least-privilege tool boundaries, `{agency_instructions}`, and frontmatter `skills:` linkages, converting sequential workflows (`planning`, `project-setup`, `spec-writer`, `agent-creator`, `harness-maintain`) and merged stacks (`python` with `uv`, `sql` with connector queries, `blitz-config`) into progressive in-context skills (`skill:` and `tier:` slash-command frontmatter).
+  - Expanded built-in skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`, `git-workflow`, `mermaid`, `agent-creator`, `planning`) with deep testability seam patterns, stack test framework references (`r/references/testing.md`, `playwright/references/patterns-and-fixtures.md`, `testing-tdd/references/testability-and-frameworks.md`), a compiled `playwright.audit` analyzer, `testthat` state/branching checks in `r.audit`, and `--help` support in `skillaudit`.
+  - Added `pkg/engine/treeeval` (`//pkg/engine/treeeval:treeeval_test`) to validate multi-agent execution-tree trajectories, progressive skill loading, and `skillaudit` output quality hermetically and live against `gemini/gemini-3.8-flash` or `BLITZ_EVAL_MODEL`.
+- **Gemini Nano Banana 3, Helium Pricing & Model Deprecation Indicators.**
+  - Added `gemini-nano-banana-3` with 8K image generation support, Gemini Helium default pricing, and catalog deprecation dates with visual deprecation badges across CLI and Desktop model pickers.
+- **Desktop Settings, Studio, SIFT Run Deletion & Dynamic Plugin Settings.**
+  - Refined the Desktop MenuBar (workspace name and `mdiTuneVariant` Studio toggle), reorganized Settings into 10 vertical tabs with 5 Appearance cards and reordered Permissions (including Windows/PowerShell read-only sandbox commands), moved Secrets under Guardrails and Plugins under Resources in Studio, placed AI **Draft** at the top of Agent/Skill editors, added SIFT run deletion (`DeleteSelfImproveRun`) with worktree cleanup, and added dynamic plugin `config-parameters.json` schema forms and `BLITZ_PLUGIN_CONFIG` runtime propagation.
 - **Package Modularity & Static Audit Across `pkg/`.**
   - Audited and refactored 39+ Go and TypeScript/React packages under `pkg/` against `go.audit`, `typescript.audit`, and `react.audit` while preserving all public package APIs and `@blitz/webui` barrel exports (`0` breaking signature changes across `apps/`).
   - Split oversized source files into smaller, focused modules across `pkg/webui` (`buttons.tsx`, `dialog.tsx`, `menu.tsx`, `floating.tsx`, `menuMath.ts`, `Drawer.tsx`), `pkg/service/server` (`server_workspace.go`, `session_*.go`, `connectors_query.go`, `enterprise_catalog.go`, `files_table.go`, `orgjobs_runs.go`, `worker_runs.go`, `workspace_git_*.go`), `pkg/enterprise/enterprisetest` (`provider.go`, `service_*.go`), `pkg/config` (`providers_edit.go`, `settings_values.go`), `pkg/docx` (`inline.go`, `math_lex.go`), `pkg/plugins` (`archive.go`, `importer_gemini.go`), `pkg/service` (`runjob_env.go`, `runjob_io.go`), `pkg/terminal` (`manager.go`), `pkg/images` (`store_expand.go`), `pkg/orgsync` (`git.go`), `pkg/packages` (`add.go`), `pkg/remote` (`errors.go`, `status.go`), and `pkg/i18n` (`localizer.go`).

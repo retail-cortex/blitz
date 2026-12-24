@@ -69,17 +69,29 @@ func TestLoadNamespacesAndBundled(t *testing.T) {
 			assert.True(t, ok, "bundled command %s missing", name)
 		})
 	}
-	assert.Equal(t, "project-setup", bundled["setup"].Agent, "/setup runs the setup agent")
-	assert.Contains(t, bundled["setup"].Body, "project-spec agent", "/setup writes the specification first, with the spec agent")
-	assert.Equal(t, "project-spec", bundled["spec"].Agent, "/spec runs the spec agent")
+	assert.Empty(t, bundled["setup"].Agent, "/setup runs in-context on blitz via project-setup skill")
+	assert.Equal(t, "project-setup", bundled["setup"].Skill, "/setup loads the project-setup skill")
+	assert.Equal(t, "mid", bundled["setup"].Tier, "/setup runs at mid tier")
+	assert.Contains(t, bundled["setup"].Body, "spec-writer skill", "/setup writes the specification first with the spec-writer skill")
+	assert.Empty(t, bundled["spec"].Agent, "/spec runs in-context on blitz via spec-writer skill")
+	assert.Equal(t, "spec-writer", bundled["spec"].Skill, "/spec loads the spec-writer skill")
+	assert.Equal(t, "frontier", bundled["spec"].Tier, "/spec preserves frontier tier quality")
+	assert.NotEmpty(t, bundled["spec"].AllowedTools, "/spec restricts tools to read/write without shell")
+	assert.NotContains(t, bundled["spec"].AllowedTools, "run_shell_command")
 	assert.Contains(t, bundled["spec"].Expand("a recipe app"), ".agents/specs/ in the order the work happens. a recipe app")
 	assert.Contains(t, bundled["spec"].Body, "what kind of project", "/spec asks the kind first: not only software")
-	assert.Equal(t, "harness-update", bundled["skills-update"].Agent)
-	assert.Equal(t, "harness-update", bundled["agents-update"].Agent)
+	assert.Equal(t, "harness-maintain", bundled["skills-update"].Skill)
+	assert.Equal(t, "mid", bundled["skills-update"].Tier)
+	assert.Contains(t, bundled["skills-update"].Body, "references/update.md")
+	assert.Equal(t, "harness-maintain", bundled["agents-update"].Skill)
+	assert.Equal(t, "mid", bundled["agents-update"].Tier)
 	assert.Contains(t, bundled["agents-update"].Expand(""), "Update the agents")
-	assert.Equal(t, "harness-update", bundled["rules-update"].Agent, "/rules update: the update's third mode")
+	assert.Equal(t, "harness-maintain", bundled["rules-update"].Skill, "/rules update: the update's third mode")
+	assert.Equal(t, "mid", bundled["rules-update"].Tier)
 	assert.Contains(t, bundled["rules-update"].Expand(""), "Update the rules")
-	assert.Equal(t, "harness-reflect", bundled["reflect"].Agent, "/reflect runs the reflector")
+	assert.Equal(t, "harness-maintain", bundled["reflect"].Skill, "/reflect runs with harness-maintain")
+	assert.Equal(t, "mid", bundled["reflect"].Tier)
+	assert.Contains(t, bundled["reflect"].Body, "references/reflect.md")
 	assert.Contains(t, bundled["reflect"].Expand("30"), "Evidence since: 30")
 	assert.True(t, bundled["review"].Plan, "review should be read-only (plan), simplify shouldn't")
 	assert.False(t, bundled["simplify"].Plan, "review should be read-only (plan), simplify shouldn't")
@@ -184,6 +196,34 @@ func TestAllowedTools(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, c.want, cmd.AllowedTools)
+		})
+	}
+}
+
+func TestSkillAndTierFrontmatter(t *testing.T) {
+	cases := []struct {
+		name      string
+		front     string
+		wantSkill string
+		wantTier  string
+		wantErr   string
+	}{
+		{name: "none", front: "description: d", wantSkill: "", wantTier: ""},
+		{name: "skill and frontier tier", front: "skill: spec-writer\ntier: frontier", wantSkill: "spec-writer", wantTier: "frontier"},
+		{name: "tier normalized to lowercase", front: "skill:  project-setup \ntier:  Mid ", wantSkill: "project-setup", wantTier: "mid"},
+		{name: "lightweight tier", front: "tier: LIGHTWEIGHT", wantTier: "lightweight"},
+		{name: "invalid tier rejected", front: "tier: turbo", wantErr: `tier "turbo": must be lightweight, mid, or frontier`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, err := Parse("x", "project", "", []byte("---\n"+tc.front+"\n---\nRun it."))
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantSkill, cmd.Skill)
+			assert.Equal(t, tc.wantTier, cmd.Tier)
 		})
 	}
 }

@@ -59,18 +59,12 @@ A **personality** changes how the agent you talk to sounds: warm, direct, a pati
 
 | Agent | For |
 |---|---|
-| `blitz` | Everything to start with: code, documents, research and data; makes small changes itself and hands larger ones to the specialists |
-| `coder` | Code changes: reads, changes, runs and verifies code, with the skills for the workspace's languages (`go`, `python`, `python-uv`, `typescript`, `react`, `sql`, `playwright`) |
-| `qa` | Tests: test-driven development, regression suites, edge cases |
-| `web-retriever` | Documentation and web research, extracting structured data |
-| `planning-agent` | Breaking a large task into steps, roadmaps and checks; can delegate |
-| `helios` | Building tools and scripts on demand (`universal_constructor`) |
-| `agent-creator` | Writing agent definitions and skills |
-| `model-judge` | Comparing models' answers, quality and speed |
-| `project-spec` | Writing the project's specification (`/spec`) |
-| `project-setup` | Setting up the workspace's instructions, skills and agents (`/setup`) |
-| `harness-update` | Revisiting skills, agents, or rules and guardrails against the specification and the runs (`/skills update`, `/agents update`, `/rules update`) |
-| `harness-reflect` | Learning from the workspace's runs: `.agents/EXPERIENCE.md` and the smallest changes to the harness (`/reflect`) |
+| `blitz` | Default workspace agent & orchestrator: owns the session, runs sequential workflow skills in-context (`planning`, `project-setup`, `spec-writer`, `agent-creator`, `harness-maintain`, `blitz-config`, `git-workflow`, `mermaid`), makes small edits itself, and delegates specialized work across orthogonal sub-agents |
+| `coder` | Production code changes: reads, designs testable seams, changes, runs and verifies workspace code, loading stack skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`) |
+| `qa` | Fresh-context independent verification: test-driven development, regression/edge-case suites, live browser + `@playwright/test` E2E verification, and empirical code/security reviews (`testing-tdd`, `code-review`, `playwright`, stack `audit` scripts) |
+| `web-retriever` | Lightweight external documentation and web research (`web_search`, `web_fetch`, `browser`), extracting version-pinned cited summaries without shell or codebase edit tools |
+| `helios` | Dynamic runtime tool forging: builds, verifies and runs persistent executable utilities via `universal_constructor` (`~/.blitz/uc_tools`) without modifying application packages |
+| `model-judge` | Frontier read-only blind evaluator: scores competing candidate answers, code solutions and models side-by-side against weighted engineering rubrics |
 
 Their names are reserved: a file of your own can't replace one.
 
@@ -84,7 +78,7 @@ An agent is a Markdown file: front matter, then the system prompt.
 | `.agents/agents/*.md` in the project | Everyone who works in it (desktop: **Studio › Resources › Agents**) |
 | A plugin's `agents/` folder | Whoever enables the plugin |
 
-In the desktop app both are with the advanced settings (**Show advanced** (in the Settings title bar)): **New agent**, fill in the name, description and instructions, and open **Advanced** for the rest. `/setup` and `/agents update` also write project agents for you, and the `agent-creator` agent writes one from a description.
+In the desktop app both are with the advanced settings (**Show advanced** (in the Settings title bar)): **New agent**, fill in the name, description and instructions, and open **Advanced** for the rest. `/setup` and `/agents update` also write project agents for you, and the `agent-creator` skill writes one from a description.
 
 ```markdown
 ---
@@ -109,6 +103,8 @@ and report problems with file and line. {agency_instructions}
 | `description` | What it's for: the main agent reads this to decide when to delegate, so make it specific |
 | `tools` | The tools it may use (below). An unknown name is ignored; an agent with none can only reply |
 | `default_model` | `provider/model` it runs on, unless pinned |
+| `tier` | `lightweight`, `mid` or `frontier` complexity tier when [model tiering](model-tiering.md) is enabled |
+| `skills` | Skills the agent relies on (e.g. `[go, testing-tdd]` or version-ranged `sql-review@1.x`); pair with skill tools below |
 | `agency_level` | `low`, `medium`, `high`, `extreme`, when it runs for another agent (as the active agent it follows the session's level) |
 | `permission_mode` | `default`, `accept-edits`, `auto`, `plan`, `dont-ask` or `bypass`, when another agent invokes it; `plan` makes a reviewer that can't change anything |
 | `max_turns` | Its own budget of model calls when invoked, within the calling turn's: its calls count toward both |
@@ -127,7 +123,7 @@ A key that isn't in this table (a misspelling such as `permissionMode`, or a com
 
 ## Delegation and background tasks
 
-The main agent hands work to another with `invoke_agent`: the other agent starts in a fresh conversation (it doesn't see yours), does the work, and returns its final answer. While it works, your conversation shows what it does: its tool calls under its name, and its task list in the checklist (yours comes back when it returns). What it said and did is kept with your session, in `~/.blitz/sessions/<session>.subagents.jsonl`. Agents can delegate up to three levels deep. `blitz` and `planning-agent` delegate; the others don't.
+The main agent hands work to another with `invoke_agent`: the other agent starts in a fresh conversation (it doesn't see yours), does the work, and returns its final answer. While it works, your conversation shows what it does: its tool calls under its name, and its task list in the checklist (yours comes back when it returns). What it said and did is kept with your session, in `~/.blitz/sessions/<session>.subagents.jsonl`. Agents can delegate up to three levels deep. `blitz` delegates; the specialists don't.
 
 A delegated agent can also run **in the background**: `invoke_agent` with `background: true` (or an agent whose file says so) starts it as a task (`task-1`, `task-2`, …) and returns at once, so the main agent keeps working with you. When the task ends, the main agent hears about it with its next step, or before your next message, and can read the whole result with `task_output`; `list_tasks` and `stop_task` do the rest.
 
@@ -146,7 +142,7 @@ These are the names to list in an agent's `tools`. Some exist only when their fe
 | Tools | |
 |---|---|
 | `read_file`, `list_files`, `glob`, `grep` | Reading and searching the workspace |
-| `search_workspace` | Ranked search over its files, PDFs, notebooks, past chats and notes ([search](search.md)) |
+| `search_workspace`, `graph_workspace` | Ranked search over files, PDFs, notebooks, past chats and notes ([search](search.md)), and structural knowledge-graph traversal |
 | `create_file`, `replace_in_file` (`edit`), `delete_snippet`, `apply_patch`, `delete_file`, `notebook_edit` | Changing it; `apply_patch` takes a unified diff or `*** Begin Patch`, atomically, across files; `notebook_edit` a Jupyter cell |
 | `lsp` | Code intelligence from the language's server: definitions, references, hover, symbols, file outlines (AST trees), diagnostics (when one is set up) |
 | `run_shell_command`, `manage_background_process` | Commands, in the OS sandbox |
@@ -156,7 +152,7 @@ These are the names to list in an agent's `tools`. Some exist only when their fe
 | `ask_user_question` | Asking you, with options |
 | `remember` | Notes the agent keeps for later sessions ([extending](extending.md#notes-the-agent-keeps)) |
 | `recall_session` | Where an earlier conversation in the workspace left off ([extending](extending.md#picking-up-where-you-left-off)) |
-| `list_or_search_skills`, `activate_skill`, `run_skill_script` | [Skills](skills.md) |
+| `list_or_search_skills`, `activate_skill`, `read_skill_file`, `run_skill_script` | [Skills](skills.md), progressive `references/` files, and sandboxed or compiled `audit` scripts |
 | `list_agents`, `invoke_agent`, `list_tasks`, `task_output`, `stop_task` | Delegation and background tasks |
 | `list_mcp_resources`, `read_mcp_resource` | An MCP server's resources |
 | `universal_constructor` | Builds tools, saved in `~/.blitz/uc_tools` and reloaded on start |

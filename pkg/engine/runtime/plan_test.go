@@ -91,7 +91,7 @@ func TestPrimaryAgentsHaveWorkflowTools(t *testing.T) {
 			assert.Contains(t, names, want, "qa lacks %s: %v", want, names)
 		})
 	}
-	assert.NotContains(t, names, "apply_patch", "qa got a tool its list doesn't have")
+	assert.NotContains(t, names, "web_search", "qa got a tool its list doesn't have")
 }
 
 // A turn whose agent entered plan mode refuses tools that change things.

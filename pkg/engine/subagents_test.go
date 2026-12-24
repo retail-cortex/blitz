@@ -35,7 +35,7 @@ func todoCall(items ...string) *genai.Content {
 	return modelCall("todo", map[string]any{"items": list})
 }
 
-// A sub-agent run in the foreground (as /setup runs project-spec) shows its
+// A sub-agent run in the foreground shows its
 // work in the conversation as it goes: its tool calls under its name and its
 // task list, then the agent's own list again when it returns. Its words go
 // only to the agent that asked, and all of its events are kept in the
@@ -43,18 +43,18 @@ func todoCall(items ...string) *genai.Content {
 func TestForegroundSubagentShowsItsWork(t *testing.T) {
 	var dir string
 	w, _ := openTestWith(t, func(c *config.Config) { dir = c.Session.StorageDir },
-		todoCall("Survey", "done", "Specification", "in_progress"),
-		modelCall("invoke_agent", map[string]any{"agent_name": "project-spec", "prompt": "write the spec"}),
-		todoCall("Interview", "in_progress", "Write the specs", "pending"),
+		todoCall("Survey", "done", "Verify", "in_progress"),
+		modelCall("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "verify the build"}),
+		todoCall("Check files", "in_progress", "Report", "pending"),
 		modelCall("list_files", map[string]any{"directory": "."}),
-		text("Wrote 3 specs."),
-		text("Set up."),
+		text("Verified 3 targets."),
+		text("Done."),
 	)
 	s, err := w.NewSession()
 	require.NoError(t, err)
 	var mu sync.Mutex
 	var got []api.Event
-	_, err = w.Run(context.Background(), s.ID, api.Turn{Text: "/setup"}, func(e api.Event) {
+	_, err = w.Run(context.Background(), s.ID, api.Turn{Text: "check the build"}, func(e api.Event) {
 		mu.Lock()
 		defer mu.Unlock()
 		got = append(got, e)
@@ -72,7 +72,7 @@ func TestForegroundSubagentShowsItsWork(t *testing.T) {
 			lists = append(lists, strings.Join(names, ","))
 			authors = append(authors, e.Author)
 		}
-		if e.Author == "project-spec" {
+		if e.Author == "qa" {
 			if e.ToolCall != nil {
 				subTools = append(subTools, e.ToolCall.Name)
 			}
@@ -80,11 +80,11 @@ func TestForegroundSubagentShowsItsWork(t *testing.T) {
 		}
 	}
 	require.Len(t, lists, 3, "the agent's list, the sub-agent's, then the agent's again: %v", lists)
-	assert.Equal(t, "Survey:done,Specification:in_progress", lists[0], "lists %v", lists)
-	assert.Equal(t, "Interview:in_progress,Write the specs:pending", lists[1], "lists %v", lists)
-	assert.Equal(t, "project-spec", authors[1], "the sub-agent's list is under its name: %v", authors)
+	assert.Equal(t, "Survey:done,Verify:in_progress", lists[0], "lists %v", lists)
+	assert.Equal(t, "Check files:in_progress,Report:pending", lists[1], "lists %v", lists)
+	assert.Equal(t, "qa", authors[1], "the sub-agent's list is under its name: %v", authors)
 	assert.Equal(t, lists[0], lists[2], "the agent's own list comes back: %v", lists)
-	assert.NotEqual(t, "project-spec", authors[2], "the agent's own list comes back: %v", authors)
+	assert.NotEqual(t, "qa", authors[2], "the agent's own list comes back: %v", authors)
 	assert.Equal(t, []string{"todo", "list_files"}, subTools, "the sub-agent's tool calls show")
 
 	f, err := os.Open(filepath.Join(dir, s.ID+".subagents.jsonl"))
@@ -98,8 +98,8 @@ func TestForegroundSubagentShowsItsWork(t *testing.T) {
 	}
 	log := strings.Join(lines, "\n")
 	assert.GreaterOrEqual(t, len(lines), 4, "every event of the sub-agent: %s", log)
-	assert.Contains(t, log, `"author":"project-spec"`, "events name the sub-agent")
-	assert.Contains(t, log, "Wrote 3 specs.", "its words are in its log")
+	assert.Contains(t, log, `"author":"qa"`, "events name the sub-agent")
+	assert.Contains(t, log, "Verified 3 targets.", "its words are in its log")
 }
 
 // The handoff to the coder, as the window sees it: the coder's tool calls

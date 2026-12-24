@@ -81,13 +81,32 @@ func TestSkillIndex(t *testing.T) {
 	coder, _ := agentReg.Get("coder")
 	text := eng.subInstruction(coder)
 	assert.Contains(t, text, "## Available Agent Skills:")
-	for _, name := range []string{"**go**", "**python**", "**typescript**", "**react**", "**sql**", "**playwright**", "**python-uv**"} {
+	for _, name := range []string{"**go**", "**python**", "**typescript**", "**react**", "**sql**", "**playwright**"} {
 		assert.Contains(t, text, name)
 	}
 	qa, _ := agentReg.Get("qa")
-	assert.NotContains(t, eng.subInstruction(qa), "## Available Agent Skills:", "qa can't activate skills")
+	qaText := eng.subInstruction(qa)
+	assert.Contains(t, qaText, "## Available Agent Skills:")
+	for _, name := range []string{"**code-review**", "**playwright**", "**testing-tdd**", "**go**", "**python**", "**typescript**", "**react**", "**r**", "**sql**"} {
+		assert.Contains(t, qaText, name)
+	}
+	webRetriever, _ := agentReg.Get("web-retriever")
+	assert.NotContains(t, eng.subInstruction(webRetriever), "## Available Agent Skills:", "web-retriever can't activate skills")
 	for _, name := range []string{"**go**", "**typescript**", "**sql**"} {
 		assert.Contains(t, eng.skillIndex("blitz"), name)
+	}
+
+	// Every skill declared in a built-in agent's frontmatter skills: list
+	// must exist in the built-in skill provider and be offered to that agent.
+	for _, spec := range agentReg.List() {
+		for _, dep := range spec.Skills {
+			sk, ok := skillProv.Get(dep.Name)
+			require.True(t, ok, "agent %s declares unknown skill %s", spec.Name, dep.Name)
+			assert.True(t, sk.OfferedTo(spec.Name), "agent %s declares skill %s, which is not offered to it", spec.Name, dep.Name)
+		}
+		if len(spec.Skills) > 0 {
+			assert.Contains(t, spec.Tools, "activate_skill", "agent %s declares skills without activate_skill tool", spec.Name)
+		}
 	}
 
 	cfg.Skills.Enabled = false

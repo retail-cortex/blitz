@@ -22,7 +22,9 @@ import (
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/audit"
 	"github.com/retail-cortex/blitz/pkg/engine/harness"
+	"github.com/retail-cortex/blitz/pkg/engine/runtime"
 	"github.com/retail-cortex/blitz/pkg/engine/session"
+	"github.com/retail-cortex/blitz/pkg/engine/skills"
 	"github.com/retail-cortex/blitz/pkg/engine/workers"
 	"github.com/retail-cortex/blitz/pkg/textutil"
 )
@@ -432,11 +434,37 @@ const scheduledReflectPrompt = "You are running unattended, on this workspace's 
 	"Follow your steps 1 to 4. Then, instead of asking (step 5), call harness_propose once with the options you would have offered, " +
 	"or with none if there's nothing worth changing, and stop: don't write any file, and end with one line saying how many you proposed."
 
-// ScheduledReflect runs the schedule's reflection (HE-06): the reflector
-// reads the evidence and keeps the changes it would offer for /reflect,
-// in a read-only session of its own, deleted after, within [harness]
-// max_cost_usd. Nothing in the workspace changes. Without new patterns
-// since the last one, it doesn't run.
+// scheduledReflectTools restricts a scheduled reflection turn on blitz to
+// evidence, proposal, read, and skill inspection tools.
+var scheduledReflectTools = []string{
+	"harness_evidence", "harness_propose", "save_global_experience",
+	"list_files", "glob", "grep", "read_file", "create_file", "replace_in_file",
+	"todo", "list_or_search_skills", "list_agents", "activate_skill", "read_skill_file",
+}
+
+// scheduledReflectPromptText builds the prompt for ScheduledReflect, injecting
+// the harness-maintain skill and its references/reflect.md guide when available.
+func (w *Workspace) scheduledReflectPromptText() string {
+	prompt := scheduledReflectPrompt
+	if w.skills == nil {
+		return prompt
+	}
+	s, ok := w.skills.Get("harness-maintain")
+	if !ok || s == nil {
+		return prompt
+	}
+	prompt += skillNote([]*skills.Skill{s})
+	if data, err := s.ReadScript("references/reflect.md"); err == nil && strings.TrimSpace(string(data)) != "" {
+		prompt += "\n\n" + strings.TrimSpace(string(data))
+	}
+	return prompt
+}
+
+// ScheduledReflect runs the schedule's reflection (HE-06): blitz reads the
+// evidence with the harness-maintain reflect guide and keeps the changes it
+// would offer for /reflect, in a read-only session of its own, deleted after,
+// within [harness] max_cost_usd. Nothing in the workspace changes. Without new
+// patterns since the last one, it doesn't run.
 func (w *Workspace) ScheduledReflect(ctx context.Context) error {
 	start := time.Now()
 	ev := w.HarnessEvidence(w.reflectSince())
@@ -454,10 +482,10 @@ func (w *Workspace) ScheduledReflect(ctx context.Context) error {
 		w.updateHarnessState(func(st *harnessState) { st.LastScheduled, st.Skipped = start, skip })
 		return nil
 	}
-	_, usage, _, err := w.unattended(ctx, "reflect "+start.Format("2006-01-02 15:04"), "harness-reflect", api.Turn{
-		Text: "Scheduled reflection", Prompt: scheduledReflectPrompt, ReadOnly: "a scheduled reflection",
+	_, usage, _, err := w.unattended(ctx, "reflect "+start.Format("2006-01-02 15:04"), "blitz", api.Turn{
+		Text: "Scheduled reflection", Prompt: w.scheduledReflectPromptText(), ReadOnly: "a scheduled reflection",
 		MaxTurns: reflectMaxTurns, MaxCostUSD: w.cfg.Harness.MaxCostUSD, Timeout: reflectTimeout,
-	}, nil, nil)
+	}, nil, nil, runtime.WithAllowedTools(scheduledReflectTools))
 	w.updateHarnessState(func(st *harnessState) {
 		st.LastScheduled, st.LastCost, st.Skipped = start, usage.CostUSD, ""
 		if err != nil {

@@ -109,6 +109,22 @@ func TestRAuditRules(t *testing.T) {
 			wantRule: "dry-repeated-literal",
 			wantHit:  true,
 		},
+		{
+			name: "unscoped Sys.setenv in testthat file flagged",
+			files: map[string][]byte{
+				"tests/testthat/test-env.R": []byte("test_that(\"env\", {\n  Sys.setenv(API_URL = \"http://localhost\")\n  expect_equal(1, 1)\n})\n"),
+			},
+			wantRule: "test-unscoped-state",
+			wantHit:  true,
+		},
+		{
+			name: "if/else branching inside test_that flagged",
+			files: map[string][]byte{
+				"tests/testthat/test-branch.R": []byte("test_that(\"branch\", {\n  if (x > 0) {\n    expect_equal(x, 1)\n  } else {\n    expect_equal(x, 0)\n  }\n})\n"),
+			},
+			wantRule: "test-branching",
+			wantHit:  true,
+		},
 	}
 
 	for _, tc := range cases {

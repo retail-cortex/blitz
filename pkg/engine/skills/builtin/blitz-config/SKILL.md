@@ -2,8 +2,17 @@
 name: blitz-config
 description: Use or set up Blitz itself, the app you run in. Connect a database (a connector), change the model or settings, add an MCP server, agent, skill, rule, guardrail, slash command, workflow or job, check why something doesn't work (doctor), read the organization's policy, run evals, review a spec, or open a file, Pictures, Studio or Settings for the user
 tags: [blitz, connectors, databases, settings, studio, mcp, workflows]
-version: "1.0.0"
+version: "1.1.0"
 author: "Blitz"
+category: configuration
+agents: [blitz]
+trigger_phrases:
+  - connect a database
+  - add an mcp server
+  - change blitz settings
+  - run blitz doctor
+  - open studio
+  - schedule a job
 ---
 # Using Blitz
 

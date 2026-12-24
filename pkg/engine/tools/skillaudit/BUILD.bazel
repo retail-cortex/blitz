@@ -8,13 +8,17 @@ go_library(
     srcs = [
         "audit.go",
         "go_audit.go",
+        "playwright_audit.go",
         "python_audit.go",
         "r_audit.go",
         "sql_audit.go",
         "ts_audit.go",
     ],
     importpath = "github.com/retail-cortex/blitz/pkg/engine/tools/skillaudit",
-    visibility = ["//pkg/engine/tools:__pkg__"],
+    visibility = [
+        "//pkg/engine/tools:__pkg__",
+        "//pkg/engine/treeeval:__pkg__",
+    ],
     deps = ["//pkg/engine/ignore"],
 )
 
@@ -24,6 +28,7 @@ go_test(
     srcs = [
         "audit_test.go",
         "go_audit_test.go",
+        "playwright_audit_test.go",
         "python_audit_test.go",
         "r_audit_test.go",
         "sql_audit_test.go",

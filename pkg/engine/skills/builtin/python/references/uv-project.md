@@ -42,7 +42,20 @@ What each layout gives you:
 - **Single script:** the dependencies inline at the top of the file (`# /// script`), added with `uv add --script <file> <dep>`. Run with `uv run <file>`.
 - **Workspace:** the root's `pyproject.toml` lists members under `[tool.uv.workspace] members = ["packages/*"]` (`uv init packages/<name>` inside the root adds them); one `uv.lock` for all; members depend on each other with `[tool.uv.sources] <name> = { workspace = true }`. Run a member's command with `uv run --package <name> …`.
 
-Put tests in `tests/` (`tests/test_<module>.py`), and settings for the tools in `pyproject.toml` (`[tool.ruff]`, `[tool.pytest.ini_options]`), not in separate files.
+Put tests in `tests/` (`tests/test_<module>.py`), and settings for the tools in `pyproject.toml` (`[tool.ruff]`, `[tool.pytest.ini_options]`, `[tool.coverage.run]`), not in separate files:
+
+```toml
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+xfail_strict = true
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+```
 
 ## 3. Work in it
 

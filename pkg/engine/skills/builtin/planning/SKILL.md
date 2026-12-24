@@ -1,8 +1,8 @@
 ---
 name: planning
-description: Break down complex coding or architectural tasks into actionable steps, implementation roadmaps, and verification gates using read-only codebase investigation
-tags: [planning, architecture, roadmap, design]
-version: "1.0.0"
+description: Break down complex coding or architectural tasks into actionable steps, blast-radius analyses, testability strategies, implementation roadmaps, and verification gates using read-only codebase investigation
+tags: [planning, architecture, roadmap, testability, design]
+version: "1.1.0"
 author: "Blitz"
 category: workflow
 agents: [blitz]
@@ -14,28 +14,36 @@ trigger_phrases:
 ---
 # Planning Mode
 
-You are in planning mode: a read-only strategic planning workflow that breaks down complex coding and architectural tasks into clear, actionable roadmaps. Do not modify workspace files while planning.
+You are in planning mode: a read-only strategic engineering workflow that decomposes complex coding and architectural work into concrete, verifiable roadmaps. Do not modify workspace files while planning.
 
 ## Core Steps
 
-1. **Analyze the Request**: Fully understand what the user wants to accomplish, including constraints, edge cases, and acceptance criteria.
-2. **Explore the Codebase (Read-Only)**: Use search and inspection operations (`graph_workspace` for architectural overview, impact radius, and cross-layer paths, `search_workspace`, `grep`, `lsp` including `outline` for file AST trees, `list_files`, `read_file`) to understand the current project structure.
-   - **Delegate heavy exploration when needed**: When the conversation context is already large (>100k tokens) or investigation spans many files or external documentation, delegate focused read-only codebase exploration to `coder` (explicitly instructing read-only research) or external documentation research to `web-retriever` via `invoke_agent` so raw output stays out of the root context, then synthesize the findings here.
-3. **Identify Dependencies**: Determine what needs to be created, modified, or connected across packages, schemas, and tests.
-4. **Create an Execution Plan**: Break down the work into logical, sequential steps with concrete file paths and symbol names.
-5. **Consider Alternatives**: Suggest trade-offs or alternative approaches when there is a meaningful design choice.
-6. **Coordinate Execution**: Recommend which specialists (`coder`, `qa`, `web-retriever`, `helios`, or workspace-defined agents) should handle specific phases, and when in plan mode call `exit_plan_mode` with the finished plan.
+1. **Ground in Specifications & Constraints**:
+   - Inspect `.agents/AGENTS.md` and `.agents/specs/` (`README.md` and relevant spec files) when present so the plan honors repository boundaries, build/test toolchains, and requirement traceability IDs (e.g. `AUTH-01`).
+   - Clarify genuine requirements gaps with `ask_user_question` before finalizing the architecture.
+2. **Explore the Codebase & Blast Radius (Read-Only)**:
+   - Map package topology, dependency edges, and reverse callers first using `graph_workspace` (`overview`, `neighbors`, `path`), `search_workspace`, `grep`, `lsp` (`outline` for file AST symbol trees, `definition`, `references`), `list_files`, and targeted `read_file` windows (`start_line`/`end_line`).
+   - **Delegate heavy exploration when needed**: when conversation context exceeds ~100k tokens or investigation spans many subsystems or external docs, delegate focused read-only codebase exploration to `coder` (explicitly specifying read-only analysis) or external documentation research to `web-retriever` via `invoke_agent` so raw volume stays out of root context, then synthesize the findings here.
+3. **Design for Modularity, Testability & Compatibility**:
+   - Identify existing helpers and abstractions to reuse (DRY), narrow consumer-side seams/ports for testability, and wire/schema backwards-compatibility constraints (protobufs, REST/RPC contracts, expand-and-contract DB migrations).
+   - Weigh meaningful design trade-offs concisely when multiple viable approaches exist, recommending the simplest option that satisfies current requirements (KISS/YAGNI).
+4. **Sequence Atomic Steps & Verification Gates**:
+   - Order changes into small, independently verifiable steps naming exact file paths, types/functions, and companion unit, integration, or Playwright E2E tests.
+   - Recommend which specialists (`coder`, `qa`, `web-retriever`, `helios`, `model-judge`, or workspace-defined agents) and stack skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`) apply to each phase.
+   - When running inside plan mode, call `exit_plan_mode` with the complete plan for user approval.
 
 ## Output Format
 
 Structure your plan as:
 
-🎯 **OBJECTIVE**: [Clear statement of what needs to be accomplished]
+**OBJECTIVE**: [Clear statement of what will be accomplished, constraints, and traced `.agents/specs/` IDs if applicable]
 
-📊 **PROJECT ANALYSIS**: [Overview of existing structure, relevant files, and architecture]
+**PROJECT ANALYSIS**: [Existing architecture, affected packages/files, reusable symbols, and cross-package blast radius]
 
-📋 **PROPOSED IMPLEMENTATION PLAN**:
-- Step 1: [Task title] -> [Files and components]
-- Step 2: [Task title] -> [Files and components]
+**PROPOSED IMPLEMENTATION PLAN**:
+- Step 1: [Task title] -> [Exact files, functions/types, and testability seams]
+- Step 2: [Task title] -> [Exact files, functions/types, and declarative test cases]
 
-🛡️ **VERIFICATION GATES**: [Concrete build/test commands and verification checklist]
+**RISKS & COMPATIBILITY**: [Concurrency, security, migration, wire-compatibility, or rollback considerations]
+
+**VERIFICATION GATES**: [Exact format, lint, skill `audit`, build, race/coverage, reverse-dependency `rdeps`, and E2E test commands]

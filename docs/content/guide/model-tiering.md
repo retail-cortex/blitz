@@ -64,13 +64,13 @@ When resolving a model for any agent or subtask, Blitz applies strict precedence
 
 ## Built-in Agent Tier Assignments
 
-All 12 built-in agents declare a default `tier` in frontmatter (inert until tiering is enabled):
+All 6 built-in agents declare a default `tier` in frontmatter (inert until tiering is enabled), and bundled workflow commands declare `tier:` overrides where appropriate:
 
-| Tier | Built-in Agents | Auxiliary Calls | Primary Purpose |
+| Tier | Built-in Agents | Commands & Auxiliary Calls | Primary Purpose |
 |---|---|---|---|
-| **Lightweight** | `web-retriever`, `agent-creator` | Welcome suggestions, session summaries, query drafts, auto-mode approval/hook/goal reviews (when `[permissions.auto] model` is unset), optional `edge_compress` | Burn high raw token volume cheaply; extract clean facts and structured files |
-| **Mid-Tier** | `blitz`, `coder`, `qa`, `helios`, `project-setup`, `harness-reflect`, `harness-update` | Approved plan carry-out (`CarryOutPrompt`), localized 1–2 file plans | Handle ~80% of coding, testing, and multi-step orchestration |
-| **Frontier** | `planning-agent`, `project-spec`, `model-judge` | Cross-cutting `/plan` turns, failure/budget escalation, optional `verify_diff` | High-leverage architecture, root-cause recovery, and short asymmetric critique |
+| **Lightweight** | `web-retriever` | Welcome suggestions, session summaries, query drafts, auto-mode approval/hook/goal reviews (when `[permissions.auto] model` is unset), optional `edge_compress` | Burn high raw token volume cheaply; extract clean facts and structured files |
+| **Mid-Tier** | `blitz`, `coder`, `qa`, `helios` | `/setup`, `/reflect`, `/{skills,agents,rules} update`, approved plan carry-out (`CarryOutPrompt`) | Handle ~80% of coding, testing, and multi-step orchestration |
+| **Frontier** | `model-judge` | `/plan` (with `planning` skill), `/spec` (`tier: frontier` + `spec-writer` skill), failure/budget escalation, optional `verify_diff` | High-leverage architecture, root-cause recovery, and short asymmetric critique |
 
 ### Model Selection Decision Tree
 
@@ -83,15 +83,15 @@ flowchart TD
     MODE -- "Yes" --> KIND{"What kind of work is it?"}
 
     KIND -- "Approval review, summary, suggestions, edge_compress >16KB" --> LIGHT["Lightweight Tier (low on Gemini/Anthropic, minimal on OpenAI)"]
-    KIND -- "Multi-page research, docs/release sync, agent spec" --> LIGHT_SUB["Delegate to Isolated Sub-Agent (web-retriever, docs-engineer, agent-creator)"]
+    KIND -- "Multi-page research, docs/release sync" --> LIGHT_SUB["Delegate to Isolated Sub-Agent (web-retriever, docs-engineer)"]
 
     KIND -- "Root orchestration, coding, tests, coverage, ACP, CarryOutPrompt" --> MID["Mid-Tier (low -> medium -> high)"]
-    KIND -- "Planning or Review" --> SCOPE{"Cross-cutting across >=3 packages or subtle invariants?"}
+    KIND -- "Planning or Spec" --> SCOPE{"Cross-cutting across >=3 packages or /plan / /spec?"}
 
-    SCOPE -- "No (1–2 known files)" --> MID_PLAN["Mid-Tier Plan (planning-agent with tier=mid)"]
-    SCOPE -- "Yes (cross-subsystem / /plan / review)" --> CTX{"Root context > 100k tokens?"}
+    SCOPE -- "No (1–2 known files)" --> MID_PLAN["Mid-Tier Plan (blitz with planning skill)"]
+    SCOPE -- "Yes (cross-subsystem / /plan / /spec)" --> CTX{"Heavy multi-file research with root context > 100k tokens?"}
 
-    CTX -- "Yes" --> FRONT_SUB["Delegate to planning-agent (Frontier, fresh sub-context)"]
+    CTX -- "Yes" --> FRONT_SUB["Delegate read-only research to coder / web-retriever, then synthesize on Frontier"]
     CTX -- "No" --> FRONT["Frontier Tier (high -> xhigh)"]
 ```
 

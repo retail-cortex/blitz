@@ -41,7 +41,7 @@ func TestEmbeddedRegistry(t *testing.T) {
 	require.NoError(t, err, "failed to create registry")
 
 	list := reg.List()
-	assert.GreaterOrEqual(t, len(list), 7, "expected at least 7 embedded agents, got %d", len(list))
+	assert.Len(t, list, 6, "expected 6 orthogonal embedded agents, got %d", len(list))
 
 	puppy, ok := reg.Get("blitz")
 	require.True(t, ok, "expected to find 'blitz' agent")
@@ -53,75 +53,63 @@ func TestEmbeddedRegistry(t *testing.T) {
 	require.True(t, ok, "expected to find 'helios' agent")
 	require.NotNil(t, helios, "expected to find 'helios' agent")
 
-	// /spec's and /skills update's agents: they interview and write, with
-	// no shell.
-	for _, name := range []string{"project-spec", "harness-update"} {
-		t.Run(name, func(t *testing.T) {
-			a, ok := reg.Get(name)
-			require.True(t, ok)
-			assert.True(t, reg.IsBuiltin(name))
-			assert.Contains(t, a.Tools, "ask_user_question")
-			assert.Contains(t, a.Tools, "create_file")
-			assert.NotContains(t, a.Tools, "run_shell_command")
-			assert.Contains(t, a.SystemPrompt, ".agents/specs/")
-		})
+	// Retired sequential workflow agents are now built-in skills, not built-in agents.
+	for _, retired := range []string{"planning-agent", "project-setup", "project-spec", "agent-creator", "harness-reflect", "harness-update"} {
+		_, ok := reg.Get(retired)
+		assert.False(t, ok, "retired agent %s should no longer be registered", retired)
 	}
 
-	// /reflect's agent: reads the evidence with its tool, writes the
-	// experience only when chosen, with no shell (spec_048_harness_learning
-	// HE-03).
-	reflect, ok := reg.Get("harness-reflect")
+	// Blitz is the thin router; it owns the harness/setup tools so sequential
+	// workflow skills run in-context without a separate agent handoff.
+	for _, tool := range []string{"harness_evidence", "harness_propose", "save_global_experience", "install_secret_hook"} {
+		assert.Contains(t, puppy.Tools, tool)
+	}
+
+	// Every built-in agent carries {agency_instructions} so runtime agency
+	// overrides take effect uniformly across root and sub-agent runs (AG-02).
+	for _, spec := range list {
+		assert.Contains(t, spec.SystemPrompt, "{agency_instructions}", "agent %s must interpolate {agency_instructions}", spec.Name)
+	}
+
+	// Helios lists only real universal_constructor actions, carries skill tools,
+	// and avoids codebase patch/edit tools reserved for coder.
+	assert.Contains(t, helios.SystemPrompt, `action: "delete"`)
+	assert.NotContains(t, helios.SystemPrompt, `action="info"`)
+	for _, tool := range []string{"universal_constructor", "activate_skill", "read_skill_file", "run_skill_script"} {
+		assert.Contains(t, helios.Tools, tool)
+	}
+	for _, forbidden := range []string{"invoke_agent", "edit", "replace_in_file", "apply_patch", "lsp"} {
+		assert.NotContains(t, helios.Tools, forbidden)
+	}
+
+	// Web Retriever is a lightweight external researcher without shell or code-edit tools.
+	web, ok := reg.Get("web-retriever")
 	require.True(t, ok)
-	assert.True(t, reg.IsBuiltin("harness-reflect"))
-	for _, tool := range []string{"harness_evidence", "ask_user_question", "create_file", "replace_in_file"} {
-		assert.Contains(t, reflect.Tools, tool)
+	for _, tool := range []string{"web_fetch", "web_search", "browser", "read_file"} {
+		assert.Contains(t, web.Tools, tool)
 	}
-	assert.NotContains(t, reflect.Tools, "run_shell_command")
-	for _, want := range []string{".agents/EXPERIENCE.md", "`## How to work`", "`## This project`", "`@EXPERIENCE.md`", "multi_select", "at most five", "60 entries", "Write only what was chosen", "then worked", "never guess the fix", "`.agents/scripts/`", "`scratch_script`"} {
-		assert.Contains(t, reflect.SystemPrompt, want)
+	for _, forbidden := range []string{"invoke_agent", "activate_skill", "run_shell_command", "edit", "replace_in_file"} {
+		assert.NotContains(t, web.Tools, forbidden)
 	}
 
-	// Any kind of project, not only software: the spec agent asks the kind
-	// and records it; setup and the updates read it.
-	spec, _ := reg.Get("project-spec")
-	for _, kind := range []string{"Software", "Research or science", "Data analysis", "Writing or documentation", "Something else", "`Kind: software|research|analysis|writing|other`", "Objectives"} {
-		assert.Contains(t, spec.SystemPrompt, kind)
+	// Model Judge stays read-only + report creation with AST/graph and skill rubrics.
+	judge, ok := reg.Get("model-judge")
+	require.True(t, ok)
+	for _, tool := range []string{"graph_workspace", "lsp", "activate_skill", "read_skill_file"} {
+		assert.Contains(t, judge.Tools, tool)
 	}
-	for _, name := range []string{"project-setup", "harness-update"} {
-		a, _ := reg.Get(name)
-		assert.Contains(t, a.SystemPrompt, "`Kind:`", "%s reads the kind", name)
-		assert.Contains(t, a.SystemPrompt, "research", "%s knows research workspaces", name)
+	for _, forbidden := range []string{"invoke_agent", "run_shell_command", "edit", "replace_in_file", "delete_file"} {
+		assert.NotContains(t, judge.Tools, forbidden)
 	}
 
-	// /setup (and /init) leads with the specification: with none, the
-	// setup agent runs the spec agent itself, in the foreground so its
-	// questions reach the person, and carries on after it.
-	setup, _ := reg.Get("project-setup")
-	assert.Contains(t, setup.Tools, "invoke_agent")
-	assert.Contains(t, setup.SystemPrompt, "invoke the `project-spec` agent")
-	assert.Contains(t, setup.SystemPrompt, "not in the background")
-	assert.Contains(t, setup.SystemPrompt, "Unattended, don't invoke it")
-	assert.NotContains(t, setup.SystemPrompt, "Set up without a specification", "it no longer asks whether to")
-	assert.Contains(t, spec.SystemPrompt, "When /setup invoked you", "the spec agent doesn't send people back to /setup")
-
-	// What the harness learns (spec_048_harness_learning): setup starts
-	// the experience file and its import, keeps how to work apart from
-	// the project's facts, and offers rules and guardrails; the updates
-	// read the evidence and cite it.
-	for _, want := range []string{"`@EXPERIENCE.md`", "`## How to work` and `## This project`", `"How to work here"`, "**Rules and guardrails.**", "`builtin: limits`", "`paths:", "skip this step unattended"} {
-		assert.Contains(t, setup.SystemPrompt, want)
+	// QA is the fresh-context verifier with AST/graph, skill, and browser tools, without invoke_agent.
+	qa, ok := reg.Get("qa")
+	require.True(t, ok)
+	assert.True(t, reg.IsBuiltin("qa"))
+	assert.NotContains(t, qa.Tools, "invoke_agent")
+	for _, tool := range []string{"list_or_search_skills", "activate_skill", "read_skill_file", "run_skill_script", "browser", "lsp", "graph_workspace"} {
+		assert.Contains(t, qa.Tools, tool)
 	}
-	// The setup and the spec keep the checklist current (a model that
-	// only makes the list leaves it stuck on the first step) and ask with
-	// forms, not in prose.
-	for _, a := range []*AgentSpec{setup, spec} {
-		assert.Contains(t, a.SystemPrompt, "each time a step starts (in_progress) and each time it ends (done)", a.Name)
-		assert.Contains(t, a.SystemPrompt, "Send it again when you come back from another agent too.", a.Name)
-		assert.Contains(t, a.SystemPrompt, "Ask the user only with ask_user_question, never as a question in your reply's text", a.Name)
-	}
-	update, _ := reg.Get("harness-update")
-	assert.Contains(t, update.Tools, "harness_evidence")
-	assert.Contains(t, update.SystemPrompt, "citing both a spec and the evidence first")
 
 	// Blitz is the generalist; the coder is its coding specialist. Both
 	// keep the working rules word for word: they're what makes the code
@@ -168,12 +156,6 @@ func TestEmbeddedRegistry(t *testing.T) {
 		assert.Contains(t, puppy.SystemPrompt, rule)
 		assert.Contains(t, coder.SystemPrompt, rule)
 	}
-	planner, ok := reg.Get("planning-agent")
-	require.True(t, ok)
-	assert.Contains(t, planner.Tools, "graph_workspace")
-	assert.Contains(t, planner.SystemPrompt, "`search_workspace`")
-	assert.Contains(t, planner.SystemPrompt, "`graph_workspace`")
-	assert.Contains(t, planner.SystemPrompt, "outline")
 }
 
 func contains(s, substr string) bool {
@@ -304,7 +286,7 @@ func TestAgentSkills(t *testing.T) {
 }
 
 // TestAgentTierFrontmatter verifies valid, empty, and invalid tier frontmatter
-// values and confirms all 12 built-in agents declare their role-aligned tier
+// values and confirms all 6 built-in agents declare their role-aligned tier
 // (Implements: TIER-02).
 func TestAgentTierFrontmatter(t *testing.T) {
 	cases := []struct {
@@ -347,19 +329,14 @@ func TestAgentTierFrontmatter(t *testing.T) {
 	reg, err := NewRegistry()
 	require.NoError(t, err)
 	wantBuiltin := map[string]string{
-		"web-retriever":   TierLightweight,
-		"agent-creator":   TierLightweight,
-		"blitz":           TierMid,
-		"coder":           TierMid,
-		"qa":              TierMid,
-		"helios":          TierMid,
-		"project-setup":   TierMid,
-		"harness-reflect": TierMid,
-		"harness-update":  TierMid,
-		"planning-agent":  TierFrontier,
-		"project-spec":    TierFrontier,
-		"model-judge":     TierFrontier,
+		"web-retriever": TierLightweight,
+		"blitz":         TierMid,
+		"coder":         TierMid,
+		"qa":            TierMid,
+		"helios":        TierMid,
+		"model-judge":   TierFrontier,
 	}
+	assert.Len(t, reg.List(), len(wantBuiltin))
 	for name, wantTier := range wantBuiltin {
 		t.Run("builtin/"+name, func(t *testing.T) {
 			a, ok := reg.Get(name)

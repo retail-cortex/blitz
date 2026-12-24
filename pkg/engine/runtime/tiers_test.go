@@ -318,13 +318,13 @@ func TestEngineTierRoutingAndPrecedence(t *testing.T) {
 		assert.Equal(t, int32(1), builderCalls.Load())
 
 		// Second call reuses lazy cache without rebuilding.
-		out, err = eng.InvokeSubagent(context.Background(), "agent-creator", "scaffold")
+		out, err = eng.InvokeSubagent(context.Background(), "web-retriever", "crawl again")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5-mini", out)
 		assert.Equal(t, int32(1), builderCalls.Load(), "lazy cache hit")
 
-		// 2. planning-agent has frontmatter tier: frontier -> gpt-5.4-pro.
-		out, err = eng.InvokeSubagent(context.Background(), "planning-agent", "plan")
+		// 2. model-judge has frontmatter tier: frontier -> gpt-5.4-pro.
+		out, err = eng.InvokeSubagent(context.Background(), "model-judge", "evaluate")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5.4-pro", out)
 		assert.Equal(t, tiers.Frontier, lastTier)

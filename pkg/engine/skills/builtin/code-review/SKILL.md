@@ -1,20 +1,35 @@
 ---
 name: code-review
-description: Architecture and code quality review guidelines enforcing modularity, DRY, KISS/YAGNI, SOLID, low complexity, test quality, security, and resource hygiene
-tags: [review, solid, dry, kiss, security, architecture]
-version: "2.1.0"
+description: Evidence-based architecture, testability, security, and code quality review guidelines enforcing blast-radius integrity, modularity, DRY, KISS/YAGNI, SOLID, declarative test suites, and resource hygiene
+tags: [review, solid, dry, kiss, testability, security, architecture]
+version: "2.2.0"
 author: "Blitz"
+category: quality
+trigger_phrases:
+  - review this code
+  - audit these changes
+  - security review
+  - check architecture and code quality
+  - review the diff
 ---
-# Code Review & Architecture Hygiene Guidelines
+# Code Review, Testability & Security Audit Guidelines
 
-When reviewing or refactoring code across any stack (Go, Python, TypeScript/React, SQL):
+When reviewing diffs, pull requests, or refactoring packages across any stack (Go, Python, TypeScript, React, R, SQL, Playwright):
 
-1. **Navigate with AST & Workspace Graph first:** use `graph_workspace` (`neighbors`/impact radius), `lsp` `outline` (and `symbols`/`references`), or `grep` before reading large files or modifying symbols, and run the matching language skill's compiled `audit` script (`run_skill_script` on `go`, `python`, `typescript`, `react`, or `sql`) when available to surface structural smells quickly.
-2. **Graph & Reference Integrity:** never delete, rename, or alter the signature of a function, type, or constant without first checking `graph_workspace` and cross-repo `references`/`grep`. Never remove a symbol that is still referenced anywhere in the codebase; only delete dead code once zero callers are confirmed across all packages and apps.
-3. **Modularity & Low Complexity:** flag monolithic files (> ~450–500 lines), oversized functions, and deep nesting; recommend splitting by cohesive responsibility with early returns.
-4. **DRY, KISS & YAGNI:** flag duplicated call chains, copy-pasted blocks, and repeated long inline strings/queries that belong in a shared helper, constant, or template—while avoiding premature abstractions before real reuse exists.
-5. **Best-in-Breed Tests:** flag brute-force `if`/`else` branching in test loops, hand-rolled assertion boilerplate, missing `t.Helper()`/fixtures, and internal-only mocks; prefer declarative assertions, parameterized tables, and boundary fakes.
-6. **SOLID, Resources & Error Handling:** verify focused responsibilities, consumer-side small interfaces, explicit resource cleanup (`defer Close()`, `with`, `try/finally`), bounded goroutines/async tasks, parameterized SQL, and contextualized error wrapping without silent swallows.
-7. **Downstream Build & Test Verification:** after any refactor, build and test not only the edited package but also its reverse dependencies (`rdeps`) across the codebase (with `--config=race` and coverage meeting the project's floor) to prove no cross-package callers were broken.
+1. **Navigate with AST, Workspace Graph & Compiled Audits First:**
+   - Use `graph_workspace` (`neighbors`/impact radius), `lsp` `outline` (plus `symbols`/`references`), or `grep` before reading large files or altering symbols.
+   - Run the matching stack skill's compiled `audit` script via `run_skill_script` (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`) to surface monolithic files, high complexity, DRY violations, unsafe patterns, and brute-force test branching immediately.
+2. **Graph, Wire & Reference Integrity:**
+   - Never delete, rename, or alter the signature of a function, type, constant, proto field, or DB column without verifying cross-repo callers via `graph_workspace` and `lsp` `references` / `grep`.
+   - Confirm **zero** remaining callers across all packages and apps before removing dead code, and check wire/schema backwards compatibility (protobuf field numbers, JSON tags, expand-and-contract DB migrations).
+3. **Modularity, Low Complexity & DRY/KISS:**
+   - Flag monolithic files (> ~450–500 lines; > ~250 lines for `.tsx` components), long functions, and deep nesting; recommend cohesive splits with guard clauses and early returns.
+   - Flag duplicated call sequences and repeated long inline strings/SQL/templates that belong in an existing workspace helper or constant — while rejecting premature abstractions or speculative indirection (YAGNI).
+4. **Testability & High-Signal Test Suites:**
+   - Flag untestable global mutable state, hardcoded clocks/URLs/paths, brute-force `if`/`else` branching inside test loops, missing helper markers (`t.Helper()`, `@pytest.fixture`, `withr::local_*`), and brittle mocks of private internals; require declarative parameterized tables, boundary fakes/real engines, and regression tests covering error and race paths.
+5. **SOLID, Concurrency, Resources & Security:**
+   - Verify consumer-side narrow interfaces, contextualized single-point error handling (no silent swallows or bare `except:`), deterministic resource cleanup (`defer Close()`, `with`, `try/finally`), bounded goroutines/async tasks with cancellation/timeouts, parameterized SQL/commands, path confinement (`os.Root`), authn/authz tenant checks, and zero secret/PII leakage.
+6. **Evidence-Backed Findings & Downstream Verification:**
+   - Report every finding with exact `file:line`, severity (`critical`, `high`, `medium`, `nit`), concrete failure scenario, and minimal fix. After refactors, build and test both the modified package and its reverse dependencies (`rdeps`, with `--config=race` and coverage floor verification).
 
-Read `references/checklist.md` (`read_skill_file`) for the detailed per-category audit checklist.
+Read `references/checklist.md` (`read_skill_file`) for the complete per-category audit checklist.

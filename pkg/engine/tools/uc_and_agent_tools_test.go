@@ -172,7 +172,7 @@ func TestListAgentsFilter(t *testing.T) {
 	all, _ := runTool(t, rt, map[string]any{})["agents"].([]any)
 	filtered, _ := runTool(t, rt, map[string]any{"filter": "HELI"})["agents"].([]any)
 	none, _ := runTool(t, rt, map[string]any{"filter": "zzz"})["agents"].([]any)
-	assert.GreaterOrEqual(t, len(all), 7, "filter not applied: all=%d filtered=%d none=%d", len(all), len(filtered), len(none))
+	assert.GreaterOrEqual(t, len(all), 6, "filter not applied: all=%d filtered=%d none=%d", len(all), len(filtered), len(none))
 	assert.Len(t, filtered, 1, "filter not applied: all=%d filtered=%d none=%d", len(all), len(filtered), len(none))
 	assert.Len(t, none, 0, "filter not applied: all=%d filtered=%d none=%d", len(all), len(filtered), len(none))
 }

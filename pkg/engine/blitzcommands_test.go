@@ -222,10 +222,10 @@ func TestRunBlitzCommandFromTheCLI(t *testing.T) {
 	assert.True(t, strings.HasPrefix(run.Help, "connector enable:"))
 }
 
-// The blitz skill names only commands the catalog has (DRV-22): every
+// The blitz-config skill names only commands the catalog has (DRV-22): every
 // backticked "group verb" whose group is a catalog group.
 func TestBlitzSkillNamesRealCommands(t *testing.T) {
-	text, err := fs.ReadFile(builtinskills.FS, "blitz/SKILL.md")
+	text, err := fs.ReadFile(builtinskills.FS, "blitz-config/SKILL.md")
 	require.NoError(t, err)
 	groups := map[string]bool{}
 	for _, g := range api.BlitzGroups() {

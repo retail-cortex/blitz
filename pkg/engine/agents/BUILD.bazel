@@ -48,6 +48,7 @@ go_test(
     deps = [
         "//pkg/api",
         "//pkg/engine/agents/builtin",
+        "//pkg/engine/skills/builtin",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
