@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -217,6 +218,157 @@ type syncedItem struct {
 // asset changed on both, under ~/.blitz.
 const ConflictsDir = "conflicts"
 
+func loadSyncState(state, person string, remoteCount int) (syncState, error) {
+	var st syncState
+	if _, err := atomicfile.ReadJSONOrQuarantine(state, &st); err != nil {
+		if _, statErr := os.Stat(state); !errors.Is(statErr, fs.ErrNotExist) {
+			return st, fmt.Errorf("reading sync state: %w", err)
+		}
+		slog.Warn("personal sync state was damaged and quarantined; starting from empty state", "path", state, "error", err)
+	}
+	// The last sync was another person's (another account on the same
+	// service), or remembers items the service no longer lists any of (a
+	// reset): nothing here is taken for removed elsewhere, and what's here
+	// is sent (EN-93b; security review enterprise#3).
+	if st.Person != person || remoteCount == 0 && len(st.Items) > 0 {
+		st.Items = nil
+	}
+	st.Person = person
+	if st.Items == nil {
+		st.Items = map[string]syncedItem{}
+	}
+	return st, nil
+}
+
+func addKeys[V any](dst map[string]bool, m map[string]V) {
+	for k := range m {
+		dst[k] = true
+	}
+}
+
+type personalSync struct {
+	ctx     context.Context
+	c       *Client
+	root    string
+	allowed map[string]bool
+	local   map[string]map[string]string
+	skipped map[string]string
+	remote  map[string]PersonalItem
+	st      *syncState
+	rep     *SyncReport
+	errs    []error
+}
+
+func (ps *personalSync) send(key, kind, name string, files map[string]string, base int) {
+	if found := PersonalSecrets(files); len(found) > 0 {
+		ps.rep.Skipped[key] = fmt.Sprintf("not sent: it holds what look like secrets: %s. Remove them, or mark a false alarm with %s on its line", SecretsSummary(found), secretscan.AllowMarker)
+		return
+	}
+	got, err := ps.c.PutPersonal(ps.ctx, kind, name, files, base)
+	if err != nil {
+		if ref, ok := errors.AsType[*Refusal](err); ok && ref.Status == http.StatusUnprocessableEntity {
+			ps.rep.Skipped[key] = ref.Message
+			return
+		}
+		ps.errs = append(ps.errs, fmt.Errorf("%s: %w", key, err))
+		return
+	}
+	ps.st.Items[key] = syncedItem{got.Revision, got.SHA256}
+	ps.rep.Sent = append(ps.rep.Sent, key)
+}
+
+func (ps *personalSync) fetch(key, kind, name, into string) bool {
+	it, err := ps.c.PersonalItem(ps.ctx, kind, name)
+	if err == nil {
+		err = writePersonal(into, kind, name, it.Files)
+	}
+	if err != nil {
+		ps.errs = append(ps.errs, fmt.Errorf("%s: %w", key, err))
+		return false
+	}
+	if into == ps.root {
+		ps.st.Items[key] = syncedItem{it.Revision, it.SHA256}
+	}
+	return true
+}
+
+func (ps *personalSync) syncLocalOnly(key, kind, name string, files map[string]string, was syncedItem, synced bool, sum string) {
+	if synced && sum == was.SHA256 {
+		// Removed on another computer, unchanged here.
+		if err := removePersonal(ps.root, kind, name); err != nil {
+			ps.errs = append(ps.errs, fmt.Errorf("%s: %w", key, err))
+			return
+		}
+		delete(ps.st.Items, key)
+		ps.rep.Removed = append(ps.rep.Removed, key)
+		return
+	}
+	ps.send(key, kind, name, files, 0)
+}
+
+func (ps *personalSync) syncRemoteOnly(key, kind, name string, r PersonalItem, was syncedItem, synced bool) {
+	if synced && was.Revision == r.Revision {
+		// Removed here, unchanged on the service.
+		if err := ps.c.DeletePersonal(ps.ctx, kind, name, r.Revision); err != nil {
+			ps.errs = append(ps.errs, fmt.Errorf("%s: %w", key, err))
+			return
+		}
+		delete(ps.st.Items, key)
+		ps.rep.Removed = append(ps.rep.Removed, key)
+		return
+	}
+	if ps.fetch(key, kind, name, ps.root) {
+		ps.rep.Received = append(ps.rep.Received, key)
+	}
+}
+
+func (ps *personalSync) syncBoth(key, kind, name string, files map[string]string, r PersonalItem, was syncedItem, synced bool, sum string) {
+	switch {
+	case sum == r.SHA256:
+		ps.st.Items[key] = syncedItem{r.Revision, r.SHA256}
+	case synced && was.Revision == r.Revision:
+		ps.send(key, kind, name, files, r.Revision) // changed here
+	case synced && sum == was.SHA256:
+		if ps.fetch(key, kind, name, ps.root) { // changed on another computer
+			ps.rep.Received = append(ps.rep.Received, key)
+		}
+	default:
+		// Changed on both (or first met on both): theirs kept aside,
+		// this computer's sent.
+		if ps.fetch(key, kind, name, filepath.Join(ps.root, ConflictsDir)) {
+			ps.rep.Conflicts = append(ps.rep.Conflicts, key)
+			ps.send(key, kind, name, files, r.Revision)
+		}
+	}
+}
+
+func (ps *personalSync) syncOne(key string) {
+	kind, name, _ := strings.Cut(key, "/")
+	if why, ok := ps.skipped[key]; ok {
+		ps.rep.Skipped[key] = why
+		return
+	}
+	if !ps.allowed[kind] {
+		if _, mine := ps.local[key]; mine {
+			ps.rep.Skipped[key] = "your organization doesn't keep your own " + PersonalKinds[kind]
+		}
+		return
+	}
+	files, here := ps.local[key]
+	r, there := ps.remote[key]
+	was, synced := ps.st.Items[key]
+	switch {
+	case here && !there:
+		ps.syncLocalOnly(key, kind, name, files, was, synced, agentpkg.Digest(files))
+	case !here && there:
+		ps.syncRemoteOnly(key, kind, name, r, was, synced)
+	case !here && !there:
+		delete(ps.st.Items, key)
+	default:
+		ps.syncBoth(key, kind, name, files, r, was, synced, agentpkg.Digest(files))
+	}
+}
+
 // SyncPersonal syncs the person's own assets under root (~/.blitz) with
 // the organization's service, both ways (EN-93), remembering what it
 // synced in state (a file): what changed here is sent, what changed on
@@ -230,145 +382,28 @@ func SyncPersonal(ctx context.Context, c *Client, root, state string) (SyncRepor
 		return rep, err
 	}
 	local, skipped := PersonalFiles(root)
-	var st syncState
-	if _, err := atomicfile.ReadJSONOrQuarantine(state, &st); err != nil {
-		if _, statErr := os.Stat(state); !errors.Is(statErr, fs.ErrNotExist) {
-			return rep, fmt.Errorf("reading sync state: %w", err)
-		}
-		slog.Warn("personal sync state was damaged and quarantined; starting from empty state", "path", state, "error", err)
+	st, err := loadSyncState(state, c.Status().Person.ID, len(remote))
+	if err != nil {
+		return rep, err
 	}
-	// The last sync was another person's (another account on the same
-	// service), or remembers items the service no longer lists any of (a
-	// reset): nothing here is taken for removed elsewhere, and what's here
-	// is sent (EN-93b; security review enterprise#3).
-	person := c.Status().Person.ID
-	if st.Person != person || len(remote) == 0 && len(st.Items) > 0 {
-		st.Items = nil
-	}
-	st.Person = person
-	if st.Items == nil {
-		st.Items = map[string]syncedItem{}
-	}
-	byKey := map[string]PersonalItem{}
+	byKey := make(map[string]PersonalItem, len(remote))
 	for _, r := range remote {
 		byKey[r.Kind+"/"+r.Name] = r
 	}
 	keys := map[string]bool{}
-	for k := range local {
-		keys[k] = true
-	}
-	for k := range byKey {
-		keys[k] = true
-	}
-	for k := range st.Items {
-		keys[k] = true
-	}
-	for k := range skipped {
-		keys[k] = true
-	}
-	var errs []error
-	for _, key := range slices.Sorted(func(yield func(string) bool) {
-		for k := range keys {
-			if !yield(k) {
-				return
-			}
-		}
-	}) {
-		kind, name, _ := strings.Cut(key, "/")
-		if why, ok := skipped[key]; ok {
-			rep.Skipped[key] = why
-			continue
-		}
-		if !allowed[kind] {
-			if _, mine := local[key]; mine {
-				rep.Skipped[key] = "your organization doesn't keep your own " + PersonalKinds[kind]
-			}
-			continue
-		}
-		files, here := local[key]
-		r, there := byKey[key]
-		was, synced := st.Items[key]
-		sum := ""
-		if here {
-			sum = agentpkg.Digest(files)
-		}
-		send := func(base int) {
-			if found := PersonalSecrets(files); len(found) > 0 {
-				rep.Skipped[key] = fmt.Sprintf("not sent: it holds what look like secrets: %s. Remove them, or mark a false alarm with %s on its line", SecretsSummary(found), secretscan.AllowMarker)
-				return
-			}
-			got, err := c.PutPersonal(ctx, kind, name, files, base)
-			if err != nil {
-				if ref, ok := errors.AsType[*Refusal](err); ok && ref.Status == http.StatusUnprocessableEntity {
-					rep.Skipped[key] = ref.Message
-					return
-				}
-				errs = append(errs, fmt.Errorf("%s: %w", key, err))
-				return
-			}
-			st.Items[key] = syncedItem{got.Revision, got.SHA256}
-			rep.Sent = append(rep.Sent, key)
-		}
-		fetch := func(into string) bool {
-			it, err := c.PersonalItem(ctx, kind, name)
-			if err == nil {
-				err = writePersonal(into, kind, name, it.Files)
-			}
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", key, err))
-				return false
-			}
-			if into == root {
-				st.Items[key] = syncedItem{it.Revision, it.SHA256}
-			}
-			return true
-		}
-		switch {
-		case here && !there && synced && sum == was.SHA256:
-			// Removed on another computer, unchanged here.
-			if err := removePersonal(root, kind, name); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", key, err))
-				continue
-			}
-			delete(st.Items, key)
-			rep.Removed = append(rep.Removed, key)
-		case here && !there:
-			send(0)
-		case !here && there && synced && was.Revision == r.Revision:
-			// Removed here, unchanged on the service.
-			if err := c.DeletePersonal(ctx, kind, name, r.Revision); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", key, err))
-				continue
-			}
-			delete(st.Items, key)
-			rep.Removed = append(rep.Removed, key)
-		case !here && there:
-			if fetch(root) {
-				rep.Received = append(rep.Received, key)
-			}
-		case !here && !there:
-			delete(st.Items, key)
-		case sum == r.SHA256:
-			st.Items[key] = syncedItem{r.Revision, r.SHA256}
-		case synced && was.Revision == r.Revision:
-			send(r.Revision) // changed here
-		case synced && sum == was.SHA256:
-			if fetch(root) { // changed on another computer
-				rep.Received = append(rep.Received, key)
-			}
-		default:
-			// Changed on both (or first met on both): theirs kept aside,
-			// this computer's sent.
-			if fetch(filepath.Join(root, ConflictsDir)) {
-				rep.Conflicts = append(rep.Conflicts, key)
-				send(r.Revision)
-			}
-		}
+	addKeys(keys, local)
+	addKeys(keys, byKey)
+	addKeys(keys, st.Items)
+	addKeys(keys, skipped)
+
+	ps := personalSync{ctx: ctx, c: c, root: root, allowed: allowed, local: local, skipped: skipped, remote: byKey, st: &st, rep: &rep}
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		ps.syncOne(key)
 	}
 	if err := atomicfile.WriteJSON(state, st, 0o600); err != nil {
-		errs = append(errs, fmt.Errorf("saving sync state: %w", err))
+		ps.errs = append(ps.errs, fmt.Errorf("saving sync state: %w", err))
 	}
-	return rep, errors.Join(errs...)
+	return rep, errors.Join(ps.errs...)
 }
 
 // writePersonal writes an asset's files under root, replacing what it

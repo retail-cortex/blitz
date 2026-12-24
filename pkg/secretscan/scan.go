@@ -100,6 +100,27 @@ func mask(v string) string {
 	return v[:4] + strings.Repeat("•", min(len(v)-4, 12))
 }
 
+func scanLine(name string, lineNum int, line string, isConfig bool) (Finding, bool) {
+	if strings.Contains(line, AllowMarker) {
+		return Finding{}, false
+	}
+	for _, k := range known {
+		if m := k.Pattern.FindString(line); m != "" {
+			return Finding{Path: name, Line: lineNum, Kind: k.Kind, Masked: mask(m)}, true
+		}
+	}
+	if !isConfig {
+		return Finding{}, false
+	}
+	if m := assignment.FindStringSubmatch(line); m != nil {
+		v := m[1]
+		if !placeholders.MatchString(v) && entropy(v) >= 3.5 && mixed(v) {
+			return Finding{Path: name, Line: lineNum, Kind: "secret value", Masked: mask(v)}, true
+		}
+	}
+	return Finding{}, false
+}
+
 // Scan finds the secrets in a file's content (binary and very large
 // files are skipped).
 func Scan(name string, data []byte) []Finding {
@@ -109,25 +130,8 @@ func Scan(name string, data []byte) []Finding {
 	config := configFile(name)
 	var out []Finding
 	for i, line := range strings.Split(string(data), "\n") {
-		if strings.Contains(line, AllowMarker) {
-			continue
-		}
-		found := false
-		for _, k := range known {
-			if m := k.Pattern.FindString(line); m != "" {
-				out = append(out, Finding{Path: name, Line: i + 1, Kind: k.Kind, Masked: mask(m)})
-				found = true
-				break
-			}
-		}
-		if found || !config {
-			continue
-		}
-		if m := assignment.FindStringSubmatch(line); m != nil {
-			v := m[1]
-			if !placeholders.MatchString(v) && entropy(v) >= 3.5 && mixed(v) {
-				out = append(out, Finding{Path: name, Line: i + 1, Kind: "secret value", Masked: mask(v)})
-			}
+		if f, ok := scanLine(name, i+1, line, config); ok {
+			out = append(out, f)
 		}
 	}
 	return out

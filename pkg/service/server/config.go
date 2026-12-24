@@ -141,46 +141,42 @@ func (h configService) changed(ctx context.Context, dir, path string) *pb.Config
 			h.s.endVoices() // off at once (spec_063_voice VOX-02)
 		}
 	}
-	h.s.mu.Lock()
-	var ws []*workspace
-	for d, w := range h.s.workspaces {
-		if dir == "" || d == dir {
-			ws = append(ws, w)
-		}
-	}
-	h.s.mu.Unlock()
-	problem := func(w *workspace, what string, err error) {
-		slog.Warn(what, "workspace", w.Dir(), "error", err)
-		change.Problems = append(change.Problems, fmt.Sprintf("%s: %s: %v", w.Dir(), what, err))
-	}
-	for _, w := range ws {
-		cfg, err := config.LoadWorkspace(h.s.configDir, w.Dir())
-		if err != nil {
-			problem(w, "settings not loaded", err)
-		} else {
-			// Rules first: a model error mustn't hide a rule change.
-			if perr := w.ReloadPermissions(cfg); perr != nil {
-				problem(w, "permission rules not reloaded", perr)
-			}
-			extCfg := *cfg
-			extCfg.Sandbox.AllowedPaths = append(slices.Clone(cfg.Sandbox.AllowedPaths), h.s.cliAddDirs...)
-			if eerr := w.ReloadExternalDirs(&extCfg); eerr != nil {
-				problem(w, "external directories not reloaded", eerr)
-			}
-			w.ReloadSearch(cfg)
-			w.ReloadPersonality(ctx, cfg)
-			w.ReloadWorkerPolicy(cfg)
-			if merr := w.ReloadMCP(ctx, cfg); merr != nil {
-				problem(w, "MCP servers not reloaded", merr)
-			}
-			err = w.ReloadProviders(ctx, cfg)
-		}
+	for _, w := range h.s.openWorkspacesForScope(dir) {
+		err := h.reloadWorkspace(ctx, w, &change.Problems)
 		if dir != "" && err != nil {
 			change.ModelError = err.Error()
 		}
 	}
 	slices.Sort(change.Problems)
 	return change
+}
+
+func (h configService) reloadWorkspace(ctx context.Context, w *workspace, problems *[]string) error {
+	problem := func(what string, err error) {
+		slog.Warn(what, "workspace", w.Dir(), "error", err)
+		*problems = append(*problems, fmt.Sprintf("%s: %s: %v", w.Dir(), what, err))
+	}
+	cfg, err := config.LoadWorkspace(h.s.configDir, w.Dir())
+	if err != nil {
+		problem("settings not loaded", err)
+		return err
+	}
+	// Rules first: a model error mustn't hide a rule change.
+	if perr := w.ReloadPermissions(cfg); perr != nil {
+		problem("permission rules not reloaded", perr)
+	}
+	extCfg := *cfg
+	extCfg.Sandbox.AllowedPaths = append(slices.Clone(cfg.Sandbox.AllowedPaths), h.s.cliAddDirs...)
+	if eerr := w.ReloadExternalDirs(&extCfg); eerr != nil {
+		problem("external directories not reloaded", eerr)
+	}
+	w.ReloadSearch(cfg)
+	w.ReloadPersonality(ctx, cfg)
+	w.ReloadWorkerPolicy(cfg)
+	if merr := w.ReloadMCP(ctx, cfg); merr != nil {
+		problem("MCP servers not reloaded", merr)
+	}
+	return w.ReloadProviders(ctx, cfg)
 }
 
 func (h configService) SetApiKey(ctx context.Context, r req[pb.SetApiKeyRequest]) (*connect.Response[pb.SetApiKeyResponse], error) {

@@ -393,57 +393,71 @@ func GuardMiddleware(store *TokenStore, opts GuardOptions) func(http.Handler) ht
 }
 
 func isApprovePath(path string) bool {
-	return path == "/blitz.v1.SessionService/Approve" || path == "/remote/v1/approve"
+	return path == procSessionApprove || path == pathRemoteApprove
 }
 
 // rejectDecisionAlwaysInBody inspects JSON or binary protobuf Approve payloads
 // and restores r.Body so downstream Connect/HTTP handlers read it untouched
 // (Implements: REM-01).
 func rejectDecisionAlwaysInBody(r *http.Request) error {
-	if r.Body == nil {
-		return nil
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxApproveInspectBytes+1))
-	_ = r.Body.Close()
+	body, err := readAndRestoreBody(r, maxApproveInspectBytes)
 	if err != nil {
-		return fmt.Errorf("read approval body: %w", err)
+		return err
 	}
-	if len(body) > maxApproveInspectBytes {
-		return fmt.Errorf("%w: approval request body too large", ErrForbidden)
-	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
 	if len(bytes.TrimSpace(body)) == 0 {
 		return nil
 	}
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 	if strings.Contains(ct, "proto") {
-		var req pb.ApproveRequest
-		if err := proto.Unmarshal(body, &req); err == nil {
-			if req.Decision == pb.Decision_DECISION_ALWAYS {
-				return ErrDecisionAlwaysForbidden
-			}
+		if isProtoDecisionAlways(body) {
+			return ErrDecisionAlwaysForbidden
 		}
 		return nil
 	}
+	if isJSONDecisionAlways(body) {
+		return ErrDecisionAlwaysForbidden
+	}
+	return nil
+}
+
+func readAndRestoreBody(r *http.Request, maxBytes int64) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	_ = r.Body.Close()
+	if err != nil {
+		return nil, fmt.Errorf("read approval body: %w", err)
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, fmt.Errorf("%w: approval request body too large", ErrForbidden)
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return body, nil
+}
+
+func isProtoDecisionAlways(body []byte) bool {
+	var req pb.ApproveRequest
+	return proto.Unmarshal(body, &req) == nil && req.Decision == pb.Decision_DECISION_ALWAYS
+}
+
+func isJSONDecisionAlways(body []byte) bool {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil
+		return false
 	}
 	raw, ok := payload["decision"]
 	if !ok {
-		return nil
+		return false
 	}
 	switch v := raw.(type) {
 	case string:
-		if strings.EqualFold(v, "DECISION_ALWAYS") || strings.EqualFold(v, "always") {
-			return ErrDecisionAlwaysForbidden
-		}
+		return strings.EqualFold(v, "DECISION_ALWAYS") || strings.EqualFold(v, "always")
 	case float64:
-		if pb.Decision(int32(v)) == pb.Decision_DECISION_ALWAYS {
-			return ErrDecisionAlwaysForbidden
-		}
+		return pb.Decision(int32(v)) == pb.Decision_DECISION_ALWAYS
+	default:
+		return false
 	}
-	return nil
 }
 
 func writeJSONError(w http.ResponseWriter, status int, code, msg string) {

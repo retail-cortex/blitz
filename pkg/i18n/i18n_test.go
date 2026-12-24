@@ -18,6 +18,11 @@ import (
 	"golang.org/x/text/language"
 )
 
+const (
+	invalidLocaleCatalog = `{"meta":{"locale":"???"},"messages":{"a":"b"}}`
+	externalOverrideMsg  = "an external file should override single keys and keep the rest"
+)
+
 func mustBundle(t *testing.T, dirs ...string) *Bundle {
 	t.Helper()
 	b, errs := NewBundle(dirs...)
@@ -162,7 +167,7 @@ func TestExternalCatalogs(t *testing.T) {
 	write("de.json", `{"meta":{"locale":"de"},"messages":{"exit.cancelled":"Beenden abgebrochen.","session.messages.one":"{count} Nachricht","session.messages.other":"{count} Nachrichten"}}`)
 	write("es-fix.json", `{"meta":{"locale":"es"},"messages":{"recap.blitz":"perrito"}}`)
 	write("broken.json", `{not json`)
-	write("nolocale.json", `{"meta":{"locale":"???"},"messages":{"a":"b"}}`)
+	write("nolocale.json", invalidLocaleCatalog)
 	write("notes.txt", "ignored")
 
 	b, errs := NewBundle(dir, filepath.Join(dir, "missing"))
@@ -176,8 +181,8 @@ func TestExternalCatalogs(t *testing.T) {
 	assert.Equal(t, "German", c.Meta.EnglishName, "names should default from CLDR: %+v", c.Meta)
 	assert.Equal(t, "Deutsch", c.Meta.Name, "names should default from CLDR: %+v", c.Meta)
 	es := b.Localizer(language.Spanish)
-	assert.Equal(t, "perrito", es.T("recap.blitz"), "an external file should override single keys and keep the rest")
-	assert.Equal(t, "tú", es.T("recap.you"), "an external file should override single keys and keep the rest")
+	assert.Equal(t, "perrito", es.T("recap.blitz"), externalOverrideMsg)
+	assert.Equal(t, "tú", es.T("recap.you"), externalOverrideMsg)
 	tag, err := b.Resolve("german")
 	assert.NoError(t, err, "Resolve(german) = %v,", tag)
 	assert.Equal(t, language.German, tag, "Resolve(german) = %v, %v", tag, err)
@@ -221,22 +226,29 @@ func TestCurrentDefaultsToEnglish(t *testing.T) {
 // CheckCatalog accepts what a Bundle loads and says why it refuses the rest.
 func TestCheckCatalog(t *testing.T) {
 	cases := map[string]struct {
-		data string
-		want string // "" means accepted
+		data  string
+		check func(t *testing.T, err error)
 	}{
-		"valid":       {data: `{"meta":{"locale":"de"},"messages":{"a":"b"}}`},
-		"not JSON":    {data: `{`, want: "unexpected end"},
-		"bad locale":  {data: `{"meta":{"locale":"???"},"messages":{"a":"b"}}`, want: "invalid meta.locale"},
-		"no messages": {data: `{"meta":{"locale":"de"},"messages":{}}`, want: "no messages"},
+		"valid": {
+			data:  `{"meta":{"locale":"de"},"messages":{"a":"b"}}`,
+			check: func(t *testing.T, err error) { assert.NoError(t, err) },
+		},
+		"not JSON": {
+			data:  `{`,
+			check: func(t *testing.T, err error) { assert.ErrorContains(t, err, "unexpected end") },
+		},
+		"bad locale": {
+			data:  invalidLocaleCatalog,
+			check: func(t *testing.T, err error) { assert.ErrorContains(t, err, "invalid meta.locale") },
+		},
+		"no messages": {
+			data:  `{"meta":{"locale":"de"},"messages":{}}`,
+			check: func(t *testing.T, err error) { assert.ErrorContains(t, err, "no messages") },
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := CheckCatalog([]byte(tc.data))
-			if tc.want == "" {
-				assert.NoError(t, err)
-			} else {
-				assert.ErrorContains(t, err, tc.want)
-			}
+			tc.check(t, CheckCatalog([]byte(tc.data)))
 		})
 	}
 }
@@ -361,48 +373,55 @@ func TestAppName(t *testing.T) {
 // page's JSON.parse does the same.
 func duplicateKeys(data []byte) ([]string, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
-	type frame struct {
-		object bool
-		keys   map[string]bool
-		key    bool // the next string is a key
-	}
-	var stack []*frame
 	var dups []string
-	for {
+	if err := scanJSONValue(dec, &dups); err != nil && err != io.EOF {
+		return dups, err
+	}
+	return dups, nil
+}
+
+func scanJSONValue(dec *json.Decoder, dups *[]string) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch tok {
+	case json.Delim('{'):
+		return scanJSONObject(dec, dups)
+	case json.Delim('['):
+		return scanJSONArray(dec, dups)
+	}
+	return nil
+}
+
+func scanJSONObject(dec *json.Decoder, dups *[]string) error {
+	seen := map[string]bool{}
+	for dec.More() {
 		tok, err := dec.Token()
-		if err == io.EOF {
-			return dups, nil
-		}
 		if err != nil {
-			return dups, err
+			return err
 		}
-		var top *frame
-		if len(stack) > 0 {
-			top = stack[len(stack)-1]
+		key := tok.(string)
+		if seen[key] {
+			*dups = append(*dups, key)
 		}
-		if s, ok := tok.(string); ok && top != nil && top.object && top.key {
-			if top.keys[s] {
-				dups = append(dups, s)
-			}
-			top.keys[s] = true
-			top.key = false
-			continue
-		}
-		switch tok {
-		case json.Delim('{'):
-			stack = append(stack, &frame{object: true, keys: map[string]bool{}, key: true})
-			continue
-		case json.Delim('['):
-			stack = append(stack, &frame{})
-			continue
-		case json.Delim('}'), json.Delim(']'):
-			stack = stack[:len(stack)-1]
-		}
-		// A value ended: an object's next string is a key again.
-		if len(stack) > 0 && stack[len(stack)-1].object {
-			stack[len(stack)-1].key = true
+		seen[key] = true
+		if err := scanJSONValue(dec, dups); err != nil {
+			return err
 		}
 	}
+	_, err := dec.Token() // closing '}'
+	return err
+}
+
+func scanJSONArray(dec *json.Decoder, dups *[]string) error {
+	for dec.More() {
+		if err := scanJSONValue(dec, dups); err != nil {
+			return err
+		}
+	}
+	_, err := dec.Token() // closing ']'
+	return err
 }
 
 // No locale file repeats a key: the last would win unseen, in Go and on

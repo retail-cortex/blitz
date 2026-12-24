@@ -142,14 +142,64 @@ func TestMCPEndpointAuth(t *testing.T) {
 	assert.True(t, s.authorizeMCP(req))
 }
 
+func callMCPTool(t *testing.T, sess *mcp.ClientSession, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      name,
+		Arguments: args,
+	})
+	require.NoError(t, err)
+	return res
+}
+
+func callMCPToolDecode[T any](t *testing.T, sess *mcp.ClientSession, name string, args map[string]any) T {
+	t.Helper()
+	return decodeToolResult[T](t, callMCPTool(t, sess, name, args))
+}
+
+func writeTestMCPWorkflow(t *testing.T, dir, name, body string) {
+	t.Helper()
+	wfDir := filepath.Join(dir, ".agents", "workflows")
+	require.NoError(t, os.MkdirAll(wfDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wfDir, name+".flow.yaml"), []byte(body), 0o644))
+}
+
+func waitMCPRunDone(t *testing.T, s *Server, runID string) {
+	t.Helper()
+	run, err := s.run(runID)
+	require.NoError(t, err)
+	<-run.done
+}
+
+func verifyMCPWorkflowRun(t *testing.T, sess *mcp.ClientSession, dir string) {
+	t.Helper()
+	writeTestMCPWorkflow(t, dir, "hello", `description: Say hello
+nodes:
+  - {id: greet, type: agent, title: Greet, instructions: Say hello.}
+`)
+	wfOut := callMCPToolDecode[mcpWorkflowRunOut](t, sess, "blitz_workflow_run", map[string]any{
+		"workspace": dir,
+		"workflow":  "hello",
+		"input":     "world",
+	})
+	assert.Equal(t, "hello", wfOut.Workflow)
+	assert.Equal(t, "done", wfOut.Status)
+	assert.Equal(t, "workflow step output", wfOut.Output)
+	require.NotEmpty(t, wfOut.Steps)
+
+	badWf := callMCPTool(t, sess, "blitz_workflow_run", map[string]any{
+		"workspace": dir,
+		"workflow":  "does-not-exist",
+	})
+	assert.True(t, badWf.IsError)
+}
+
 func TestMCPEndpointThreadAndWorkflowTools(t *testing.T) {
 	ts, s := serveMCP(t, "test-token", text("first reply"), text("background reply"), text("workflow step output"))
 	sess := connectMCPClient(t, ts.URL+"/mcp", s.MCPToken())
-	ctx := context.Background()
 	dir := t.TempDir()
 
-	// Verify all five tools are advertised.
-	listed, err := sess.ListTools(ctx, nil)
+	listed, err := sess.ListTools(context.Background(), nil)
 	require.NoError(t, err)
 	var names []string
 	for _, tool := range listed.Tools {
@@ -163,108 +213,81 @@ func TestMCPEndpointThreadAndWorkflowTools(t *testing.T) {
 		"blitz_workflow_run",
 	}, names)
 
-	// 1. blitz_thread_start
-	startRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "blitz_thread_start",
-		Arguments: map[string]any{"workspace": dir, "title": "MCP Thread"},
-	})
-	require.NoError(t, err)
-	started := decodeToolResult[mcpThreadSummary](t, startRes)
+	started := callMCPToolDecode[mcpThreadSummary](t, sess, "blitz_thread_start", map[string]any{"workspace": dir, "title": "MCP Thread"})
 	require.NotEmpty(t, started.SessionID)
 	assert.Equal(t, "MCP Thread", started.Title)
 
-	// 2. blitz_thread_send (wait: true)
-	sendRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name: "blitz_thread_send",
-		Arguments: map[string]any{
-			"workspace":  dir,
-			"session_id": started.SessionID,
-			"prompt":     "hello via mcp",
-		},
+	sent := callMCPToolDecode[mcpThreadSendOut](t, sess, "blitz_thread_send", map[string]any{
+		"workspace": dir, "session_id": started.SessionID, "prompt": "hello via mcp",
 	})
-	require.NoError(t, err)
-	sent := decodeToolResult[mcpThreadSendOut](t, sendRes)
 	assert.Equal(t, started.SessionID, sent.SessionID)
 	assert.Equal(t, "done", sent.Status)
 	assert.Equal(t, "first reply", sent.Output)
 
-	// 3. blitz_thread_show
-	showRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name: "blitz_thread_show",
-		Arguments: map[string]any{
-			"workspace":  dir,
-			"session_id": started.SessionID,
-		},
+	shown := callMCPToolDecode[mcpThreadShowOut](t, sess, "blitz_thread_show", map[string]any{
+		"workspace": dir, "session_id": started.SessionID,
 	})
-	require.NoError(t, err)
-	shown := decodeToolResult[mcpThreadShowOut](t, showRes)
 	assert.Equal(t, started.SessionID, shown.Thread.SessionID)
 	require.Len(t, shown.Messages, 2)
 	assert.Equal(t, "hello via mcp", shown.Messages[0].Text)
 	assert.Equal(t, "first reply", shown.Messages[1].Text)
 
-	// 4. blitz_thread_list
-	listRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "blitz_thread_list",
-		Arguments: map[string]any{"workspace": dir},
-	})
-	require.NoError(t, err)
-	threads := decodeToolResult[mcpThreadListOut](t, listRes)
+	threads := callMCPToolDecode[mcpThreadListOut](t, sess, "blitz_thread_list", map[string]any{"workspace": dir})
 	require.NotEmpty(t, threads.Threads)
 	assert.Equal(t, started.SessionID, threads.Threads[0].SessionID)
 
-	// 5. blitz_thread_send (wait: false -> background run)
-	bgRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name: "blitz_thread_send",
-		Arguments: map[string]any{
-			"workspace":  dir,
-			"session_id": started.SessionID,
-			"prompt":     "run in bg",
-			"wait":       false,
-		},
+	bg := callMCPToolDecode[mcpThreadSendOut](t, sess, "blitz_thread_send", map[string]any{
+		"workspace": dir, "session_id": started.SessionID, "prompt": "run in bg", "wait": false,
 	})
-	require.NoError(t, err)
-	bg := decodeToolResult[mcpThreadSendOut](t, bgRes)
 	assert.Equal(t, started.SessionID, bg.SessionID)
 	assert.NotEmpty(t, bg.RunID)
-	// Wait for background run to finish before workspace/server teardown.
-	run, err := s.run(bg.RunID)
-	require.NoError(t, err)
-	<-run.done
+	waitMCPRunDone(t, s, bg.RunID)
 
-	// 6. blitz_workflow_run
-	wfDir := filepath.Join(dir, ".agents", "workflows")
-	require.NoError(t, os.MkdirAll(wfDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(wfDir, "hello.flow.yaml"), []byte(`description: Say hello
+	verifyMCPWorkflowRun(t, sess, dir)
+}
+
+func assertMCPToolErrors(t *testing.T, sess *mcp.ClientSession, cases []struct {
+	name string
+	tool string
+	args map[string]any
+}) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := callMCPTool(t, sess, tc.tool, tc.args)
+			assert.True(t, res.IsError, "expected tool error for %s", tc.name)
+		})
+	}
+}
+
+func verifyMCPAutoSessionAndWorkflows(t *testing.T, s *Server, sess *mcp.ClientSession, dir string) {
+	t.Helper()
+	sent := callMCPToolDecode[mcpThreadSendOut](t, sess, "blitz_thread_send", map[string]any{"workspace": dir, "prompt": "hello auto"})
+	require.NotEmpty(t, sent.SessionID)
+	assert.Equal(t, "auto session reply", sent.Output)
+
+	shown := callMCPToolDecode[mcpThreadShowOut](t, sess, "blitz_thread_show", map[string]any{
+		"workspace": dir, "include_messages": false,
+	})
+	assert.Equal(t, sent.SessionID, shown.Thread.SessionID)
+	assert.Empty(t, shown.Messages)
+
+	callMCPTool(t, sess, "blitz_thread_start", map[string]any{"workspace": dir, "title": "Second"})
+	listed := callMCPToolDecode[mcpThreadListOut](t, sess, "blitz_thread_list", map[string]any{"workspace": dir, "limit": 1})
+	assert.Len(t, listed.Threads, 1)
+
+	writeTestMCPWorkflow(t, dir, "bg", `description: Background
 nodes:
-  - {id: greet, type: agent, title: Greet, instructions: Say hello.}
-`), 0o644))
-
-	wfRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name: "blitz_workflow_run",
-		Arguments: map[string]any{
-			"workspace": dir,
-			"workflow":  "hello",
-			"input":     "world",
-		},
-	})
-	require.NoError(t, err)
-	wfOut := decodeToolResult[mcpWorkflowRunOut](t, wfRes)
-	assert.Equal(t, "hello", wfOut.Workflow)
-	assert.Equal(t, "done", wfOut.Status)
-	assert.Equal(t, "workflow step output", wfOut.Output)
-	require.NotEmpty(t, wfOut.Steps)
-
-	// Unknown workflow returns an MCP tool error.
-	badWf, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name: "blitz_workflow_run",
-		Arguments: map[string]any{
-			"workspace": dir,
-			"workflow":  "does-not-exist",
-		},
-	})
-	require.NoError(t, err)
-	assert.True(t, badWf.IsError)
+  - {id: step1, type: agent, title: Step 1, instructions: Say ok.}
+`)
+	for _, args := range []map[string]any{
+		{"workspace": dir, "workflow": "bg", "wait": false},
+		{"workspace": dir, "workflow": "bg", "session_id": sent.SessionID, "wait": false},
+	} {
+		wfOut := callMCPToolDecode[mcpWorkflowRunOut](t, sess, "blitz_workflow_run", args)
+		assert.NotEmpty(t, wfOut.RunID)
+		waitMCPRunDone(t, s, wfOut.RunID)
+	}
 }
 
 func TestMCPEndpointErrorsAndEdgeCases(t *testing.T) {
@@ -272,11 +295,9 @@ func TestMCPEndpointErrorsAndEdgeCases(t *testing.T) {
 	ts, s := serveMCP(t, "   ", text("auto session reply"), text("bg workflow 1"), text("bg workflow 2"), text("reuse active reply"))
 	assert.NotEmpty(t, s.MCPToken())
 	sess := connectMCPClient(t, ts.URL+"/mcp", s.MCPToken())
-	ctx := context.Background()
 	dir := t.TempDir()
 
-	// Table-driven error cases across all tools.
-	for _, tc := range []struct {
+	assertMCPToolErrors(t, sess, []struct {
 		name string
 		tool string
 		args map[string]any
@@ -292,122 +313,28 @@ func TestMCPEndpointErrorsAndEdgeCases(t *testing.T) {
 		{"list missing workspace", "blitz_thread_list", map[string]any{"workspace": ""}},
 		{"workflow missing workspace", "blitz_workflow_run", map[string]any{"workspace": "", "workflow": "hello"}},
 		{"workflow missing name", "blitz_workflow_run", map[string]any{"workspace": dir, "workflow": "/"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			res, err := sess.CallTool(ctx, &mcp.CallToolParams{
-				Name:      tc.tool,
-				Arguments: tc.args,
-			})
-			require.NoError(t, err)
-			assert.True(t, res.IsError, "expected tool error for %s", tc.name)
-		})
-	}
-
-	// Unknown tool returns protocol error.
-	_, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "blitz_unknown_tool", Arguments: map[string]any{}})
-	assert.Error(t, err)
-
-	// blitz_thread_send without session_id creates a new session and uses it.
-	sendRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "blitz_thread_send",
-		Arguments: map[string]any{"workspace": dir, "prompt": "hello auto"},
-	})
-	require.NoError(t, err)
-	sent := decodeToolResult[mcpThreadSendOut](t, sendRes)
-	require.NotEmpty(t, sent.SessionID)
-	assert.Equal(t, "auto session reply", sent.Output)
-
-	// blitz_thread_show without session_id returns active session; include_messages=false omits messages.
-	showRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name: "blitz_thread_show",
-		Arguments: map[string]any{
-			"workspace":        dir,
-			"include_messages": false,
-		},
-	})
-	require.NoError(t, err)
-	shown := decodeToolResult[mcpThreadShowOut](t, showRes)
-	assert.Equal(t, sent.SessionID, shown.Thread.SessionID)
-	assert.Empty(t, shown.Messages)
-
-	// Start a second thread and test blitz_thread_list with limit=1.
-	_, err = sess.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "blitz_thread_start",
-		Arguments: map[string]any{"workspace": dir, "title": "Second"},
-	})
-	require.NoError(t, err)
-	listRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "blitz_thread_list",
-		Arguments: map[string]any{"workspace": dir, "limit": 1},
-	})
-	require.NoError(t, err)
-	listed := decodeToolResult[mcpThreadListOut](t, listRes)
-	assert.Len(t, listed.Threads, 1)
-
-	// blitz_workflow_run with wait=false (both with and without session_id).
-	wfDir := filepath.Join(dir, ".agents", "workflows")
-	require.NoError(t, os.MkdirAll(wfDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(wfDir, "bg.flow.yaml"), []byte(`description: Background
-nodes:
-  - {id: step1, type: agent, title: Step 1, instructions: Say ok.}
-`), 0o644))
-
-	for _, args := range []map[string]any{
-		{"workspace": dir, "workflow": "bg", "wait": false},
-		{"workspace": dir, "workflow": "bg", "session_id": sent.SessionID, "wait": false},
-	} {
-		wfRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-			Name:      "blitz_workflow_run",
-			Arguments: args,
-		})
-		require.NoError(t, err)
-		wfOut := decodeToolResult[mcpWorkflowRunOut](t, wfRes)
-		assert.NotEmpty(t, wfOut.RunID)
-		run, err := s.run(wfOut.RunID)
-		require.NoError(t, err)
-		<-run.done
-	}
-
-	// Additional error branches: invalid workspace on show/list/workflow, empty mcpToken, and worktree start.
-	for _, tc := range []struct {
-		name string
-		tool string
-		args map[string]any
-	}{
 		{"show invalid workspace", "blitz_thread_show", map[string]any{"workspace": "rel/path"}},
 		{"list invalid workspace", "blitz_thread_list", map[string]any{"workspace": "rel/path"}},
 		{"workflow invalid workspace", "blitz_workflow_run", map[string]any{"workspace": "rel/path", "workflow": "bg"}},
 		{"start worktree non-repo", "blitz_thread_start", map[string]any{"workspace": dir, "worktree": true, "worktree_name": "wt"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
-			require.NoError(t, err)
-			assert.True(t, res.IsError)
-		})
-	}
+	})
+
+	// Unknown tool returns protocol error.
+	_, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "blitz_unknown_tool", Arguments: map[string]any{}})
+	assert.Error(t, err)
+
+	verifyMCPAutoSessionAndWorkflows(t, s, sess, dir)
 
 	// blitz_thread_start with worktree=true on a real git repo.
 	repoDir := initTestGitRepo(t)
-	wtRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name: "blitz_thread_start",
-		Arguments: map[string]any{
-			"workspace":     repoDir,
-			"worktree":      true,
-			"worktree_name": "mcp-wt",
-			"title":         "WT Thread",
-		},
+	wtStarted := callMCPToolDecode[mcpThreadSummary](t, sess, "blitz_thread_start", map[string]any{
+		"workspace": repoDir, "worktree": true, "worktree_name": "mcp-wt", "title": "WT Thread",
 	})
-	require.NoError(t, err)
-	wtStarted := decodeToolResult[mcpThreadSummary](t, wtRes)
 	assert.Equal(t, "mcp-wt", wtStarted.Worktree)
 	assert.Equal(t, "WT Thread", wtStarted.Title)
 
 	// blitz_thread_send reusing active session (no session_id passed).
-	sendActiveRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "blitz_thread_send",
-		Arguments: map[string]any{"workspace": dir, "prompt": "reuse active"},
-	})
-	require.NoError(t, err)
+	sendActiveRes := callMCPTool(t, sess, "blitz_thread_send", map[string]any{"workspace": dir, "prompt": "reuse active"})
 	assert.False(t, sendActiveRes.IsError)
 
 	// authorizeMCP returns false when mcpToken is empty.

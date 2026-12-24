@@ -173,6 +173,24 @@ var createProfileTemp = func() (profileTempFile, error) {
 	return os.CreateTemp("", ProfileName+"-*")
 }
 
+func writeProfileTemp(bwrap string) (string, func(), error) {
+	tmp, err := createProfileTemp()
+	if err != nil {
+		return "", func() {}, err
+	}
+	cleanup := func() { _ = os.Remove(tmp.Name()) }
+	if _, err := tmp.WriteString(Profile(bwrap)); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return "", func() {}, err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	return tmp.Name(), cleanup, nil
+}
+
 // Fix installs and loads the profile with one password prompt (el), then
 // checks again. It does nothing when the sandbox works, and fails with
 // ErrCantFix when its problem isn't AppArmor's restriction.
@@ -194,19 +212,12 @@ func Fix(ctx context.Context, el Elevation) (Status, error) {
 			return st, ErrNoElevation
 		}
 	}
-	tmp, err := createProfileTemp()
+	tmpPath, cleanup, err := writeProfileTemp(st.Bwrap)
 	if err != nil {
 		return st, err
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.WriteString(Profile(st.Bwrap)); err != nil {
-		tmp.Close()
-		return st, err
-	}
-	if err := tmp.Close(); err != nil {
-		return st, err
-	}
-	cmd := exec.CommandContext(ctx, elevate, "/bin/sh", "-c", install, "sh", tmp.Name(), st.Profile, parser())
+	defer cleanup()
+	cmd := exec.CommandContext(ctx, elevate, "/bin/sh", "-c", install, "sh", tmpPath, st.Profile, parser())
 	var stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = el.Stdin, el.Stdout, &stderr
 	if el.Stderr != nil {

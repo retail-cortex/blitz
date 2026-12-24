@@ -19,16 +19,50 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-func TestMetrics(t *testing.T) {
-	var nilT *Telemetry
-	nilT.StartMetrics(nil) // telemetry off: nothing to do
+type collectedMetrics struct {
+	sums     map[string]map[string]float64
+	hists    map[string]map[string]metricdata.HistogramDataPoint[float64]
+	intHists map[string]map[string]metricdata.HistogramDataPoint[int64]
+}
 
-	tel := NewTelemetry(config.TelemetryConfig{Enabled: true}, "test", redact.New(), tracetest.NewInMemoryExporter(), &memLogExporter{})
-	reader := sdkmetric.NewManualReader()
-	tel.StartMetrics(reader)
-	t.Cleanup(func() { tel.Shutdown(context.Background()) })
+func collectMetrics(t *testing.T, ctx context.Context, reader *sdkmetric.ManualReader) collectedMetrics {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(ctx, &rm))
+	out := collectedMetrics{
+		sums:     map[string]map[string]float64{},
+		hists:    map[string]map[string]metricdata.HistogramDataPoint[float64]{},
+		intHists: map[string]map[string]metricdata.HistogramDataPoint[int64]{},
+	}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			out.sums[m.Name] = map[string]float64{}
+			switch d := m.Data.(type) {
+			case metricdata.Sum[int64]:
+				for _, p := range d.DataPoints {
+					out.sums[m.Name][key(p.Attributes)] += float64(p.Value)
+				}
+			case metricdata.Sum[float64]:
+				for _, p := range d.DataPoints {
+					out.sums[m.Name][key(p.Attributes)] += p.Value
+				}
+			case metricdata.Histogram[float64]:
+				out.hists[m.Name] = map[string]metricdata.HistogramDataPoint[float64]{}
+				for _, p := range d.DataPoints {
+					out.hists[m.Name][key(p.Attributes)] = p
+				}
+			case metricdata.Histogram[int64]:
+				out.intHists[m.Name] = map[string]metricdata.HistogramDataPoint[int64]{}
+				for _, p := range d.DataPoints {
+					out.intHists[m.Name][key(p.Attributes)] = p
+				}
+			}
+		}
+	}
+	return out
+}
 
-	ctx := context.Background()
+func recordSampleMetrics(ctx context.Context) {
 	RecordSession(ctx, "startup")
 	RecordTurn(ctx, "blitz", "ok")
 	RecordTurn(ctx, "blitz", "ok")
@@ -66,68 +100,52 @@ func TestMetrics(t *testing.T) {
 	RecordSkillApplication(ctx, "go", 2, "reference", "coder", "mid", "ok")
 	RecordSkillApplication(ctx, "deploy", 3, "script", "blitz", "frontier", "error")
 	RecordSkillApplication(ctx, "", 1, "activate", "blitz", "", "ok") // no-op when skill empty
+}
 
-	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(ctx, &rm))
-	sums := map[string]map[string]float64{}
-	hists := map[string]map[string]metricdata.HistogramDataPoint[float64]{}
-	intHists := map[string]map[string]metricdata.HistogramDataPoint[int64]{}
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			sums[m.Name] = map[string]float64{}
-			switch d := m.Data.(type) {
-			case metricdata.Sum[int64]:
-				for _, p := range d.DataPoints {
-					sums[m.Name][key(p.Attributes)] += float64(p.Value)
-				}
-			case metricdata.Sum[float64]:
-				for _, p := range d.DataPoints {
-					sums[m.Name][key(p.Attributes)] += p.Value
-				}
-			case metricdata.Histogram[float64]:
-				hists[m.Name] = map[string]metricdata.HistogramDataPoint[float64]{}
-				for _, p := range d.DataPoints {
-					hists[m.Name][key(p.Attributes)] = p
-				}
-			case metricdata.Histogram[int64]:
-				intHists[m.Name] = map[string]metricdata.HistogramDataPoint[int64]{}
-				for _, p := range d.DataPoints {
-					intHists[m.Name][key(p.Attributes)] = p
-				}
-			}
-		}
-	}
-	assert.Equal(t, map[string]float64{"reason=startup": 1}, sums["blitz.session.count"])
-	assert.Equal(t, map[string]float64{"agent=blitz,outcome=ok": 2, "agent=qa,outcome=error": 1}, sums["blitz.turn.count"])
+func TestMetrics(t *testing.T) {
+	var nilT *Telemetry
+	nilT.StartMetrics(nil) // telemetry off: nothing to do
+
+	tel := NewTelemetry(config.TelemetryConfig{Enabled: true}, "test", redact.New(), tracetest.NewInMemoryExporter(), &memLogExporter{})
+	reader := sdkmetric.NewManualReader()
+	tel.StartMetrics(reader)
+	t.Cleanup(func() { tel.Shutdown(context.Background()) })
+
+	ctx := context.Background()
+	recordSampleMetrics(ctx)
+	cm := collectMetrics(t, ctx, reader)
+
+	assert.Equal(t, map[string]float64{"reason=startup": 1}, cm.sums["blitz.session.count"])
+	assert.Equal(t, map[string]float64{"agent=blitz,outcome=ok": 2, "agent=qa,outcome=error": 1}, cm.sums["blitz.turn.count"])
 	assert.Equal(t, map[string]float64{
 		"model=gemini-3.8-flash,type=input": 100, "model=gemini-3.8-flash,type=output": 20,
 		"model=gemini-3.8-flash,type=cached_input": 30, "model=gemini-3.8-flash,type=cache_write": 40,
 		"model=local,type=input": 5,
-	}, sums["blitz.token.usage"])
-	assert.InDelta(t, 0.01, sums["blitz.cost.usage"]["model=gemini-3.8-flash"], 1e-9)
-	assert.NotContains(t, sums["blitz.cost.usage"], "model=local", "unpriced: no cost")
-	assert.Equal(t, map[string]float64{"outcome=ok,tool=read_file": 1}, sums["blitz.tool.calls"])
-	assert.Equal(t, map[string]float64{"decision=rule-allow,kind=write_file": 1, "decision=user,kind=write_file": 1}, sums["blitz.approval.decisions"])
-	assert.Equal(t, map[string]float64{"kind=tool,mode=coding": 1200}, sums["blitz.optimizer.chars_saved"])
-	assert.Equal(t, map[string]float64{"agent=coder,model=claude-sonnet-5,tier=mid": 1}, sums["blitz.tier.calls"])
-	assert.Equal(t, map[string]float64{"from_tier=mid,reason=failures,to_tier=frontier": 1}, sums["blitz.tier.escalations"])
-	assert.Equal(t, map[string]float64{"from_model=claude-sonnet-5,to_model=claude-opus-5": 3200}, sums["blitz.tier.switch_cache_tax"])
+	}, cm.sums["blitz.token.usage"])
+	assert.InDelta(t, 0.01, cm.sums["blitz.cost.usage"]["model=gemini-3.8-flash"], 1e-9)
+	assert.NotContains(t, cm.sums["blitz.cost.usage"], "model=local", "unpriced: no cost")
+	assert.Equal(t, map[string]float64{"outcome=ok,tool=read_file": 1}, cm.sums["blitz.tool.calls"])
+	assert.Equal(t, map[string]float64{"decision=rule-allow,kind=write_file": 1, "decision=user,kind=write_file": 1}, cm.sums["blitz.approval.decisions"])
+	assert.Equal(t, map[string]float64{"kind=tool,mode=coding": 1200}, cm.sums["blitz.optimizer.chars_saved"])
+	assert.Equal(t, map[string]float64{"agent=coder,model=claude-sonnet-5,tier=mid": 1}, cm.sums["blitz.tier.calls"])
+	assert.Equal(t, map[string]float64{"from_tier=mid,reason=failures,to_tier=frontier": 1}, cm.sums["blitz.tier.escalations"])
+	assert.Equal(t, map[string]float64{"from_model=claude-sonnet-5,to_model=claude-opus-5": 3200}, cm.sums["blitz.tier.switch_cache_tax"])
 	assert.Equal(t, map[string]float64{
 		"action=activate,agent=coder,outcome=ok,skill=go,skill_type=2,tier=mid":           1,
 		"action=reference,agent=coder,outcome=ok,skill=go,skill_type=2,tier=mid":          1,
 		"action=script,agent=blitz,outcome=error,skill=deploy,skill_type=3,tier=frontier": 1,
-	}, sums["blitz.skill.applications"])
-	ttftPt := hists["blitz.model.ttft"]["model=gemini-3.8-flash"]
+	}, cm.sums["blitz.skill.applications"])
+	ttftPt := cm.hists["blitz.model.ttft"]["model=gemini-3.8-flash"]
 	assert.Equal(t, uint64(1), ttftPt.Count)
 	assert.InDelta(t, 0.25, ttftPt.Sum, 1e-9)
-	hitPt := hists["blitz.cache.hit_ratio"]["model=gemini-3.8-flash"]
+	hitPt := cm.hists["blitz.cache.hit_ratio"]["model=gemini-3.8-flash"]
 	assert.Equal(t, uint64(2), hitPt.Count)
 	assert.InDelta(t, 1.3, hitPt.Sum, 1e-9, "0.3 + clamped 1.0")
 	taskKey := "agent=coder,escalated=false,outcome=ok,tier=mid"
-	costPt := hists["blitz.task.cost_usd"][taskKey]
+	costPt := cm.hists["blitz.task.cost_usd"][taskKey]
 	assert.Equal(t, uint64(2), costPt.Count)
 	assert.InDelta(t, 0.060, costPt.Sum, 1e-9)
-	callsPt := intHists["blitz.task.calls"][taskKey]
+	callsPt := cm.intHists["blitz.task.calls"][taskKey]
 	assert.Equal(t, uint64(2), callsPt.Count)
 	assert.Equal(t, int64(5), callsPt.Sum)
 	require.NoError(t, tel.Flush(ctx))

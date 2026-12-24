@@ -13,26 +13,50 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect"
-	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// A folder that isn't a repository says so, with git installed, and
-// InitGitRepo makes it one; without git, NO_GIT.
-func TestInitGitRepo(t *testing.T) {
+func requireGit(t *testing.T) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
+}
+
+func isolateGitConfig(t *testing.T) {
+	t.Helper()
+	empty := filepath.Join(t.TempDir(), "gitconfig")
+	require.NoError(t, os.WriteFile(empty, nil, 0o644))
+	t.Setenv("GIT_CONFIG_GLOBAL", empty)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+func runTestGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "git %v: %s", args, out)
+}
+
+func newGitClients(t *testing.T) (pb.WorkspaceServiceClient, pb.FileServiceClient) {
+	t.Helper()
 	_, s := serve(t, nil, text("hi"))
 	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
-	ws := pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL)
+	t.Cleanup(srv.Close)
+	return pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL), pb.NewFileServiceClient(http.DefaultClient, srv.URL)
+}
+
+// A folder that isn't a repository says so, with git installed, and
+// InitGitRepo makes it one; without git, NO_GIT.
+func TestInitGitRepo(t *testing.T) {
+	requireGit(t)
+	ws, _ := newGitClients(t)
 	ctx := context.Background()
 
 	t.Run("a folder", func(t *testing.T) {
@@ -48,7 +72,6 @@ func TestInitGitRepo(t *testing.T) {
 		d, err := ws.GetDiff(ctx, connect.NewRequest(&pb.GetDiffRequest{Workspace: dir, Git: true}))
 		require.NoError(t, err, "git diff in the new repository")
 		assert.Contains(t, d.Msg.Diff, ".githooks/pre-commit", "only the secrets hook, to commit")
-		// The new repository got the secrets hook; asking again finds it.
 		h, err := ws.InstallSecretHook(ctx, connect.NewRequest(&pb.InstallSecretHookRequest{Workspace: dir}))
 		require.NoError(t, err)
 		assert.Equal(t, "present", h.Msg.Status)
@@ -56,9 +79,7 @@ func TestInitGitRepo(t *testing.T) {
 	})
 	t.Run("the secrets hook where it can't go", func(t *testing.T) {
 		dir := t.TempDir()
-		init := exec.Command("git", "init", "-q")
-		init.Dir = dir
-		require.NoError(t, init.Run())
+		runTestGit(t, dir, "init", "-q")
 		require.NoError(t, os.WriteFile(filepath.Join(dir, ".githooks"), nil, 0o644))
 		_, err := ws.InstallSecretHook(ctx, connect.NewRequest(&pb.InstallSecretHookRequest{Workspace: dir}))
 		assert.Error(t, err)
@@ -84,25 +105,14 @@ func TestInitGitRepo(t *testing.T) {
 // returns the files and the model's message; Commit commits them, and
 // refuses an empty index.
 func TestCommit(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	_, s := serve(t, nil, text("hi"))
-	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
-	ws := pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL)
+	requireGit(t)
+	ws, _ := newGitClients(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 
 	for _, call := range []func() error{
-		func() error {
-			_, err := ws.DraftCommit(ctx, connect.NewRequest(&pb.DraftCommitRequest{Workspace: "relative/dir"}))
-			return err
-		},
-		func() error {
-			_, err := ws.Commit(ctx, connect.NewRequest(&pb.CommitRequest{Workspace: "relative/dir", Message: "x"}))
-			return err
-		},
+		func() error { return unary(ws.DraftCommit, &pb.DraftCommitRequest{Workspace: "relative/dir"}) },
+		func() error { return unary(ws.Commit, &pb.CommitRequest{Workspace: "relative/dir", Message: "x"}) },
 	} {
 		assert.Error(t, call(), "a workspace must be an absolute folder")
 	}
@@ -112,12 +122,9 @@ func TestCommit(t *testing.T) {
 	assert.Equal(t, connect.CodeFailedPrecondition, code)
 	assert.Equal(t, "NOT_A_REPOSITORY", info.Reason)
 
-	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "t@t"}, {"config", "user.name", "t"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "%s", out)
-	}
+	runTestGit(t, dir, "init", "-q")
+	runTestGit(t, dir, "config", "user.email", "t@t")
+	runTestGit(t, dir, "config", "user.name", "t")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "cart.go"), []byte("package cart\n"), 0o644))
 
 	d, err := ws.DraftCommit(ctx, connect.NewRequest(&pb.DraftCommitRequest{Workspace: dir, StageAll: true}))
@@ -137,35 +144,73 @@ func TestCommit(t *testing.T) {
 	assert.Equal(t, "NOTHING_STAGED", info.Reason)
 }
 
+func assertFileRevisionsAndGitignore(t *testing.T, files pb.FileServiceClient, dir string) {
+	t.Helper()
+	ctx := context.Background()
+
+	h, err := files.GetFileHistory(ctx, connect.NewRequest(&pb.GetFileHistoryRequest{Workspace: dir, Path: "a.txt"}))
+	require.NoError(t, err)
+	require.Len(t, h.Msg.Revisions, 1)
+	rev := h.Msg.Revisions[0]
+	assert.Equal(t, "init", rev.Subject)
+	assert.Equal(t, "a.txt", rev.Path)
+	assert.NotNil(t, rev.When)
+	rd, err := files.GetFileRevisionDiff(ctx, connect.NewRequest(&pb.GetFileRevisionDiffRequest{Workspace: dir, Path: "a.txt", Commit: rev.Commit}))
+	require.NoError(t, err)
+	assert.Contains(t, rd.Msg.Diff, "-one")
+	_, err = files.GetFileRevisionDiff(ctx, connect.NewRequest(&pb.GetFileRevisionDiffRequest{Workspace: dir, Path: "a.txt", Commit: "HEAD"}))
+	assert.Equal(t, "BAD_REVISION", reasonOf(err))
+	_, err = files.RestoreFileRevision(ctx, connect.NewRequest(&pb.RestoreFileRevisionRequest{Workspace: dir, Path: "a.txt", Commit: rev.Commit, Version: "stale"}))
+	assert.Equal(t, "FILE_CHANGED", reasonOf(err))
+	rr, err := files.RestoreFileRevision(ctx, connect.NewRequest(&pb.RestoreFileRevisionRequest{Workspace: dir, Path: "a.txt", Commit: rev.Commit, Version: engine.FileVersion([]byte("two\n"))}))
+	require.NoError(t, err)
+	assert.Equal(t, engine.FileVersion([]byte("one\n")), rr.Msg.Version)
+
+	all, err := files.GetFileHistory(ctx, connect.NewRequest(&pb.GetFileHistoryRequest{Workspace: dir, Path: "", Limit: 1}))
+	require.NoError(t, err)
+	require.Len(t, all.Msg.Revisions, 1)
+	assert.Equal(t, 1, int(all.Msg.Revisions[0].Files))
+	changes, err := files.GetFileRevisionDiff(ctx, connect.NewRequest(&pb.GetFileRevisionDiffRequest{Workspace: dir, Path: "", Commit: rev.Commit, Against: pb.RevisionDiff_REVISION_DIFF_PARENT}))
+	require.NoError(t, err)
+	assert.Contains(t, changes.Msg.Diff, "+one", "what the first commit changed")
+	same, err := files.GetFileRevisionDiff(ctx, connect.NewRequest(&pb.GetFileRevisionDiffRequest{Workspace: dir, Path: "", Commit: rev.Commit, Against: pb.RevisionDiff_REVISION_DIFF_OTHER, OtherCommit: rev.Commit}))
+	require.NoError(t, err)
+	assert.Empty(t, same.Msg.Diff, "a commit against itself")
+	preview, err := files.RestoreFileRevision(ctx, connect.NewRequest(&pb.RestoreFileRevisionRequest{Workspace: dir, Path: "", Commit: rev.Commit, Preview: true}))
+	require.NoError(t, err)
+	assert.Empty(t, preview.Msg.Files, "a.txt is as it was; n.txt, added since, is kept")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*.log\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "x.log"), []byte("x"), 0o644))
+	l, err := files.ListDir(ctx, connect.NewRequest(&pb.ListDirRequest{Workspace: dir, ShowHidden: true}))
+	require.NoError(t, err)
+	for _, e := range l.Msg.Entries {
+		assert.Equal(t, e.Path == "x.log", e.Ignored, e.Path)
+	}
+	_, err = files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{Workspace: dir, Path: "x.log", Action: pb.GitAction_GIT_ACTION_UNIGNORE}))
+	assert.Equal(t, "IGNORED_ELSEWHERE", reasonOf(err))
+	_, err = files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{Workspace: dir, Path: "n.txt", Action: pb.GitAction_GIT_ACTION_IGNORE}))
+	require.NoError(t, err)
+	_, err = files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{Workspace: dir, Path: "n.txt", Action: pb.GitAction_GIT_ACTION_UNIGNORE}))
+	require.NoError(t, err)
+}
+
 // What the desktop's Files tree and Changes view see as files are staged:
 // each file's flag says how much of it is staged, and the git diff holds
 // every change since the last commit, new files too.
 func TestStagedFlagsAndDiff(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	_, s := serve(t, nil, text("hi"))
-	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
-	ws := pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL)
-	files := pb.NewFileServiceClient(http.DefaultClient, srv.URL)
+	requireGit(t)
+	ws, files := newGitClients(t)
 	ctx := context.Background()
 	dir := t.TempDir()
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "%s", out)
-	}
 	write := func(name, data string) {
 		t.Helper()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644))
 	}
-	git("init", "-q")
+	runTestGit(t, dir, "init", "-q")
 	write("a.txt", "one\n")
-	git("add", ".")
-	git("commit", "-qm", "init")
+	runTestGit(t, dir, "add", ".")
+	runTestGit(t, dir, "commit", "-qm", "init")
 	write("a.txt", "two\n")
 	write("n.txt", "new\n")
 	flags := func() map[string]string {
@@ -189,55 +234,7 @@ func TestStagedFlagsAndDiff(t *testing.T) {
 	assert.Contains(t, d.Msg.Diff, "+two", "a staged change")
 	assert.Contains(t, d.Msg.Diff, "+new", "a new file")
 
-	// View revisions, and a restore.
-	h, err := files.GetFileHistory(ctx, connect.NewRequest(&pb.GetFileHistoryRequest{Workspace: dir, Path: "a.txt"}))
-	require.NoError(t, err)
-	require.Len(t, h.Msg.Revisions, 1)
-	rev := h.Msg.Revisions[0]
-	assert.Equal(t, "init", rev.Subject)
-	assert.Equal(t, "a.txt", rev.Path)
-	assert.NotNil(t, rev.When)
-	rd, err := files.GetFileRevisionDiff(ctx, connect.NewRequest(&pb.GetFileRevisionDiffRequest{Workspace: dir, Path: "a.txt", Commit: rev.Commit}))
-	require.NoError(t, err)
-	assert.Contains(t, rd.Msg.Diff, "-one")
-	_, err = files.GetFileRevisionDiff(ctx, connect.NewRequest(&pb.GetFileRevisionDiffRequest{Workspace: dir, Path: "a.txt", Commit: "HEAD"}))
-	assert.Equal(t, "BAD_REVISION", reasonOf(err))
-	_, err = files.RestoreFileRevision(ctx, connect.NewRequest(&pb.RestoreFileRevisionRequest{Workspace: dir, Path: "a.txt", Commit: rev.Commit, Version: "stale"}))
-	assert.Equal(t, "FILE_CHANGED", reasonOf(err))
-	rr, err := files.RestoreFileRevision(ctx, connect.NewRequest(&pb.RestoreFileRevisionRequest{Workspace: dir, Path: "a.txt", Commit: rev.Commit, Version: engine.FileVersion([]byte("two\n"))}))
-	require.NoError(t, err)
-	assert.Equal(t, engine.FileVersion([]byte("one\n")), rr.Msg.Version)
-
-	// A folder's (here the workspace's) history: parents, what a commit
-	// changed, two compared, and a restore's preview.
-	all, err := files.GetFileHistory(ctx, connect.NewRequest(&pb.GetFileHistoryRequest{Workspace: dir, Path: "", Limit: 1}))
-	require.NoError(t, err)
-	require.Len(t, all.Msg.Revisions, 1)
-	assert.Equal(t, 1, int(all.Msg.Revisions[0].Files))
-	changes, err := files.GetFileRevisionDiff(ctx, connect.NewRequest(&pb.GetFileRevisionDiffRequest{Workspace: dir, Path: "", Commit: rev.Commit, Against: pb.RevisionDiff_REVISION_DIFF_PARENT}))
-	require.NoError(t, err)
-	assert.Contains(t, changes.Msg.Diff, "+one", "what the first commit changed")
-	same, err := files.GetFileRevisionDiff(ctx, connect.NewRequest(&pb.GetFileRevisionDiffRequest{Workspace: dir, Path: "", Commit: rev.Commit, Against: pb.RevisionDiff_REVISION_DIFF_OTHER, OtherCommit: rev.Commit}))
-	require.NoError(t, err)
-	assert.Empty(t, same.Msg.Diff, "a commit against itself")
-	preview, err := files.RestoreFileRevision(ctx, connect.NewRequest(&pb.RestoreFileRevisionRequest{Workspace: dir, Path: "", Commit: rev.Commit, Preview: true}))
-	require.NoError(t, err)
-	assert.Empty(t, preview.Msg.Files, "a.txt is as it was; n.txt, added since, is kept")
-
-	// Remove from .gitignore, and a rule it can't remove.
-	write(".gitignore", "*.log\n")
-	write("x.log", "x")
-	l, err := files.ListDir(ctx, connect.NewRequest(&pb.ListDirRequest{Workspace: dir, ShowHidden: true}))
-	require.NoError(t, err)
-	for _, e := range l.Msg.Entries {
-		assert.Equal(t, e.Path == "x.log", e.Ignored, e.Path)
-	}
-	_, err = files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{Workspace: dir, Path: "x.log", Action: pb.GitAction_GIT_ACTION_UNIGNORE}))
-	assert.Equal(t, "IGNORED_ELSEWHERE", reasonOf(err))
-	_, err = files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{Workspace: dir, Path: "n.txt", Action: pb.GitAction_GIT_ACTION_IGNORE}))
-	require.NoError(t, err)
-	_, err = files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{Workspace: dir, Path: "n.txt", Action: pb.GitAction_GIT_ACTION_UNIGNORE}))
-	require.NoError(t, err)
+	assertFileRevisionsAndGitignore(t, files, dir)
 }
 
 func TestCommitError(t *testing.T) {
@@ -257,49 +254,35 @@ func TestCommitError(t *testing.T) {
 	}
 }
 
-// The Changes page's remote actions over the API: a pull that stops on a
-// conflict, settled and completed, then a push; and errors with codes.
-func TestPullResolvePush(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
+func commitTextFile(t *testing.T, dir, content string, push bool) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "f.txt"), []byte(content), 0o644))
+	runTestGit(t, dir, "commit", "-qam", content)
+	if push {
+		runTestGit(t, dir, "push", "-q")
 	}
-	empty := filepath.Join(t.TempDir(), "gitconfig")
-	require.NoError(t, os.WriteFile(empty, nil, 0o644))
-	t.Setenv("GIT_CONFIG_GLOBAL", empty)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	git := func(dir string, args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "git %v: %s", args, out)
-	}
-	commit := func(dir, content string, push bool) {
-		t.Helper()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "f.txt"), []byte(content), 0o644))
-		git(dir, "commit", "-qam", content)
-		if push {
-			git(dir, "push", "-q")
-		}
-	}
-	bare, dir, other := t.TempDir(), t.TempDir(), t.TempDir()
-	git(bare, "init", "-q", "--bare", "-b", "main")
-	git(dir, "init", "-q", "-b", "main")
-	git(dir, "config", "user.email", "t@t")
-	git(dir, "config", "user.name", "t")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("one\n"), 0o644))
-	git(dir, "add", "f.txt")
-	git(dir, "commit", "-qm", "init")
-	git(dir, "remote", "add", "origin", bare)
-	git(dir, "push", "-q", "-u", "origin", "main")
-	git(other, "clone", "-q", bare, ".")
-	commit(other, "theirs\n", true)
-	commit(dir, "mine\n", false)
+}
 
-	_, s := serve(t, nil, text("hi"))
-	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
-	ws := pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL)
+func setupDivergedGitRepos(t *testing.T) (dir, other string) {
+	t.Helper()
+	bare, dir, other := t.TempDir(), t.TempDir(), t.TempDir()
+	runTestGit(t, bare, "init", "-q", "--bare", "-b", "main")
+	runTestGit(t, dir, "init", "-q", "-b", "main")
+	runTestGit(t, dir, "config", "user.email", "t@t")
+	runTestGit(t, dir, "config", "user.name", "t")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("one\n"), 0o644))
+	runTestGit(t, dir, "add", "f.txt")
+	runTestGit(t, dir, "commit", "-qm", "init")
+	runTestGit(t, dir, "remote", "add", "origin", bare)
+	runTestGit(t, dir, "push", "-q", "-u", "origin", "main")
+	runTestGit(t, other, "clone", "-q", bare, ".")
+	commitTextFile(t, other, "theirs\n", true)
+	commitTextFile(t, dir, "mine\n", false)
+	return dir, other
+}
+
+func assertPullConflictAndPush(t *testing.T, ws pb.WorkspaceServiceClient, dir string) {
+	t.Helper()
 	ctx := context.Background()
 
 	f, err := ws.FetchRemote(ctx, connect.NewRequest(&pb.FetchRemoteRequest{Workspace: dir}))
@@ -310,20 +293,15 @@ func TestPullResolvePush(t *testing.T) {
 	assert.Equal(t, int32(1), f.Msg.Status.Behind)
 
 	_, err = ws.Push(ctx, connect.NewRequest(&pb.PushRequest{Workspace: dir}))
-	_, info := errorReason(t, err)
-	assert.Equal(t, "PUSH_REJECTED", info.Reason)
+	assert.Equal(t, "PUSH_REJECTED", reasonOf(err))
 	_, err = ws.ResolveConflict(ctx, connect.NewRequest(&pb.ResolveConflictRequest{Workspace: dir, Path: "f.txt", Choice: pb.ConflictChoice_CONFLICT_CHOICE_MINE}))
-	_, info = errorReason(t, err)
-	assert.Equal(t, "NO_MERGE", info.Reason, "no pull has stopped yet")
+	assert.Equal(t, "NO_MERGE", reasonOf(err), "no pull has stopped yet")
 
-	// Not a repository: each says so.
 	plain := t.TempDir()
 	_, err = ws.FetchRemote(ctx, connect.NewRequest(&pb.FetchRemoteRequest{Workspace: plain}))
-	_, info = errorReason(t, err)
-	assert.Equal(t, "NOT_A_REPOSITORY", info.Reason)
+	assert.Equal(t, "NOT_A_REPOSITORY", reasonOf(err))
 	_, err = ws.Pull(ctx, connect.NewRequest(&pb.PullRequest{Workspace: plain}))
-	_, info = errorReason(t, err)
-	assert.Equal(t, "NOT_A_REPOSITORY", info.Reason)
+	assert.Equal(t, "NOT_A_REPOSITORY", reasonOf(err))
 
 	p, err := ws.Pull(ctx, connect.NewRequest(&pb.PullRequest{Workspace: dir}))
 	require.NoError(t, err)
@@ -333,11 +311,9 @@ func TestPullResolvePush(t *testing.T) {
 	assert.Equal(t, []string{"f.txt"}, p.Msg.Status.Conflicts)
 
 	_, err = ws.ResolveConflict(ctx, connect.NewRequest(&pb.ResolveConflictRequest{Workspace: dir, Path: "f.txt"}))
-	_, info = errorReason(t, err)
-	assert.Equal(t, "INVALID_CHOICE", info.Reason)
+	assert.Equal(t, "INVALID_CHOICE", reasonOf(err))
 	_, err = ws.CompleteMerge(ctx, connect.NewRequest(&pb.CompleteMergeRequest{Workspace: dir}))
-	_, info = errorReason(t, err)
-	assert.Equal(t, "CONFLICTS_REMAIN", info.Reason)
+	assert.Equal(t, "CONFLICTS_REMAIN", reasonOf(err))
 
 	r, err := ws.ResolveConflict(ctx, connect.NewRequest(&pb.ResolveConflictRequest{Workspace: dir, Path: "f.txt", Choice: pb.ConflictChoice_CONFLICT_CHOICE_THEIRS}))
 	require.NoError(t, err)
@@ -355,15 +331,26 @@ func TestPullResolvePush(t *testing.T) {
 	assert.Zero(t, pushed.Msg.Status.Ahead)
 
 	_, err = ws.AbortMerge(ctx, connect.NewRequest(&pb.AbortMergeRequest{Workspace: dir}))
-	_, info = errorReason(t, err)
-	assert.Equal(t, "NO_MERGE", info.Reason)
+	assert.Equal(t, "NO_MERGE", reasonOf(err))
+}
+
+// The Changes page's remote actions over the API: a pull that stops on a
+// conflict, settled and completed, then a push; and errors with codes.
+func TestPullResolvePush(t *testing.T) {
+	requireGit(t)
+	isolateGitConfig(t)
+	dir, other := setupDivergedGitRepos(t)
+	ws, _ := newGitClients(t)
+	ctx := context.Background()
+
+	assertPullConflictAndPush(t, ws, dir)
 
 	// A merge or rebase, as the status reports it.
-	git(other, "pull", "-q", "--no-rebase")
-	commit(other, "theirs again\n", true)
-	commit(dir, "mine again\n", false)
-	git(dir, "config", "pull.rebase", "true")
-	p, err = ws.Pull(ctx, connect.NewRequest(&pb.PullRequest{Workspace: dir}))
+	runTestGit(t, other, "pull", "-q", "--no-rebase")
+	commitTextFile(t, other, "theirs again\n", true)
+	commitTextFile(t, dir, "mine again\n", false)
+	runTestGit(t, dir, "config", "pull.rebase", "true")
+	p, err := ws.Pull(ctx, connect.NewRequest(&pb.PullRequest{Workspace: dir}))
 	require.NoError(t, err)
 	assert.Equal(t, pb.GitOperation_GIT_OPERATION_REBASE, p.Msg.Status.Operation)
 	a, err := ws.AbortMerge(ctx, connect.NewRequest(&pb.AbortMergeRequest{Workspace: dir}))
@@ -371,30 +358,14 @@ func TestPullResolvePush(t *testing.T) {
 	assert.Equal(t, pb.GitOperation_GIT_OPERATION_UNSPECIFIED, a.Msg.Status.Operation)
 
 	for _, call := range []func() error{
+		func() error { return unary(ws.FetchRemote, &pb.FetchRemoteRequest{Workspace: "relative"}) },
+		func() error { return unary(ws.Pull, &pb.PullRequest{Workspace: "relative"}) },
+		func() error { return unary(ws.Push, &pb.PushRequest{Workspace: "relative"}) },
 		func() error {
-			_, err := ws.FetchRemote(ctx, connect.NewRequest(&pb.FetchRemoteRequest{Workspace: "relative"}))
-			return err
+			return unary(ws.ResolveConflict, &pb.ResolveConflictRequest{Workspace: "relative", Choice: pb.ConflictChoice_CONFLICT_CHOICE_MINE})
 		},
-		func() error {
-			_, err := ws.Pull(ctx, connect.NewRequest(&pb.PullRequest{Workspace: "relative"}))
-			return err
-		},
-		func() error {
-			_, err := ws.Push(ctx, connect.NewRequest(&pb.PushRequest{Workspace: "relative"}))
-			return err
-		},
-		func() error {
-			_, err := ws.ResolveConflict(ctx, connect.NewRequest(&pb.ResolveConflictRequest{Workspace: "relative", Choice: pb.ConflictChoice_CONFLICT_CHOICE_MINE}))
-			return err
-		},
-		func() error {
-			_, err := ws.CompleteMerge(ctx, connect.NewRequest(&pb.CompleteMergeRequest{Workspace: "relative"}))
-			return err
-		},
-		func() error {
-			_, err := ws.AbortMerge(ctx, connect.NewRequest(&pb.AbortMergeRequest{Workspace: "relative"}))
-			return err
-		},
+		func() error { return unary(ws.CompleteMerge, &pb.CompleteMergeRequest{Workspace: "relative"}) },
+		func() error { return unary(ws.AbortMerge, &pb.AbortMergeRequest{Workspace: "relative"}) },
 	} {
 		assert.Error(t, call(), "a workspace must be an absolute folder")
 	}
@@ -432,37 +403,22 @@ func TestRemoteError(t *testing.T) {
 }
 
 func TestBranches(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	empty := filepath.Join(t.TempDir(), "gitconfig")
-	require.NoError(t, os.WriteFile(empty, nil, 0o644))
-	t.Setenv("GIT_CONFIG_GLOBAL", empty)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	requireGit(t)
+	isolateGitConfig(t)
 	dir := t.TempDir()
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "git %v: %s", args, out)
-	}
-	git("init", "-q", "-b", "main")
+	runTestGit(t, dir, "init", "-q", "-b", "main")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("one\n"), 0o644))
-	git("add", "f.txt")
-	git("commit", "-qm", "init")
+	runTestGit(t, dir, "add", "f.txt")
+	runTestGit(t, dir, "commit", "-qm", "init")
 
-	_, s := serve(t, nil, text("hi"))
-	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
-	ws := pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL)
+	ws, _ := newGitClients(t)
 	ctx := context.Background()
 
 	c, err := ws.CreateBranch(ctx, connect.NewRequest(&pb.CreateBranchRequest{Workspace: dir, Branch: "feature"}))
 	require.NoError(t, err)
 	assert.Equal(t, "feature", c.Msg.Status.Branch)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("feature\n"), 0o644))
-	git("commit", "-qam", "feature work")
+	runTestGit(t, dir, "commit", "-qam", "feature work")
 
 	l, err := ws.ListBranches(ctx, connect.NewRequest(&pb.ListBranchesRequest{Workspace: dir}))
 	require.NoError(t, err)
@@ -487,28 +443,22 @@ func TestBranches(t *testing.T) {
 		want string
 	}{
 		{"switch to a missing branch", func() error {
-			_, err := ws.SwitchBranch(ctx, connect.NewRequest(&pb.SwitchBranchRequest{Workspace: dir, Branch: "nope"}))
-			return err
+			return unary(ws.SwitchBranch, &pb.SwitchBranchRequest{Workspace: dir, Branch: "nope"})
 		}, "NO_BRANCH"},
 		{"create a taken name", func() error {
-			_, err := ws.CreateBranch(ctx, connect.NewRequest(&pb.CreateBranchRequest{Workspace: dir, Branch: "feature"}))
-			return err
+			return unary(ws.CreateBranch, &pb.CreateBranchRequest{Workspace: dir, Branch: "feature"})
 		}, "BRANCH_EXISTS"},
 		{"create a bad name", func() error {
-			_, err := ws.CreateBranch(ctx, connect.NewRequest(&pb.CreateBranchRequest{Workspace: dir, Branch: "a..b"}))
-			return err
+			return unary(ws.CreateBranch, &pb.CreateBranchRequest{Workspace: dir, Branch: "a..b"})
 		}, "BAD_BRANCH_NAME"},
 		{"merge the current branch", func() error {
-			_, err := ws.MergeBranch(ctx, connect.NewRequest(&pb.MergeBranchRequest{Workspace: dir, Branch: "main"}))
-			return err
+			return unary(ws.MergeBranch, &pb.MergeBranchRequest{Workspace: dir, Branch: "main"})
 		}, "MERGE_SELF"},
 		{"list outside a repository", func() error {
-			_, err := ws.ListBranches(ctx, connect.NewRequest(&pb.ListBranchesRequest{Workspace: t.TempDir()}))
-			return err
+			return unary(ws.ListBranches, &pb.ListBranchesRequest{Workspace: t.TempDir()})
 		}, "NOT_A_REPOSITORY"},
 		{"a relative workspace", func() error {
-			_, err := ws.ListBranches(ctx, connect.NewRequest(&pb.ListBranchesRequest{Workspace: "relative"}))
-			return err
+			return unary(ws.ListBranches, &pb.ListBranchesRequest{Workspace: "relative"})
 		}, "INVALID_WORKSPACE"},
 	}
 	for _, tt := range tests {
@@ -517,323 +467,4 @@ func TestBranches(t *testing.T) {
 			assert.Equal(t, tt.want, info.Reason)
 		})
 	}
-}
-
-// GetDiff supports session, git, branch (auto-detected and explicit base_ref),
-// and commit scopes.
-// Implements: DESK-03, DSK-118
-func TestGetDiffScopes(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	_, s := serve(t, nil, text("hi"))
-	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
-	ws := pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL)
-	files := pb.NewFileServiceClient(http.DefaultClient, srv.URL)
-	ctx := context.Background()
-
-	dir := t.TempDir()
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "git %v: %s", args, out)
-	}
-	git("init", "-q", "-b", "main")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.txt"), []byte("v1\n"), 0o644))
-	git("add", ".")
-	git("commit", "-qm", "initial")
-
-	git("checkout", "-qb", "feat/diff-scopes")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.txt"), []byte("v2\n"), 0o644))
-	git("commit", "-qam", "branch change")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "dirty.txt"), []byte("uncommitted\n"), 0o644))
-
-	// Session scope returns empty when no agent edits occurred.
-	sess, err := ws.GetDiff(ctx, connect.NewRequest(&pb.GetDiffRequest{Workspace: dir, Scope: "session"}))
-	require.NoError(t, err)
-	assert.Empty(t, sess.Msg.Diff)
-
-	// Git scope shows uncommitted changes.
-	uncommitted, err := ws.GetDiff(ctx, connect.NewRequest(&pb.GetDiffRequest{Workspace: dir, Scope: "git"}))
-	require.NoError(t, err)
-	assert.Contains(t, uncommitted.Msg.Diff, "+uncommitted")
-
-	// Branch scope auto-detects main and shows committed branch changes.
-	br, err := ws.GetDiff(ctx, connect.NewRequest(&pb.GetDiffRequest{Workspace: dir, Scope: "branch"}))
-	require.NoError(t, err)
-	assert.Equal(t, "main", br.Msg.BaseRef)
-	assert.Contains(t, br.Msg.Diff, "+v2")
-	assert.NotContains(t, br.Msg.Diff, "+uncommitted")
-
-	// Commit scope returns the specified commit's diff.
-	hist, err := files.GetFileHistory(ctx, connect.NewRequest(&pb.GetFileHistoryRequest{Workspace: dir, Path: "", Limit: 10}))
-	require.NoError(t, err)
-	require.NotEmpty(t, hist.Msg.Revisions)
-	cm, err := ws.GetDiff(ctx, connect.NewRequest(&pb.GetDiffRequest{Workspace: dir, Scope: "commit", Commit: hist.Msg.Revisions[0].Commit}))
-	require.NoError(t, err)
-	assert.Contains(t, cm.Msg.Diff, "+v2")
-
-	// Validation errors.
-	_, err = ws.GetDiff(ctx, connect.NewRequest(&pb.GetDiffRequest{Workspace: dir, Scope: "commit"}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-
-	_, err = ws.GetDiff(ctx, connect.NewRequest(&pb.GetDiffRequest{Workspace: dir, Scope: "bogus"}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-}
-
-func TestWorktreesAndSettleCommand(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	storageDir := t.TempDir()
-	c, s := serve(t, func(cfg *config.Config) {
-		cfg.Session.StorageDir = storageDir
-	}, text("hi"))
-	ctx := context.Background()
-
-	// ListWorktrees on non-repo fails.
-	_, err := c.workspaces.ListWorktrees(ctx, connect.NewRequest(&pb.ListWorktreesRequest{Workspace: t.TempDir()}))
-	assert.Error(t, err)
-
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	git := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "git %v: %s", args, out)
-	}
-	git("init", "-q", "-b", "main")
-	git("config", "user.email", "t@t")
-	git("config", "user.name", "t")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("hi\n"), 0o644))
-	git("add", ".")
-	git("commit", "-qm", "initial")
-
-	// Start a worktree session via NewSession.
-	opened, err := c.sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{
-		Workspace:    dir,
-		Worktree:     true,
-		WorktreeName: "wt-one",
-	}))
-	require.NoError(t, err)
-	wtPath := opened.Msg.Session.WorktreePath
-	require.NotEmpty(t, wtPath)
-
-	// Persist the session with a turn so ListSessions returns it.
-	stream, err := c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
-		Workspace: wtPath,
-		SessionId: opened.Msg.Session.Id,
-		Turn:      &pb.Turn{Text: "hello wt"},
-	}))
-	require.NoError(t, err)
-	for stream.Receive() {
-	}
-	require.NoError(t, stream.Err())
-
-	// SettleWorktree with failing settle_command returns WORKTREE_HOOK_FAILED.
-	w, ok := s.lookupOpenWorkspace(dir)
-	require.True(t, ok)
-	w.Config().Worktree.SettleCommand = "exit 1"
-	_, err = c.workspaces.SettleWorktree(ctx, connect.NewRequest(&pb.SettleWorktreeRequest{Workspace: dir, Name: "wt-one"}))
-	code, info := errorReason(t, err)
-	assert.Equal(t, connect.CodeFailedPrecondition, code)
-	assert.Equal(t, "WORKTREE_HOOK_FAILED", info.Reason)
-
-	// SettleWorktree with succeeding settle_command settles cleanly and updates session lifecycle.
-	w.Config().Worktree.SettleCommand = "echo settled-ok"
-	settled, err := c.workspaces.SettleWorktree(ctx, connect.NewRequest(&pb.SettleWorktreeRequest{
-		Workspace:    dir,
-		Name:         "wt-one",
-		DeleteBranch: true,
-	}))
-	require.NoError(t, err)
-	assert.Contains(t, settled.Msg.HookOutput, "settled-ok")
-
-	listed, err := c.sessions.ListSessions(ctx, connect.NewRequest(&pb.ListSessionsRequest{Workspace: dir, All: true}))
-	require.NoError(t, err)
-	var found *pb.SessionInfo
-	for _, item := range listed.Msg.Sessions {
-		if item.Id == opened.Msg.Session.Id {
-			found = item
-			break
-		}
-	}
-	require.NotNil(t, found)
-	assert.Equal(t, "settled", found.Lifecycle)
-}
-
-func TestPullRequestErrorMappingAndHelpers(t *testing.T) {
-	// 1. prError covers every typed PR error sentinel.
-	for _, tc := range []struct {
-		name   string
-		err    error
-		code   connect.Code
-		reason string
-	}{
-		{"not a repo", engine.ErrNotARepository, connect.CodeFailedPrecondition, "NOT_A_REPOSITORY"},
-		{"no remote", engine.ErrNoRemote, connect.CodeFailedPrecondition, "NO_REMOTE"},
-		{"empty pr title", engine.ErrEmptyPRTitle, connect.CodeInvalidArgument, "EMPTY_PR_TITLE"},
-		{"pr unavailable", engine.ErrPRUnavailable, connect.CodeFailedPrecondition, "PR_UNAVAILABLE"},
-		{"pr not found", engine.ErrPRNotFound, connect.CodeNotFound, "PR_NOT_FOUND"},
-		{"generic git error", errors.New("boom"), connect.CodeFailedPrecondition, "GIT_FAILED"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			mapped := prError(fmt.Errorf("wrapped: %w", tc.err))
-			code, info := errorReason(t, mapped)
-			assert.Equal(t, tc.code, code)
-			assert.Equal(t, tc.reason, info.Reason)
-		})
-	}
-
-	// 2. pullRequestInfoMsg converts Checks, Comments, and nil cleanly.
-	assert.Nil(t, pullRequestInfoMsg(nil))
-	now := time.Now().UTC()
-	msg := pullRequestInfoMsg(&engine.PullRequestInfo{
-		Number:         99,
-		Title:          "Fix",
-		Body:           "Details",
-		URL:            "https://github.com/o/r/pull/99",
-		State:          "OPEN",
-		Draft:          true,
-		HeadBranch:     "feat/x",
-		BaseBranch:     "main",
-		Author:         "alice",
-		ReviewDecision: "APPROVED",
-		Mergeable:      "MERGEABLE",
-		DiffSummary:    "1 file changed",
-		Updated:        now,
-		Checks: []engine.PullRequestCheck{
-			{Name: "ci", Status: "completed", Conclusion: "success", DetailsURL: "https://ci", Summary: "ok"},
-		},
-		Comments: []engine.PullRequestComment{
-			{ID: "c1", Author: "bob", Body: "lgtm", Path: "a.go", Line: 10, URL: "https://c", Created: now, Resolved: false},
-		},
-	})
-	assert.Equal(t, int32(99), msg.Number)
-	require.Len(t, msg.Checks, 1)
-	assert.Equal(t, "ci", msg.Checks[0].Name)
-	require.Len(t, msg.Comments, 1)
-	assert.Equal(t, "c1", msg.Comments[0].Id)
-
-	// 3. Invalid workspace errors on PR and worktree RPCs + worktreeError default.
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(worktreeError(errors.New("generic"))))
-	c, s := serve(t, nil)
-	ctx := context.Background()
-	for _, call := range []func() error{
-		func() error {
-			_, err := c.workspaces.ListWorktrees(ctx, connect.NewRequest(&pb.ListWorktreesRequest{Workspace: "relative"}))
-			return err
-		},
-		func() error {
-			_, err := c.workspaces.CreateWorktree(ctx, connect.NewRequest(&pb.CreateWorktreeRequest{Workspace: "relative", Name: "wt"}))
-			return err
-		},
-		func() error {
-			_, err := c.workspaces.SettleWorktree(ctx, connect.NewRequest(&pb.SettleWorktreeRequest{Workspace: "relative", Name: "wt"}))
-			return err
-		},
-		func() error {
-			_, err := c.workspaces.SettleWorktree(ctx, connect.NewRequest(&pb.SettleWorktreeRequest{Workspace: t.TempDir(), Name: "wt"}))
-			return err
-		},
-		func() error {
-			_, err := c.workspaces.GetPullRequest(ctx, connect.NewRequest(&pb.GetPullRequestRequest{Workspace: "relative"}))
-			return err
-		},
-		func() error {
-			_, err := c.workspaces.CreatePullRequest(ctx, connect.NewRequest(&pb.CreatePullRequestRequest{Workspace: "relative"}))
-			return err
-		},
-		func() error {
-			_, err := c.workspaces.ListPullRequests(ctx, connect.NewRequest(&pb.ListPullRequestsRequest{Workspace: "relative"}))
-			return err
-		},
-		func() error {
-			_, err := c.workspaces.SetWatchPullRequest(ctx, connect.NewRequest(&pb.SetWatchPullRequestRequest{Workspace: "relative"}))
-			return err
-		},
-	} {
-		assert.Error(t, call())
-	}
-
-	dir := t.TempDir()
-	opened, err := c.sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
-	require.NoError(t, err)
-
-	// CreatePullRequest on non-repo returns NOT_A_REPOSITORY.
-	_, err = c.workspaces.CreatePullRequest(ctx, connect.NewRequest(&pb.CreatePullRequestRequest{Workspace: dir, Title: "x"}))
-	code, info := errorReason(t, err)
-	assert.Equal(t, connect.CodeFailedPrecondition, code)
-	assert.Equal(t, "NOT_A_REPOSITORY", info.Reason)
-
-	// SetWatchPullRequest when fetchPR fails propagates prError.
-	s.prFetch = func(_ context.Context, _ *workspace, _ int) (engine.PullRequestStatus, error) {
-		return engine.PullRequestStatus{}, engine.ErrPRUnavailable
-	}
-	_, err = c.workspaces.SetWatchPullRequest(ctx, connect.NewRequest(&pb.SetWatchPullRequestRequest{
-		Workspace: dir,
-		SessionId: opened.Msg.Session.Id,
-		Watch:     true,
-	}))
-	code, info = errorReason(t, err)
-	assert.Equal(t, connect.CodeFailedPrecondition, code)
-	assert.Equal(t, "PR_UNAVAILABLE", info.Reason)
-
-	// SetWatchPullRequest auto-detects PR number when PrNumber == 0 and fetchPR returns a PR.
-	s.prFetch = func(_ context.Context, _ *workspace, _ int) (engine.PullRequestStatus, error) {
-		return engine.PullRequestStatus{
-			Available:   true,
-			PullRequest: &engine.PullRequestInfo{Number: 123, State: "OPEN"},
-		}, nil
-	}
-	watchRes, err := c.workspaces.SetWatchPullRequest(ctx, connect.NewRequest(&pb.SetWatchPullRequestRequest{
-		Workspace: dir,
-		SessionId: opened.Msg.Session.Id,
-		Watch:     true,
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, int32(123), watchRes.Msg.PrNumber)
-	assert.True(t, watchRes.Msg.Watch)
-}
-
-func TestListPullRequestsSuccess(t *testing.T) {
-	binDir := t.TempDir()
-	ghScript := `#!/bin/sh
-if [ "$1" = "--version" ]; then
-  echo "gh version 2.40.0"
-  exit 0
-fi
-if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
-  echo "Logged in"
-  exit 0
-fi
-if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
-  echo '[{"number":42,"title":"Fix bug","state":"OPEN","url":"https://github.com/org/repo/pull/42","author":{"login":"alice"},"body":"details","headRefName":"fix","baseRefName":"main","isDraft":false,"additions":10,"deletions":2}]'
-  exit 0
-fi
-exit 1
-`
-	require.NoError(t, os.WriteFile(filepath.Join(binDir, "gh"), []byte(ghScript), 0o755))
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	c, _ := serve(t, nil)
-	ctx := context.Background()
-	repo := initTestGitRepo(t)
-	cmd := exec.Command("git", "remote", "add", "origin", "https://github.com/org/repo.git")
-	cmd.Dir = repo
-	require.NoError(t, cmd.Run())
-
-	resp, err := c.workspaces.ListPullRequests(ctx, connect.NewRequest(&pb.ListPullRequestsRequest{
-		Workspace: repo,
-		Limit:     10,
-	}))
-	require.NoError(t, err)
-	require.Len(t, resp.Msg.Items, 1)
-	assert.Equal(t, int32(42), resp.Msg.Items[0].Number)
-	assert.Equal(t, "Fix bug", resp.Msg.Items[0].Title)
-	assert.Equal(t, "alice", resp.Msg.Items[0].Author)
 }

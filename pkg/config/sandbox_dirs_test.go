@@ -23,7 +23,12 @@ func evalDir(t *testing.T, dir string) string {
 	return real
 }
 
-func TestValidateExternalDir(t *testing.T) {
+type externalDirFixture struct {
+	home, cfgDir, ws, vendorRO, extDir, extFile, linkToSSH, linkToExt, xdgBlitz string
+}
+
+func setupExternalDirFixture(t *testing.T) externalDirFixture {
+	t.Helper()
 	isolateConfigEnv(t)
 	home := evalDir(t, t.TempDir())
 	t.Setenv("HOME", home)
@@ -33,9 +38,8 @@ func TestValidateExternalDir(t *testing.T) {
 
 	ws := evalDir(t, t.TempDir())
 	vendorRO := filepath.Join(ws, "vendor-ro")
-	nestedRW := filepath.Join(ws, "sub")
 	require.NoError(t, os.MkdirAll(vendorRO, 0o755))
-	require.NoError(t, os.MkdirAll(nestedRW, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, "sub"), 0o755))
 
 	extDir := evalDir(t, t.TempDir())
 	extFile := filepath.Join(t.TempDir(), "file.txt")
@@ -53,59 +57,50 @@ func TestValidateExternalDir(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(home, "xdg-run"))
 	xdgBlitz := filepath.Join(home, "xdg-run", "blitz")
 	require.NoError(t, os.MkdirAll(xdgBlitz, 0o700))
-	dotConfig := filepath.Join(home, ".config")
-	require.NoError(t, os.MkdirAll(dotConfig, 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".config"), 0o700))
 
-	fsRoot := filepath.VolumeName(ws) + string(filepath.Separator)
-	tests := []struct {
-		name    string
-		rawPath string
-		mode    ExternalDirMode
-		want    string
-		wantErr error
-	}{
-		{name: "valid external ro", rawPath: extDir, mode: ModeReadOnly, want: extDir},
-		{name: "valid external rw via symlink resolves canonical", rawPath: linkToExt, mode: ModeReadWrite, want: extDir},
-		{name: "nested vendor-ro allowed in read-only mode", rawPath: "vendor-ro", mode: ModeReadOnly, want: vendorRO},
+	return externalDirFixture{home: home, cfgDir: cfgDir, ws: ws, vendorRO: vendorRO, extDir: extDir, extFile: extFile, linkToSSH: linkToSSH, linkToExt: linkToExt, xdgBlitz: xdgBlitz}
+}
+
+func TestValidateExternalDir(t *testing.T) {
+	f := setupExternalDirFixture(t)
+	fsRoot := filepath.VolumeName(f.ws) + string(filepath.Separator)
+
+	type dirCase struct {
+		name, rawPath string
+		mode          ExternalDirMode
+		want          string
+		wantErr       error
+	}
+	tests := []dirCase{
+		{name: "valid external ro", rawPath: f.extDir, mode: ModeReadOnly, want: f.extDir},
+		{name: "valid external rw via symlink resolves canonical", rawPath: f.linkToExt, mode: ModeReadWrite, want: f.extDir},
+		{name: "nested vendor-ro allowed in read-only mode", rawPath: "vendor-ro", mode: ModeReadOnly, want: f.vendorRO},
 		{name: "nested subpath rejected in read-write mode", rawPath: "sub", mode: ModeReadWrite, wantErr: ErrInvalidExternalDir},
-		{name: "primary workspace rejected", rawPath: ws, mode: ModeReadOnly, wantErr: ErrInvalidExternalDir},
-		{name: "missing path rejected", rawPath: filepath.Join(home, "does-not-exist"), mode: ModeReadOnly, wantErr: ErrInvalidExternalDir},
-		{name: "regular file rejected", rawPath: extFile, mode: ModeReadOnly, wantErr: ErrInvalidExternalDir},
+		{name: "primary workspace rejected", rawPath: f.ws, mode: ModeReadOnly, wantErr: ErrInvalidExternalDir},
+		{name: "missing path rejected", rawPath: filepath.Join(f.home, "does-not-exist"), mode: ModeReadOnly, wantErr: ErrInvalidExternalDir},
+		{name: "regular file rejected", rawPath: f.extFile, mode: ModeReadOnly, wantErr: ErrInvalidExternalDir},
 		{name: "root rejected", rawPath: fsRoot, mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
 		{name: "home rejected", rawPath: "~", mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
-		{name: "parent of home rejected", rawPath: filepath.Dir(home), mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
+		{name: "parent of home rejected", rawPath: filepath.Dir(f.home), mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
 		{name: "ssh rejected", rawPath: "~/.ssh", mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
 		{name: "dot config ancestor of sensitive dir rejected", rawPath: "~/.config", mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
-		{name: "symlink to ssh rejected after EvalSymlinks", rawPath: linkToSSH, mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
-		{name: "blitz config dir rejected", rawPath: cfgDir, mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
-		{name: "blitz xdg runtime dir rejected", rawPath: xdgBlitz, mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
+		{name: "symlink to ssh rejected after EvalSymlinks", rawPath: f.linkToSSH, mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
+		{name: "blitz config dir rejected", rawPath: f.cfgDir, mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
+		{name: "blitz xdg runtime dir rejected", rawPath: f.xdgBlitz, mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
 		{name: "os temp dir rejected", rawPath: os.TempDir(), mode: ModeReadOnly, wantErr: ErrBlockedExternalDir},
 	}
-
 	if runtime.GOOS != "windows" {
-		if _, err := os.Stat("/etc"); err == nil {
-			tests = append(tests, struct {
-				name    string
-				rawPath string
-				mode    ExternalDirMode
-				want    string
-				wantErr error
-			}{name: "etc rejected", rawPath: "/etc", mode: ModeReadOnly, wantErr: ErrBlockedExternalDir})
-		}
-		if _, err := os.Stat("/private"); err == nil {
-			tests = append(tests, struct {
-				name    string
-				rawPath string
-				mode    ExternalDirMode
-				want    string
-				wantErr error
-			}{name: "private rejected", rawPath: "/private", mode: ModeReadOnly, wantErr: ErrBlockedExternalDir})
+		for _, sysDir := range []struct{ name, path string }{{"etc rejected", "/etc"}, {"private rejected", "/private"}} {
+			if _, err := os.Stat(sysDir.path); err == nil {
+				tests = append(tests, dirCase{name: sysDir.name, rawPath: sysDir.path, mode: ModeReadOnly, wantErr: ErrBlockedExternalDir})
+			}
 		}
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ValidateExternalDir(cfgDir, ws, tc.rawPath, tc.mode)
+			got, err := ValidateExternalDir(f.cfgDir, f.ws, tc.rawPath, tc.mode)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 				return
@@ -114,16 +109,20 @@ func TestValidateExternalDir(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
 
+func TestValidateExternalDirParentOfWorkspace(t *testing.T) {
+	f := setupExternalDirFixture(t)
 	wsParent := evalDir(t, t.TempDir())
 	nestedWS := filepath.Join(wsParent, "ws")
 	require.NoError(t, os.MkdirAll(nestedWS, 0o755))
+
 	t.Run("parent of workspace rejected in read-only mode", func(t *testing.T) {
-		_, err := ValidateExternalDir(cfgDir, nestedWS, wsParent, ModeReadOnly)
+		_, err := ValidateExternalDir(f.cfgDir, nestedWS, wsParent, ModeReadOnly)
 		require.ErrorIs(t, err, ErrInvalidExternalDir)
 	})
 	t.Run("parent of workspace allowed in read-write mode when outside blocked dirs", func(t *testing.T) {
-		got, err := ValidateExternalDir(cfgDir, nestedWS, wsParent, ModeReadWrite)
+		got, err := ValidateExternalDir(f.cfgDir, nestedWS, wsParent, ModeReadWrite)
 		require.NoError(t, err)
 		assert.Equal(t, wsParent, got)
 	})
@@ -257,7 +256,7 @@ func TestUpdateExternalDirRefusesGlobalROEscalation(t *testing.T) {
 	assert.ErrorIs(t, err, ErrExternalDirGlobalReadOnly)
 }
 
-func TestExternalDirValidationAndCRUDErrorPaths(t *testing.T) {
+func TestExternalDirValidationErrorPaths(t *testing.T) {
 	isolateConfigEnv(t)
 	home := evalDir(t, t.TempDir())
 	t.Setenv("HOME", home)
@@ -299,8 +298,27 @@ func TestExternalDirValidationAndCRUDErrorPaths(t *testing.T) {
 		[]ExternalDirState{{Dir: ext, Writable: false}},
 	))
 
+	// Runtime dir in os.TempDir() is blocked.
+	tmpRun := filepath.Join(os.TempDir(), fmt.Sprintf("blitz-%d", os.Getuid()))
+	_ = os.MkdirAll(tmpRun, 0o700)
+	t.Cleanup(func() { _ = os.Remove(tmpRun) })
+	if realTmp, err := canonicalExistingDir(tmpRun); err == nil {
+		_, err = ValidateExternalDir(prefix, ws, realTmp, ModeReadOnly)
+		require.ErrorIs(t, err, ErrBlockedExternalDir)
+	}
+}
+
+func TestExternalDirCRUDErrorPaths(t *testing.T) {
+	isolateConfigEnv(t)
+	home := evalDir(t, t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	prefix := evalDir(t, t.TempDir())
+	ws := evalDir(t, t.TempDir())
+	ext := evalDir(t, t.TempDir())
+
 	// CRUD error branches and RW -> RO downgrade.
-	_, _, err = AddExternalDir(prefix, filepath.Join("rel", "ws"), ext, ModeReadOnly)
+	_, _, err := AddExternalDir(prefix, filepath.Join("rel", "ws"), ext, ModeReadOnly)
 	require.ErrorIs(t, err, ErrInvalidExternalDir)
 	_, _, err = UpdateExternalDir(prefix, filepath.Join("rel", "ws"), ext, ModeReadWrite)
 	require.ErrorIs(t, err, ErrInvalidExternalDir)
@@ -321,15 +339,6 @@ func TestExternalDirValidationAndCRUDErrorPaths(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Equal(t, ModeReadOnly, entries[0].Mode)
-
-	// Runtime dir in os.TempDir() is blocked.
-	tmpRun := filepath.Join(os.TempDir(), fmt.Sprintf("blitz-%d", os.Getuid()))
-	_ = os.MkdirAll(tmpRun, 0o700)
-	t.Cleanup(func() { _ = os.Remove(tmpRun) })
-	if realTmp, err := canonicalExistingDir(tmpRun); err == nil {
-		_, err = ValidateExternalDir(prefix, ws, realTmp, ModeReadOnly)
-		require.ErrorIs(t, err, ErrBlockedExternalDir)
-	}
 
 	// Malformed TOML surfaces clear parse errors across reads and mutations.
 	wsToml := filepath.Join(WorkspaceSettingsDir(prefix, ws), ".env.toml")

@@ -104,6 +104,107 @@ func safePath(p string) (string, bool) {
 	return filepath.FromSlash(clean), true
 }
 
+func refusalFromBody(status int, data []byte) *Refusal {
+	var r struct{ Code, Message string }
+	_ = json.Unmarshal(data, &r)
+	return &Refusal{Status: status, Code: r.Code, Message: r.Message}
+}
+
+func (c *Client) refuseStatus(status int, data []byte) *Refusal {
+	if status == http.StatusUnauthorized {
+		c.Invalidate()
+	}
+	return refusalFromBody(status, data)
+}
+
+func (c *Client) fetchCatalog(ctx context.Context, token, dir string) (int, string, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/api/v1/catalog", nil)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	// Not near its expiry, as for the policy (EN-33d).
+	if tag, err := os.ReadFile(filepath.Join(dir, catalogETag)); err == nil {
+		if kept := LoadCatalog(dir); kept != nil && !c.expiresSoon(kept.Expires) {
+			req.Header.Set("If-None-Match", string(tag))
+		}
+	}
+	res, err := c.hc.Do(req)
+	if err != nil {
+		return 0, "", nil, fmt.Errorf("reaching the organization's service: %w", err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	if err != nil {
+		return 0, "", nil, err
+	}
+	return res.StatusCode, res.Header.Get("ETag"), data, nil
+}
+
+func handleCatalogNotFound(dir string, data []byte) (*Manifest, bool, error) {
+	// "None published", but unsigned: a proxy or a misrouted deploy
+	// says the same. The kept catalog and its policy stay; only a
+	// signed manifest changes them (EN-33), an empty one to none.
+	kept := LoadCatalog(dir)
+	ref := refusalFromBody(http.StatusNotFound, data)
+	if ref.Code == CatalogRemoved && policyTookOver(dir) {
+		// The service retired its catalog (its policy comes from
+		// /api/v1/policy, EN-38): one kept from before goes, quietly.
+		// Unsigned, so only once a signed policy from the policy API
+		// is kept: before that, anyone on the way could say it and
+		// drop the locked servers and connectors (EN-33a).
+		return nil, kept != nil, dropCatalog(dir, kept != nil)
+	}
+	if kept == nil {
+		return nil, false, nil
+	}
+	return kept, false, ref
+}
+
+func catalogPersistFiles(dir string, m Manifest, keys map[string]string, data []byte, etag string) ([]namedData, error) {
+	rawKeys, err := json.Marshal(keys)
+	if err != nil {
+		return nil, fmt.Errorf("encoding catalog keys: %w", err)
+	}
+	files := []namedData{{keysFile, rawKeys}, {catalogFile, data}, {catalogETag, []byte(etag)}}
+	// What the settings read as they load: the policy and the expiry, from
+	// the manifest while the service doesn't serve one of its own; once it
+	// does, its (with why) stands (EN-38).
+	if _, err := os.Stat(filepath.Join(dir, policyETag)); err != nil {
+		policy, err := json.Marshal(struct {
+			Policy  Policy    `json:"policy"`
+			Expires time.Time `json:"expires"`
+		}{m.Policy, m.Expires})
+		if err != nil {
+			return nil, fmt.Errorf("encoding catalog policy: %w", err)
+		}
+		files = append(files, namedData{PolicyFile, policy})
+	}
+	return files, nil
+}
+
+func (c *Client) applyCatalog(ctx context.Context, token, dir, etag string, data []byte) (*Manifest, bool, error) {
+	var m Manifest
+	keys, err := c.openSignedWithKeys(ctx, data, &m)
+	if err != nil {
+		return LoadCatalog(dir), false, err
+	}
+	if err := c.fetchFiles(ctx, token, dir, m.Files); err != nil {
+		return LoadCatalog(dir), false, err
+	}
+	if err := layOut(dir, m); err != nil {
+		return LoadCatalog(dir), false, err
+	}
+	files, err := catalogPersistFiles(dir, m, keys, data, etag)
+	if err != nil {
+		return LoadCatalog(dir), false, err
+	}
+	if err := writeFiles(dir, files); err != nil {
+		return &m, true, err
+	}
+	return &m, true, nil
+}
+
 // RefreshCatalog asks the service for the person's catalog (with the ETag
 // of the one kept), checks its signature and each file's SHA-256, and
 // lays it out in dir: the default and locked layers, built beside the
@@ -116,103 +217,59 @@ func (c *Client) RefreshCatalog(ctx context.Context, dir string) (*Manifest, boo
 	if err != nil {
 		return LoadCatalog(dir), false, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/api/v1/catalog", nil)
-	if err != nil {
-		return nil, false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	// Not near its expiry, as for the policy (EN-33d).
-	if tag, err := os.ReadFile(filepath.Join(dir, catalogETag)); err == nil && LoadCatalog(dir) != nil && !c.expiresSoon(LoadCatalog(dir).Expires) {
-		req.Header.Set("If-None-Match", string(tag))
-	}
-	res, err := c.hc.Do(req)
-	if err != nil {
-		return LoadCatalog(dir), false, fmt.Errorf("reaching the organization's service: %w", err)
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	status, etag, data, err := c.fetchCatalog(ctx, token, dir)
 	if err != nil {
 		return LoadCatalog(dir), false, err
 	}
-	switch res.StatusCode {
+	switch status {
 	case http.StatusNotModified:
 		return LoadCatalog(dir), false, nil
 	case http.StatusNotFound:
-		// "None published", but unsigned: a proxy or a misrouted deploy
-		// says the same. The kept catalog and its policy stay; only a
-		// signed manifest changes them (EN-33), an empty one to none.
-		kept := LoadCatalog(dir)
-		var r struct{ Code, Message string }
-		_ = json.Unmarshal(data, &r)
-		if r.Code == CatalogRemoved && policyTookOver(dir) {
-			// The service retired its catalog (its policy comes from
-			// /api/v1/policy, EN-38): one kept from before goes, quietly.
-			// Unsigned, so only once a signed policy from the policy API
-			// is kept: before that, anyone on the way could say it and
-			// drop the locked servers and connectors (EN-33a).
-			return nil, kept != nil, dropCatalog(dir, kept != nil)
-		}
-		if kept == nil {
-			return nil, false, nil
-		}
-		return kept, false, &Refusal{Status: res.StatusCode, Code: r.Code, Message: r.Message}
+		return handleCatalogNotFound(dir, data)
 	case http.StatusOK:
+		return c.applyCatalog(ctx, token, dir, etag, data)
 	default:
-		var r struct{ Code, Message string }
-		_ = json.Unmarshal(data, &r)
-		if res.StatusCode == http.StatusUnauthorized {
-			c.Invalidate()
-		}
-		return LoadCatalog(dir), false, &Refusal{Status: res.StatusCode, Code: r.Code, Message: r.Message}
+		return LoadCatalog(dir), false, c.refuseStatus(status, data)
 	}
-	var m Manifest
-	keys, err := c.catalogKeys(ctx, false)
-	if err == nil {
-		if err = openSigned(data, keys, &m); errors.Is(err, ErrSignature) {
-			if keys, err = c.catalogKeys(ctx, true); err == nil {
-				err = openSigned(data, keys, &m)
-			}
-		}
-	}
+}
+
+func (c *Client) fetchCatalogFile(ctx context.Context, token, store string, f CatalogFile) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/api/v1/catalog/files/"+f.SHA256, nil)
 	if err != nil {
-		return LoadCatalog(dir), false, err
+		return err
 	}
-	if err := c.fetchFiles(ctx, token, dir, m.Files); err != nil {
-		return LoadCatalog(dir), false, err
-	}
-	if err := layOut(dir, m); err != nil {
-		return LoadCatalog(dir), false, err
-	}
-	rawKeys, err := json.Marshal(keys)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := c.hc.Do(req)
 	if err != nil {
-		return LoadCatalog(dir), false, fmt.Errorf("encoding catalog keys: %w", err)
+		return fmt.Errorf("reaching the organization's service: %w", err)
 	}
-	files := []struct {
-		name string
-		data []byte
-	}{{keysFile, rawKeys}, {catalogFile, data}, {catalogETag, []byte(res.Header.Get("ETag"))}}
-	// What the settings read as they load: the policy and the expiry, from
-	// the manifest while the service doesn't serve one of its own; once it
-	// does, its (with why) stands (EN-38).
-	if _, err := os.Stat(filepath.Join(dir, policyETag)); err != nil {
-		policy, err := json.Marshal(struct {
-			Policy  Policy    `json:"policy"`
-			Expires time.Time `json:"expires"`
-		}{m.Policy, m.Expires})
-		if err != nil {
-			return LoadCatalog(dir), false, fmt.Errorf("encoding catalog policy: %w", err)
+	data, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	res.Body.Close()
+	if err != nil {
+		return err
+	}
+	if res.StatusCode != http.StatusOK {
+		err := &Refusal{Status: res.StatusCode, Message: fmt.Sprintf("the organization's catalog file %s: %s", f.Path, res.Status)}
+		c.refused(err)
+		return err
+	}
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != f.SHA256 {
+		return fmt.Errorf("%w: %s doesn't match its hash", ErrSignature, f.Path)
+	}
+	return writeFile(store, f.SHA256, data)
+}
+
+func pruneCatalogFiles(store string, want map[string]bool) error {
+	entries, err := os.ReadDir(store)
+	if err != nil {
+		return fmt.Errorf("listing catalog files: %w", err)
+	}
+	for _, e := range entries {
+		if !want[e.Name()] {
+			_ = os.Remove(filepath.Join(store, e.Name()))
 		}
-		files = append(files, struct {
-			name string
-			data []byte
-		}{PolicyFile, policy})
 	}
-	for _, f := range files {
-		if err := writeFile(dir, f.name, f.data); err != nil {
-			return &m, true, err
-		}
-	}
-	return &m, true, nil
+	return nil
 }
 
 // fetchFiles fetches the files dir hasn't kept, checking each one's
@@ -228,42 +285,11 @@ func (c *Client) fetchFiles(ctx context.Context, token, dir string, files []Cata
 		if _, err := os.Stat(filepath.Join(store, f.SHA256)); err == nil {
 			continue
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/api/v1/catalog/files/"+f.SHA256, nil)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		res, err := c.hc.Do(req)
-		if err != nil {
-			return fmt.Errorf("reaching the organization's service: %w", err)
-		}
-		data, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
-		res.Body.Close()
-		if err != nil {
-			return err
-		}
-		if res.StatusCode != http.StatusOK {
-			err := &Refusal{Status: res.StatusCode, Message: fmt.Sprintf("the organization's catalog file %s: %s", f.Path, res.Status)}
-			c.refused(err)
-			return err
-		}
-		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != f.SHA256 {
-			return fmt.Errorf("%w: %s doesn't match its hash", ErrSignature, f.Path)
-		}
-		if err := writeFile(store, f.SHA256, data); err != nil {
+		if err := c.fetchCatalogFile(ctx, token, store, f); err != nil {
 			return err
 		}
 	}
-	entries, err := os.ReadDir(store)
-	if err != nil {
-		return fmt.Errorf("listing catalog files: %w", err)
-	}
-	for _, e := range entries {
-		if !want[e.Name()] {
-			_ = os.Remove(filepath.Join(store, e.Name()))
-		}
-	}
-	return nil
+	return pruneCatalogFiles(store, want)
 }
 
 // layOut builds the layers for m from the kept files beside the old ones,

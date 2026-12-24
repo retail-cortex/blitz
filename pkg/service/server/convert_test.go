@@ -258,10 +258,9 @@ func TestSessionSkillsMsg(t *testing.T) {
 	}, msg.Skills[1])
 }
 
-func TestReasoningMsg(t *testing.T) {
-	start := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+func sampleReasoning(start time.Time) api.Reasoning {
 	u := api.Usage{Calls: 2, Input: 100, Output: 50, CostUSD: 0.02, Priced: true}
-	msg := reasoningMsg(api.Reasoning{
+	return api.Reasoning{
 		Turn:   -1,
 		Global: true,
 		Cut:    true,
@@ -302,7 +301,33 @@ func TestReasoningMsg(t *testing.T) {
 			Fallbacks:          2,
 			DynamicEffortCalls: 3,
 		},
-	})
+	}
+}
+
+func assertReasoningSkillSummary(t *testing.T, sum *pb.ReasoningSkillSummary) {
+	t.Helper()
+	assert.Equal(t, "go", sum.GetName())
+	assert.Equal(t, int32(3), sum.GetSkillType())
+	assert.Equal(t, int32(2), sum.GetAppliedType())
+	assert.True(t, sum.GetMeta())
+	assert.Equal(t, int32(1), sum.GetActivations())
+	assert.Equal(t, int32(2), sum.GetMentions())
+	assert.Equal(t, int32(1), sum.GetCommands())
+	assert.Equal(t, int32(4), sum.GetRefsAvailable())
+	assert.Equal(t, int32(2), sum.GetRefsRead())
+	assert.Equal(t, int32(1), sum.GetScriptsAvailable())
+	assert.Equal(t, int32(1), sum.GetScriptsRun())
+	assert.Equal(t, int32(1), sum.GetFailures())
+	assert.Equal(t, []string{"coder"}, sum.GetAgents())
+	assert.Equal(t, []int32{0, 1}, sum.GetTurns())
+	assert.Equal(t, int32(3), sum.GetCallsAfter())
+	assert.Equal(t, int32(1), sum.GetFailuresAfter())
+	assert.InDelta(t, 0.05, sum.GetCostAfterUsd(), 1e-9)
+}
+
+func TestReasoningMsg(t *testing.T) {
+	start := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	msg := reasoningMsg(sampleReasoning(start))
 
 	assert.Equal(t, int32(-1), msg.GetTurn())
 	assert.True(t, msg.GetGlobal())
@@ -338,24 +363,7 @@ func TestReasoningMsg(t *testing.T) {
 	assert.Equal(t, int32(2), callNode.GetUsage().GetCalls())
 
 	require.Len(t, msg.GetSkills(), 1)
-	sum := msg.Skills[0]
-	assert.Equal(t, "go", sum.GetName())
-	assert.Equal(t, int32(3), sum.GetSkillType())
-	assert.Equal(t, int32(2), sum.GetAppliedType())
-	assert.True(t, sum.GetMeta())
-	assert.Equal(t, int32(1), sum.GetActivations())
-	assert.Equal(t, int32(2), sum.GetMentions())
-	assert.Equal(t, int32(1), sum.GetCommands())
-	assert.Equal(t, int32(4), sum.GetRefsAvailable())
-	assert.Equal(t, int32(2), sum.GetRefsRead())
-	assert.Equal(t, int32(1), sum.GetScriptsAvailable())
-	assert.Equal(t, int32(1), sum.GetScriptsRun())
-	assert.Equal(t, int32(1), sum.GetFailures())
-	assert.Equal(t, []string{"coder"}, sum.GetAgents())
-	assert.Equal(t, []int32{0, 1}, sum.GetTurns())
-	assert.Equal(t, int32(3), sum.GetCallsAfter())
-	assert.Equal(t, int32(1), sum.GetFailuresAfter())
-	assert.InDelta(t, 0.05, sum.GetCostAfterUsd(), 1e-9)
+	assertReasoningSkillSummary(t, msg.Skills[0])
 
 	require.NotNil(t, msg.GetRouting())
 	assert.Equal(t, int32(1), msg.Routing.GetEscalations())

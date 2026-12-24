@@ -7,8 +7,10 @@ go_library(
     name = "plugins",
     srcs = [
         "apply.go",
+        "archive.go",
         "cli.go",
         "importer.go",
+        "importer_gemini.go",
         "marketplace.go",
         "plugins.go",
         "store.go",

@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -186,4 +187,26 @@ func TestTransportErrorBranches(t *testing.T) {
 
 	_, err = sockTr.Receive(ctx)
 	assert.Error(t, err)
+}
+
+type failAfterFirstWriter struct {
+	writes int
+}
+
+func (w *failAfterFirstWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes > 1 {
+		return 0, io.ErrClosedPipe
+	}
+	return len(p), nil
+}
+
+func TestSendLineNewlineWriteError(t *testing.T) {
+	var mu sync.Mutex
+	closed := false
+	w := &failAfterFirstWriter{}
+
+	err := sendLine(&mu, &closed, w, []byte("payload without newline"))
+	assert.ErrorIs(t, err, io.ErrClosedPipe)
+	assert.Equal(t, 2, w.writes)
 }

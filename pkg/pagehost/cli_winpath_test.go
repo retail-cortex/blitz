@@ -77,32 +77,30 @@ func TestWindowsInstallCLI(t *testing.T) {
 		other = `E:\Blitz2\resources\app\bin`
 	)
 	for _, tc := range []struct {
-		name      string
-		again     bool
-		r         winRegistry
-		wantPath  string // "" when nothing is written
-		removed   []string
-		announced int
+		name        string
+		again       bool
+		r           winRegistry
+		wantWrites  []string
+		wantLink    string
+		wantProfile string
+		removed     []string
+		announced   int
 	}{
-		{"first, ahead of the user's folders", false, winRegistry{user: `C:\tools;%USERPROFILE%\go\bin`}, ours + `;C:\tools;%USERPROFILE%\go\bin`, nil, 1},
-		{"no PATH yet", false, winRegistry{}, ours, nil, 1},
-		{"a blitz on PATH already: nothing", false, winRegistry{user: other, blitz: map[string]bool{other: true}}, "", nil, 0},
-		{"again: other copies of Blitz come off", true, winRegistry{user: `C:\tools;` + gone + `;` + other, blitz: map[string]bool{other: true}}, ours + `;C:\tools`, []string{gone, other}, 1},
-		{"again, ours already first: nothing", true, winRegistry{user: ours + `;C:\tools`, blitz: map[string]bool{ours: true}}, "", nil, 0},
-		{"again, ours further down: first", true, winRegistry{user: `C:\tools;` + ours, blitz: map[string]bool{ours: true}}, ours + `;C:\tools`, nil, 1},
+		{"first, ahead of the user's folders", false, winRegistry{user: `C:\tools;%USERPROFILE%\go\bin`}, []string{ours + `;C:\tools;%USERPROFILE%\go\bin`}, ourCLI, userPathKey, nil, 1},
+		{"no PATH yet", false, winRegistry{}, []string{ours}, ourCLI, userPathKey, nil, 1},
+		{"a blitz on PATH already: nothing", false, winRegistry{user: other, blitz: map[string]bool{other: true}}, nil, other + `\blitz.exe`, "", nil, 0},
+		{"again: other copies of Blitz come off", true, winRegistry{user: `C:\tools;` + gone + `;` + other, blitz: map[string]bool{other: true}}, []string{ours + `;C:\tools`}, ourCLI, userPathKey, []string{gone, other}, 1},
+		{"again, ours already first: nothing", true, winRegistry{user: ours + `;C:\tools`, blitz: map[string]bool{ours: true}}, nil, ourCLI, userPathKey, nil, 0},
+		{"again, ours further down: first", true, winRegistry{user: `C:\tools;` + ours, blitz: map[string]bool{ours: true}}, []string{ours + `;C:\tools`}, ourCLI, userPathKey, nil, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := tc.r
 			fakeWindows(t, &r)
 			got, err := windowsInstallCLI(ourCLI, tc.again)
 			require.NoError(t, err)
-			if tc.wantPath == "" {
-				assert.Empty(t, r.writes)
-			} else {
-				assert.Equal(t, []string{tc.wantPath}, r.writes)
-				assert.Equal(t, ourCLI, got.Link)
-				assert.Equal(t, userPathKey, got.Profile)
-			}
+			assert.Equal(t, tc.wantWrites, r.writes)
+			assert.Equal(t, tc.wantLink, got.Link)
+			assert.Equal(t, tc.wantProfile, got.Profile)
 			assert.Equal(t, tc.removed, got.Removed)
 			assert.Equal(t, tc.announced, r.announced)
 		})

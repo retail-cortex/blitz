@@ -158,6 +158,34 @@ func (s *Server) resolveExternalDirsState(ws string) (dirs []*pb.ExternalDir, ne
 	if err != nil {
 		return nil, false, nil, err
 	}
+	combined := s.combineExternalDirs(ws, persisted)
+
+	w, isOpen := s.lookupOpenWorkspace(ws)
+	var activeMap map[string]bool
+	if isOpen {
+		activeMap, needsReopen, warnings = s.activeExternalDirs(ws, w, persisted)
+	}
+
+	dirs = make([]*pb.ExternalDir, 0, len(combined))
+	for _, entry := range combined {
+		active := false
+		if isOpen {
+			k := config.CanonicalSandboxKey(ws, entry.Path)
+			if writable, ok := activeMap[k]; ok {
+				active = writable == (entry.Mode == config.ModeReadWrite)
+			}
+		}
+		dirs = append(dirs, &pb.ExternalDir{
+			Path:   entry.Path,
+			Mode:   externalDirModeToProto(entry.Mode),
+			Scope:  externalDirScopeToProto(entry.Scope),
+			Active: active,
+		})
+	}
+	return dirs, needsReopen, warnings, nil
+}
+
+func (s *Server) combineExternalDirs(ws string, persisted []config.ExternalDirEntry) []config.ExternalDirEntry {
 	combined := make([]config.ExternalDirEntry, 0, len(persisted)+len(s.cliAddDirs))
 	seen := make(map[string]bool, len(persisted)+len(s.cliAddDirs))
 	for _, entry := range persisted {
@@ -180,49 +208,32 @@ func (s *Server) resolveExternalDirsState(ws string) (dirs []*pb.ExternalDir, ne
 			Scope:   config.ScopeCLI,
 		})
 	}
+	return combined
+}
 
-	w, isOpen := s.lookupOpenWorkspace(ws)
-	activeMap := map[string]bool{}
-	var runtimeNonCLI []config.ExternalDirState
+func (s *Server) activeExternalDirs(ws string, w *workspace, persisted []config.ExternalDirEntry) (activeMap map[string]bool, needsReopen bool, warnings []string) {
 	cliSet := map[string]bool{}
 	for _, rawCLI := range s.cliAddDirs {
 		if k := config.CanonicalSandboxKey(ws, rawCLI); k != "" {
 			cliSet[k] = true
 		}
 	}
-	if isOpen {
-		warnings = w.SandboxWarnings()
-		for _, root := range w.ExternalRoots() {
-			k := config.CanonicalSandboxKey(ws, root.Dir)
-			activeMap[k] = root.Writable
-			if cliSet[k] && !isPersistedKey(persisted, ws, k) {
-				continue
-			}
-			runtimeNonCLI = append(runtimeNonCLI, config.ExternalDirState{
-				Dir:      root.Dir,
-				Writable: root.Writable,
-			})
+	activeMap = map[string]bool{}
+	var runtimeNonCLI []config.ExternalDirState
+	warnings = w.SandboxWarnings()
+	for _, root := range w.ExternalRoots() {
+		k := config.CanonicalSandboxKey(ws, root.Dir)
+		activeMap[k] = root.Writable
+		if cliSet[k] && !isPersistedKey(persisted, ws, k) {
+			continue
 		}
-		needsReopen = !config.ExternalDirsEqual(config.StatesFromEntries(persisted), runtimeNonCLI)
-	}
-
-	dirs = make([]*pb.ExternalDir, 0, len(combined))
-	for _, entry := range combined {
-		active := false
-		if isOpen {
-			k := config.CanonicalSandboxKey(ws, entry.Path)
-			if writable, ok := activeMap[k]; ok {
-				active = writable == (entry.Mode == config.ModeReadWrite)
-			}
-		}
-		dirs = append(dirs, &pb.ExternalDir{
-			Path:   entry.Path,
-			Mode:   externalDirModeToProto(entry.Mode),
-			Scope:  externalDirScopeToProto(entry.Scope),
-			Active: active,
+		runtimeNonCLI = append(runtimeNonCLI, config.ExternalDirState{
+			Dir:      root.Dir,
+			Writable: root.Writable,
 		})
 	}
-	return dirs, needsReopen, warnings, nil
+	needsReopen = !config.ExternalDirsEqual(config.StatesFromEntries(persisted), runtimeNonCLI)
+	return activeMap, needsReopen, warnings
 }
 
 func isPersistedKey(persisted []config.ExternalDirEntry, ws, key string) bool {

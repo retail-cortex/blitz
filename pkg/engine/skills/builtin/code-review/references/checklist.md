@@ -1,5 +1,11 @@
 # Detailed Code Review Checklist
 
+## Graph & Cross-Package Integrity
+
+- [ ] Were `graph_workspace` (`neighbors`/impact radius) and cross-repo `references`/`grep` checked before deleting, renaming, or changing any symbol?
+- [ ] Are all deleted functions/types confirmed to have **zero** remaining callers across the entire codebase (never delete a symbol still referenced anywhere)?
+- [ ] Do all downstream reverse dependencies (`rdeps`) compile and pass their tests (`-race` in Go) and coverage floor after the change?
+
 ## Structure, Complexity & DRY/KISS
 
 - [ ] Are files modular and focused (~300–500 lines max), rather than monolithic god files?

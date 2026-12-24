@@ -17,7 +17,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,21 +84,66 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.rt.RoundTrip(r)
 }
 
+func startNetworkService(t *testing.T, n *Network) (string, func()) {
+	t.Helper()
+	sock := isolateService(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, Options{Socket: sock, Network: n}) }()
+	for deadline := time.Now().Add(10 * time.Second); !socket.Running(sock); time.Sleep(20 * time.Millisecond) {
+		require.False(t, time.Now().After(deadline), "service didn't start")
+	}
+	stop := func() {
+		cancel()
+		select {
+		case err := <-done:
+			assert.NoError(t, err, "serve")
+		case <-time.After(15 * time.Second):
+			t.Fatal("service didn't stop")
+		}
+	}
+	return sock, stop
+}
+
+func verifyScratchNetworkAuth(t *testing.T, base string, tr http.RoundTripper, ws string) {
+	t.Helper()
+	scratchClient := func(token string) pb.ScratchServiceClient {
+		return pb.NewScratchServiceClient(&http.Client{Transport: bearer{token, tr}}, base)
+	}
+	// Unauthenticated caller is rejected with CodeUnauthenticated.
+	_, err := scratchClient("eve").ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
+		Scope: pb.ScratchScope_SCRATCH_SCOPE_GLOBAL,
+	}))
+	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "%v", err)
+
+	// Authenticated member without permission is rejected with CodePermissionDenied.
+	_, err = scratchClient("ana").ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
+		Scope: pb.ScratchScope_SCRATCH_SCOPE_GLOBAL,
+	}))
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "%v", err)
+
+	// Authorized admin can create and list scratches end-to-end.
+	created, err := scratchClient("bo").CreateScratch(context.Background(), connect.NewRequest(&pb.CreateScratchRequest{
+		Scope:          pb.ScratchScope_SCRATCH_SCOPE_WORKSPACE,
+		WorkspaceId:    ws,
+		Extension:      "txt",
+		InitialContent: []byte("network ok"),
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "scratch.txt", created.Msg.Entry.Ref.Name)
+
+	listed, err := scratchClient("bo").ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
+		Scope:       pb.ScratchScope_SCRATCH_SCOPE_WORKSPACE,
+		WorkspaceId: ws,
+	}))
+	require.NoError(t, err)
+	require.Len(t, listed.Msg.Entries, 1)
+}
+
 // The network listener serves the API over TLS (HTTP/2) to callers the
 // authenticator knows, as far as the authorizer allows; the socket goes
 // on as before.
 func TestRunNetwork(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("MODENV_PREFIX", "")
-	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_PROVIDER"} {
-		t.Setenv(k, "")
-	}
-	t.Chdir(t.TempDir())
-	dir, err := os.MkdirTemp("/tmp", "bd") // socket paths must be short
-	require.NoError(t, err)
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "s.sock")
-
 	cert, pool := selfSigned(t)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -108,12 +152,8 @@ func TestRunNetwork(t *testing.T) {
 		Auth:  tokens{"ana": {ID: "u1", Email: "ana@acme.com", Roles: []string{"member"}}, "bo": {ID: "u2", Roles: []string{"admin"}}},
 		Authz: readers{},
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- Run(ctx, Options{Socket: sock, Network: n}) }()
-	for deadline := time.Now().Add(10 * time.Second); !socket.Running(sock); time.Sleep(20 * time.Millisecond) {
-		require.False(t, time.Now().After(deadline), "service didn't start")
-	}
+	sock, stop := startNetworkService(t, n)
+	defer stop()
 
 	base := "https://" + l.Addr().String()
 	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}, ForceAttemptHTTP2: true}
@@ -150,46 +190,8 @@ func TestRunNetwork(t *testing.T) {
 		assert.NoError(t, err)
 	})
 	t.Run("scratch service guarded by auth and authz", func(t *testing.T) {
-		scratchClient := func(token string) pb.ScratchServiceClient {
-			return pb.NewScratchServiceClient(&http.Client{Transport: bearer{token, tr}}, base)
-		}
-		// Unauthenticated caller is rejected with CodeUnauthenticated.
-		_, err := scratchClient("eve").ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
-			Scope: pb.ScratchScope_SCRATCH_SCOPE_GLOBAL,
-		}))
-		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "%v", err)
-
-		// Authenticated member without permission is rejected with CodePermissionDenied.
-		_, err = scratchClient("ana").ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
-			Scope: pb.ScratchScope_SCRATCH_SCOPE_GLOBAL,
-		}))
-		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "%v", err)
-
-		// Authorized admin can create and list scratches end-to-end.
-		created, err := scratchClient("bo").CreateScratch(context.Background(), connect.NewRequest(&pb.CreateScratchRequest{
-			Scope:          pb.ScratchScope_SCRATCH_SCOPE_WORKSPACE,
-			WorkspaceId:    ws,
-			Extension:      "txt",
-			InitialContent: []byte("network ok"),
-		}))
-		require.NoError(t, err)
-		assert.Equal(t, "scratch.txt", created.Msg.Entry.Ref.Name)
-
-		listed, err := scratchClient("bo").ListScratches(context.Background(), connect.NewRequest(&pb.ListScratchesRequest{
-			Scope:       pb.ScratchScope_SCRATCH_SCOPE_WORKSPACE,
-			WorkspaceId: ws,
-		}))
-		require.NoError(t, err)
-		require.Len(t, listed.Msg.Entries, 1)
+		verifyScratchNetworkAuth(t, base, tr, ws)
 	})
-
-	cancel()
-	select {
-	case err := <-done:
-		assert.NoError(t, err, "serve")
-	case <-time.After(15 * time.Second):
-		t.Fatal("service didn't stop")
-	}
 }
 
 func TestNetworkCheck(t *testing.T) {

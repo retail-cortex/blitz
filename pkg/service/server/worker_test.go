@@ -70,11 +70,13 @@ func addWorker(t *testing.T, dir, name, content string) {
 	require.NoError(t, os.WriteFile(filepath.Join(wd, workers.FileName), []byte(content), 0o644))
 }
 
+const depsWorkerMD = "---\nschedule: Daily at 6 AM\n---\nWrite the report.\n"
+
 func TestWorkersOverTheAPI(t *testing.T) {
 	c, _ := serveWorkers(t, time.Hour, text("Report written."))
 	ctx := context.Background()
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
-	addWorker(t, dir, "deps", "---\nschedule: Daily at 6 AM\n---\nWrite the report.\n")
+	addWorker(t, dir, "deps", depsWorkerMD)
 
 	list, err := c.ListWorkers(ctx, connect.NewRequest(&pb.ListWorkersRequest{Workspace: dir}))
 	require.NoError(t, err, "list %v", list)
@@ -472,6 +474,46 @@ func TestRewriteWorkerOverTheAPI(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func assertAllWorkersGroups(t *testing.T, all *pb.ListAllWorkersResponse, home, project, gone string) {
+	t.Helper()
+	require.Len(t, all.Workspaces, 3, "%v", all.Workspaces)
+	byDir := map[string]*pb.WorkspaceWorkers{}
+	for _, g := range all.Workspaces {
+		byDir[g.Workspace] = g
+	}
+	tests := []struct {
+		name          string
+		dir           string
+		home, missing bool
+		worker        string
+		state         pb.WorkerState
+	}{
+		{"the global workers", home, true, false, "news", pb.WorkerState_WORKER_STATE_NEW},
+		{"a project", project, false, false, "deps", pb.WorkerState_WORKER_STATE_ENABLED},
+		{"a gone folder", gone, false, true, "old", pb.WorkerState_WORKER_STATE_ENABLED},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := byDir[tt.dir]
+			require.NotNil(t, g, "%v", all.Workspaces)
+			assert.Equal(t, tt.home, g.Home)
+			assert.Equal(t, tt.missing, g.Missing)
+			assert.Empty(t, g.Problem)
+			require.Len(t, g.Workers, 1)
+			assert.Equal(t, tt.worker, g.Workers[0].Name)
+			assert.Equal(t, tt.state, g.Workers[0].State)
+		})
+	}
+	assert.Equal(t, home, all.Workspaces[0].Workspace, "home first")
+	if p := all.Policy; assert.NotNil(t, p, "the global limits") {
+		assert.Equal(t, int32(2), p.RunningMaxConcurrent, "as the scheduler runs")
+		assert.Equal(t, config.WorkerPermissionKinds, p.Allow)
+		assert.Equal(t, int32(50), p.DefaultMaxTurns)
+		assert.Zero(t, p.MaxTurns, "no cap by default (WK-73)")
+		assert.NotEmpty(t, p.Path)
+	}
+}
+
 // ListAllWorkers lists the home workspace (the global workers, in
 // ~/.blitz/workers) first, then every workspace with workers on record,
 // a gone folder as missing with its records; forgetting one drops it.
@@ -481,7 +523,7 @@ func TestAllWorkersOverTheAPI(t *testing.T) {
 	global := filepath.Join(os.Getenv("HOME"), ".blitz", "workers")
 	addWorkerIn(t, global, "news", "---\nschedule: Daily at 7 AM\n---\nSummarise the news.\n")
 	project, _ := filepath.EvalSymlinks(t.TempDir())
-	addWorker(t, project, "deps", "---\nschedule: Daily at 6 AM\n---\nWrite the report.\n")
+	addWorker(t, project, "deps", depsWorkerMD)
 	gone, _ := filepath.EvalSymlinks(t.TempDir())
 	addWorker(t, gone, "old", "---\nschedule: Daily at 5 AM\n---\nDo the old thing.\n")
 	for _, dir := range []string{project, gone} {
@@ -507,42 +549,7 @@ func TestAllWorkersOverTheAPI(t *testing.T) {
 	all, err := c.ListAllWorkers(ctx, connect.NewRequest(&pb.ListAllWorkersRequest{}))
 	require.NoError(t, err)
 	home := all.Msg.Home
-	require.Len(t, all.Msg.Workspaces, 3, "%v", all.Msg.Workspaces)
-	byDir := map[string]*pb.WorkspaceWorkers{}
-	for _, g := range all.Msg.Workspaces {
-		byDir[g.Workspace] = g
-	}
-	tests := []struct {
-		name          string
-		dir           string
-		home, missing bool
-		worker        string
-		state         pb.WorkerState
-	}{
-		{"the global workers", home, true, false, "news", pb.WorkerState_WORKER_STATE_NEW},
-		{"a project", project, false, false, "deps", pb.WorkerState_WORKER_STATE_ENABLED},
-		{"a gone folder", gone, false, true, "old", pb.WorkerState_WORKER_STATE_ENABLED},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			g := byDir[tt.dir]
-			require.NotNil(t, g, "%v", all.Msg.Workspaces)
-			assert.Equal(t, tt.home, g.Home)
-			assert.Equal(t, tt.missing, g.Missing)
-			assert.Empty(t, g.Problem)
-			require.Len(t, g.Workers, 1)
-			assert.Equal(t, tt.worker, g.Workers[0].Name)
-			assert.Equal(t, tt.state, g.Workers[0].State)
-		})
-	}
-	assert.Equal(t, home, all.Msg.Workspaces[0].Workspace, "home first")
-	if p := all.Msg.Policy; assert.NotNil(t, p, "the global limits") {
-		assert.Equal(t, int32(2), p.RunningMaxConcurrent, "as the scheduler runs")
-		assert.Equal(t, config.WorkerPermissionKinds, p.Allow)
-		assert.Equal(t, int32(50), p.DefaultMaxTurns)
-		assert.Zero(t, p.MaxTurns, "no cap by default (WK-73)")
-		assert.NotEmpty(t, p.Path)
-	}
+	assertAllWorkersGroups(t, all.Msg, home, project, gone)
 
 	// A global worker made in the home workspace is written to ~/.blitz/workers.
 	made, err := c.CreateWorker(ctx, connect.NewRequest(&pb.CreateWorkerRequest{Workspace: home, Name: "digest", Schedule: "Daily at 8 AM", Prompt: "Write the digest."}))

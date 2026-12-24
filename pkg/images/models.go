@@ -205,13 +205,28 @@ var PeopleSettings = []string{"DONT_ALLOW", "ALLOW_ADULT", "ALLOW_ALL"}
 func (m Model) Check(r Request) []string {
 	var out []string
 	no := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
-	if strings.TrimSpace(r.Prompt) == "" {
+	m.checkPrompt(r.Prompt, no)
+	m.checkReferences(r.References, no)
+	m.checkLayout(r, no)
+	m.checkGrounding(r, no)
+	m.checkGenerationFlags(r, no)
+	m.checkEncoding(r, no)
+	return out
+}
+
+var referenceRoles = []string{RoleCharacter, RoleObject, RoleStyle}
+
+func (m Model) checkPrompt(prompt string, no func(string, ...any)) {
+	if strings.TrimSpace(prompt) == "" {
 		no("say what the picture shows")
 	}
-	if m.Kind == KindImagen && EstimateTokens(r.Prompt) > ImagenPromptTokens {
-		no("the prompt is longer than %s takes (about %d tokens; at most %d)", m.Name, EstimateTokens(r.Prompt), ImagenPromptTokens)
+	if m.Kind == KindImagen && EstimateTokens(prompt) > ImagenPromptTokens {
+		no("the prompt is longer than %s takes (about %d tokens; at most %d)", m.Name, EstimateTokens(prompt), ImagenPromptTokens)
 	}
-	if n := len(r.References); n > m.MaxReferences {
+}
+
+func (m Model) checkReferences(refs []Reference, no func(string, ...any)) {
+	if n := len(refs); n > m.MaxReferences {
 		if m.MaxReferences == 0 {
 			no("%s doesn't start from pictures", m.Name)
 		} else {
@@ -219,16 +234,9 @@ func (m Model) Check(r Request) []string {
 		}
 	}
 	roles := map[string]int{}
-	for i, ref := range r.References {
+	for i, ref := range refs {
 		roles[ref.Role]++
-		switch {
-		case ref.Role != "" && ref.Role != RoleCharacter && ref.Role != RoleObject && ref.Role != RoleStyle:
-			no("reference %d: %q isn't a role (character, object or style)", i+1, ref.Role)
-		case !slices.Contains(ReferenceTypes, ref.MIME):
-			no("reference %d is %s: PNG, JPEG or WebP only", i+1, ref.MIME)
-		case ref.Size > MaxReferenceBytes:
-			no("reference %d is larger than %d MB", i+1, MaxReferenceBytes>>20)
-		}
+		checkReference(i+1, ref, no)
 	}
 	if m.MaxCharacters > 0 && roles[RoleCharacter] > m.MaxCharacters {
 		no("%s takes at most %d character references", m.Name, m.MaxCharacters)
@@ -236,19 +244,41 @@ func (m Model) Check(r Request) []string {
 	if m.MaxObjects > 0 && roles[RoleObject] > m.MaxObjects {
 		no("%s takes at most %d object references", m.Name, m.MaxObjects)
 	}
+}
+
+func checkReference(idx int, ref Reference, no func(string, ...any)) {
+	switch {
+	case ref.Role != "" && !slices.Contains(referenceRoles, ref.Role):
+		no("reference %d: %q isn't a role (character, object or style)", idx, ref.Role)
+	case !slices.Contains(ReferenceTypes, ref.MIME):
+		no("reference %d is %s: PNG, JPEG or WebP only", idx, ref.MIME)
+	case ref.Size > MaxReferenceBytes:
+		no("reference %d is larger than %d MB", idx, MaxReferenceBytes>>20)
+	}
+}
+
+func (m Model) checkLayout(r Request, no func(string, ...any)) {
 	if r.Count > max(m.MaxPictures, 1) {
 		no("%s makes at most %d picture(s) a turn", m.Name, max(m.MaxPictures, 1))
 	}
 	if r.AspectRatio != "" && !slices.Contains(m.Ratios, r.AspectRatio) {
 		no("%s doesn't make %s pictures (%s)", m.Name, r.AspectRatio, strings.Join(m.Ratios, ", "))
 	}
-	if r.Size != "" && !slices.Contains(m.Sizes, r.Size) {
-		if len(m.Sizes) == 0 {
-			no("%s has one size", m.Name)
-		} else {
-			no("%s doesn't make %s pictures (%s)", m.Name, r.Size, strings.Join(m.Sizes, ", "))
-		}
+	m.checkSize(r.Size, no)
+}
+
+func (m Model) checkSize(size string, no func(string, ...any)) {
+	if size == "" || slices.Contains(m.Sizes, size) {
+		return
 	}
+	if len(m.Sizes) == 0 {
+		no("%s has one size", m.Name)
+		return
+	}
+	no("%s doesn't make %s pictures (%s)", m.Name, size, strings.Join(m.Sizes, ", "))
+}
+
+func (m Model) checkGrounding(r Request, no func(string, ...any)) {
 	if r.Thinking != "" && !slices.Contains(m.Thinking, r.Thinking) {
 		no("%s doesn't take the thinking level %s", m.Name, r.Thinking)
 	}
@@ -258,6 +288,9 @@ func (m Model) Check(r Request) []string {
 	if r.SearchImages && m.Search != "image" {
 		no("%s doesn't search images", m.Name)
 	}
+}
+
+func (m Model) checkGenerationFlags(r Request, no func(string, ...any)) {
 	if r.Avoid != "" && !m.NegativePrompt {
 		no("%s takes what to avoid in the prompt itself", m.Name)
 	}
@@ -270,13 +303,15 @@ func (m Model) Check(r Request) []string {
 	if r.Enhance && !m.Enhance {
 		no("%s doesn't improve prompts", m.Name)
 	}
+}
+
+func (m Model) checkEncoding(r Request, no func(string, ...any)) {
 	if r.Format != "" && !slices.Contains(m.Formats, r.Format) {
 		no("%s doesn't make %s pictures", m.Name, r.Format)
 	}
 	if r.Quality < 0 || r.Quality > 100 {
 		no("quality is 0 to 100")
 	}
-	return out
 }
 
 // EstimateTokens is about how many tokens text is (four characters each).

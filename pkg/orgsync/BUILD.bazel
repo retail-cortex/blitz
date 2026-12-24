@@ -5,7 +5,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "orgsync",
-    srcs = ["orgsync.go"],
+    srcs = [
+        "git.go",
+        "orgsync.go",
+    ],
     importpath = "github.com/retail-cortex/blitz/pkg/orgsync",
     visibility = ["//visibility:public"],
     deps = ["//pkg/secretscan"],
@@ -13,7 +16,10 @@ go_library(
 
 go_test(
     name = "orgsync_test",
-    srcs = ["orgsync_test.go"],
+    srcs = [
+        "git_test.go",
+        "orgsync_test.go",
+    ],
     embed = [":orgsync"],
     deps = [
         "@com_github_stretchr_testify//assert",

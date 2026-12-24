@@ -103,6 +103,9 @@ func TestMTLSServerVerification(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// Direct VerifyConnection check with no peer certificates fails closed.
+	assert.ErrorIs(t, tlsCfg.VerifyConnection(tls.ConnectionState{}), ErrUnauthenticated)
+
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -111,11 +114,9 @@ func TestMTLSServerVerification(t *testing.T) {
 	defer srv.Close()
 
 	doReq := func(cert *tls.Certificate) (*http.Response, error) {
-		var cTLS *tls.Config
+		cTLS := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pki.caPool}
 		if cert != nil {
 			cTLS = BuildClientTLSConfig(*cert, pki.caPool, "")
-		} else {
-			cTLS = &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pki.caPool}
 		}
 		client := NewHTTPClient(BackoffConfig{DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second}, cTLS)
 		defer client.CloseIdleConnections()
@@ -155,19 +156,30 @@ type fakeBackend struct {
 		ws, reqID string
 		decision  pb.Decision
 	}
-	started []string
-	stopped []string
+	started    []string
+	stopped    []string
+	listErr    error
+	approveErr error
+	answerErr  error
+	startErr   error
+	stopErr    error
 }
 
 func (f *fakeBackend) ListWorkspaces(context.Context) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	return append([]string(nil), f.workspaces...), nil
 }
 
 func (f *fakeBackend) Approve(_ context.Context, ws, reqID string, d pb.Decision) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.approveErr != nil {
+		return f.approveErr
+	}
 	f.approvals = append(f.approvals, struct {
 		ws, reqID string
 		decision  pb.Decision
@@ -175,11 +187,18 @@ func (f *fakeBackend) Approve(_ context.Context, ws, reqID string, d pb.Decision
 	return nil
 }
 
-func (f *fakeBackend) Answer(context.Context, string, string, string) error { return nil }
+func (f *fakeBackend) Answer(context.Context, string, string, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.answerErr
+}
 
 func (f *fakeBackend) StartTurn(_ context.Context, ws, _, prompt string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.startErr != nil {
+		return "", f.startErr
+	}
 	f.started = append(f.started, ws+":"+prompt)
 	return "turn-123", nil
 }
@@ -187,28 +206,19 @@ func (f *fakeBackend) StartTurn(_ context.Context, ws, _, prompt string) (string
 func (f *fakeBackend) StopTurn(_ context.Context, ws, turnID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stopErr != nil {
+		return f.stopErr
+	}
 	f.stopped = append(f.stopped, ws+":"+turnID)
 	return nil
 }
 
-// TestRelayClientOutboundStream verifies REM-01, REM-02, REM-03:
-// outbound-only org-relay WebSocket streaming enforces scoped tokens and
-// DECISION_ALWAYS rejection, and stops immediately on 401 handshake rejection.
-func TestRelayClientOutboundStream(t *testing.T) {
-	store := NewTokenStore()
-	obsTok, _, err := store.Issue(IssueOptions{Subject: "obs", Scopes: []Scope{ScopeObserve}})
-	require.NoError(t, err)
-	appTok, _, err := store.Issue(IssueOptions{Subject: "app", Scopes: []Scope{ScopeApprove}})
-	require.NoError(t, err)
-
-	backend := &fakeBackend{workspaces: []string{"/repo/app"}}
-	tracker := NewStatusTracker()
-
+func startTestRelayServer(t *testing.T, secret string, cmds []RelayCommand) (string, <-chan []RelayResponse) {
+	t.Helper()
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	doneCh := make(chan []RelayResponse, 1)
-
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer relay-secret" {
+		if r.Header.Get("Authorization") != "Bearer "+secret {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -218,13 +228,6 @@ func TestRelayClientOutboundStream(t *testing.T) {
 		}
 		defer conn.Close()
 
-		cmds := []RelayCommand{
-			{ID: "1", Action: "status", Token: obsTok},
-			{ID: "2", Action: "approve", Token: obsTok, RequestID: "req1", Decision: "once"},
-			{ID: "3", Action: "approve", Token: appTok, RequestID: "req1", Decision: "always"},
-			{ID: "4", Action: "approve", Token: appTok, Workspace: "/repo/app", RequestID: "req1", Decision: "once"},
-			{ID: "5", Action: "status", Token: "bad-token"},
-		}
 		var replies []RelayResponse
 		for _, c := range cmds {
 			if err := conn.WriteJSON(c); err != nil {
@@ -238,75 +241,157 @@ func TestRelayClientOutboundStream(t *testing.T) {
 		}
 		doneCh <- replies
 	}))
-	defer srv.Close()
-
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
-
-	t.Run("authorized relay commands enforce REM-01 scopes and DECISION_ALWAYS", func(t *testing.T) {
-		rc, err := NewRelayClient(RelayConfig{
-			URL:     wsURL,
-			Token:   "relay-secret",
-			Tokens:  store,
-			Tracker: tracker,
-			Backend: backend,
-			Backoff: BackoffConfig{
-				Base:        10 * time.Millisecond,
-				Max:         50 * time.Millisecond,
-				DialTimeout: 2 * time.Second,
-				ReadTimeout: 2 * time.Second,
-				Online:      func(context.Context) bool { return true },
-			},
-		})
-		require.NoError(t, err)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		errCh := make(chan error, 1)
-		go func() { errCh <- rc.Run(ctx) }()
-
-		select {
-		case replies := <-doneCh:
-			cancel()
-			<-errCh
-			require.Len(t, replies, 5)
-			assert.True(t, replies[0].OK)
-			assert.Equal(t, []string{"/repo/app"}, replies[0].Workspaces)
-			assert.Equal(t, http.StatusForbidden, replies[1].Status, "observe token cannot approve")
-			assert.Equal(t, http.StatusForbidden, replies[2].Status, "DECISION_ALWAYS forbidden by default")
-			assert.Equal(t, "decision_always_forbidden", replies[2].Code)
-			assert.True(t, replies[3].OK, "approve token can approve ONCE")
-			assert.Equal(t, http.StatusUnauthorized, replies[4].Status, "bad token returns 401")
-		case <-time.After(5 * time.Second):
-			cancel()
-			t.Fatal("timed out waiting for relay responses")
-		}
-	})
-
-	t.Run("401 handshake stops immediately without retry loop", func(t *testing.T) {
-		tTracker := NewStatusTracker()
-		rc, err := NewRelayClient(RelayConfig{
-			URL:     wsURL,
-			Token:   "wrong-secret",
-			Tracker: tTracker,
-			Backoff: BackoffConfig{
-				Base:        10 * time.Millisecond,
-				Max:         50 * time.Millisecond,
-				DialTimeout: 2 * time.Second,
-				ReadTimeout: 2 * time.Second,
-				Online:      func(context.Context) bool { return true },
-			},
-		})
-		require.NoError(t, err)
-		err = rc.Run(context.Background())
-		require.Error(t, err)
-		assert.True(t, IsPermanentError(err))
-		snap := tTracker.Snapshot()
-		assert.Equal(t, StateStopped, snap.State)
-		require.Len(t, snap.Transports, 1)
-		assert.True(t, snap.Transports[0].PermanentError)
-	})
+	t.Cleanup(srv.Close)
+	return "ws" + strings.TrimPrefix(srv.URL, "http"), doneCh
 }
 
-func TestMTLSFilesAndRelayCommandsAndBridgeManager(t *testing.T) {
+func testFastBackoff(onState func(StreamStatus)) BackoffConfig {
+	return BackoffConfig{
+		Base:        10 * time.Millisecond,
+		Max:         50 * time.Millisecond,
+		DialTimeout: 2 * time.Second,
+		ReadTimeout: 2 * time.Second,
+		Online:      func(context.Context) bool { return true },
+		OnState:     onState,
+	}
+}
+
+// TestRelayClientOutboundStream verifies REM-01, REM-02, REM-03:
+// outbound-only org-relay WebSocket streaming enforces scoped tokens and
+// DECISION_ALWAYS rejection.
+func TestRelayClientOutboundStream(t *testing.T) {
+	store := NewTokenStore()
+	obsTok := mustIssueToken(t, store, IssueOptions{Subject: "obs", Scopes: []Scope{ScopeObserve}})
+	appTok := mustIssueToken(t, store, IssueOptions{Subject: "app", Scopes: []Scope{ScopeApprove}})
+
+	cmds := []RelayCommand{
+		{ID: "1", Action: "status", Token: obsTok},
+		{ID: "2", Action: "approve", Token: obsTok, RequestID: "req1", Decision: "once"},
+		{ID: "3", Action: "approve", Token: appTok, RequestID: "req1", Decision: "always"},
+		{ID: "4", Action: "approve", Token: appTok, Workspace: "/repo/app", RequestID: "req1", Decision: "once"},
+		{ID: "5", Action: "status", Token: "bad-token"},
+	}
+	wsURL, doneCh := startTestRelayServer(t, "relay-secret", cmds)
+
+	var stateMu sync.Mutex
+	var stateEvents []StreamStatus
+	tracker := NewStatusTracker()
+	rc, err := NewRelayClient(RelayConfig{
+		URL:     wsURL,
+		Token:   "relay-secret",
+		Tokens:  store,
+		Tracker: tracker,
+		Backend: &fakeBackend{workspaces: []string{"/repo/app"}},
+		Backoff: testFastBackoff(func(st StreamStatus) {
+			stateMu.Lock()
+			stateEvents = append(stateEvents, st)
+			stateMu.Unlock()
+		}),
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	mgr := NewBridgeManager(tracker, nil, rc)
+	mgr.Start(ctx)
+
+	select {
+	case replies := <-doneCh:
+		cancel()
+		mgr.Stop()
+		require.Len(t, replies, 5)
+		assert.True(t, replies[0].OK)
+		assert.Equal(t, []string{"/repo/app"}, replies[0].Workspaces)
+		assert.Equal(t, http.StatusForbidden, replies[1].Status, "observe token cannot approve")
+		assert.Equal(t, http.StatusForbidden, replies[2].Status, "DECISION_ALWAYS forbidden by default")
+		assert.Equal(t, "decision_always_forbidden", replies[2].Code)
+		assert.True(t, replies[3].OK, "approve token can approve ONCE")
+		assert.Equal(t, http.StatusUnauthorized, replies[4].Status, "bad token returns 401")
+	case <-time.After(5 * time.Second):
+		cancel()
+		mgr.Stop()
+		t.Fatal("timed out waiting for relay responses")
+	}
+
+	stateMu.Lock()
+	assert.NotEmpty(t, stateEvents)
+	stateMu.Unlock()
+}
+
+// TestRelayClientHandshake401StopsImmediately verifies REM-03: 401 handshake
+// stops immediately without entering a retry loop.
+func TestRelayClientHandshake401StopsImmediately(t *testing.T) {
+	wsURL, _ := startTestRelayServer(t, "relay-secret", nil)
+	tracker := NewStatusTracker()
+	rc, err := NewRelayClient(RelayConfig{
+		URL:     wsURL,
+		Token:   "wrong-secret",
+		Tracker: tracker,
+		Backoff: testFastBackoff(nil),
+	})
+	require.NoError(t, err)
+
+	err = rc.Run(context.Background())
+	require.Error(t, err)
+	assert.True(t, IsPermanentError(err))
+	snap := tracker.Snapshot()
+	assert.Equal(t, StateStopped, snap.State)
+	require.Len(t, snap.Transports, 1)
+	assert.True(t, snap.Transports[0].PermanentError)
+}
+
+func TestRelayClientEmitPongAndTransientErrors(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	gotEvent := make(chan BridgeEvent, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fail" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		// Exercise client PongHandler, read emitted BridgeEvent, then close abruptly.
+		_ = conn.WriteControl(websocket.PongMessage, []byte("ok"), time.Now().Add(time.Second))
+		var ev BridgeEvent
+		if err := conn.ReadJSON(&ev); err == nil {
+			gotEvent <- ev
+		}
+	}))
+	defer srv.Close()
+
+	baseWS := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	// Non-401/403 handshake failure returns transient dial error.
+	rcFail, err := NewRelayClient(RelayConfig{URL: baseWS + "/fail", Backoff: testFastBackoff(nil)})
+	require.NoError(t, err)
+	err = rcFail.connectOnce(context.Background(), func() {})
+	require.Error(t, err)
+	assert.False(t, IsPermanentError(err))
+
+	// Emit forwards queued event, handles unsolicited pong, and returns read error on abrupt close.
+	rc, err := NewRelayClient(RelayConfig{URL: baseWS + "/ok", Backoff: testFastBackoff(nil)})
+	require.NoError(t, err)
+	rc.Emit(BridgeEvent{Kind: "turn_text", Text: "hello"})
+
+	err = rc.connectOnce(context.Background(), func() {})
+	require.Error(t, err)
+	select {
+	case ev := <-gotEvent:
+		assert.Equal(t, "turn_text", ev.Kind)
+		assert.Equal(t, "hello", ev.Text)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for emitted event")
+	}
+
+	// Filling the outbound buffer drops excess events without blocking.
+	for range 80 {
+		rc.Emit(BridgeEvent{Kind: "status", Text: "drop-test"})
+	}
+}
+
+func TestMTLSFilesAndSubjectMatching(t *testing.T) {
 	pki := newTestPKI(t)
 	srvCert := pki.issue(t, 100, "blitzd", true)
 	dir := t.TempDir()
@@ -323,7 +408,6 @@ func TestMTLSFilesAndRelayCommandsAndBridgeManager(t *testing.T) {
 	require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pki.caCert.Raw}), 0o600))
 	require.NoError(t, os.WriteFile(badPEM, []byte("not pem"), 0o600))
 
-	// Valid PEM file loading.
 	tlsCfg, err := BuildServerTLSConfig(MTLSConfig{
 		ServerCertFile: certFile,
 		ServerKeyFile:  keyFile,
@@ -332,19 +416,22 @@ func TestMTLSFilesAndRelayCommandsAndBridgeManager(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint16(tls.VersionTLS13), tlsCfg.MinVersion)
 
-	// Error cases for BuildServerTLSConfig.
-	_, err = BuildServerTLSConfig(MTLSConfig{})
-	assert.Error(t, err)
-	_, err = BuildServerTLSConfig(MTLSConfig{ServerCertFile: filepath.Join(dir, "missing"), ServerKeyFile: keyFile, ClientCAFile: caFile})
-	assert.Error(t, err)
-	_, err = BuildServerTLSConfig(MTLSConfig{ServerCert: &srvCert})
-	assert.Error(t, err)
-	_, err = BuildServerTLSConfig(MTLSConfig{ServerCert: &srvCert, ClientCAFile: filepath.Join(dir, "missing")})
-	assert.Error(t, err)
-	_, err = BuildServerTLSConfig(MTLSConfig{ServerCert: &srvCert, ClientCAFile: badPEM})
-	assert.Error(t, err)
+	for _, tc := range []struct {
+		name string
+		cfg  MTLSConfig
+	}{
+		{"empty config", MTLSConfig{}},
+		{"missing server cert file", MTLSConfig{ServerCertFile: filepath.Join(dir, "missing"), ServerKeyFile: keyFile, ClientCAFile: caFile}},
+		{"missing client CA", MTLSConfig{ServerCert: &srvCert}},
+		{"missing client CA file", MTLSConfig{ServerCert: &srvCert, ClientCAFile: filepath.Join(dir, "missing")}},
+		{"invalid client CA PEM", MTLSConfig{ServerCert: &srvCert, ClientCAFile: badPEM}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := BuildServerTLSConfig(tc.cfg)
+			assert.Error(t, err)
+		})
+	}
 
-	// SAN matching helper (DNS & Email).
 	leaf := &x509.Certificate{
 		Subject:        pkix.Name{CommonName: "cn"},
 		DNSNames:       []string{"phone.example.com"},
@@ -353,15 +440,15 @@ func TestMTLSFilesAndRelayCommandsAndBridgeManager(t *testing.T) {
 	assert.True(t, certMatchesSubject(leaf, map[string]bool{"phone.example.com": true}))
 	assert.True(t, certMatchesSubject(leaf, map[string]bool{"alice@example.com": true}))
 	assert.False(t, certMatchesSubject(leaf, map[string]bool{"other": true}))
+}
 
-	// RelayClient validation & command handlers (answer, run, stop, unknown, invalid decision, no backend).
-	_, err = NewRelayClient(RelayConfig{})
+func TestRelayCommandsAndBridgeManagerLifecycle(t *testing.T) {
+	_, err := NewRelayClient(RelayConfig{})
 	assert.Error(t, err)
 
 	rcNoBackend, err := NewRelayClient(RelayConfig{URL: "ws://127.0.0.1:1"})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusServiceUnavailable, rcNoBackend.handleCommand(context.Background(), RelayCommand{ID: "1", Action: "status"}).Status)
-	rcNoBackend.Emit(BridgeEvent{Kind: "status", Text: "ok"})
 
 	backend := &fakeBackend{workspaces: []string{"/w"}}
 	rc, err := NewRelayClient(RelayConfig{URL: "ws://127.0.0.1:1", Backend: backend})
@@ -374,13 +461,40 @@ func TestMTLSFilesAndRelayCommandsAndBridgeManager(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rc.handleCommand(context.Background(), RelayCommand{ID: "d", Action: "approve", Decision: "bogus"}).Status)
 	assert.Equal(t, http.StatusForbidden, rc.handleCommand(context.Background(), RelayCommand{ID: "u", Action: "delete_all"}).Status)
 
-	// BridgeManager lifecycle (nil tracker, idempotent Start, Stop).
+	// Backend error paths across all relay actions.
+	boom := errors.New("backend down")
+	errRC, err := NewRelayClient(RelayConfig{
+		URL: "ws://127.0.0.1:1",
+		Backend: &fakeBackend{
+			listErr:    boom,
+			approveErr: boom,
+			answerErr:  boom,
+			startErr:   boom,
+			stopErr:    boom,
+		},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		cmd      RelayCommand
+		wantCode string
+	}{
+		{RelayCommand{ID: "1", Action: "status"}, "internal"},
+		{RelayCommand{ID: "2", Action: "approve", RequestID: "r1", Decision: "once"}, "approve_failed"},
+		{RelayCommand{ID: "3", Action: "answer", RequestID: "r1", Text: "ok"}, "answer_failed"},
+		{RelayCommand{ID: "4", Action: "run", Workspace: "/w", Text: "go"}, "run_failed"},
+		{RelayCommand{ID: "5", Action: "stop", Workspace: "/w", TurnID: "t1"}, "stop_failed"},
+	} {
+		rep := errRC.handleCommand(context.Background(), tc.cmd)
+		assert.False(t, rep.OK)
+		assert.Equal(t, http.StatusInternalServerError, rep.Status)
+		assert.Equal(t, tc.wantCode, rep.Code)
+	}
+
+	// BridgeManager nil tracker, idempotent Start, Stop.
 	mgr := NewBridgeManager(nil, nil, nil)
 	assert.NotNil(t, mgr.Tracker())
 	assert.Equal(t, BridgeStatus{}, mgr.Status())
 	mgr.Start(context.Background())
-	mgr.Start(context.Background()) // idempotent
+	mgr.Start(context.Background())
 	mgr.Stop()
-
-	_ = errors.New("") // keep import clean
 }

@@ -30,8 +30,26 @@ func serverSlashJoin(parts ...string) string {
 	return filepath.ToSlash(filepath.Join(parts...))
 }
 
-func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
-	ctx := context.Background()
+type externalFilesFixture struct {
+	wsDir      string
+	extRO      string
+	extRW      string
+	extROReal  string
+	extRWReal  string
+	extROSlash string
+	extRWSlash string
+	extRONotes string
+	extROEnv   string
+	extRODocs  string
+	extROCSV   string
+	extRWMoved string
+	srvURL     string
+	files      pb.FileServiceClient
+	workspaces pb.WorkspaceServiceClient
+}
+
+func setupExternalFilesFixture(t *testing.T) externalFilesFixture {
+	t.Helper()
 	wsDir := t.TempDir()
 	extRO := t.TempDir()
 	extRW := t.TempDir()
@@ -49,8 +67,6 @@ func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
 
 	extROReal, _ := filepath.EvalSymlinks(extRO)
 	extRWReal, _ := filepath.EvalSymlinks(extRW)
-	extROSlash := filepath.ToSlash(extROReal)
-	extRWSlash := filepath.ToSlash(extRWReal)
 
 	s := New(func(openCtx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()
@@ -75,17 +91,37 @@ func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
 		s.Close()
 	})
 
-	files := pb.NewFileServiceClient(http.DefaultClient, srv.URL)
-	workspaces := pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL)
+	return externalFilesFixture{
+		wsDir:      wsDir,
+		extRO:      extRO,
+		extRW:      extRW,
+		extROReal:  extROReal,
+		extRWReal:  extRWReal,
+		extROSlash: filepath.ToSlash(extROReal),
+		extRWSlash: filepath.ToSlash(extRWReal),
+		extRONotes: serverSlashJoin(extROReal, "docs", "notes.md"),
+		extROEnv:   serverSlashJoin(extROReal, ".env"),
+		extRODocs:  serverSlashJoin(extROReal, "docs"),
+		extROCSV:   serverSlashJoin(extROReal, "docs", "data.csv"),
+		extRWMoved: serverSlashJoin(extRWReal, "moved.go"),
+		srvURL:     srv.URL,
+		files:      pb.NewFileServiceClient(http.DefaultClient, srv.URL),
+		workspaces: pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL),
+	}
+}
+
+func assertExternalRootsAndReadOnly(t *testing.T, fx externalFilesFixture) {
+	t.Helper()
+	ctx := context.Background()
 
 	// 1. Cold-open ListDir("") returns non-nested external roots with ReadOnly flag,
 	// excluding nested vendor-ro from external_roots while marking it read_only in entries.
-	rootRes, err := files.ListDir(ctx, connect.NewRequest(&pb.ListDirRequest{Workspace: wsDir, Path: ""}))
+	rootRes, err := fx.files.ListDir(ctx, connect.NewRequest(&pb.ListDirRequest{Workspace: fx.wsDir, Path: ""}))
 	require.NoError(t, err)
 	assert.False(t, rootRes.Msg.ReadOnly)
 	assert.Equal(t, []*pb.MountedRoot{
-		{Path: extRWSlash, ReadOnly: false},
-		{Path: extROSlash, ReadOnly: true},
+		{Path: fx.extRWSlash, ReadOnly: false},
+		{Path: fx.extROSlash, ReadOnly: true},
 	}, rootRes.Msg.ExternalRoots)
 
 	entryByName := make(map[string]*pb.FileEntry, len(rootRes.Msg.Entries))
@@ -98,9 +134,9 @@ func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
 	assert.False(t, entryByName["main.go"].ReadOnly)
 
 	// 2. ListDir and ReadFile inside RO external root report read_only=true, including blocked .env.
-	roList, err := files.ListDir(ctx, connect.NewRequest(&pb.ListDirRequest{
-		Workspace:  wsDir,
-		Path:       extROSlash,
+	roList, err := fx.files.ListDir(ctx, connect.NewRequest(&pb.ListDirRequest{
+		Workspace:  fx.wsDir,
+		Path:       fx.extROSlash,
 		ShowHidden: true,
 	}))
 	require.NoError(t, err)
@@ -113,31 +149,25 @@ func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
 	assert.Equal(t, "blocked", roEntries[".env"].AgentRule)
 	assert.True(t, roEntries[".env"].ReadOnly)
 
-	extRONotes := serverSlashJoin(extROReal, "docs", "notes.md")
-	extROEnv := serverSlashJoin(extROReal, ".env")
-	extRODocs := serverSlashJoin(extROReal, "docs")
-	extROCSV := serverSlashJoin(extROReal, "docs", "data.csv")
-	extRWMoved := serverSlashJoin(extRWReal, "moved.go")
-
-	noteRead, err := files.ReadFile(ctx, connect.NewRequest(&pb.ReadFileRequest{
-		Workspace: wsDir,
-		Path:      extRONotes,
+	noteRead, err := fx.files.ReadFile(ctx, connect.NewRequest(&pb.ReadFileRequest{
+		Workspace: fx.wsDir,
+		Path:      fx.extRONotes,
 	}))
 	require.NoError(t, err)
 	assert.True(t, noteRead.Msg.ReadOnly)
 
-	envRead, err := files.ReadFile(ctx, connect.NewRequest(&pb.ReadFileRequest{
-		Workspace: wsDir,
-		Path:      extROEnv,
+	envRead, err := fx.files.ReadFile(ctx, connect.NewRequest(&pb.ReadFileRequest{
+		Workspace: fx.wsDir,
+		Path:      fx.extROEnv,
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, "blocked", envRead.Msg.AgentRule)
 	assert.True(t, envRead.Msg.ReadOnly)
 
 	// 3. WriteFile on RO external root -> FailedPrecondition (READ_ONLY).
-	_, err = files.WriteFile(ctx, connect.NewRequest(&pb.WriteFileRequest{
-		Workspace: wsDir,
-		Path:      extRONotes,
+	_, err = fx.files.WriteFile(ctx, connect.NewRequest(&pb.WriteFileRequest{
+		Workspace: fx.wsDir,
+		Path:      fx.extRONotes,
 		Text:      "mutated",
 		Version:   noteRead.Msg.Version,
 	}))
@@ -145,36 +175,36 @@ func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
 	assert.Equal(t, connect.CodeFailedPrecondition, code)
 	assert.Equal(t, "READ_ONLY", info.Reason)
 
-	// 4. Cross-root RenameFile -> FailedPrecondition (FAILED_PRECONDITION).
-	_, err = files.RenameFile(ctx, connect.NewRequest(&pb.RenameFileRequest{
-		Workspace: wsDir,
+	// 4. Cross-root RenameFile and ostrash.ErrUnavailable -> FailedPrecondition.
+	_, err = fx.files.RenameFile(ctx, connect.NewRequest(&pb.RenameFileRequest{
+		Workspace: fx.wsDir,
 		From:      "main.go",
-		To:        extRWMoved,
+		To:        fx.extRWMoved,
 	}))
 	code, info = errorReason(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, code)
 	assert.Equal(t, "FAILED_PRECONDITION", info.Reason)
 
-	// 5. ostrash.ErrUnavailable -> FailedPrecondition (FAILED_PRECONDITION).
 	code, info = errorReason(t, fileError(ostrash.ErrUnavailable))
 	assert.Equal(t, connect.CodeFailedPrecondition, code)
 	assert.Equal(t, "FAILED_PRECONDITION", info.Reason)
+}
 
-	// 6. SearchWorkspace (folder-scoped) and QueryGraph over WorkspaceService return external hits/nodes.
+func assertExternalSearchGraphAndFind(t *testing.T, fx externalFilesFixture) {
+	t.Helper()
+	ctx := context.Background()
+
 	require.Eventually(t, func() bool {
-		sRes, sErr := workspaces.SearchWorkspace(ctx, connect.NewRequest(&pb.SearchWorkspaceRequest{
-			Workspace: wsDir,
+		sRes, sErr := fx.workspaces.SearchWorkspace(ctx, connect.NewRequest(&pb.SearchWorkspaceRequest{
+			Workspace: fx.wsDir,
 			Query:     "Pelican",
-			Folder:    extRODocs,
+			Folder:    fx.extRODocs,
 		}))
-		if sErr != nil || len(sRes.Msg.Hits) != 1 {
+		if sErr != nil || len(sRes.Msg.Hits) != 1 || sRes.Msg.Hits[0].Ref != fx.extRONotes {
 			return false
 		}
-		if sRes.Msg.Hits[0].Ref != extRONotes {
-			return false
-		}
-		gRes, gErr := workspaces.QueryGraph(ctx, connect.NewRequest(&pb.QueryGraphRequest{
-			Workspace: wsDir,
+		gRes, gErr := fx.workspaces.QueryGraph(ctx, connect.NewRequest(&pb.QueryGraphRequest{
+			Workspace: fx.wsDir,
 			Operation: "query",
 			Query:     "ExtShared",
 		}))
@@ -182,35 +212,38 @@ func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
 			return false
 		}
 		for _, n := range gRes.Msg.Nodes {
-			if n.Id == "sym:ext:"+extROSlash+"::pkg.ExtShared" {
+			if n.Id == "sym:ext:"+fx.extROSlash+"::pkg.ExtShared" {
 				return true
 			}
 		}
 		return false
 	}, 10*time.Second, 50*time.Millisecond)
 
-	// 7. FindFiles includes external paths; RenderDocx works on external Markdown;
-	// GitFileAction and GetFileHistory remain primary-only.
-	found, err := files.FindFiles(ctx, connect.NewRequest(&pb.FindFilesRequest{
-		Workspace: wsDir,
+	found, err := fx.files.FindFiles(ctx, connect.NewRequest(&pb.FindFilesRequest{
+		Workspace: fx.wsDir,
 		Query:     "notes.md",
 	}))
 	require.NoError(t, err)
-	assert.Contains(t, found.Msg.Paths, extRONotes)
+	assert.Contains(t, found.Msg.Paths, fx.extRONotes)
 
 	ctxCanceled, cancelCanceled := context.WithCancel(ctx)
 	cancelCanceled()
-	_, err = files.FindFiles(ctxCanceled, connect.NewRequest(&pb.FindFilesRequest{
-		Workspace: wsDir,
+	_, err = fx.files.FindFiles(ctxCanceled, connect.NewRequest(&pb.FindFilesRequest{
+		Workspace: fx.wsDir,
 		Query:     "notes.md",
 	}))
 	assert.Error(t, err)
+}
+
+func assertExternalDocxTableAndGit(t *testing.T, fx externalFilesFixture) {
+	t.Helper()
+	ctx := context.Background()
 
 	var diagPNG bytes.Buffer
 	require.NoError(t, png.Encode(&diagPNG, image.NewGray(image.Rect(0, 0, 2, 2))))
-	rendered, err := files.RenderDocx(ctx, connect.NewRequest(&pb.RenderDocxRequest{
-		Workspace: wsDir,
-		Path:      extRONotes,
+	rendered, err := fx.files.RenderDocx(ctx, connect.NewRequest(&pb.RenderDocxRequest{
+		Workspace: fx.wsDir,
+		Path:      fx.extRONotes,
 		Markdown:  "# Notes\n\n```mermaid\ngraph TD; A-->B\n```\n",
 		Diagrams: []*pb.DocxDiagram{{
 			Source: "graph TD; A-->B",
@@ -222,58 +255,58 @@ func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, rendered.Msg.Data)
 
-	require.NoError(t, os.WriteFile(filepath.Join(extRO, "docs", "data.csv"), []byte("name,score\nalice,10\nbob,20\n"), 0o644))
-	table, err := files.ReadTable(ctx, connect.NewRequest(&pb.ReadTableRequest{
-		Workspace: wsDir,
-		Path:      extROCSV,
-		Filters: []*pb.ColumnFilter{{
-			Column: 0,
-			Expr:   "alice",
-		}},
+	require.NoError(t, os.WriteFile(filepath.Join(fx.extRO, "docs", "data.csv"), []byte("name,score\nalice,10\nbob,20\n"), 0o644))
+	table, err := fx.files.ReadTable(ctx, connect.NewRequest(&pb.ReadTableRequest{
+		Workspace: fx.wsDir,
+		Path:      fx.extROCSV,
+		Filters:   []*pb.ColumnFilter{{Column: 0, Expr: "alice"}},
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), table.Msg.Matched)
 	assert.Equal(t, int32(2), table.Msg.Total)
 
-	_, err = files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{
-		Workspace: wsDir,
-		Path:      extRONotes,
+	_, err = fx.files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{
+		Workspace: fx.wsDir,
+		Path:      fx.extRONotes,
 		Action:    pb.GitAction_GIT_ACTION_UNSPECIFIED,
 	}))
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 
-	_, err = files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{
-		Workspace: wsDir,
-		Path:      extRONotes,
+	_, err = fx.files.GitFileAction(ctx, connect.NewRequest(&pb.GitFileActionRequest{
+		Workspace: fx.wsDir,
+		Path:      fx.extRONotes,
 		Action:    pb.GitAction_GIT_ACTION_STAGE,
 	}))
 	assert.Error(t, err)
 
-	_, err = files.GetFileHistory(ctx, connect.NewRequest(&pb.GetFileHistoryRequest{
-		Workspace: wsDir,
-		Path:      extRONotes,
+	_, err = fx.files.GetFileHistory(ctx, connect.NewRequest(&pb.GetFileHistoryRequest{
+		Workspace: fx.wsDir,
+		Path:      fx.extRONotes,
 	}))
 	assert.Error(t, err)
+}
 
-	// 8. TerminalService preserves external folder dirs across OpenTerminal and ListTerminals,
-	// while keeping out-of-workspace dirs empty.
-	terms := pb.NewTerminalServiceClient(http.DefaultClient, srv.URL)
+func assertExternalTerminalAndWorkspaceTrash(t *testing.T, fx externalFilesFixture) {
+	t.Helper()
+	ctx := context.Background()
+
+	terms := pb.NewTerminalServiceClient(http.DefaultClient, fx.srvURL)
 	openTerm, err := terms.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{
-		Workspace: wsDir,
-		Dir:       extRODocs,
+		Workspace: fx.wsDir,
+		Dir:       fx.extRODocs,
 		Cols:      80,
 		Rows:      24,
 	}))
 	if err == nil {
-		assert.Equal(t, extRODocs, openTerm.Msg.Terminal.Dir)
-		listedTerms, lerr := terms.ListTerminals(ctx, connect.NewRequest(&pb.ListTerminalsRequest{Workspace: wsDir}))
+		assert.Equal(t, fx.extRODocs, openTerm.Msg.Terminal.Dir)
+		listedTerms, lerr := terms.ListTerminals(ctx, connect.NewRequest(&pb.ListTerminalsRequest{Workspace: fx.wsDir}))
 		require.NoError(t, lerr)
 		require.NotEmpty(t, listedTerms.Msg.Terminals)
-		assert.Equal(t, extRODocs, listedTerms.Msg.Terminals[0].Dir)
-		_, _ = terms.CloseTerminal(ctx, connect.NewRequest(&pb.CloseTerminalRequest{Workspace: wsDir, Id: openTerm.Msg.Terminal.Id}))
+		assert.Equal(t, fx.extRODocs, listedTerms.Msg.Terminals[0].Dir)
+		_, _ = terms.CloseTerminal(ctx, connect.NewRequest(&pb.CloseTerminalRequest{Workspace: fx.wsDir, Id: openTerm.Msg.Terminal.Id}))
 	}
 
-	// DeleteFile(undoable=true) on external RO in workspace-trash mode returns READ_ONLY (not FAILED_PRECONDITION).
+	// DeleteFile(undoable=true) on external RO in workspace-trash mode returns READ_ONLY.
 	wsDir2 := t.TempDir()
 	sw := New(func(openCtx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()
@@ -283,7 +316,7 @@ func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
 		cfg.Tools.ApprovalsFile = filepath.Join(t.TempDir(), "approvals.json")
 		cfg.Images.Dir = t.TempDir()
 		cfg.Search.Enabled = false
-		cfg.Sandbox.ReadOnlyPaths = []string{extRO}
+		cfg.Sandbox.ReadOnlyPaths = []string{fx.extRO}
 		return engine.Open(openCtx, cfg, engine.Options{
 			Model: runtime.NewMockLLM("gemini-3.8-flash", genai.NewContentFromText("ok", genai.RoleModel)),
 		})
@@ -296,10 +329,18 @@ func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
 	filesW := pb.NewFileServiceClient(http.DefaultClient, srvW.URL)
 	_, err = filesW.DeleteFile(ctx, connect.NewRequest(&pb.DeleteFileRequest{
 		Workspace: wsDir2,
-		Path:      extRONotes,
+		Path:      fx.extRONotes,
 		Undoable:  true,
 	}))
-	code, info = errorReason(t, err)
+	code, info := errorReason(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, code)
 	assert.Equal(t, "READ_ONLY", info.Reason)
+}
+
+func TestFileServiceExternalRootsMetadataAndTools(t *testing.T) {
+	fx := setupExternalFilesFixture(t)
+	assertExternalRootsAndReadOnly(t, fx)
+	assertExternalSearchGraphAndFind(t, fx)
+	assertExternalDocxTableAndGit(t, fx)
+	assertExternalTerminalAndWorkspaceTrash(t, fx)
 }

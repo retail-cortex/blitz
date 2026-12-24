@@ -45,6 +45,10 @@ func ScopePermissions(prefixDir, workspace string) (PermissionsConfig, string, e
 	return f.Permissions, path, nil
 }
 
+func errUnknownPermissionEffect(effect string) error {
+	return fmt.Errorf("unknown permission effect %q (allow, ask or deny)", effect)
+}
+
 // AddPermissionRule checks a rule and adds it to a scope's file, returning
 // the file and the rule's canonical form. A rule already there is kept.
 func AddPermissionRule(prefixDir, workspace, effect, rule string) (path, canonical string, err error) {
@@ -57,7 +61,7 @@ func AddPermissionRule(prefixDir, workspace, effect, rule string) (path, canonic
 	}
 	list := permList(&p, effect)
 	if list == nil {
-		return path, canonical, fmt.Errorf("unknown permission effect %q (allow, ask or deny)", effect)
+		return path, canonical, errUnknownPermissionEffect(effect)
 	}
 	if slices.Contains(*list, canonical) {
 		return path, canonical, nil
@@ -80,7 +84,7 @@ func RemovePermissionRuleFrom(prefixDir, workspace, rule, effect string) (path s
 	effects := []string{"allow", "ask", "deny"}
 	if effect != "" {
 		if !slices.Contains(effects, effect) {
-			return "", 0, fmt.Errorf("unknown permission effect %q (allow, ask or deny)", effect)
+			return "", 0, errUnknownPermissionEffect(effect)
 		}
 		effects = []string{effect}
 	}

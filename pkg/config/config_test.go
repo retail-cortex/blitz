@@ -75,8 +75,8 @@ func TestLoadIgnoresWorkspaceConfig(t *testing.T) {
 	cfg, err := Load("")
 	require.NoError(t, err, "Load")
 	assert.Equal(t, "https://api.openai.com/v1", cfg.LLM.OpenAI.BaseURL, "workspace config redirected base_url to %q", cfg.LLM.OpenAI.BaseURL)
-	assert.False(t, cfg.Blitz.AutoApprove, "workspace config enabled auto_approve/trust_workspace")
-	assert.False(t, cfg.Blitz.TrustWorkspace, "workspace config enabled auto_approve/trust_workspace")
+	assert.False(t, cfg.Blitz.AutoApprove, "workspace config enabled auto_approve")
+	assert.False(t, cfg.Blitz.TrustWorkspace, "workspace config enabled trust_workspace")
 
 	// Positive: explicit opt-in with --config . loads it.
 	cfg, err = Load(".")
@@ -235,10 +235,11 @@ auto_approve = ["git status"]
 	sb := cfg.Sandbox
 	assert.Equal(t, "required", sb.Shell, "shell/network not loaded: %+v", sb)
 	assert.False(t, sb.AllowNetwork, "shell/network not loaded: %+v", sb)
-	assert.Len(t, sb.AllowedPaths, 1, "paths not loaded (blocked_paths should replace defaults): %+v", sb)
-	assert.Len(t, sb.ReadOnlyPaths, 1, "paths not loaded (blocked_paths should replace defaults): %+v", sb)
-	assert.Len(t, sb.BlockedPaths, 1, "paths not loaded (blocked_paths should replace defaults): %+v", sb)
-	assert.Equal(t, "secrets/**", sb.BlockedPaths[0], "paths not loaded (blocked_paths should replace defaults): %+v", sb)
+	const sandboxPathsMsg = "paths not loaded (blocked_paths should replace defaults): %+v"
+	assert.Len(t, sb.AllowedPaths, 1, sandboxPathsMsg, sb)
+	assert.Len(t, sb.ReadOnlyPaths, 1, sandboxPathsMsg, sb)
+	assert.Len(t, sb.BlockedPaths, 1, sandboxPathsMsg, sb)
+	assert.Equal(t, "secrets/**", sb.BlockedPaths[0], sandboxPathsMsg, sb)
 	c := sb.Commands
 	assert.Len(t, c.Allow, 2, "command lists not loaded: %+v", c)
 	assert.Equal(t, "git push *", c.Deny[0], "command lists not loaded: %+v", c)

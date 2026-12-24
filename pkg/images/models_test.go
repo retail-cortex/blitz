@@ -36,6 +36,34 @@ func TestLookup(t *testing.T) {
 	assert.Equal(t, 1120, m.OutputTokens("9K"), "1K's when the size isn't known")
 	lite, _ := Lookup("gemini-3.1-flash-lite-image")
 	assert.Equal(t, 1120, lite.OutputTokens(""))
+	assert.Equal(t, 1120, lite.OutputTokens("4K"), "empty-key fallback when no 1K entry exists")
+}
+
+func TestModelPricingProviderAndOpenAILookup(t *testing.T) {
+	cases := []struct {
+		name         string
+		id           string
+		wantKind     string
+		wantProvider string
+		wantPerPic   bool
+		wantAssumed  bool
+	}{
+		{name: "gemini catalog", id: "gemini-nano-banana-2.1", wantKind: KindGemini, wantProvider: "gemini", wantPerPic: false, wantAssumed: false},
+		{name: "imagen catalog", id: "imagen-3.0-generate-002", wantKind: KindImagen, wantProvider: "gemini", wantPerPic: true, wantAssumed: false},
+		{name: "openai catalog", id: "openai/gpt-image-1", wantKind: KindOpenAI, wantProvider: "openai", wantPerPic: true, wantAssumed: true},
+		{name: "openai unknown gpt-image", id: "gpt-image-99", wantKind: KindOpenAI, wantProvider: "openai", wantPerPic: true, wantAssumed: true},
+		{name: "openai unknown dall-e", id: "dall-e-3", wantKind: KindOpenAI, wantProvider: "openai", wantPerPic: true, wantAssumed: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, ok := Lookup(tc.id)
+			require.True(t, ok)
+			assert.Equal(t, tc.wantKind, m.Kind)
+			assert.Equal(t, tc.wantProvider, m.ProviderOf())
+			assert.Equal(t, tc.wantPerPic, m.PricedPerPicture())
+			assert.Equal(t, tc.wantAssumed, m.Assumed)
+		})
+	}
 }
 
 // What a model doesn't take, said with what it does (PIC-62).

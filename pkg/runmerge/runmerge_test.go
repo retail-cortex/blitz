@@ -44,6 +44,7 @@ func write(t *testing.T, dir, name, body string) {
 // repo is a workspace's repository with a first commit, a clone of it,
 // and a run's branch there adding a recipe.
 func repo(t *testing.T) (bare, clone string) {
+	t.Helper()
 	root := t.TempDir()
 	bare, clone = filepath.Join(root, "ws.git"), filepath.Join(root, "clone")
 	must(t, gitIn(root), "init", "-q", "--bare", bare)

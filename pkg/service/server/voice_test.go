@@ -61,6 +61,65 @@ func serveVoice(t *testing.T) (pb.VoiceServiceClient, pb.ConfigServiceClient, *w
 	return pb.NewVoiceServiceClient(http.DefaultClient, srv.URL), pb.NewConfigServiceClient(http.DefaultClient, srv.URL), live
 }
 
+func nextVoiceEvent(t *testing.T, stream *connect.ServerStreamForClient[pb.ConverseResponse]) *pb.ConverseResponse {
+	t.Helper()
+	got := make(chan *pb.ConverseResponse, 1)
+	go func() {
+		if stream.Receive() {
+			got <- stream.Msg()
+		} else {
+			got <- nil
+		}
+	}()
+	select {
+	case m := <-got:
+		require.NotNil(t, m, "the stream ended: %v", stream.Err())
+		return m
+	case <-time.After(voiceWait):
+		t.Fatal("nothing on the stream")
+		return nil
+	}
+}
+
+func assertVoiceSendAndReceive(t *testing.T, ctx context.Context, voice pb.VoiceServiceClient, live *wirefake.Live, dir, voiceID string, stream *connect.ServerStreamForClient[pb.ConverseResponse]) {
+	t.Helper()
+	_, err := voice.SendVoice(ctx, connect.NewRequest(&pb.SendVoiceRequest{Workspace: dir, Id: voiceID, Audio: make([]byte, 640)}))
+	require.NoError(t, err)
+	live.Next("realtimeInput", voiceWait)
+	speaking := true
+	_, err = voice.SendVoice(ctx, connect.NewRequest(&pb.SendVoiceRequest{Workspace: dir, Id: voiceID, Speaking: &speaking}))
+	require.NoError(t, err)
+	_, err = voice.SendVoice(ctx, connect.NewRequest(&pb.SendVoiceRequest{Workspace: dir, Id: voiceID, Waiting: &pb.VoiceWaiting{ApprovalId: "ap1", Approval: "run make"}}))
+	require.NoError(t, err)
+	assert.Contains(t, fmt.Sprint(live.Next("clientContent", voiceWait)), "(the window shows it): run make.")
+
+	live.Call("c1", "run_task", map[string]any{"request": "Run the tests."}, voiceWait)
+	for m := nextVoiceEvent(t, stream); ; m = nextVoiceEvent(t, stream) {
+		if m.RunTask != "" {
+			assert.Equal(t, "Run the tests.", m.RunTask)
+			break
+		}
+	}
+	live.Say("On it.", []byte{1, 2})
+	var said, audio bool
+	for !said || !audio {
+		m := nextVoiceEvent(t, stream)
+		said = said || m.Said != nil && m.Said.Text == "On it."
+		audio = audio || len(m.Audio) > 0
+	}
+
+	for name, call := range map[string]func() error{
+		"unknown": func() error {
+			return unary(voice.SendVoice, &pb.SendVoiceRequest{Workspace: dir, Id: "nope", Audio: []byte{1}})
+		},
+		"another workspace": func() error {
+			return unary(voice.SendVoice, &pb.SendVoiceRequest{Workspace: t.TempDir(), Id: voiceID, Audio: []byte{1}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) { assert.Equal(t, "UNKNOWN_VOICE", reasonOf(call())) })
+	}
+}
+
 // The voice through the service (spec_063_voice VOX-30, VOX-31, VOX-02):
 // described off and not set up; refused while off; once on, one
 // conversation a workspace, its audio up by SendVoice and its events down
@@ -96,26 +155,7 @@ func TestVoiceService(t *testing.T) {
 	defer cancel()
 	stream, err := voice.Converse(streamCtx, connect.NewRequest(&pb.ConverseRequest{Workspace: dir, SessionId: "s"}))
 	require.NoError(t, err)
-	next := func() *pb.ConverseResponse {
-		t.Helper()
-		got := make(chan *pb.ConverseResponse, 1)
-		go func() {
-			if stream.Receive() {
-				got <- stream.Msg()
-			} else {
-				got <- nil
-			}
-		}()
-		select {
-		case m := <-got:
-			require.NotNil(t, m, "the stream ended: %v", stream.Err())
-			return m
-		case <-time.After(voiceWait):
-			t.Fatal("nothing on the stream")
-			return nil
-		}
-	}
-	started := next().Started
+	started := nextVoiceEvent(t, stream).Started
 	require.NotNil(t, started)
 	assert.Equal(t, "gemini-live-test", started.Model)
 	assert.Equal(t, "Kore", started.Voice)
@@ -125,45 +165,11 @@ func TestVoiceService(t *testing.T) {
 	err = streamErr(voice.Converse(ctx, connect.NewRequest(&pb.ConverseRequest{Workspace: dir, SessionId: "s"})))
 	assert.Equal(t, "VOICE_BUSY", reasonOf(err), "one a workspace")
 
-	_, err = voice.SendVoice(ctx, connect.NewRequest(&pb.SendVoiceRequest{Workspace: dir, Id: started.Id, Audio: make([]byte, 640)}))
-	require.NoError(t, err)
-	live.Next("realtimeInput", voiceWait)
-	speaking := true
-	_, err = voice.SendVoice(ctx, connect.NewRequest(&pb.SendVoiceRequest{Workspace: dir, Id: started.Id, Speaking: &speaking}))
-	require.NoError(t, err)
-	_, err = voice.SendVoice(ctx, connect.NewRequest(&pb.SendVoiceRequest{Workspace: dir, Id: started.Id, Waiting: &pb.VoiceWaiting{ApprovalId: "ap1", Approval: "run make"}}))
-	require.NoError(t, err)
-	assert.Contains(t, fmt.Sprint(live.Next("clientContent", voiceWait)), "(the window shows it): run make.")
-
-	live.Call("c1", "run_task", map[string]any{"request": "Run the tests."}, voiceWait)
-	for m := next(); ; m = next() {
-		if m.RunTask != "" {
-			assert.Equal(t, "Run the tests.", m.RunTask)
-			break
-		}
-	}
-	live.Say("On it.", []byte{1, 2})
-	var said, audio bool
-	for !said || !audio {
-		m := next()
-		said = said || m.Said != nil && m.Said.Text == "On it."
-		audio = audio || len(m.Audio) > 0
-	}
-
-	for name, call := range map[string]func() error{
-		"unknown": func() error {
-			return unary(voice.SendVoice, &pb.SendVoiceRequest{Workspace: dir, Id: "nope", Audio: []byte{1}})
-		},
-		"another workspace": func() error {
-			return unary(voice.SendVoice, &pb.SendVoiceRequest{Workspace: t.TempDir(), Id: started.Id, Audio: []byte{1}})
-		},
-	} {
-		t.Run(name, func(t *testing.T) { assert.Equal(t, "UNKNOWN_VOICE", reasonOf(call())) })
-	}
+	assertVoiceSendAndReceive(t, ctx, voice, live, dir, started.Id, stream)
 
 	_, err = cfg.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: "voice.enabled", Value: "false"}))
 	require.NoError(t, err)
-	for m := next(); ; m = next() {
+	for m := nextVoiceEvent(t, stream); ; m = nextVoiceEvent(t, stream) {
 		if m.Ended != "" {
 			assert.Equal(t, "off", m.Ended, "off at once")
 			break
@@ -267,13 +273,8 @@ func TestVoiceDescribeAndReasons(t *testing.T) {
 	}
 }
 
-// The cloud engine through the service (spec_063_voice VOX-70, VOX-74,
-// spec_064_personality PER-41): described with its settings, the locales
-// its voices speak and what it's missing (Google Cloud's sign-in, not
-// Gemini's); a personality's tuning saved, listed and described; a
-// sample said in the tuning the editor has, refused when the voices
-// can't speak it; and a conversation started says which engine it's on.
-func TestVoiceCloudEngine(t *testing.T) {
+func serveCloudVoice(t *testing.T) (pb.VoiceServiceClient, pb.ConfigServiceClient, *[]config.VoiceTuning) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("GEMINI_API_KEY", "")
@@ -304,7 +305,17 @@ func TestVoiceCloudEngine(t *testing.T) {
 	})
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { srv.Close(); s.Close() })
-	voice, cfg := pb.NewVoiceServiceClient(http.DefaultClient, srv.URL), pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+	return pb.NewVoiceServiceClient(http.DefaultClient, srv.URL), pb.NewConfigServiceClient(http.DefaultClient, srv.URL), &spoke
+}
+
+// The cloud engine through the service (spec_063_voice VOX-70, VOX-74,
+// spec_064_personality PER-41): described with its settings, the locales
+// its voices speak and what it's missing (Google Cloud's sign-in, not
+// Gemini's); a personality's tuning saved, listed and described; a
+// sample said in the tuning the editor has, refused when the voices
+// can't speak it; and a conversation started says which engine it's on.
+func TestVoiceCloudEngine(t *testing.T) {
+	voice, cfg, spoke := serveCloudVoice(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 
@@ -352,7 +363,7 @@ func TestVoiceCloudEngine(t *testing.T) {
 		{"as the workspace's personality tunes it", &pb.ConverseRequest{Workspace: dir, SampleVoice: "Puck"}, config.VoiceTuning{Locale: "en-GB", Speed: 0.9, Pitch: -2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			spoke = nil
+			*spoke = nil
 			sample, err := voice.Converse(ctx, connect.NewRequest(tc.req))
 			require.NoError(t, err)
 			require.True(t, sample.Receive(), "%v", sample.Err())
@@ -363,8 +374,8 @@ func TestVoiceCloudEngine(t *testing.T) {
 				ended += sample.Msg().Ended
 			}
 			assert.Equal(t, "summary", ended)
-			require.Len(t, spoke, 1)
-			assert.Equal(t, tc.want, spoke[0])
+			require.Len(t, *spoke, 1)
+			assert.Equal(t, tc.want, (*spoke)[0])
 		})
 	}
 }

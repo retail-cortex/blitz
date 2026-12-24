@@ -38,12 +38,19 @@ func mcpDir(prefixDir, workspace string) (string, error) {
 	return "", fmt.Errorf("no settings folder for the workspace %s", workspace)
 }
 
+func validateMCPServerSpec(s MCPServerConfig) error {
+	if s.Name == "" || (s.Command == "") == (s.URL == "") {
+		return errors.New("an MCP server needs a name and either a command or a URL")
+	}
+	return nil
+}
+
 // AddMCPServer appends s as a [[mcp.servers]] entry of the global settings
 // (prefixDir as for Load), or of a workspace's own. A server of the same
 // name in that file is refused.
 func AddMCPServer(prefixDir, workspace string, s MCPServerConfig) (string, error) {
-	if s.Name == "" || (s.Command == "") == (s.URL == "") {
-		return "", errors.New("an MCP server needs a name and either a command or a URL")
+	if err := validateMCPServerSpec(s); err != nil {
+		return "", err
 	}
 	dir, err := mcpDir(prefixDir, workspace)
 	if err != nil {
@@ -70,8 +77,8 @@ func AddMCPServer(prefixDir, workspace string, s MCPServerConfig) (string, error
 // rename), keeping its place in the file. The entry is written afresh, so
 // comments inside it are lost; the rest of the file is kept as it was.
 func ReplaceMCPServer(prefixDir, workspace, name string, s MCPServerConfig) (string, error) {
-	if s.Name == "" || (s.Command == "") == (s.URL == "") {
-		return "", errors.New("an MCP server needs a name and either a command or a URL")
+	if err := validateMCPServerSpec(s); err != nil {
+		return "", err
 	}
 	dir, err := mcpDir(prefixDir, workspace)
 	if err != nil {
@@ -260,33 +267,52 @@ func ScopeMCP(prefixDir, workspace string) (servers []MCPServerConfig, off []str
 func mcpBlock(doc, name string) (start, end int, ok bool) {
 	lines := strings.Split(doc, "\n")
 	for i := 0; i < len(lines); i++ {
-		m := tableRE.FindStringSubmatch(lines[i])
-		if m == nil || m[1] != "mcp.servers" || !strings.HasPrefix(strings.TrimSpace(lines[i]), "[[") {
+		if !isMCPServerHeader(lines[i]) {
 			continue
 		}
-		j := i + 1
-		for ; j < len(lines); j++ {
-			if n := tableRE.FindStringSubmatch(lines[j]); n != nil && !strings.HasPrefix(n[1], "mcp.servers.") {
-				break
-			}
-		}
-		var entry struct {
-			Name string `toml:"name"`
-		}
-		body := strings.Join(lines[i+1:j], "\n")
-		if cut := strings.Index(body, "\n["); cut >= 0 { // its sub-tables aren't needed
-			body = body[:cut]
-		}
-		if _, err := toml.Decode(body, &entry); err == nil && entry.Name == name {
-			// Trailing blank lines stay with the next entry.
-			for j > i+1 && strings.TrimSpace(lines[j-1]) == "" {
-				j--
-			}
-			return i, j, true
+		j := mcpBlockEnd(lines, i)
+		if mcpBlockName(lines[i+1:j]) == name {
+			return i, trimTrailingBlankLines(lines, i+1, j), true
 		}
 		i = j - 1
 	}
 	return 0, 0, false
+}
+
+func isMCPServerHeader(line string) bool {
+	m := tableRE.FindStringSubmatch(line)
+	return m != nil && m[1] == "mcp.servers" && strings.HasPrefix(strings.TrimSpace(line), "[[")
+}
+
+func mcpBlockEnd(lines []string, start int) int {
+	for j := start + 1; j < len(lines); j++ {
+		if n := tableRE.FindStringSubmatch(lines[j]); n != nil && !strings.HasPrefix(n[1], "mcp.servers.") {
+			return j
+		}
+	}
+	return len(lines)
+}
+
+func mcpBlockName(bodyLines []string) string {
+	body := strings.Join(bodyLines, "\n")
+	if cut := strings.Index(body, "\n["); cut >= 0 { // its sub-tables aren't needed
+		body = body[:cut]
+	}
+	var entry struct {
+		Name string `toml:"name"`
+	}
+	if _, err := toml.Decode(body, &entry); err != nil {
+		return ""
+	}
+	return entry.Name
+}
+
+func trimTrailingBlankLines(lines []string, minEnd, end int) int {
+	// Trailing blank lines stay with the next entry.
+	for end > minEnd && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	return end
 }
 
 // oneNamed checks that exactly one [[mcp.servers]] entry is named name.

@@ -6,7 +6,6 @@ package pagehost
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -101,15 +100,24 @@ func TestLinkDir(t *testing.T) {
 	}
 }
 
+// joinIfSet returns filepath.Join(base, rel), or "" when rel is empty.
+func joinIfSet(base, rel string) string {
+	if rel == "" {
+		return ""
+	}
+	return filepath.Join(base, rel)
+}
+
 func TestInstallCLI(t *testing.T) {
 	t.Setenv("ZDOTDIR", "")
 	tests := []struct {
 		name string
 		// setup prepares home and returns PATH.
-		setup   func(t *testing.T, home string) []string
-		link    string // relative to home ("" for none)
-		profile string // relative to home ("" for none)
-		err     string
+		setup     func(t *testing.T, home string) []string
+		link      string // relative to home ("" for none)
+		profile   string // relative to home ("" for none)
+		pointsCLI bool
+		err       string
 	}{
 		{
 			name: "a blitz on PATH already",
@@ -120,15 +128,17 @@ func TestInstallCLI(t *testing.T) {
 			link: "other/blitz",
 		},
 		{
-			name:  "~/.local/bin on PATH",
-			setup: func(t *testing.T, home string) []string { return []string{filepath.Join(home, ".local", "bin")} },
-			link:  ".local/bin/blitz",
+			name:      "~/.local/bin on PATH",
+			setup:     func(t *testing.T, home string) []string { return []string{filepath.Join(home, ".local", "bin")} },
+			link:      ".local/bin/blitz",
+			pointsCLI: true,
 		},
 		{
-			name:    "nothing on PATH",
-			setup:   func(t *testing.T, home string) []string { return []string{"/usr/bin"} },
-			link:    ".local/bin/blitz",
-			profile: ".zshrc",
+			name:      "nothing on PATH",
+			setup:     func(t *testing.T, home string) []string { return []string{"/usr/bin"} },
+			link:      ".local/bin/blitz",
+			profile:   ".zshrc",
+			pointsCLI: true,
 		},
 		{
 			name: "a link left by a moved app",
@@ -138,7 +148,8 @@ func TestInstallCLI(t *testing.T) {
 				require.NoError(t, os.Symlink("/gone/blitz", filepath.Join(dir, "blitz")))
 				return []string{dir}
 			},
-			link: ".local/bin/blitz",
+			link:      ".local/bin/blitz",
+			pointsCLI: true,
 		},
 		{
 			name: "the user's own file",
@@ -163,12 +174,8 @@ func TestInstallCLI(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, filepath.Join(home, tt.link), got.Link)
-			if tt.profile == "" {
-				assert.Empty(t, got.Profile)
-			} else {
-				assert.Equal(t, filepath.Join(home, tt.profile), got.Profile)
-			}
-			if !strings.HasPrefix(tt.link, "other/") {
+			assert.Equal(t, joinIfSet(home, tt.profile), got.Profile)
+			if tt.pointsCLI {
 				target, err := filepath.EvalSymlinks(got.Link)
 				require.NoError(t, err)
 				assert.Equal(t, cli, target)
@@ -177,52 +184,69 @@ func TestInstallCLI(t *testing.T) {
 	}
 }
 
+func makeBlitzLink(t *testing.T, dir, target string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.Symlink(target, filepath.Join(dir, "blitz")))
+}
+
+func assertReinstallResult(t *testing.T, home, cli string, got CLIInstall, wantLink string, wantRemoved []string) {
+	t.Helper()
+	assert.Equal(t, filepath.Join(home, wantLink), got.Link)
+	var removed []string
+	for _, r := range wantRemoved {
+		removed = append(removed, filepath.Join(home, r))
+	}
+	assert.Equal(t, removed, got.Removed)
+	for _, r := range removed {
+		if r != got.Link {
+			assert.NoFileExists(t, r)
+		}
+	}
+	target, err := filepath.EvalSymlinks(got.Link)
+	require.NoError(t, err)
+	assert.Equal(t, cli, target)
+	assert.NoFileExists(t, got.Link+".blitz-new")
+}
+
 // Reinstalling: dead blitz links come off PATH, the link the shell finds
 // is pointed at this app's, the user's own program is left alone, and with
 // none left it installs as InstallCLI does.
 func TestReinstallCLI(t *testing.T) {
 	t.Setenv("ZDOTDIR", "")
 	tests := []struct {
-		name string
-		// setup prepares home and returns PATH.
-		setup   func(t *testing.T, home string) []string
+		name    string
+		setup   func(t *testing.T, home, cli string) []string
 		link    string   // relative to home
 		removed []string // relative to home
 		err     string
 	}{
 		{
 			name: "another build's link",
-			setup: func(t *testing.T, home string) []string {
+			setup: func(t *testing.T, home, _ string) []string {
 				dir := filepath.Join(home, ".local", "bin")
-				old := program(t, filepath.Join(home, "old-build"), "blitz")
-				require.NoError(t, os.MkdirAll(dir, 0o755))
-				require.NoError(t, os.Symlink(old, filepath.Join(dir, "blitz")))
+				makeBlitzLink(t, dir, program(t, filepath.Join(home, "old-build"), "blitz"))
 				return []string{dir}
 			},
 			link: ".local/bin/blitz",
 		},
 		{
 			name: "dead links before it",
-			setup: func(t *testing.T, home string) []string {
+			setup: func(t *testing.T, home, _ string) []string {
 				dead := filepath.Join(home, "bin")
 				dir := filepath.Join(home, ".local", "bin")
-				old := program(t, filepath.Join(home, "old-build"), "blitz")
-				for _, d := range []string{dead, dir} {
-					require.NoError(t, os.MkdirAll(d, 0o755))
-				}
-				require.NoError(t, os.Symlink("/gone/bazel-bin/blitz", filepath.Join(dead, "blitz")))
-				require.NoError(t, os.Symlink(old, filepath.Join(dir, "blitz")))
-				return []string{dead, dir}
+				makeBlitzLink(t, dead, "/gone/bazel-bin/blitz")
+				makeBlitzLink(t, dir, program(t, filepath.Join(home, "old-build"), "blitz"))
+				return []string{"", dead, dir}
 			},
 			link:    ".local/bin/blitz",
 			removed: []string{"bin/blitz"},
 		},
 		{
 			name: "only a dead link",
-			setup: func(t *testing.T, home string) []string {
+			setup: func(t *testing.T, home, _ string) []string {
 				dir := filepath.Join(home, ".local", "bin")
-				require.NoError(t, os.MkdirAll(dir, 0o755))
-				require.NoError(t, os.Symlink("/gone/blitz", filepath.Join(dir, "blitz")))
+				makeBlitzLink(t, dir, "/gone/blitz")
 				return []string{dir}
 			},
 			link:    ".local/bin/blitz",
@@ -230,14 +254,16 @@ func TestReinstallCLI(t *testing.T) {
 		},
 		{
 			name: "already this app's",
-			setup: func(t *testing.T, home string) []string {
-				return []string{filepath.Join(home, ".local", "bin")}
+			setup: func(t *testing.T, home, cli string) []string {
+				dir := filepath.Join(home, ".local", "bin")
+				makeBlitzLink(t, dir, cli)
+				return []string{dir}
 			},
 			link: ".local/bin/blitz",
 		},
 		{
 			name: "the user's own program",
-			setup: func(t *testing.T, home string) []string {
+			setup: func(t *testing.T, home, _ string) []string {
 				program(t, filepath.Join(home, "tools"), "blitz")
 				return []string{filepath.Join(home, "tools")}
 			},
@@ -248,32 +274,14 @@ func TestReinstallCLI(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			home := t.TempDir()
 			cli := program(t, t.TempDir(), "blitz")
-			path := tt.setup(t, home)
-			if tt.name == "already this app's" {
-				require.NoError(t, os.MkdirAll(path[0], 0o755))
-				require.NoError(t, os.Symlink(cli, filepath.Join(path[0], "blitz")))
-			}
+			path := tt.setup(t, home, cli)
 			got, err := reinstallCLI(cli, home, "/bin/zsh", "linux", path)
 			if tt.err != "" {
 				assert.ErrorContains(t, err, tt.err)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, filepath.Join(home, tt.link), got.Link)
-			var removed []string
-			for _, r := range tt.removed {
-				removed = append(removed, filepath.Join(home, r))
-			}
-			assert.Equal(t, removed, got.Removed)
-			for _, r := range removed {
-				if r != got.Link {
-					assert.NoFileExists(t, r)
-				}
-			}
-			target, err := filepath.EvalSymlinks(got.Link)
-			require.NoError(t, err)
-			assert.Equal(t, cli, target)
-			assert.NoFileExists(t, got.Link+".blitz-new")
+			assertReinstallResult(t, home, cli, got, tt.link, tt.removed)
 		})
 	}
 }

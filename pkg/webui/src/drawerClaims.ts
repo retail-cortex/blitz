@@ -47,25 +47,31 @@ export class DrawerClaims {
     const prev = this.held;
     this.held = c;
     this.show(c.id);
-    if (prev) {
-      if (prev.dirty()) {
-        this.ask({
-          name: prev.name(),
-          discard: () => prev.close(),
-          keep: () => {
-            this.held = prev;
-            this.show(prev.id);
-            c.close();
-          },
-        });
-      } else prev.close();
+    this.replaceHeld(prev, c);
+    return () => this.release(c.id);
+  }
+
+  private replaceHeld(prev: Claim | null, next: Claim): void {
+    if (!prev) return;
+    if (!prev.dirty()) {
+      prev.close();
+      return;
     }
-    return () => {
-      if (this.held?.id === c.id) {
-        this.held = null;
-        this.show(null);
-      }
-    };
+    this.ask({
+      name: prev.name(),
+      discard: () => prev.close(),
+      keep: () => {
+        this.held = prev;
+        this.show(prev.id);
+        next.close();
+      },
+    });
+  }
+
+  private release(id: number): void {
+    if (this.held?.id !== id) return;
+    this.held = null;
+    this.show(null);
   }
 
   /** The user closes c (✕, Escape): asked first when it has unsaved changes. */

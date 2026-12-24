@@ -78,6 +78,46 @@ func gitIn(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
+func detectOtherHooks(ctx context.Context, top, hook, current string, ours, hasHookFile bool) (Result, bool) {
+	if current != "" && current != HooksDir {
+		return Result{Status: OtherHooks, Path: hook, Detail: "core.hooksPath is " + current}, true
+	}
+	for _, other := range []string{".husky", ".pre-commit-config.yaml", ".lefthook.yml", "lefthook.yml"} {
+		if _, err := os.Stat(filepath.Join(top, other)); err == nil {
+			return Result{Status: OtherHooks, Path: hook, Detail: other}, true
+		}
+	}
+	if !ours {
+		if gitDir, err := gitIn(ctx, top, "rev-parse", "--absolute-git-dir"); err == nil {
+			if info, err := os.Stat(filepath.Join(gitDir, "hooks", "pre-commit")); err == nil && info.Mode().IsRegular() {
+				return Result{Status: OtherHooks, Path: hook, Detail: filepath.Join(gitDir, "hooks", "pre-commit")}, true
+			}
+		}
+	}
+	// A hook of the repository's own is left alone; one Blitz wrote
+	// before is brought up to date.
+	if hasHookFile && !ours {
+		return Result{Status: OtherHooks, Path: hook, Detail: filepath.Join(HooksDir, "pre-commit")}, true
+	}
+	return Result{}, false
+}
+
+func writeHook(ctx context.Context, top, hook string) (Result, error) {
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		return Result{}, err
+	}
+	if err := os.WriteFile(hook, []byte(HookScript), 0o755); err != nil {
+		return Result{}, err
+	}
+	if err := os.Chmod(hook, 0o755); err != nil { // past the umask
+		return Result{}, err
+	}
+	if _, err := gitIn(ctx, top, "config", "--local", "core.hooksPath", HooksDir); err != nil {
+		return Result{}, err
+	}
+	return Result{Status: Installed, Path: hook}, nil
+}
+
 // Install puts the hook in the repository dir is in: .githooks/pre-commit
 // at its top and core.hooksPath in its own config. A repository with other
 // hooks is left as it is (OtherHooks).
@@ -93,37 +133,10 @@ func Install(ctx context.Context, dir string) (Result, error) {
 	if ours && string(data) == HookScript && current == HooksDir {
 		return Result{Status: Present, Path: hook}, nil
 	}
-	if current != "" && current != HooksDir {
-		return Result{Status: OtherHooks, Path: hook, Detail: "core.hooksPath is " + current}, nil
+	if res, ok := detectOtherHooks(ctx, top, hook, current, ours, readErr == nil); ok {
+		return res, nil
 	}
-	for _, other := range []string{".husky", ".pre-commit-config.yaml", ".lefthook.yml", "lefthook.yml"} {
-		if _, err := os.Stat(filepath.Join(top, other)); err == nil {
-			return Result{Status: OtherHooks, Path: hook, Detail: other}, nil
-		}
-	}
-	if gitDir, err := gitIn(ctx, top, "rev-parse", "--absolute-git-dir"); err == nil && !ours {
-		if info, err := os.Stat(filepath.Join(gitDir, "hooks", "pre-commit")); err == nil && info.Mode().IsRegular() {
-			return Result{Status: OtherHooks, Path: hook, Detail: filepath.Join(gitDir, "hooks", "pre-commit")}, nil
-		}
-	}
-	// A hook of the repository's own is left alone; one Blitz wrote
-	// before is brought up to date.
-	if readErr == nil && !ours {
-		return Result{Status: OtherHooks, Path: hook, Detail: filepath.Join(HooksDir, "pre-commit")}, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
-		return Result{}, err
-	}
-	if err := os.WriteFile(hook, []byte(HookScript), 0o755); err != nil {
-		return Result{}, err
-	}
-	if err := os.Chmod(hook, 0o755); err != nil { // past the umask
-		return Result{}, err
-	}
-	if _, err := gitIn(ctx, top, "config", "--local", "core.hooksPath", HooksDir); err != nil {
-		return Result{}, err
-	}
-	return Result{Status: Installed, Path: hook}, nil
+	return writeHook(ctx, top, hook)
 }
 
 // Staged is what the commit being made adds: each added, copied, changed

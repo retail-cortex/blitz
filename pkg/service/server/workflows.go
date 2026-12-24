@@ -81,57 +81,74 @@ func workflowOf(m *pb.WorkflowFile) (flows.Flow, []string) {
 	f := flows.Flow{Name: m.GetName(), Description: m.GetDescription(), Mode: m.GetMode(), Triggers: m.GetTriggers()}
 	var probs []string
 	for _, n := range m.GetNodes() {
-		fn := flows.Node{ID: n.GetId(), Type: n.GetType(), Title: n.GetTitle(), Position: flows.Position{X: n.GetX(), Y: n.GetY()}, Agent: n.GetAgent(), Skills: n.GetSkills(),
-			Instructions: n.GetInstructions(), Rules: n.GetRules(), Skill: n.GetSkill(), ScriptName: n.GetScript(), Args: n.GetArgs(), Path: n.GetPath(), Timeout: n.GetTimeout()}
-		for _, fl := range n.GetFields() {
-			fn.Fields = append(fn.Fields, flows.Field{Name: fl.GetName(), Type: fl.GetType(), Description: fl.GetDescription()})
-		}
-		if n.GetRetryAttempts() > 1 {
-			fn.Retry = &flows.Retry{Attempts: int(n.GetRetryAttempts()), Delay: n.GetRetryDelay()}
-		}
-		fn.Server, fn.Tool, fn.URL, fn.Method, fn.Body, fn.Connector = n.GetServer(), n.GetTool(), n.GetUrl(), n.GetMethod(), n.GetBody(), n.GetConnector()
-		fn.Workflow, fn.ForEach, fn.Concurrency = n.GetWorkflow(), n.GetForEach(), int(n.GetConcurrency())
-		fn.Wait, fn.Until = n.GetWait(), n.GetUntil()
-		fn.Connection, fn.SavedQuery, fn.SQL, fn.Describe, fn.Output = n.GetConnection(), n.GetSavedQuery(), n.GetSql(), n.GetDescribe(), n.GetOutput()
-		fn.ChunkRows, fn.MaxRows, fn.MaxBytes = int(n.GetChunkRows()), int(n.GetMaxRows()), int(n.GetMaxBytes())
-		fn.FailWhenCut, fn.AllowWrites, fn.MaxCost = n.GetFailWhenCut(), n.GetAllowWrites(), n.GetMaxCost()
-		if s := strings.TrimSpace(n.GetParamsJson()); s != "" {
-			if err := json.Unmarshal([]byte(s), &fn.Params); err != nil {
-				probs = append(probs, fmt.Sprintf("step %s: the parameters aren't a JSON array: %v", n.GetId(), err))
-			}
-		}
-		if s := strings.TrimSpace(n.GetFormJson()); s != "" {
-			fn.Form = &flows.Form{}
-			if err := json.Unmarshal([]byte(s), fn.Form); err != nil {
-				probs = append(probs, fmt.Sprintf("step %s: the form isn't A2UI JSON: %v", n.GetId(), err))
-			}
-		}
-		if s := strings.TrimSpace(n.GetArgumentsJson()); s != "" {
-			if err := json.Unmarshal([]byte(s), &fn.Arguments); err != nil {
-				probs = append(probs, fmt.Sprintf("step %s: the arguments aren't a JSON object: %v", n.GetId(), err))
-			}
-		}
-		if s := strings.TrimSpace(n.GetJsonBody()); s != "" {
-			if err := json.Unmarshal([]byte(s), &fn.JSON); err != nil {
-				probs = append(probs, fmt.Sprintf("step %s: the JSON body isn't JSON: %v", n.GetId(), err))
-			}
-		}
-		for _, p := range n.GetQuery() {
-			fn.Query = append(fn.Query, flows.Pair{Name: p.GetName(), Value: p.GetValue()})
-		}
-		for _, p := range n.GetHeaders() {
-			fn.Headers = append(fn.Headers, flows.Pair{Name: p.GetName(), Value: p.GetValue()})
-		}
-		if a := n.GetAuth(); a != nil && a.GetType() != "" {
-			fn.Auth = &flows.Auth{Type: a.GetType(), Token: a.GetToken(), Username: a.GetUsername(), Password: a.GetPassword(), Name: a.GetName(), Value: a.GetValue(), In: a.GetIn(),
-				TokenURL: a.GetTokenUrl(), ClientID: a.GetClientId(), ClientSecret: a.GetClientSecret(), Scopes: a.GetScopes(), Audience: a.GetAudience()}
-		}
+		fn, nodeProbs := flowNodeOf(n)
+		probs = append(probs, nodeProbs...)
 		f.Nodes = append(f.Nodes, fn)
 	}
 	for _, e := range m.GetEdges() {
 		f.Edges = append(f.Edges, flows.Edge{From: e.GetFrom(), To: e.GetTo(), When: e.GetWhen(), If: e.GetIf(), Default: e.GetDefault(), Error: e.GetError(), Label: e.GetLabel()})
 	}
 	return f, probs
+}
+
+func flowNodeOf(n *pb.FlowNode) (flows.Node, []string) {
+	fn := flows.Node{ID: n.GetId(), Type: n.GetType(), Title: n.GetTitle(), Position: flows.Position{X: n.GetX(), Y: n.GetY()}, Agent: n.GetAgent(), Skills: n.GetSkills(),
+		Instructions: n.GetInstructions(), Rules: n.GetRules(), Skill: n.GetSkill(), ScriptName: n.GetScript(), Args: n.GetArgs(), Path: n.GetPath(), Timeout: n.GetTimeout()}
+	for _, fl := range n.GetFields() {
+		fn.Fields = append(fn.Fields, flows.Field{Name: fl.GetName(), Type: fl.GetType(), Description: fl.GetDescription()})
+	}
+	if n.GetRetryAttempts() > 1 {
+		fn.Retry = &flows.Retry{Attempts: int(n.GetRetryAttempts()), Delay: n.GetRetryDelay()}
+	}
+	fn.Server, fn.Tool, fn.URL, fn.Method, fn.Body, fn.Connector = n.GetServer(), n.GetTool(), n.GetUrl(), n.GetMethod(), n.GetBody(), n.GetConnector()
+	fn.Workflow, fn.ForEach, fn.Concurrency = n.GetWorkflow(), n.GetForEach(), int(n.GetConcurrency())
+	fn.Wait, fn.Until = n.GetWait(), n.GetUntil()
+	fn.Connection, fn.SavedQuery, fn.SQL, fn.Describe, fn.Output = n.GetConnection(), n.GetSavedQuery(), n.GetSql(), n.GetDescribe(), n.GetOutput()
+	fn.ChunkRows, fn.MaxRows, fn.MaxBytes = int(n.GetChunkRows()), int(n.GetMaxRows()), int(n.GetMaxBytes())
+	fn.FailWhenCut, fn.AllowWrites, fn.MaxCost = n.GetFailWhenCut(), n.GetAllowWrites(), n.GetMaxCost()
+	probs := decodeFlowNodeJSON(n, &fn)
+	for _, p := range n.GetQuery() {
+		fn.Query = append(fn.Query, flows.Pair{Name: p.GetName(), Value: p.GetValue()})
+	}
+	for _, p := range n.GetHeaders() {
+		fn.Headers = append(fn.Headers, flows.Pair{Name: p.GetName(), Value: p.GetValue()})
+	}
+	if a := n.GetAuth(); a != nil && a.GetType() != "" {
+		fn.Auth = &flows.Auth{Type: a.GetType(), Token: a.GetToken(), Username: a.GetUsername(), Password: a.GetPassword(), Name: a.GetName(), Value: a.GetValue(), In: a.GetIn(),
+			TokenURL: a.GetTokenUrl(), ClientID: a.GetClientId(), ClientSecret: a.GetClientSecret(), Scopes: a.GetScopes(), Audience: a.GetAudience()}
+	}
+	return fn, probs
+}
+
+func decodeFlowNodeJSON(n *pb.FlowNode, fn *flows.Node) []string {
+	var probs []string
+	if msg := unmarshalFlowJSON(n.GetId(), n.GetParamsJson(), "the parameters aren't a JSON array", &fn.Params); msg != "" {
+		probs = append(probs, msg)
+	}
+	if s := strings.TrimSpace(n.GetFormJson()); s != "" {
+		fn.Form = &flows.Form{}
+		if err := json.Unmarshal([]byte(s), fn.Form); err != nil {
+			probs = append(probs, fmt.Sprintf("step %s: the form isn't A2UI JSON: %v", n.GetId(), err))
+		}
+	}
+	if msg := unmarshalFlowJSON(n.GetId(), n.GetArgumentsJson(), "the arguments aren't a JSON object", &fn.Arguments); msg != "" {
+		probs = append(probs, msg)
+	}
+	if msg := unmarshalFlowJSON(n.GetId(), n.GetJsonBody(), "the JSON body isn't JSON", &fn.JSON); msg != "" {
+		probs = append(probs, msg)
+	}
+	return probs
+}
+
+func unmarshalFlowJSON(stepID, raw, label string, dst any) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if err := json.Unmarshal([]byte(s), dst); err != nil {
+		return fmt.Sprintf("step %s: %s: %v", stepID, label, err)
+	}
+	return ""
 }
 
 func (h workspaceService) ListWorkflows(ctx context.Context, r req[pb.ListWorkflowsRequest]) (*connect.Response[pb.ListWorkflowsResponse], error) {

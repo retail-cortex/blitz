@@ -206,27 +206,20 @@ func TestSessionSkillsOf(t *testing.T) {
 	}, got.Skills)
 }
 
-func TestReasoningOf(t *testing.T) {
-	assert.Equal(t, api.Reasoning{}, reasoningOf(nil))
-
-	start := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+func sampleReasoningPB(t *testing.T, start time.Time) *pb.GetReasoningResponse {
+	t.Helper()
 	args, err := structpb.NewStruct(map[string]any{"skill_name": "go"})
 	require.NoError(t, err)
 	res, err := structpb.NewStruct(map[string]any{"ok": true})
 	require.NoError(t, err)
 	pbUsage := &pb.Usage{Calls: 2, Input: 100, Output: 50, CostUsd: 0.02, Priced: true}
-
-	got := reasoningOf(&pb.GetReasoningResponse{
-		Turn:   -1,
-		Global: true,
-		Cut:    true,
-		Turns: []*pb.ReasoningTurn{
-			{
-				Index: 0, Prompt: "fix tests", Start: timestamppb.New(start),
-				Calls: 2, Thoughts: 1, Usage: pbUsage,
-				Skills: 1, SkillNames: []string{"go"}, Tiers: []string{"mid", "frontier"},
-			},
-		},
+	return &pb.GetReasoningResponse{
+		Turn: -1, Global: true, Cut: true,
+		Turns: []*pb.ReasoningTurn{{
+			Index: 0, Prompt: "fix tests", Start: timestamppb.New(start),
+			Calls: 2, Thoughts: 1, Usage: pbUsage,
+			Skills: 1, SkillNames: []string{"go"}, Tiers: []string{"mid", "frontier"},
+		}},
 		Nodes: []*pb.ReasoningNode{
 			{
 				Id: "n0", Parent: "n_call", Kind: api.NodeSkill, TurnIndex: 1,
@@ -241,34 +234,30 @@ func TestReasoningOf(t *testing.T) {
 				Tier: "frontier", Effort: "high", Escalated: true, RoutingNote: "escalated after 2 failures",
 			},
 		},
-		Skills: []*pb.ReasoningSkillSummary{
-			{
-				Name: "go", SkillType: 3, AppliedType: 2, Meta: true,
-				Activations: 1, Mentions: 2, Commands: 1,
-				RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 1, Failures: 1,
-				Agents: []string{"coder"}, Turns: []int32{0, 1},
-				CallsAfter: 3, FailuresAfter: 1, CostAfterUsd: 0.05,
-			},
-		},
+		Skills: []*pb.ReasoningSkillSummary{{
+			Name: "go", SkillType: 3, AppliedType: 2, Meta: true,
+			Activations: 1, Mentions: 2, Commands: 1,
+			RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 1, Failures: 1,
+			Agents: []string{"coder"}, Turns: []int32{0, 1},
+			CallsAfter: 3, FailuresAfter: 1, CostAfterUsd: 0.05,
+		}},
 		Routing: &pb.ReasoningRoutingSummary{
 			ByTier:             []*pb.TierUsage{{Tier: "mid", Usage: pbUsage}},
 			Escalations:        1,
 			Fallbacks:          2,
 			DynamicEffortCalls: 3,
 		},
-	})
+	}
+}
 
+func sampleReasoningWant(start time.Time) api.Reasoning {
 	wantUsage := api.Usage{Calls: 2, Input: 100, Output: 50, CostUSD: 0.02, Priced: true}
-	assert.Equal(t, api.Reasoning{
-		Turn:   -1,
-		Global: true,
-		Cut:    true,
-		Turns: []api.ReasoningTurn{
-			{
-				Index: 0, Prompt: "fix tests", Start: start, Calls: 2, Thoughts: 1, Usage: wantUsage,
-				Skills: 1, SkillNames: []string{"go"}, Tiers: []string{"mid", "frontier"},
-			},
-		},
+	return api.Reasoning{
+		Turn: -1, Global: true, Cut: true,
+		Turns: []api.ReasoningTurn{{
+			Index: 0, Prompt: "fix tests", Start: start, Calls: 2, Thoughts: 1, Usage: wantUsage,
+			Skills: 1, SkillNames: []string{"go"}, Tiers: []string{"mid", "frontier"},
+		}},
 		Nodes: []api.ReasoningNode{
 			{
 				ID: "n0", Parent: "n_call", Kind: api.NodeSkill, TurnIndex: 1,
@@ -284,20 +273,26 @@ func TestReasoningOf(t *testing.T) {
 				Tier: "frontier", Effort: "high", Escalated: true, RoutingNote: "escalated after 2 failures",
 			},
 		},
-		Skills: []api.ReasoningSkillSummary{
-			{
-				Name: "go", SkillType: 3, AppliedType: 2, Meta: true,
-				Activations: 1, Mentions: 2, Commands: 1,
-				RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 1, Failures: 1,
-				Agents: []string{"coder"}, Turns: []int{0, 1},
-				CallsAfter: 3, FailuresAfter: 1, CostAfterUSD: 0.05,
-			},
-		},
+		Skills: []api.ReasoningSkillSummary{{
+			Name: "go", SkillType: 3, AppliedType: 2, Meta: true,
+			Activations: 1, Mentions: 2, Commands: 1,
+			RefsAvailable: 4, RefsRead: 2, ScriptsAvailable: 1, ScriptsRun: 1, Failures: 1,
+			Agents: []string{"coder"}, Turns: []int{0, 1},
+			CallsAfter: 3, FailuresAfter: 1, CostAfterUSD: 0.05,
+		}},
 		Routing: api.ReasoningRoutingSummary{
 			ByTier:             []api.TierUsage{{Tier: "mid", Usage: wantUsage}},
 			Escalations:        1,
 			Fallbacks:          2,
 			DynamicEffortCalls: 3,
 		},
-	}, got)
+	}
+}
+
+func TestReasoningOf(t *testing.T) {
+	assert.Equal(t, api.Reasoning{}, reasoningOf(nil))
+
+	start := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	got := reasoningOf(sampleReasoningPB(t, start))
+	assert.Equal(t, sampleReasoningWant(start), got)
 }

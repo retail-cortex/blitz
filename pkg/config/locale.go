@@ -81,20 +81,7 @@ func editConfigFile(dir string, edit func(doc string) string, verify func(map[st
 func setTOMLKey(doc, table, key, value string) string {
 	lines := strings.Split(doc, "\n")
 	line := key + " = " + value
-	start, end := -1, len(lines)
-	for i, l := range lines {
-		m := tableRE.FindStringSubmatch(l)
-		if m == nil {
-			continue
-		}
-		if start >= 0 {
-			end = i
-			break
-		}
-		if m[1] == table && !strings.HasPrefix(strings.TrimSpace(l), "[[") {
-			start = i
-		}
-	}
+	start, end := findTOMLTable(lines, table)
 	if start < 0 {
 		doc = strings.TrimRight(doc, "\n")
 		if doc != "" {
@@ -102,19 +89,8 @@ func setTOMLKey(doc, table, key, value string) string {
 		}
 		return doc + "[" + table + "]\n" + line + "\n"
 	}
-	keyRE := regexp.MustCompile(`^(\s*)` + regexp.QuoteMeta(key) + `\s*=`)
-	for i := start + 1; i < end; i++ {
-		if m := keyRE.FindStringSubmatch(lines[i]); m != nil {
-			endLine := tomlValueEndLine(lines, i)
-			comment := ""
-			if endLine == i {
-				if j := commentStart(lines[i]); j >= 0 {
-					comment = "   " + lines[i][j:]
-				}
-			}
-			lines = slices.Replace(lines, i, endLine+1, m[1]+line+comment)
-			return strings.Join(lines, "\n")
-		}
+	if updated, ok := replaceTOMLKeyLine(lines, start, end, key, line); ok {
+		return updated
 	}
 	// Insert after the table's last non-blank line.
 	at := end
@@ -123,6 +99,43 @@ func setTOMLKey(doc, table, key, value string) string {
 	}
 	lines = append(lines[:at], append([]string{line}, lines[at:]...)...)
 	return strings.Join(lines, "\n")
+}
+
+func findTOMLTable(lines []string, table string) (start, end int) {
+	start, end = -1, len(lines)
+	for i, l := range lines {
+		m := tableRE.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		if start >= 0 {
+			return start, i
+		}
+		if m[1] == table && !strings.HasPrefix(strings.TrimSpace(l), "[[") {
+			start = i
+		}
+	}
+	return start, end
+}
+
+func replaceTOMLKeyLine(lines []string, start, end int, key, line string) (string, bool) {
+	keyRE := regexp.MustCompile(`^(\s*)` + regexp.QuoteMeta(key) + `\s*=`)
+	for i := start + 1; i < end; i++ {
+		m := keyRE.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		endLine := tomlValueEndLine(lines, i)
+		comment := ""
+		if endLine == i {
+			if j := commentStart(lines[i]); j >= 0 {
+				comment = "   " + lines[i][j:]
+			}
+		}
+		lines = slices.Replace(lines, i, endLine+1, m[1]+line+comment)
+		return strings.Join(lines, "\n"), true
+	}
+	return "", false
 }
 
 // tomlValueEndLine returns the 0-based index of the closing line for the TOML
@@ -158,31 +171,43 @@ func scanTOMLLine(line string, i int, quote string, depth int) (string, int) {
 			i, quote = consumeQuotedTOML(line, i, quote)
 			continue
 		}
-		switch {
-		case line[i] == '#':
+		if line[i] == '#' {
 			return "", depth
-		case strings.HasPrefix(line[i:], `"""`):
-			quote = `"""`
-			i += 3
-		case strings.HasPrefix(line[i:], `'''`):
-			quote = `'''`
-			i += 3
-		case line[i] == '"' || line[i] == '\'':
-			quote = line[i : i+1]
-			i++
-		case line[i] == '[' || line[i] == '{':
-			depth++
-			i++
-		case line[i] == ']' || line[i] == '}':
-			if depth > 0 {
-				depth--
-			}
-			i++
-		default:
-			i++
 		}
+		if q := openingTOMLQuote(line[i:]); q != "" {
+			quote = q
+			i += len(q)
+			continue
+		}
+		depth = adjustTOMLDepth(line[i], depth)
+		i++
 	}
 	return quote, depth
+}
+
+func openingTOMLQuote(rest string) string {
+	switch {
+	case strings.HasPrefix(rest, `"""`):
+		return `"""`
+	case strings.HasPrefix(rest, `'''`):
+		return `'''`
+	case rest[0] == '"' || rest[0] == '\'':
+		return rest[:1]
+	default:
+		return ""
+	}
+}
+
+func adjustTOMLDepth(b byte, depth int) int {
+	switch b {
+	case '[', '{':
+		return depth + 1
+	case ']', '}':
+		if depth > 0 {
+			return depth - 1
+		}
+	}
+	return depth
 }
 
 func consumeQuotedTOML(line string, i int, quote string) (int, string) {

@@ -37,17 +37,25 @@ func TestVerifyEntity(t *testing.T) {
 	vs, err := ca.NewVirtualSigstore()
 	require.NoError(t, err)
 	sums := []byte("abc  blitz_0.6.6_darwin_arm64.tar.gz\n")
+	expectVerified := func(t *testing.T, err error) {
+		t.Helper()
+		assert.NoError(t, err)
+	}
+	expectRejected := func(t *testing.T, err error) {
+		t.Helper()
+		assert.ErrorContains(t, err, "doesn't verify")
+	}
 	for _, tc := range []struct {
 		name, identity, issuer string
 		artifact               []byte
-		ok                     bool
+		check                  func(t *testing.T, err error)
 	}{
-		{"the release workflow", workflow, SignerIssuer, sums, true},
-		{"other checksums", workflow, SignerIssuer, []byte("tampered"), false},
-		{"another workflow", "https://github.com/retail-cortex/blitz/.github/workflows/ci.yml@refs/heads/main", SignerIssuer, sums, false},
-		{"a branch, not a tag", "https://github.com/retail-cortex/blitz/.github/workflows/release.yml@refs/heads/main", SignerIssuer, sums, false},
-		{"another repository", "https://github.com/someone/blitz/.github/workflows/release.yml@refs/tags/v0.6.6", SignerIssuer, sums, false},
-		{"another issuer", workflow, "https://accounts.google.com", sums, false},
+		{"the release workflow", workflow, SignerIssuer, sums, expectVerified},
+		{"other checksums", workflow, SignerIssuer, []byte("tampered"), expectRejected},
+		{"another workflow", "https://github.com/retail-cortex/blitz/.github/workflows/ci.yml@refs/heads/main", SignerIssuer, sums, expectRejected},
+		{"a branch, not a tag", "https://github.com/retail-cortex/blitz/.github/workflows/release.yml@refs/heads/main", SignerIssuer, sums, expectRejected},
+		{"another repository", "https://github.com/someone/blitz/.github/workflows/release.yml@refs/tags/v0.6.6", SignerIssuer, sums, expectRejected},
+		{"another issuer", workflow, "https://accounts.google.com", sums, expectRejected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entity, err := vs.Sign(tc.identity, tc.issuer, sums)
@@ -55,11 +63,7 @@ func TestVerifyEntity(t *testing.T) {
 			// The virtual CA's certificates have no SCTs: the rest of what a
 			// release's signature must have.
 			err = verifyEntity(vs, entity, bytes.NewReader(tc.artifact), verify.WithTransparencyLog(1), verify.WithObserverTimestamps(1))
-			if tc.ok {
-				assert.NoError(t, err)
-			} else {
-				assert.ErrorContains(t, err, "doesn't verify")
-			}
+			tc.check(t, err)
 		})
 	}
 }
@@ -100,4 +104,22 @@ func TestVerifySignatureRefusesAnotherIdentity(t *testing.T) {
 	bundle, err := os.ReadFile(filepath.Join("testdata", "bundle-v0.3.sigstore.json"))
 	require.NoError(t, err)
 	assert.ErrorContains(t, VerifySignature(context.Background(), strings.NewReader("x"), bundle, ""), "doesn't verify")
+}
+
+func TestVerifyEdgeCases(t *testing.T) {
+	t.Run("verifyEntity rejects empty verifier options", func(t *testing.T) {
+		vs, err := ca.NewVirtualSigstore()
+		require.NoError(t, err)
+		entity, err := vs.Sign(workflow, SignerIssuer, []byte("sums"))
+		require.NoError(t, err)
+		assert.Error(t, verifyEntity(vs, entity, strings.NewReader("sums")))
+	})
+	t.Run("TrustedRoot fails on unwritable cache path", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		_, err := TrustedRoot(ctx, filepath.Join(blockingFile, "cache"))
+		assert.Error(t, err)
+	})
 }

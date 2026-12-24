@@ -65,24 +65,20 @@ func TestSecretRedactorLaterKeys(t *testing.T) {
 	}
 	RememberSecrets(later)
 	cases := []struct {
-		value  string
-		masked bool
+		value string
+		check func(assert.TestingT, any, any, ...any) bool
 	}{
-		{"later-openai-key-Zq81", true},
-		{"later-azure-key-Hk27x", true},
-		{"later-search-key-Pp55", true},
-		{"later-mcp-token-Ww90", true},
-		{"later-bearer-Rr33", true},
-		{"/srv/plain-folder", false},
-		{"application/json", false},
+		{"later-openai-key-Zq81", assert.NotContains},
+		{"later-azure-key-Hk27x", assert.NotContains},
+		{"later-search-key-Pp55", assert.NotContains},
+		{"later-mcp-token-Ww90", assert.NotContains},
+		{"later-bearer-Rr33", assert.NotContains},
+		{"/srv/plain-folder", assert.Contains},
+		{"application/json", assert.Contains},
 	}
 	for _, tc := range cases {
 		t.Run(tc.value, func(t *testing.T) {
-			if tc.masked {
-				assert.NotContains(t, early.String("x "+tc.value), tc.value)
-			} else {
-				assert.Contains(t, early.String("x "+tc.value), tc.value)
-			}
+			tc.check(t, early.String("x "+tc.value), tc.value)
 		})
 	}
 }

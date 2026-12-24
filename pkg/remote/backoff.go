@@ -5,20 +5,11 @@ package remote
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"errors"
-	"fmt"
 	"math"
 	"math/rand/v2"
 	"net"
-	"net/http"
-	"slices"
-	"strings"
 	"sync"
 	"time"
-
-	"connectrpc.com/connect"
 )
 
 const (
@@ -37,118 +28,27 @@ const (
 	DefaultWakeCooldown = 3 * time.Second
 )
 
-var (
-	// ErrAuthRejected marks a permanent authentication/authorization failure
-	// (401/403/invalid Slack token) that must stop retries immediately (Implements: REM-03).
-	ErrAuthRejected = errors.New("remote authentication rejected")
-	// ErrCertRevoked marks a revoked client or server TLS certificate that must
-	// stop retries immediately (Implements: REM-03).
-	ErrCertRevoked = errors.New("remote certificate revoked")
-)
-
-// HTTPStatusError records an HTTP failure status for permanent-error detection.
-type HTTPStatusError struct {
-	StatusCode int
-	Body       string
+// BackoffHooks provides optional lifecycle callbacks for RunWithBackoff.
+// Any nil callback is ignored.
+type BackoffHooks struct {
+	// OnRetry is invoked after a transient failure, immediately before
+	// sleeping for delay ahead of the next reconnection attempt.
+	OnRetry func(attempt int, delay time.Duration, err error)
+	// OnPermanentError is invoked when RunWithBackoff stops immediately due to
+	// an error classified as permanent by IsPermanentError.
+	OnPermanentError func(err error)
 }
 
-// Error formats the HTTP status code and optional body summary.
-func (e *HTTPStatusError) Error() string {
-	if e.Body != "" {
-		return fmt.Sprintf("http %d: %s", e.StatusCode, e.Body)
+func (h BackoffHooks) notifyRetry(attempt int, delay time.Duration, err error) {
+	if h.OnRetry != nil {
+		h.OnRetry(attempt, delay, err)
 	}
-	return fmt.Sprintf("http %d", e.StatusCode)
 }
 
-// StreamState describes the live connectivity state of a remote transport (Implements: REM-03).
-type StreamState string
-
-const (
-	// StateDisabled indicates remote control is not enabled.
-	StateDisabled StreamState = "disabled"
-	// StateConnecting indicates an outbound dial or handshake is in progress.
-	StateConnecting StreamState = "connecting"
-	// StateConnected indicates the remote transport is live.
-	StateConnected StreamState = "connected"
-	// StateReconnecting indicates the transport is waiting on exponential backoff.
-	StateReconnecting StreamState = "reconnecting"
-	// StateOffline indicates the host appears offline and dialing is paused.
-	StateOffline StreamState = "offline"
-	// StateStopped indicates the transport stopped (clean shutdown or permanent error).
-	StateStopped StreamState = "stopped"
-)
-
-// StreamStatus captures a snapshot of one transport's connection health (Implements: REM-03).
-type StreamStatus struct {
-	Transport       string      `json:"transport"`
-	State           StreamState `json:"state"`
-	Attempt         int         `json:"attempt"`
-	NextRetryAt     time.Time   `json:"next_retry_at,omitempty"`
-	LastConnectedAt time.Time   `json:"last_connected_at,omitempty"`
-	LastError       string      `json:"last_error,omitempty"`
-	PermanentError  bool        `json:"permanent_error,omitempty"`
-	UpdatedAt       time.Time   `json:"updated_at"`
-}
-
-// BridgeStatus summarizes all active remote-control transports for blitzd,
-// blitz-tray, and Desktop Studio (Implements: REM-03).
-type BridgeStatus struct {
-	State      StreamState    `json:"state"`
-	Detail     string         `json:"detail,omitempty"`
-	Transports []StreamStatus `json:"transports,omitempty"`
-}
-
-// IsPermanentError reports whether err must immediately stop reconnection loops
-// with zero retries: 401, 403, revoked-cert, or permanent auth errors (Implements: REM-03).
-func IsPermanentError(err error) bool {
-	if err == nil {
-		return false
+func (h BackoffHooks) notifyPermanentError(err error) {
+	if h.OnPermanentError != nil {
+		h.OnPermanentError(err)
 	}
-	if errors.Is(err, ErrUnauthenticated) ||
-		errors.Is(err, ErrForbidden) ||
-		errors.Is(err, ErrAuthRejected) ||
-		errors.Is(err, ErrCertRevoked) {
-		return true
-	}
-	var httpErr *HTTPStatusError
-	if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusUnauthorized || httpErr.StatusCode == http.StatusForbidden) {
-		return true
-	}
-	switch connect.CodeOf(err) {
-	case connect.CodeUnauthenticated, connect.CodePermissionDenied:
-		return true
-	}
-	var unknownAuth x509.UnknownAuthorityError
-	var certInvalid x509.CertificateInvalidError
-	var alertErr tls.AlertError
-	if errors.As(err, &unknownAuth) || errors.As(err, &certInvalid) {
-		return true
-	}
-	if errors.As(err, &alertErr) {
-		// TLS alerts: bad certificate (42), certificate revoked (44),
-		// certificate expired (45), unknown CA (48), access denied (49).
-		switch uint8(alertErr) {
-		case 42, 44, 45, 48, 49:
-			return true
-		}
-	}
-	msg := strings.ToLower(err.Error())
-	for _, needle := range []string{
-		"certificate revoked",
-		"cert revoked",
-		"bad certificate",
-		"unknown certificate authority",
-		"invalid_auth",
-		"token_revoked",
-		"account_inactive",
-		"not_authed",
-		"missing_scope",
-	} {
-		if strings.Contains(msg, needle) {
-			return true
-		}
-	}
-	return false
 }
 
 // BackoffConfig configures connectivity- and sleep-aware exponential backoff
@@ -168,6 +68,9 @@ type BackoffConfig struct {
 	Online      func(ctx context.Context) bool
 	SleepCheck  func() bool // optional explicit wake-from-sleep probe
 	OnState     func(StreamStatus)
+
+	// Hooks provides optional lifecycle callbacks for retries and permanent errors.
+	Hooks BackoffHooks
 }
 
 // Normalized returns a copy of c with defaults applied for unset fields.
@@ -332,223 +235,172 @@ func RunWithBackoff(
 	cfg BackoffConfig,
 	connectFn func(ctx context.Context, markConnected func()) error,
 ) error {
-	cfg = cfg.Normalized()
-	detector := NewSleepDetector(cfg.SleepJumpThreshold, cfg.Now())
-	var status StreamStatus
-	status.Transport = transport
-	emit := func(st StreamStatus) {
-		st.Transport = transport
-		st.UpdatedAt = cfg.Now()
-		status = st
-		if cfg.OnState != nil {
-			cfg.OnState(st)
-		}
+	norm := cfg.Normalized()
+	loop := &backoffLoop{
+		transport: transport,
+		cfg:       norm,
+		detector:  NewSleepDetector(norm.SleepJumpThreshold, norm.Now()),
+		status:    StreamStatus{Transport: transport},
 	}
-
-	attempt := 0
 	for {
-		if err := ctx.Err(); err != nil {
-			emit(StreamStatus{State: StateStopped, LastConnectedAt: status.LastConnectedAt})
+		done, err := loop.step(ctx, connectFn)
+		if done {
 			return err
 		}
+	}
+}
 
-		// Detect laptop sleep/wake and settle before dialing (REM-03).
-		woke := detector.Check(cfg.Now()) || (cfg.SleepCheck != nil && cfg.SleepCheck())
-		if woke {
-			attempt = 0
-			cooldown := cfg.WakeCooldown
-			if cooldown == 0 {
-				cooldown = DefaultWakeCooldown
-			}
-			emit(StreamStatus{
-				State:           StateReconnecting,
-				Attempt:         0,
-				NextRetryAt:     cfg.Now().Add(cooldown),
-				LastConnectedAt: status.LastConnectedAt,
-				LastError:       "system woke from sleep",
-			})
-			if err := cfg.Sleep(ctx, cooldown); err != nil {
-				emit(StreamStatus{State: StateStopped, LastConnectedAt: status.LastConnectedAt})
-				return err
-			}
-			continue
-		}
+type backoffLoop struct {
+	transport string
+	cfg       BackoffConfig
+	detector  *SleepDetector
+	status    StreamStatus
+	attempt   int
+}
 
-		// Pause when offline instead of causing dial storms (REM-03).
-		if !cfg.Online(ctx) {
-			delay := cfg.FullJitterDelay(attempt)
-			if delay < cfg.Base {
-				delay = cfg.Base
-			}
-			emit(StreamStatus{
-				State:           StateOffline,
-				Attempt:         attempt,
-				NextRetryAt:     cfg.Now().Add(delay),
-				LastConnectedAt: status.LastConnectedAt,
-				LastError:       "network offline",
-			})
-			attempt++
-			if err := cfg.Sleep(ctx, delay); err != nil {
-				emit(StreamStatus{State: StateStopped, LastConnectedAt: status.LastConnectedAt})
-				return err
-			}
-			continue
-		}
+func (l *backoffLoop) emit(st StreamStatus) {
+	st.Transport = l.transport
+	st.UpdatedAt = l.cfg.Now()
+	l.status = st
+	if l.cfg.OnState != nil {
+		l.cfg.OnState(st)
+	}
+}
 
-		emit(StreamStatus{
-			State:           StateConnecting,
-			Attempt:         attempt,
-			LastConnectedAt: status.LastConnectedAt,
+func (l *backoffLoop) emitStopped() {
+	l.emit(StreamStatus{State: StateStopped, LastConnectedAt: l.status.LastConnectedAt})
+}
+
+func (l *backoffLoop) wokeFromSleep() bool {
+	return l.detector.Check(l.cfg.Now()) || (l.cfg.SleepCheck != nil && l.cfg.SleepCheck())
+}
+
+func (l *backoffLoop) wakeCooldown() time.Duration {
+	if l.cfg.WakeCooldown > 0 {
+		return l.cfg.WakeCooldown
+	}
+	return DefaultWakeCooldown
+}
+
+func (l *backoffLoop) waitWakeCooldown(ctx context.Context, disconnectErr error) (bool, error) {
+	l.attempt = 0
+	cooldown := l.wakeCooldown()
+	l.emit(StreamStatus{
+		State:           StateReconnecting,
+		Attempt:         0,
+		NextRetryAt:     l.cfg.Now().Add(cooldown),
+		LastConnectedAt: l.status.LastConnectedAt,
+		LastError:       "system woke from sleep",
+	})
+	if disconnectErr != nil {
+		l.cfg.Hooks.notifyRetry(0, cooldown, disconnectErr)
+	}
+	if err := l.cfg.Sleep(ctx, cooldown); err != nil {
+		l.emitStopped()
+		return true, err
+	}
+	return false, nil
+}
+
+func (l *backoffLoop) waitOffline(ctx context.Context) (bool, error) {
+	delay := max(l.cfg.FullJitterDelay(l.attempt), l.cfg.Base)
+	l.emit(StreamStatus{
+		State:           StateOffline,
+		Attempt:         l.attempt,
+		NextRetryAt:     l.cfg.Now().Add(delay),
+		LastConnectedAt: l.status.LastConnectedAt,
+		LastError:       "network offline",
+	})
+	l.attempt++
+	if err := l.cfg.Sleep(ctx, delay); err != nil {
+		l.emitStopped()
+		return true, err
+	}
+	return false, nil
+}
+
+func (l *backoffLoop) step(ctx context.Context, connectFn func(context.Context, func()) error) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		l.emitStopped()
+		return true, err
+	}
+	// Detect laptop sleep/wake and settle before dialing (REM-03).
+	if l.wokeFromSleep() {
+		return l.waitWakeCooldown(ctx, nil)
+	}
+	// Pause when offline instead of causing dial storms (REM-03).
+	if !l.cfg.Online(ctx) {
+		return l.waitOffline(ctx)
+	}
+	return l.attemptConnect(ctx, connectFn)
+}
+
+func (l *backoffLoop) attemptConnect(ctx context.Context, connectFn func(context.Context, func()) error) (bool, error) {
+	l.emit(StreamStatus{
+		State:           StateConnecting,
+		Attempt:         l.attempt,
+		LastConnectedAt: l.status.LastConnectedAt,
+	})
+	connectedThisRun := false
+	err := connectFn(ctx, func() {
+		connectedThisRun = true
+		l.attempt = 0
+		l.emit(StreamStatus{
+			State:           StateConnected,
+			Attempt:         0,
+			LastConnectedAt: l.cfg.Now(),
 		})
+	})
+	if err == nil {
+		l.emitStopped()
+		return true, nil
+	}
+	if ctx.Err() != nil {
+		l.emitStopped()
+		return true, ctx.Err()
+	}
+	return l.handleConnectError(ctx, err, connectedThisRun)
+}
 
-		connectedThisRun := false
-		err := connectFn(ctx, func() {
-			connectedThisRun = true
-			attempt = 0
-			now := cfg.Now()
-			emit(StreamStatus{
-				State:           StateConnected,
-				Attempt:         0,
-				LastConnectedAt: now,
-			})
-		})
-		if err == nil {
-			emit(StreamStatus{State: StateStopped, LastConnectedAt: status.LastConnectedAt})
-			return nil
-		}
-		if ctx.Err() != nil {
-			emit(StreamStatus{State: StateStopped, LastConnectedAt: status.LastConnectedAt})
-			return ctx.Err()
-		}
-
-		// Stop immediately with zero retries on 401/403/revoked-cert (REM-03).
-		if IsPermanentError(err) {
-			emit(StreamStatus{
-				State:           StateStopped,
-				Attempt:         attempt,
-				LastConnectedAt: status.LastConnectedAt,
-				LastError:       err.Error(),
-				PermanentError:  true,
-			})
-			return err
-		}
-
-		if connectedThisRun {
-			attempt = 0
-		}
-
-		// Re-check sleep/offline right after disconnect so a laptop lid-close
-		// immediately surfaces offline/reconnecting rather than hammering.
-		if detector.Check(cfg.Now()) || (cfg.SleepCheck != nil && cfg.SleepCheck()) {
-			attempt = 0
-			cooldown := cfg.WakeCooldown
-			if cooldown == 0 {
-				cooldown = DefaultWakeCooldown
-			}
-			emit(StreamStatus{
-				State:           StateReconnecting,
-				Attempt:         0,
-				NextRetryAt:     cfg.Now().Add(cooldown),
-				LastConnectedAt: status.LastConnectedAt,
-				LastError:       "system woke from sleep",
-			})
-			if serr := cfg.Sleep(ctx, cooldown); serr != nil {
-				return serr
-			}
-			continue
-		}
-
-		delay := cfg.FullJitterDelay(attempt)
-		nextState := StateReconnecting
-		if !cfg.Online(ctx) {
-			nextState = StateOffline
-			if delay < cfg.Base {
-				delay = cfg.Base
-			}
-		}
-		attempt++
-		emit(StreamStatus{
-			State:           nextState,
-			Attempt:         attempt,
-			NextRetryAt:     cfg.Now().Add(delay),
-			LastConnectedAt: status.LastConnectedAt,
+func (l *backoffLoop) handleConnectError(ctx context.Context, err error, connectedThisRun bool) (bool, error) {
+	// Stop immediately with zero retries on 401/403/revoked-cert (REM-03).
+	if IsPermanentError(err) {
+		l.emit(StreamStatus{
+			State:           StateStopped,
+			Attempt:         l.attempt,
+			LastConnectedAt: l.status.LastConnectedAt,
 			LastError:       err.Error(),
+			PermanentError:  true,
 		})
-		if serr := cfg.Sleep(ctx, delay); serr != nil {
-			emit(StreamStatus{State: StateStopped, LastConnectedAt: status.LastConnectedAt})
-			return serr
-		}
+		l.cfg.Hooks.notifyPermanentError(err)
+		return true, err
 	}
-}
-
-// StatusTracker collects per-transport StreamStatus snapshots and produces an
-// aggregate BridgeStatus for blitzd, blitz-tray, and Desktop Studio (Implements: REM-03).
-type StatusTracker struct {
-	mu         sync.RWMutex
-	transports map[string]StreamStatus
-}
-
-// NewStatusTracker creates an empty StatusTracker.
-func NewStatusTracker() *StatusTracker {
-	return &StatusTracker{transports: map[string]StreamStatus{}}
-}
-
-// Update records the latest status for a transport.
-func (t *StatusTracker) Update(st StreamStatus) {
-	if t == nil || st.Transport == "" {
-		return
+	if connectedThisRun {
+		l.attempt = 0
 	}
-	t.mu.Lock()
-	t.transports[st.Transport] = st
-	t.mu.Unlock()
-}
-
-// Snapshot returns the aggregate BridgeStatus across all registered transports.
-// Severity precedence: stopped (with permanent error) > offline > reconnecting > connecting > connected.
-func (t *StatusTracker) Snapshot() BridgeStatus {
-	if t == nil {
-		return BridgeStatus{}
+	// Re-check sleep/offline right after disconnect so a laptop lid-close
+	// immediately surfaces offline/reconnecting rather than hammering.
+	if l.wokeFromSleep() {
+		return l.waitWakeCooldown(ctx, err)
 	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	if len(t.transports) == 0 {
-		return BridgeStatus{}
+	delay := l.cfg.FullJitterDelay(l.attempt)
+	nextState := StateReconnecting
+	if !l.cfg.Online(ctx) {
+		nextState = StateOffline
+		delay = max(delay, l.cfg.Base)
 	}
-	list := make([]StreamStatus, 0, len(t.transports))
-	for _, st := range t.transports {
-		list = append(list, st)
+	l.attempt++
+	l.emit(StreamStatus{
+		State:           nextState,
+		Attempt:         l.attempt,
+		NextRetryAt:     l.cfg.Now().Add(delay),
+		LastConnectedAt: l.status.LastConnectedAt,
+		LastError:       err.Error(),
+	})
+	l.cfg.Hooks.notifyRetry(l.attempt, delay, err)
+	if serr := l.cfg.Sleep(ctx, delay); serr != nil {
+		l.emitStopped()
+		return true, serr
 	}
-	slices.SortFunc(list, func(a, b StreamStatus) int { return strings.Compare(a.Transport, b.Transport) })
-
-	agg := StateConnected
-	detail := ""
-	rank := func(st StreamStatus) int {
-		switch {
-		case st.State == StateStopped && st.PermanentError:
-			return 5
-		case st.State == StateOffline:
-			return 4
-		case st.State == StateReconnecting:
-			return 3
-		case st.State == StateConnecting:
-			return 2
-		case st.State == StateConnected:
-			return 1
-		default:
-			return 0
-		}
-	}
-	best := -1
-	for _, st := range list {
-		if r := rank(st); r > best {
-			best = r
-			agg = st.State
-			detail = st.LastError
-		}
-	}
-	return BridgeStatus{
-		State:      agg,
-		Detail:     detail,
-		Transports: list,
-	}
+	return false, nil
 }

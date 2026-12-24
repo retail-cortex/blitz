@@ -167,75 +167,104 @@ func ProgramName(p string) string {
 // out of a release archive (.tar.gz, or .zip) into dir, wherever they are
 // in it; it returns each one's file there.
 func ExtractPrograms(archive, dir string, programs ...string) (map[string]string, error) {
-	want := map[string]string{}
+	want := make(map[string]string, len(programs))
 	for _, p := range programs {
 		want[ProgramName(p)] = p
 	}
-	out := map[string]string{}
+	out := make(map[string]string)
 	save := func(name string, r io.Reader) error {
 		prog, ok := want[filepath.Base(name)]
 		if !ok {
 			return nil
 		}
 		dst := filepath.Join(dir, "new-"+filepath.Base(name))
-		f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-		if err != nil {
+		if err := writeExecutable(dst, r); err != nil {
 			return err
 		}
-		_, err = io.Copy(f, io.LimitReader(r, 512<<20))
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
 		out[prog] = dst
-		return err
+		return nil
 	}
+	var err error
 	if strings.HasSuffix(archive, ".zip") {
-		zr, err := zip.OpenReader(archive)
-		if err != nil {
-			return nil, err
-		}
-		defer zr.Close()
-		for _, f := range zr.File {
-			if !f.Mode().IsRegular() {
-				continue
-			}
-			rc, err := f.Open()
-			if err != nil {
-				return nil, err
-			}
-			err = save(f.Name, rc)
-			rc.Close()
-			if err != nil {
-				return nil, err
-			}
-		}
-		return out, nil
+		err = extractZipPrograms(archive, save)
+	} else {
+		err = extractTarPrograms(archive, save)
 	}
-	f, err := os.Open(archive)
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+func writeExecutable(dst string, r io.Reader) error {
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, io.LimitReader(r, 512<<20))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+func extractZipPrograms(archive string, save func(string, io.Reader) error) error {
+	zr, err := zip.OpenReader(archive)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if !f.Mode().IsRegular() {
+			continue
+		}
+		if err := extractZipEntry(f, save); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func extractZipEntry(f *zip.File, save func(string, io.Reader) error) error {
+	rc, err := f.Open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	return save(f.Name, rc)
+}
+
+func extractTarPrograms(archive string, save func(string, io.Reader) error) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
 	}
 	defer f.Close()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	defer gz.Close()
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if h.Typeflag == tar.TypeReg {
 			if err := save(h.Name, tr); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	return out, nil
+}
+
+type placedFile struct {
+	dst string
+	old bool // dst existed: its file is at dst.old
 }
 
 // ReplaceFiles puts each source over its destination ({src, dst} pairs),
@@ -244,57 +273,74 @@ func ExtractPrograms(archive, dir string, programs ...string) (map[string]string
 // so). The old files are kept until all are in place, and put back if one
 // can't be.
 func ReplaceFiles(pairs [][2]string) (err error) {
-	var staged []string
-	defer func() {
-		for _, s := range staged {
-			os.Remove(s) // only left on failure
-		}
-	}()
-	for _, p := range pairs {
-		data, err := os.ReadFile(p[0])
-		if err != nil {
-			return err
-		}
-		s := p[1] + ".new"
-		if err := os.WriteFile(s, data, 0o755); err != nil {
-			return fmt.Errorf("replacing %s: %w", p[1], err)
-		}
-		staged = append(staged, s)
+	staged, err := stageReplacements(pairs)
+	if err != nil {
+		return err
 	}
-	type placed struct {
-		dst string
-		old bool // dst existed: its file is at dst.old
-	}
-	var done []placed
-	defer func() {
-		for i := len(done) - 1; i >= 0; i-- {
-			d := done[i]
-			switch {
-			case err == nil && d.old:
-				os.Remove(d.dst + ".old") // fails on Windows while it runs; the next update removes it
-			case err != nil && d.old:
-				os.Rename(d.dst+".old", d.dst)
-			case err != nil:
-				os.Remove(d.dst)
-			}
-		}
-	}()
+	defer func() { removeFiles(staged) }()
+	var done []placedFile
+	defer func() { finalizePlaced(done, err) }()
 	for i, p := range pairs {
-		dst := p[1]
-		old, err := keepOld(dst)
-		if err != nil {
-			return fmt.Errorf("replacing %s: %w", dst, err)
+		placed, perr := placeReplacement(staged[i], p[1])
+		if perr != nil {
+			return perr
 		}
-		if err := os.Rename(staged[i], dst); err != nil {
-			if old {
-				os.Rename(dst+".old", dst)
-			}
-			return fmt.Errorf("replacing %s: %w", dst, err)
-		}
-		done = append(done, placed{dst, old})
+		done = append(done, placed)
 	}
 	staged = nil
 	return nil
+}
+
+func stageReplacements(pairs [][2]string) ([]string, error) {
+	staged := make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		data, err := os.ReadFile(p[0])
+		if err != nil {
+			removeFiles(staged)
+			return nil, err
+		}
+		s := p[1] + ".new"
+		if err := os.WriteFile(s, data, 0o755); err != nil {
+			removeFiles(staged)
+			return nil, fmt.Errorf("replacing %s: %w", p[1], err)
+		}
+		staged = append(staged, s)
+	}
+	return staged, nil
+}
+
+func removeFiles(paths []string) {
+	for _, p := range paths {
+		os.Remove(p) // only left on failure
+	}
+}
+
+func placeReplacement(staged, dst string) (placedFile, error) {
+	old, err := keepOld(dst)
+	if err != nil {
+		return placedFile{}, fmt.Errorf("replacing %s: %w", dst, err)
+	}
+	if err := os.Rename(staged, dst); err != nil {
+		if old {
+			os.Rename(dst+".old", dst)
+		}
+		return placedFile{}, fmt.Errorf("replacing %s: %w", dst, err)
+	}
+	return placedFile{dst: dst, old: old}, nil
+}
+
+func finalizePlaced(done []placedFile, err error) {
+	for i := len(done) - 1; i >= 0; i-- {
+		d := done[i]
+		switch {
+		case err == nil && d.old:
+			os.Remove(d.dst + ".old") // fails on Windows while it runs; the next update removes it
+		case err != nil && d.old:
+			os.Rename(d.dst+".old", d.dst)
+		case err != nil:
+			os.Remove(d.dst)
+		}
+	}
 }
 
 // keepOld keeps dst's file at dst.old until the update is done, and

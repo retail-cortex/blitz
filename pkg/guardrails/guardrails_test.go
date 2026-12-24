@@ -17,7 +17,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/redact"
 )
 
-const awsKey = "AKIAIOSFODNN7EXAMPLE"
+const awsKey = "AKIAIOSFODNN7EXAMPLE" // blitz:allow-secret
 
 // with is the defaults with one built-in changed.
 func with(id string, change func(*Guardrail)) []Guardrail {
@@ -37,16 +37,18 @@ func judge(verdict, reason string, err error) Asker {
 	}
 }
 
+const noProdRule = "---\nstage: action\naction: block\n---\nNever touch production."
+
 func TestDefaults(t *testing.T) {
 	ds := Defaults()
 	require.Len(t, ds, 3)
 	ids := []string{ds[0].Builtin, ds[1].Builtin, ds[2].Builtin}
 	assert.ElementsMatch(t, []string{Injection, Secrets, LimitsID}, ids)
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "no-prod.md"), []byte("---\nstage: action\naction: block\n---\nNever touch production."), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "no-prod.md"), []byte(noProdRule), 0o600))
 	all := Load(dir)
 	assert.Len(t, all, 4)
-	g := Parse("no-prod", []byte("---\nstage: action\naction: block\n---\nNever touch production."))
+	g := Parse("no-prod", []byte(noProdRule))
 	assert.Equal(t, StageAction, g.Stage)
 	assert.Equal(t, "Never touch production.", g.Text)
 }
@@ -258,7 +260,7 @@ func TestOutput(t *testing.T) {
 	assert.Empty(t, o.Write("short"), "held until the window fills")
 	assert.Equal(t, "short", o.Flush())
 
-	key := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat("MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2yPB\n", 30) + "-----END RSA PRIVATE KEY-----"
+	key := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat("MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2yPB\n", 30) + "-----END RSA PRIVATE KEY-----" // blitz:allow-secret
 	o = Set{All: Defaults()}.Output()
 	got := stream(o, strings.Repeat("x", 300)+key+" done", 64)
 	assert.NotContains(t, got, "MIIEow", "a key longer than the window, held whole")

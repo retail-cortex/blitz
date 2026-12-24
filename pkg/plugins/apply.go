@@ -29,23 +29,43 @@ type Loaded struct {
 // organization's policy turns off the person's own plugins, none loads,
 // and that's said once if any would have (spec_053_enterprise EN-35).
 func Apply(cfg *config.Config, store *Store) ([]Loaded, []string) {
-	var loaded []Loaded
 	var problems []string
 	list, err := store.List()
 	if err != nil {
 		problems = append(problems, err.Error())
 	}
 	if cfg.Org.PluginsOff() {
-		if len(cfg.Plugins.Dirs) > 0 || slices.ContainsFunc(list, func(i Installed) bool {
-			return (i.Enabled || slices.Contains(cfg.Plugins.Enable, i.Name)) && !slices.Contains(cfg.Plugins.Disable, i.Name)
-		}) {
+		if hasActivePlugins(cfg, list) {
 			problems = append(problems, config.ErrOrgPlugins.Error()+": their skills, agents, commands, hooks and MCP servers aren't loaded")
 		}
 		return nil, problems
 	}
+	loaded, storeProblems := loadInstalled(cfg, store, list)
+	problems = append(problems, storeProblems...)
+	dirLoaded, dirProblems := loadPluginDirs(cfg.Plugins.Dirs)
+	loaded = append(loaded, dirLoaded...)
+	problems = append(problems, dirProblems...)
+	for _, l := range loaded {
+		problems = append(problems, add(cfg, l.Plugin)...)
+	}
+	return loaded, problems
+}
+
+func isPluginEnabled(cfg *config.Config, i Installed) bool {
+	return (i.Enabled || slices.Contains(cfg.Plugins.Enable, i.Name)) && !slices.Contains(cfg.Plugins.Disable, i.Name)
+}
+
+func hasActivePlugins(cfg *config.Config, list []Installed) bool {
+	return len(cfg.Plugins.Dirs) > 0 || slices.ContainsFunc(list, func(i Installed) bool {
+		return isPluginEnabled(cfg, i)
+	})
+}
+
+func loadInstalled(cfg *config.Config, store *Store, list []Installed) ([]Loaded, []string) {
+	var loaded []Loaded
+	var problems []string
 	for _, i := range list {
-		on := (i.Enabled || slices.Contains(cfg.Plugins.Enable, i.Name)) && !slices.Contains(cfg.Plugins.Disable, i.Name)
-		if !on {
+		if !isPluginEnabled(cfg, i) {
 			continue
 		}
 		dir := store.PluginDir(i)
@@ -65,16 +85,19 @@ func Apply(cfg *config.Config, store *Store) ([]Loaded, []string) {
 			problems = append(problems, fmt.Sprintf("plugin %s is enabled but not installed", name))
 		}
 	}
-	for _, d := range cfg.Plugins.Dirs {
+	return loaded, problems
+}
+
+func loadPluginDirs(dirs []string) ([]Loaded, []string) {
+	var loaded []Loaded
+	var problems []string
+	for _, d := range dirs {
 		p, err := Read(config.ExpandHome(d))
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("--plugin-dir %s: %v", d, err))
 			continue
 		}
 		loaded = append(loaded, Loaded{Plugin: p})
-	}
-	for _, l := range loaded {
-		problems = append(problems, add(cfg, l.Plugin)...)
 	}
 	return loaded, problems
 }

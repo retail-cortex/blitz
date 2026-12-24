@@ -185,112 +185,139 @@ func resolveRemoteSecret(configDir, keychainKey, envVar string) string {
 	return strings.TrimSpace(os.Getenv(envVar))
 }
 
-func configureRemote(ctx context.Context, cfg *config.Config, o *Options, tracker *remote.StatusTracker) (*remote.BridgeManager, error) {
+// defaultMTLSListenAddr is used when remote.mtls.listen_addr is empty; tests override it.
+var defaultMTLSListenAddr = "127.0.0.1:8443"
+
+func configureRemote(_ context.Context, cfg *config.Config, o *Options, tracker *remote.StatusTracker) (*remote.BridgeManager, error) {
 	if !cfg.Remote.Enabled || o.Private {
 		return nil, nil
 	}
-	tokens := o.RemoteTokens
-	if tokens == nil {
-		tokenPath := cfg.Remote.TokenStorePath
-		if tokenPath == "" {
-			tokenPath = config.ExpandHome("~/.blitz/remote-tokens.json")
-		}
-		var err error
-		tokens, err = remote.OpenTokenStore(tokenPath)
-		if err != nil {
-			return nil, fmt.Errorf("open remote token store: %w", err)
-		}
+	tokens, err := openRemoteTokenStore(cfg, o)
+	if err != nil {
+		return nil, err
 	}
-
-	if cfg.Remote.MTLS.Enabled && o.Network == nil {
-		addr := cfg.Remote.MTLS.ListenAddr
-		if addr == "" {
-			addr = "127.0.0.1:8443"
-		}
-		ln, err := net.Listen("tcp", addr)
-		if err != nil {
-			return nil, fmt.Errorf("listen remote mTLS on %s: %w", addr, err)
-		}
-		netCfg, err := NewRemoteNetwork(RemoteNetworkOptions{
-			Listener: ln,
-			MTLS: remote.MTLSConfig{
-				ServerCertFile:  config.ExpandHome(cfg.Remote.MTLS.CertFile),
-				ServerKeyFile:   config.ExpandHome(cfg.Remote.MTLS.KeyFile),
-				ClientCAFile:    config.ExpandHome(cfg.Remote.MTLS.ClientCAFile),
-				RevokedSerials:  cfg.Remote.MTLS.RevokedSerials,
-				AllowedSubjects: cfg.Remote.MTLS.AllowedSubjects,
-			},
-			Tokens:              tokens,
-			AllowDecisionAlways: cfg.Remote.AllowDecisionAlways,
-		})
-		if err != nil {
-			_ = ln.Close()
-			return nil, err
-		}
-		o.Network = netCfg
-		tracker.Update(remote.StreamStatus{Transport: "mtls", State: remote.StateConnected})
+	if err := configureRemoteMTLS(cfg, o, tokens, tracker); err != nil {
+		return nil, err
 	}
-
 	backend := &socketBridgeBackend{
 		sock:                o.Socket,
 		allowDecisionAlways: cfg.Remote.AllowDecisionAlways,
 	}
-
-	var slackBridge *remote.SlackBridge
-	if cfg.Remote.Slack.Enabled {
-		appTok := resolveRemoteSecret(o.Config, "slack.app_token", "BLITZ_SLACK_APP_TOKEN")
-		botTok := resolveRemoteSecret(o.Config, "slack.bot_token", "BLITZ_SLACK_BOT_TOKEN")
-		if appTok == "" {
-			slog.Warn("remote slack bridge enabled but BLITZ_SLACK_APP_TOKEN not configured")
-			tracker.Update(remote.StreamStatus{
-				Transport:      "slack",
-				State:          remote.StateStopped,
-				LastError:      "missing slack app token",
-				PermanentError: true,
-			})
-		} else {
-			var err error
-			slackBridge, err = remote.NewSlackBridge(remote.SlackConfig{
-				AppToken:            appTok,
-				BotToken:            botTok,
-				AllowedUserIDs:      cfg.Remote.Slack.AllowedUserIDs,
-				AllowDecisionAlways: cfg.Remote.AllowDecisionAlways,
-				APIBaseURL:          cfg.Remote.Slack.APIBaseURL,
-				Tracker:             tracker,
-				Backend:             backend,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("configure slack bridge: %w", err)
-			}
-		}
+	slackBridge, err := configureRemoteSlack(cfg, o, backend, tracker)
+	if err != nil {
+		return nil, err
 	}
-
-	var relayClient *remote.RelayClient
-	if cfg.Remote.Relay.Enabled {
-		relayTok := resolveRemoteSecret(o.Config, "remote.relay_token", "BLITZ_REMOTE_RELAY_TOKEN")
-		tlsCfg, err := buildRelayTLS(cfg.Remote.Relay)
-		if err != nil {
-			return nil, err
-		}
-		relayClient, err = remote.NewRelayClient(remote.RelayConfig{
-			URL:                 cfg.Remote.Relay.URL,
-			Token:               relayTok,
-			TLSConfig:           tlsCfg,
-			Tokens:              tokens,
-			AllowDecisionAlways: cfg.Remote.AllowDecisionAlways,
-			Tracker:             tracker,
-			Backend:             backend,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("configure org relay bridge: %w", err)
-		}
+	relayClient, err := configureRemoteRelay(cfg, o, tokens, backend, tracker)
+	if err != nil {
+		return nil, err
 	}
-
 	if slackBridge == nil && relayClient == nil {
 		return nil, nil
 	}
-	mgr := remote.NewBridgeManager(tracker, slackBridge, relayClient)
-	return mgr, nil
+	return remote.NewBridgeManager(tracker, slackBridge, relayClient), nil
+}
+
+func openRemoteTokenStore(cfg *config.Config, o *Options) (*remote.TokenStore, error) {
+	if o.RemoteTokens != nil {
+		return o.RemoteTokens, nil
+	}
+	tokenPath := cfg.Remote.TokenStorePath
+	if tokenPath == "" {
+		tokenPath = config.ExpandHome("~/.blitz/remote-tokens.json")
+	}
+	tokens, err := remote.OpenTokenStore(tokenPath)
+	if err != nil {
+		return nil, fmt.Errorf("open remote token store: %w", err)
+	}
+	return tokens, nil
+}
+
+func configureRemoteMTLS(cfg *config.Config, o *Options, tokens *remote.TokenStore, tracker *remote.StatusTracker) error {
+	if !cfg.Remote.MTLS.Enabled || o.Network != nil {
+		return nil
+	}
+	addr := cfg.Remote.MTLS.ListenAddr
+	if addr == "" {
+		addr = defaultMTLSListenAddr
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen remote mTLS on %s: %w", addr, err)
+	}
+	netCfg, err := NewRemoteNetwork(RemoteNetworkOptions{
+		Listener: ln,
+		MTLS: remote.MTLSConfig{
+			ServerCertFile:  config.ExpandHome(cfg.Remote.MTLS.CertFile),
+			ServerKeyFile:   config.ExpandHome(cfg.Remote.MTLS.KeyFile),
+			ClientCAFile:    config.ExpandHome(cfg.Remote.MTLS.ClientCAFile),
+			RevokedSerials:  cfg.Remote.MTLS.RevokedSerials,
+			AllowedSubjects: cfg.Remote.MTLS.AllowedSubjects,
+		},
+		Tokens:              tokens,
+		AllowDecisionAlways: cfg.Remote.AllowDecisionAlways,
+	})
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	o.Network = netCfg
+	tracker.Update(remote.StreamStatus{Transport: "mtls", State: remote.StateConnected})
+	return nil
+}
+
+func configureRemoteSlack(cfg *config.Config, o *Options, backend remote.BridgeBackend, tracker *remote.StatusTracker) (*remote.SlackBridge, error) {
+	if !cfg.Remote.Slack.Enabled {
+		return nil, nil
+	}
+	appTok := resolveRemoteSecret(o.Config, "slack.app_token", "BLITZ_SLACK_APP_TOKEN")
+	botTok := resolveRemoteSecret(o.Config, "slack.bot_token", "BLITZ_SLACK_BOT_TOKEN")
+	if appTok == "" {
+		slog.Warn("remote slack bridge enabled but BLITZ_SLACK_APP_TOKEN not configured")
+		tracker.Update(remote.StreamStatus{
+			Transport:      "slack",
+			State:          remote.StateStopped,
+			LastError:      "missing slack app token",
+			PermanentError: true,
+		})
+		return nil, nil
+	}
+	bridge, err := remote.NewSlackBridge(remote.SlackConfig{
+		AppToken:            appTok,
+		BotToken:            botTok,
+		AllowedUserIDs:      cfg.Remote.Slack.AllowedUserIDs,
+		AllowDecisionAlways: cfg.Remote.AllowDecisionAlways,
+		APIBaseURL:          cfg.Remote.Slack.APIBaseURL,
+		Tracker:             tracker,
+		Backend:             backend,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("configure slack bridge: %w", err)
+	}
+	return bridge, nil
+}
+
+func configureRemoteRelay(cfg *config.Config, o *Options, tokens *remote.TokenStore, backend remote.BridgeBackend, tracker *remote.StatusTracker) (*remote.RelayClient, error) {
+	if !cfg.Remote.Relay.Enabled {
+		return nil, nil
+	}
+	relayTok := resolveRemoteSecret(o.Config, "remote.relay_token", "BLITZ_REMOTE_RELAY_TOKEN")
+	tlsCfg, err := buildRelayTLS(cfg.Remote.Relay)
+	if err != nil {
+		return nil, err
+	}
+	client, err := remote.NewRelayClient(remote.RelayConfig{
+		URL:                 cfg.Remote.Relay.URL,
+		Token:               relayTok,
+		TLSConfig:           tlsCfg,
+		Tokens:              tokens,
+		AllowDecisionAlways: cfg.Remote.AllowDecisionAlways,
+		Tracker:             tracker,
+		Backend:             backend,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("configure org relay bridge: %w", err)
+	}
+	return client, nil
 }
 
 func buildRelayTLS(cfg config.RelayRemoteConfig) (*tls.Config, error) {

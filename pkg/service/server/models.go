@@ -53,65 +53,87 @@ func (h configService) ListModels(ctx context.Context, r req[pb.ListModelsReques
 		return nil, err
 	}
 	key := dir + "\x00" + strings.Join(r.Msg.Providers, ",") + "\x00" + strconv.FormatBool(r.Msg.ChatOnly) + strconv.FormatBool(r.Msg.Menu)
-	c := &h.s.models
-	c.mu.Lock()
-	if l, kept := c.byID[key]; kept && !r.Msg.Refresh && time.Now().Before(l.expires) {
-		c.mu.Unlock()
-		return ok(l.res)
-	}
-	gen := c.gen
-	c.mu.Unlock()
-
-	var cfg *config.Config
-	if dir == "" {
-		cfg, err = config.Load(h.s.configDir)
+	if cached, gen, hit := h.s.models.get(key, r.Msg.Refresh); hit {
+		return ok(cached)
 	} else {
-		cfg, err = config.LoadWorkspace(h.s.configDir, dir)
-	}
-	if err != nil {
-		return nil, invalid(err)
-	}
-	res := &pb.ListModelsResponse{DefaultProvider: strings.ToLower(cfg.LLM.Provider)}
-	if cfg.Enterprise.URL != "" {
-		res.DefaultProvider = "enterprise" // its models are the models (spec_053_enterprise EN-20)
-	}
-	fresh := modelsFresh
-	listed := listModels(ctx, cfg, r.Msg.Providers...)
-	if r.Msg.ChatOnly {
-		listed = runtime.ChatModels(listed)
-		res.NotSetUp = runtime.NotSetUp(cfg, listed)
-		if r.Msg.Menu {
-			listed = runtime.MenuModels(cfg, listed, cfg.ModelName())
+		cfg, err := loadScopedConfig(h.s.configDir, dir)
+		if err != nil {
+			return nil, invalid(err)
 		}
+		res, fresh := buildModelsResponse(ctx, cfg, r.Msg)
+		h.s.models.put(key, gen, res, fresh)
+		return ok(res)
 	}
-	for _, pm := range listed {
-		p := &pb.ProviderModels{Provider: pm.Provider, Note: pm.Note}
-		if pm.Err != nil {
-			p.Error = pm.Err.Error()
-			fresh = modelsRetry
-		}
-		for _, m := range pm.Models {
-			p.Ids = append(p.Ids, m.ID)
-			lm := &pb.ListedModel{Id: m.ID, DisplayName: m.DisplayName, IsDefault: m.Default}
-			if c := m.Caps; c != nil {
-				lm.Capabilities = &pb.ModelCapabilities{Tools: c.Tools, Images: c.Images, Thinking: c.Thinking, Context: int32(c.Context)}
-			}
-			if m.Price != nil {
-				lm.HasPrice, lm.InputPerMtok, lm.OutputPerMtok = true, m.Price.InputPerMTok, m.Price.OutputPerMTok
-			}
-			p.Models = append(p.Models, lm)
-		}
-		res.Providers = append(res.Providers, p)
-	}
+}
+
+func (c *modelLists) get(key string, refresh bool) (*pb.ListModelsResponse, int, bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if l, kept := c.byID[key]; kept && !refresh && time.Now().Before(l.expires) {
+		return l.res, c.gen, true
+	}
+	return nil, c.gen, false
+}
+
+func (c *modelLists) put(key string, gen int, res *pb.ListModelsResponse, fresh time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.byID == nil {
 		c.byID = map[string]modelList{}
 	}
 	if c.gen == gen { // else the settings changed as it listed
 		c.byID[key] = modelList{res: res, expires: time.Now().Add(fresh)}
 	}
-	c.mu.Unlock()
-	return ok(res)
+}
+
+func loadScopedConfig(configDir, dir string) (*config.Config, error) {
+	if dir == "" {
+		return config.Load(configDir)
+	}
+	return config.LoadWorkspace(configDir, dir)
+}
+
+func buildModelsResponse(ctx context.Context, cfg *config.Config, req *pb.ListModelsRequest) (*pb.ListModelsResponse, time.Duration) {
+	res := &pb.ListModelsResponse{DefaultProvider: strings.ToLower(cfg.LLM.Provider)}
+	if cfg.Enterprise.URL != "" {
+		res.DefaultProvider = "enterprise" // its models are the models (spec_053_enterprise EN-20)
+	}
+	fresh := modelsFresh
+	listed := listModels(ctx, cfg, req.Providers...)
+	if req.ChatOnly {
+		listed = runtime.ChatModels(listed)
+		res.NotSetUp = runtime.NotSetUp(cfg, listed)
+		if req.Menu {
+			listed = runtime.MenuModels(cfg, listed, cfg.ModelName())
+		}
+	}
+	for _, pm := range listed {
+		p, hasErr := providerModelsMsg(pm)
+		if hasErr {
+			fresh = modelsRetry
+		}
+		res.Providers = append(res.Providers, p)
+	}
+	return res, fresh
+}
+
+func providerModelsMsg(pm runtime.ProviderModels) (*pb.ProviderModels, bool) {
+	p := &pb.ProviderModels{Provider: pm.Provider, Note: pm.Note}
+	if pm.Err != nil {
+		p.Error = pm.Err.Error()
+	}
+	for _, m := range pm.Models {
+		p.Ids = append(p.Ids, m.ID)
+		lm := &pb.ListedModel{Id: m.ID, DisplayName: m.DisplayName, IsDefault: m.Default}
+		if c := m.Caps; c != nil {
+			lm.Capabilities = &pb.ModelCapabilities{Tools: c.Tools, Images: c.Images, Thinking: c.Thinking, Context: int32(c.Context)}
+		}
+		if m.Price != nil {
+			lm.HasPrice, lm.InputPerMtok, lm.OutputPerMtok = true, m.Price.InputPerMTok, m.Price.OutputPerMTok
+		}
+		p.Models = append(p.Models, lm)
+	}
+	return p, pm.Err != nil
 }
 
 // forget drops the listings, as when keys or providers change.
@@ -135,12 +157,7 @@ func (h configService) CheckApiKey(ctx context.Context, r req[pb.CheckApiKeyRequ
 	if key == "" {
 		return nil, invalid(errors.New("no key to check"))
 	}
-	var cfg *config.Config
-	if dir == "" {
-		cfg, err = config.Load(h.s.configDir)
-	} else {
-		cfg, err = config.LoadWorkspace(h.s.configDir, dir)
-	}
+	cfg, err := loadScopedConfig(h.s.configDir, dir)
 	if err != nil {
 		return nil, invalid(err)
 	}

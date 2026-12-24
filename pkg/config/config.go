@@ -178,36 +178,18 @@ func DefaultConfig() *Config {
 
 	cfg := &Config{
 		Blitz: BlitzConfig{
-			DefaultAgent: "blitz",
-			DefaultModel: "", // empty: use llm.<provider>.model
-			AgencyLevel:  string(AgencyHigh),
-			Temperature:  0.2,
-			MaxTokens:    65536, // thinking counts against it (Gemini); 8192 cut off long files
-			AutoApprove:  false,
-			PlanReview:   PlanReviewAgent,
-
+			DefaultAgent:     "blitz",
+			DefaultModel:     "", // empty: use llm.<provider>.model
+			AgencyLevel:      string(AgencyHigh),
+			Temperature:      0.2,
+			MaxTokens:        65536, // thinking counts against it (Gemini); 8192 cut off long files
+			AutoApprove:      false,
+			PlanReview:       PlanReviewAgent,
 			GoalMaxContinues: DefaultGoalMaxContinues,
 		},
-		Health:  HealthConfig{Schedule: "every day at 02:00", MaxCostUSD: 1},
-		Harness: HarnessConfig{MaxCostUSD: 0.5, ReflectThreshold: DefaultReflectThreshold},
-		LLM: LLMConfig{
-			Provider:            "gemini",
-			MaxRetries:          3,
-			StallTimeoutSeconds: DefaultStallTimeoutSeconds,
-			Gemini: GeminiConfig{
-				APIKey: os.Getenv("GEMINI_API_KEY"),
-				Model:  "gemini-4-argon",
-			},
-			OpenAI: OpenAIConfig{
-				APIKey:  os.Getenv("OPENAI_API_KEY"),
-				BaseURL: "https://api.openai.com/v1", // runtime.defaultOpenAIBaseURL
-			},
-			Anthropic: AnthropicConfig{
-				APIKey:    os.Getenv("ANTHROPIC_API_KEY"),
-				Model:     "claude-opus-5",
-				Fallbacks: "default",
-			},
-		},
+		Health:      HealthConfig{Schedule: "every day at 02:00", MaxCostUSD: 1},
+		Harness:     HarnessConfig{MaxCostUSD: 0.5, ReflectThreshold: DefaultReflectThreshold},
+		LLM:         defaultLLMConfig(),
 		Suggestions: SuggestionsConfig{Ideas: true},
 		Tiers: TiersConfig{
 			Enabled:               false,
@@ -217,61 +199,17 @@ func DefaultConfig() *Config {
 			EdgeCompressBytes:     DefaultEdgeCompressBytes,
 			VerifyDiff:            false,
 		},
-		SelfImprove: SelfImproveConfig{
-			Enabled:           false,
-			MaxCostUSD:        DefaultSelfImproveMaxCostUSD,
-			MaxNodes:          DefaultSelfImproveMaxNodes,
-			MaxComparisons:    DefaultSelfImproveMaxComparisons,
-			ConsistencyTrials: DefaultSelfImproveConsistencyTrials,
-			MaxWallTime:       DefaultSelfImproveMaxWallTime,
-			ExpandConcurrency: DefaultSelfImproveExpandConcurrency,
-			EvalConcurrency:   DefaultSelfImproveEvalConcurrency,
-			EasyGateCases:     DefaultSelfImproveEasyGateCases,
-			BTAlpha:           DefaultSelfImproveBTAlpha,
-			BTBeta:            DefaultSelfImproveBTBeta,
-			BTEta:             DefaultSelfImproveBTEta,
-			BTLambda:          DefaultSelfImproveBTLambda,
-			AllowPaths:        slices.Clone(DefaultSelfImproveAllowPaths),
-		},
-		Git:   GitConfig{AutoAdd: true},
-		Usage: UsageConfig{Count: true},
-		Workers: WorkersConfig{
-			Enabled:  true,
-			Paths:    []string{".agents/workers", "workers"},
-			NotifyOn: []string{"failed", "limited"},
-			Policy: WorkerPolicy{
-				Allow: slices.Clone(WorkerPermissionKinds),
-				// Defaults, not caps (v0.8.4): a job may ask for more; a host
-				// that wants a cap sets max_*.
-				DefaultMaxTurns:   50,
-				DefaultMaxCostUSD: 1,
-				DefaultTimeout:    DefaultWorkerTimeout,
-				MaxConcurrent:     2,
-			},
-		},
-		Skills: SkillsConfig{
-			Enabled: true,
-			Paths: []string{
-				filepath.Join(homeDir, ".blitz", "skills"),
-				"./skills",
-				".agents/skills",
-			},
-			Policy: SkillPolicy{
-				MinHITLTier:       2,
-				Languages:         slices.Clone(ScriptLanguages),
-				Sandbox:           "auto",
-				Network:           "none",
-				MaxTimeoutSeconds: 300,
-				Packages:          PackagePolicy{Index: "https://pypi.org/simple", WheelsOnly: true, NPM: NPMPolicy{Registry: "https://registry.npmjs.org"}},
-			},
-		},
+		SelfImprove: defaultSelfImproveConfig(),
+		Git:         GitConfig{AutoAdd: true},
+		Usage:       UsageConfig{Count: true},
+		Workers:     defaultWorkersConfig(),
+		Skills:      defaultSkillsConfig(homeDir),
 		Tools: ToolsConfig{
-			ShellTimeoutSeconds: DefaultShellTimeoutSeconds,
-			MaxFileSizeBytes:    DefaultMaxFileSizeBytes,
-			WorkspaceDir:        ".",
-			AutoApproveCommands: false,
-			MaxParallel:         8,
-
+			ShellTimeoutSeconds:      DefaultShellTimeoutSeconds,
+			MaxFileSizeBytes:         DefaultMaxFileSizeBytes,
+			WorkspaceDir:             ".",
+			AutoApproveCommands:      false,
+			MaxParallel:              8,
 			MaxBackgroundAgents:      DefaultMaxBackgroundAgents,
 			BackgroundAgentTimeout:   DefaultBackgroundAgentTimeout,
 			BackgroundAgentMaxTurns:  DefaultBackgroundAgentMaxTurns,
@@ -284,20 +222,100 @@ func DefaultConfig() *Config {
 		// The engine's defaults (tools.DefaultProcessLimits), here so the
 		// settings reference shows them.
 		Processes: ProcessesConfig{CPUPercent: 90, BusyFor: "2m", MemoryMB: 2048, GrowthWindow: "10m", LeftAfter: "2h"},
-		Sandbox: SandboxConfig{
-			BlockedPaths:       append([]string(nil), DefaultBlockedPaths...),
-			HiddenPaths:        append([]string(nil), DefaultHiddenPaths...),
-			ShellWritablePaths: []string{"~/.cache", "~/go/pkg/mod", "~/.npm"},
-			Shell:              "auto",
-			AllowNetwork:       true,
-			ScrubEnv:           append([]string(nil), DefaultScrubEnv...),
-			Commands: CommandsConfig{
-				Deny: append([]string(nil), DefaultDeniedCommands...),
-			},
-		},
+		Sandbox:   defaultSandboxConfig(),
 	}
 	applyFeatureDefaults(cfg)
 	return cfg
+}
+
+func defaultLLMConfig() LLMConfig {
+	return LLMConfig{
+		Provider:            "gemini",
+		MaxRetries:          3,
+		StallTimeoutSeconds: DefaultStallTimeoutSeconds,
+		Gemini: GeminiConfig{
+			APIKey: os.Getenv("GEMINI_API_KEY"),
+			Model:  "gemini-4-argon",
+		},
+		OpenAI: OpenAIConfig{
+			APIKey:  os.Getenv("OPENAI_API_KEY"),
+			BaseURL: "https://api.openai.com/v1", // runtime.defaultOpenAIBaseURL
+		},
+		Anthropic: AnthropicConfig{
+			APIKey:    os.Getenv("ANTHROPIC_API_KEY"),
+			Model:     "claude-opus-5",
+			Fallbacks: "default",
+		},
+	}
+}
+
+func defaultSelfImproveConfig() SelfImproveConfig {
+	return SelfImproveConfig{
+		Enabled:           false,
+		MaxCostUSD:        DefaultSelfImproveMaxCostUSD,
+		MaxNodes:          DefaultSelfImproveMaxNodes,
+		MaxComparisons:    DefaultSelfImproveMaxComparisons,
+		ConsistencyTrials: DefaultSelfImproveConsistencyTrials,
+		MaxWallTime:       DefaultSelfImproveMaxWallTime,
+		ExpandConcurrency: DefaultSelfImproveExpandConcurrency,
+		EvalConcurrency:   DefaultSelfImproveEvalConcurrency,
+		EasyGateCases:     DefaultSelfImproveEasyGateCases,
+		BTAlpha:           DefaultSelfImproveBTAlpha,
+		BTBeta:            DefaultSelfImproveBTBeta,
+		BTEta:             DefaultSelfImproveBTEta,
+		BTLambda:          DefaultSelfImproveBTLambda,
+		AllowPaths:        slices.Clone(DefaultSelfImproveAllowPaths),
+	}
+}
+
+func defaultWorkersConfig() WorkersConfig {
+	return WorkersConfig{
+		Enabled:  true,
+		Paths:    []string{".agents/workers", "workers"},
+		NotifyOn: []string{"failed", "limited"},
+		Policy: WorkerPolicy{
+			Allow: slices.Clone(WorkerPermissionKinds),
+			// Defaults, not caps (v0.8.4): a job may ask for more; a host
+			// that wants a cap sets max_*.
+			DefaultMaxTurns:   50,
+			DefaultMaxCostUSD: 1,
+			DefaultTimeout:    DefaultWorkerTimeout,
+			MaxConcurrent:     2,
+		},
+	}
+}
+
+func defaultSkillsConfig(homeDir string) SkillsConfig {
+	return SkillsConfig{
+		Enabled: true,
+		Paths: []string{
+			filepath.Join(homeDir, ".blitz", "skills"),
+			"./skills",
+			".agents/skills",
+		},
+		Policy: SkillPolicy{
+			MinHITLTier:       2,
+			Languages:         slices.Clone(ScriptLanguages),
+			Sandbox:           "auto",
+			Network:           "none",
+			MaxTimeoutSeconds: 300,
+			Packages:          PackagePolicy{Index: "https://pypi.org/simple", WheelsOnly: true, NPM: NPMPolicy{Registry: "https://registry.npmjs.org"}},
+		},
+	}
+}
+
+func defaultSandboxConfig() SandboxConfig {
+	return SandboxConfig{
+		BlockedPaths:       append([]string(nil), DefaultBlockedPaths...),
+		HiddenPaths:        append([]string(nil), DefaultHiddenPaths...),
+		ShellWritablePaths: []string{"~/.cache", "~/go/pkg/mod", "~/.npm"},
+		Shell:              "auto",
+		AllowNetwork:       true,
+		ScrubEnv:           append([]string(nil), DefaultScrubEnv...),
+		Commands: CommandsConfig{
+			Deny: append([]string(nil), DefaultDeniedCommands...),
+		},
+	}
 }
 
 // Load loads configuration from .env.toml in a trusted directory, falling back

@@ -43,69 +43,83 @@ type MTLSConfig struct {
 // requiring verified client certificates, rejecting revoked serials, and
 // enforcing optional subject allowlists (Implements: REM-02, REM-03).
 func BuildServerTLSConfig(cfg MTLSConfig) (*tls.Config, error) {
-	var cert tls.Certificate
-	switch {
-	case cfg.ServerCert != nil:
-		cert = *cfg.ServerCert
-	case cfg.ServerCertFile != "" && cfg.ServerKeyFile != "":
-		loaded, err := tls.LoadX509KeyPair(cfg.ServerCertFile, cfg.ServerKeyFile)
-		if err != nil {
-			return nil, fmt.Errorf("load mTLS server certificate: %w", err)
-		}
-		cert = loaded
-	default:
-		return nil, errors.New("mTLS server certificate is required")
+	cert, err := loadServerCertificate(cfg)
+	if err != nil {
+		return nil, err
 	}
-
-	pool := cfg.ClientCAs
-	if pool == nil {
-		if cfg.ClientCAFile == "" {
-			return nil, errors.New("mTLS client CA pool is required")
-		}
-		pemBytes, err := os.ReadFile(cfg.ClientCAFile)
-		if err != nil {
-			return nil, fmt.Errorf("read mTLS client CA file: %w", err)
-		}
-		pool = x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pemBytes) {
-			return nil, errors.New("mTLS client CA file contains no valid PEM certificates")
-		}
+	pool, err := loadClientCAPool(cfg)
+	if err != nil {
+		return nil, err
 	}
-
-	revoked := map[string]bool{}
-	for _, s := range cfg.RevokedSerials {
-		norm := normalizeSerial(s)
-		if norm != "" {
-			revoked[norm] = true
-		}
-	}
-	allowed := map[string]bool{}
-	for _, subj := range cfg.AllowedSubjects {
-		if s := strings.TrimSpace(subj); s != "" {
-			allowed[s] = true
-		}
-	}
+	revoked := buildNormalizedSet(cfg.RevokedSerials, normalizeSerial)
+	allowed := buildNormalizedSet(cfg.AllowedSubjects, strings.TrimSpace)
 
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{cert},
-		ClientAuth:   tls.RequireAndVerifyClientCert,
-		ClientCAs:    pool,
-		NextProtos:   []string{"h2", "http/1.1"},
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) == 0 {
-				return fmt.Errorf("%w: client certificate required", ErrUnauthenticated)
-			}
-			leaf := cs.PeerCertificates[0]
-			if revoked[normalizeSerial(leaf.SerialNumber.Text(16))] {
-				return fmt.Errorf("%w: serial %s", ErrCertRevoked, leaf.SerialNumber.Text(16))
-			}
-			if len(allowed) > 0 && !certMatchesSubject(leaf, allowed) {
-				return fmt.Errorf("%w: client certificate subject %q not allowlisted", ErrForbidden, leaf.Subject.CommonName)
-			}
-			return nil
-		},
+		MinVersion:       tls.VersionTLS13,
+		Certificates:     []tls.Certificate{cert},
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        pool,
+		NextProtos:       []string{"h2", "http/1.1"},
+		VerifyConnection: buildPeerVerifier(revoked, allowed),
 	}, nil
+}
+
+func loadServerCertificate(cfg MTLSConfig) (tls.Certificate, error) {
+	if cfg.ServerCert != nil {
+		return *cfg.ServerCert, nil
+	}
+	if cfg.ServerCertFile == "" || cfg.ServerKeyFile == "" {
+		return tls.Certificate{}, errors.New("mTLS server certificate is required")
+	}
+	loaded, err := tls.LoadX509KeyPair(cfg.ServerCertFile, cfg.ServerKeyFile)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("load mTLS server certificate: %w", err)
+	}
+	return loaded, nil
+}
+
+func loadClientCAPool(cfg MTLSConfig) (*x509.CertPool, error) {
+	if cfg.ClientCAs != nil {
+		return cfg.ClientCAs, nil
+	}
+	if cfg.ClientCAFile == "" {
+		return nil, errors.New("mTLS client CA pool is required")
+	}
+	pemBytes, err := os.ReadFile(cfg.ClientCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read mTLS client CA file: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return nil, errors.New("mTLS client CA file contains no valid PEM certificates")
+	}
+	return pool, nil
+}
+
+func buildNormalizedSet(items []string, norm func(string) string) map[string]bool {
+	out := make(map[string]bool, len(items))
+	for _, item := range items {
+		if v := norm(item); v != "" {
+			out[v] = true
+		}
+	}
+	return out
+}
+
+func buildPeerVerifier(revoked, allowed map[string]bool) func(tls.ConnectionState) error {
+	return func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 {
+			return fmt.Errorf("%w: client certificate required", ErrUnauthenticated)
+		}
+		leaf := cs.PeerCertificates[0]
+		if revoked[normalizeSerial(leaf.SerialNumber.Text(16))] {
+			return fmt.Errorf("%w: serial %s", ErrCertRevoked, leaf.SerialNumber.Text(16))
+		}
+		if len(allowed) > 0 && !certMatchesSubject(leaf, allowed) {
+			return fmt.Errorf("%w: client certificate subject %q not allowlisted", ErrForbidden, leaf.Subject.CommonName)
+		}
+		return nil
+	}
 }
 
 // BuildClientTLSConfig builds a TLS 1.3 client configuration for direct mTLS
@@ -263,6 +277,32 @@ func (r *RelayClient) Run(ctx context.Context) error {
 }
 
 func (r *RelayClient) connectOnce(ctx context.Context, markConnected func()) error {
+	conn, err := r.dialRelay(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	markConnected()
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(r.backoff.ReadTimeout))
+	})
+
+	var writeMu sync.Mutex
+	sendJSON := func(v any) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(r.backoff.DialTimeout))
+		return conn.WriteJSON(v)
+	}
+
+	stopWriter := r.startRelayWriter(ctx, conn, sendJSON)
+	defer stopWriter()
+
+	return r.readRelayLoop(ctx, conn, sendJSON)
+}
+
+func (r *RelayClient) dialRelay(ctx context.Context) (*websocket.Conn, error) {
 	headers := http.Header{}
 	if r.cfg.Token != "" {
 		headers.Set("Authorization", "Bearer "+r.cfg.Token)
@@ -273,27 +313,16 @@ func (r *RelayClient) connectOnce(ctx context.Context, markConnected func()) err
 	conn, resp, err := r.dialer.DialContext(dialCtx, r.cfg.URL, headers)
 	if err != nil {
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-			return &HTTPStatusError{StatusCode: resp.StatusCode, Body: "relay handshake rejected"}
+			return nil, &HTTPStatusError{StatusCode: resp.StatusCode, Body: "relay handshake rejected"}
 		}
-		return err
+		return nil, err
 	}
-	defer conn.Close()
+	return conn, nil
+}
 
-	markConnected()
-	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(r.backoff.ReadTimeout))
-	})
-
+func (r *RelayClient) startRelayWriter(ctx context.Context, conn *websocket.Conn, sendJSON func(any) error) func() {
 	writeDone := make(chan struct{})
 	stopWrite := make(chan struct{})
-	var writeMu sync.Mutex
-	sendJSON := func(v any) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = conn.SetWriteDeadline(time.Now().Add(r.backoff.DialTimeout))
-		return conn.WriteJSON(v)
-	}
-
 	go func() {
 		defer close(writeDone)
 		for {
@@ -310,11 +339,13 @@ func (r *RelayClient) connectOnce(ctx context.Context, markConnected func()) err
 			}
 		}
 	}()
-	defer func() {
+	return func() {
 		close(stopWrite)
 		<-writeDone
-	}()
+	}
+}
 
+func (r *RelayClient) readRelayLoop(ctx context.Context, conn *websocket.Conn, sendJSON func(any) error) error {
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(r.backoff.ReadTimeout)); err != nil {
 			return err
@@ -326,8 +357,7 @@ func (r *RelayClient) connectOnce(ctx context.Context, markConnected func()) err
 			}
 			return err
 		}
-		reply := r.handleCommand(ctx, cmd)
-		if err := sendJSON(reply); err != nil {
+		if err := sendJSON(r.handleCommand(ctx, cmd)); err != nil {
 			return err
 		}
 	}
@@ -335,78 +365,96 @@ func (r *RelayClient) connectOnce(ctx context.Context, markConnected func()) err
 
 func (r *RelayClient) handleCommand(ctx context.Context, cmd RelayCommand) RelayResponse {
 	action := strings.ToLower(strings.TrimSpace(cmd.Action))
-	path := relayActionPath(action)
-	allowAlways := r.cfg.AllowDecisionAlways
-	if r.cfg.Tokens != nil {
-		p, err := r.cfg.Tokens.AuthenticateToken(cmd.Token)
-		if err != nil {
-			return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusUnauthorized, Code: "unauthenticated", Error: err.Error()}
-		}
-		if err := r.cfg.Tokens.Authorize(p, path); err != nil {
-			return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusForbidden, Code: "forbidden", Error: err.Error()}
-		}
-		allowAlways = allowAlways || p.AllowDecisionAlways
+	allowAlways, errResp := r.authorizeCommand(cmd, relayActionPath(action))
+	if errResp != nil {
+		return *errResp
 	}
 	if r.cfg.Backend == nil {
 		return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusServiceUnavailable, Code: "no_backend", Error: "bridge backend not configured"}
 	}
+	return r.dispatchCommand(ctx, action, cmd, allowAlways)
+}
 
+func (r *RelayClient) authorizeCommand(cmd RelayCommand, path string) (bool, *RelayResponse) {
+	allowAlways := r.cfg.AllowDecisionAlways
+	if r.cfg.Tokens == nil {
+		return allowAlways, nil
+	}
+	p, err := r.cfg.Tokens.AuthenticateToken(cmd.Token)
+	if err != nil {
+		return false, &RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusUnauthorized, Code: "unauthenticated", Error: err.Error()}
+	}
+	if err := r.cfg.Tokens.Authorize(p, path); err != nil {
+		return false, &RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusForbidden, Code: "forbidden", Error: err.Error()}
+	}
+	return allowAlways || p.AllowDecisionAlways, nil
+}
+
+func (r *RelayClient) dispatchCommand(ctx context.Context, action string, cmd RelayCommand, allowAlways bool) RelayResponse {
 	switch action {
 	case "status":
-		ws, err := r.cfg.Backend.ListWorkspaces(ctx)
-		if err != nil {
-			return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusInternalServerError, Code: "internal", Error: err.Error()}
-		}
-		return RelayResponse{ID: cmd.ID, OK: true, Status: http.StatusOK, Workspaces: ws}
+		return r.handleStatusCommand(ctx, cmd)
 	case "approve":
-		// REM-01: enforce remote approval rules (reject DECISION_ALWAYS by default).
-		d, err := ParseApprovalDecision(cmd.Decision, allowAlways)
-		if err != nil {
-			status := http.StatusBadRequest
-			code := "invalid_decision"
-			if errors.Is(err, ErrForbidden) {
-				status = http.StatusForbidden
-				code = "decision_always_forbidden"
-			}
-			return RelayResponse{ID: cmd.ID, OK: false, Status: status, Code: code, Error: err.Error()}
-		}
-		if err := r.cfg.Backend.Approve(ctx, cmd.Workspace, cmd.RequestID, d); err != nil {
-			return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusInternalServerError, Code: "approve_failed", Error: err.Error()}
-		}
-		return RelayResponse{ID: cmd.ID, OK: true, Status: http.StatusOK}
+		return r.handleApproveCommand(ctx, cmd, allowAlways)
 	case "answer":
-		if err := r.cfg.Backend.Answer(ctx, cmd.Workspace, cmd.RequestID, cmd.Text); err != nil {
-			return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusInternalServerError, Code: "answer_failed", Error: err.Error()}
-		}
-		return RelayResponse{ID: cmd.ID, OK: true, Status: http.StatusOK}
+		return commandResult(cmd.ID, "answer_failed", r.cfg.Backend.Answer(ctx, cmd.Workspace, cmd.RequestID, cmd.Text))
 	case "run":
-		turnID, err := r.cfg.Backend.StartTurn(ctx, cmd.Workspace, cmd.SessionID, cmd.Text)
-		if err != nil {
-			return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusInternalServerError, Code: "run_failed", Error: err.Error()}
-		}
-		return RelayResponse{ID: cmd.ID, OK: true, Status: http.StatusOK, TurnID: turnID}
+		return r.handleRunCommand(ctx, cmd)
 	case "stop":
-		if err := r.cfg.Backend.StopTurn(ctx, cmd.Workspace, cmd.TurnID); err != nil {
-			return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusInternalServerError, Code: "stop_failed", Error: err.Error()}
-		}
-		return RelayResponse{ID: cmd.ID, OK: true, Status: http.StatusOK}
+		return commandResult(cmd.ID, "stop_failed", r.cfg.Backend.StopTurn(ctx, cmd.Workspace, cmd.TurnID))
 	default:
 		return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusForbidden, Code: "forbidden", Error: fmt.Sprintf("unknown relay action %q", cmd.Action)}
 	}
 }
 
+func (r *RelayClient) handleStatusCommand(ctx context.Context, cmd RelayCommand) RelayResponse {
+	ws, err := r.cfg.Backend.ListWorkspaces(ctx)
+	if err != nil {
+		return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusInternalServerError, Code: "internal", Error: err.Error()}
+	}
+	return RelayResponse{ID: cmd.ID, OK: true, Status: http.StatusOK, Workspaces: ws}
+}
+
+func (r *RelayClient) handleApproveCommand(ctx context.Context, cmd RelayCommand, allowAlways bool) RelayResponse {
+	// REM-01: enforce remote approval rules (reject DECISION_ALWAYS by default).
+	d, err := ParseApprovalDecision(cmd.Decision, allowAlways)
+	if err != nil {
+		status, code := http.StatusBadRequest, "invalid_decision"
+		if errors.Is(err, ErrForbidden) {
+			status, code = http.StatusForbidden, "decision_always_forbidden"
+		}
+		return RelayResponse{ID: cmd.ID, OK: false, Status: status, Code: code, Error: err.Error()}
+	}
+	return commandResult(cmd.ID, "approve_failed", r.cfg.Backend.Approve(ctx, cmd.Workspace, cmd.RequestID, d))
+}
+
+func (r *RelayClient) handleRunCommand(ctx context.Context, cmd RelayCommand) RelayResponse {
+	turnID, err := r.cfg.Backend.StartTurn(ctx, cmd.Workspace, cmd.SessionID, cmd.Text)
+	if err != nil {
+		return RelayResponse{ID: cmd.ID, OK: false, Status: http.StatusInternalServerError, Code: "run_failed", Error: err.Error()}
+	}
+	return RelayResponse{ID: cmd.ID, OK: true, Status: http.StatusOK, TurnID: turnID}
+}
+
+func commandResult(id, errCode string, err error) RelayResponse {
+	if err != nil {
+		return RelayResponse{ID: id, OK: false, Status: http.StatusInternalServerError, Code: errCode, Error: err.Error()}
+	}
+	return RelayResponse{ID: id, OK: true, Status: http.StatusOK}
+}
+
 func relayActionPath(action string) string {
 	switch action {
 	case "status":
-		return "/remote/v1/status"
+		return pathRemoteStatus
 	case "approve":
-		return "/remote/v1/approve"
+		return pathRemoteApprove
 	case "answer":
-		return "/remote/v1/answer"
+		return pathRemoteAnswer
 	case "run":
-		return "/remote/v1/run"
+		return pathRemoteRun
 	case "stop":
-		return "/remote/v1/stop"
+		return pathRemoteStop
 	default:
 		return "/remote/v1/unknown"
 	}

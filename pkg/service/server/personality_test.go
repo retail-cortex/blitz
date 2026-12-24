@@ -17,6 +17,36 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func listPersonalitiesMap(t *testing.T, cfg pb.ConfigServiceClient, dir string) map[string]*pb.Personality {
+	t.Helper()
+	res, err := cfg.ListPersonalities(context.Background(), connect.NewRequest(&pb.ListPersonalitiesRequest{Workspace: dir}))
+	require.NoError(t, err)
+	out := map[string]*pb.Personality{}
+	for _, p := range res.Msg.Personalities {
+		out[p.Name] = p
+	}
+	return out
+}
+
+func assertInvalidPersonalityCalls(t *testing.T, cfg pb.ConfigServiceClient, c clients, dir string) {
+	t.Helper()
+	for name, err := range map[string]error{
+		"bad name":                    unary(cfg.SavePersonality, &pb.SavePersonalityRequest{Personality: &pb.Personality{Name: "A B", Text: "t"}}),
+		"none":                        unary(cfg.SavePersonality, &pb.SavePersonalityRequest{}),
+		"unknown":                     unary(cfg.GetPersonality, &pb.GetPersonalityRequest{Name: "ghost"}),
+		"unknown deleted":             unary(cfg.DeletePersonality, &pb.DeletePersonalityRequest{Name: "ghost"}),
+		"a bad workspace":             unary(cfg.ListPersonalities, &pb.ListPersonalitiesRequest{Workspace: "relative"}),
+		"a voice setting":             unary(cfg.SetConfigValue, &pb.SetConfigValueRequest{Workspace: dir, Key: "voice.enabled", Value: "true"}),
+		"a bad trial workspace":       unary(c.workspaces.TryPersonality, &pb.TryPersonalityRequest{Workspace: "relative", Text: "x"}),
+		"a trial with a secret in it": unary(c.workspaces.TryPersonality, &pb.TryPersonalityRequest{Workspace: dir, Text: "Be kind.\nAKIAIOSFODNN7EXAMPLE"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Error(t, err)
+			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "%v", err)
+		})
+	}
+}
+
 // The personalities through the service (spec_064_personality PER-50):
 // listed with the person's default and the open workspace's choice,
 // saved, read, tried and deleted; the workspace's choice, set with
@@ -31,16 +61,7 @@ func TestPersonalityService(t *testing.T) {
 	_, err := c.workspaces.ListStyles(ctx, connect.NewRequest(&pb.ListStylesRequest{Workspace: dir})) // opens it
 	require.NoError(t, err)
 
-	list := func() map[string]*pb.Personality {
-		res, err := cfg.ListPersonalities(ctx, connect.NewRequest(&pb.ListPersonalitiesRequest{Workspace: dir}))
-		require.NoError(t, err)
-		out := map[string]*pb.Personality{}
-		for _, p := range res.Msg.Personalities {
-			out[p.Name] = p
-		}
-		return out
-	}
-	all := list()
+	all := listPersonalitiesMap(t, cfg, dir)
 	require.Contains(t, all, "mentor")
 	assert.True(t, all["default"].PersonDefault)
 	assert.True(t, all["default"].WorkspaceChoice)
@@ -56,12 +77,12 @@ func TestPersonalityService(t *testing.T) {
 
 	_, err = cfg.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Workspace: dir, Key: "ui.personality", Value: "coach"}))
 	require.NoError(t, err)
-	all = list()
+	all = listPersonalitiesMap(t, cfg, dir)
 	assert.True(t, all["coach"].WorkspaceChoice, "the workspace's, at once")
 	assert.True(t, all["default"].PersonDefault, "the person's default is unchanged")
 	_, err = cfg.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: "ui.personality", Value: "calm"}))
 	require.NoError(t, err)
-	assert.True(t, list()["calm"].PersonDefault)
+	assert.True(t, listPersonalitiesMap(t, cfg, dir)["calm"].PersonDefault)
 	_, err = cfg.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: "profile.pronouns", Value: "he/him"}))
 	require.NoError(t, err)
 	res, err := cfg.ListPersonalities(ctx, connect.NewRequest(&pb.ListPersonalitiesRequest{}))
@@ -73,35 +94,12 @@ func TestPersonalityService(t *testing.T) {
 	assert.NotEmpty(t, tried.Msg.Answer, "the suggestions model's answer")
 	assert.NotEmpty(t, tried.Msg.Question)
 
-	for name, call := range map[string]func() error{
-		"bad name": func() error {
-			return unary(cfg.SavePersonality, &pb.SavePersonalityRequest{Personality: &pb.Personality{Name: "A B", Text: "t"}})
-		},
-		"none":            func() error { return unary(cfg.SavePersonality, &pb.SavePersonalityRequest{}) },
-		"unknown":         func() error { return unary(cfg.GetPersonality, &pb.GetPersonalityRequest{Name: "ghost"}) },
-		"unknown deleted": func() error { return unary(cfg.DeletePersonality, &pb.DeletePersonalityRequest{Name: "ghost"}) },
-		"a bad workspace": func() error { return unary(cfg.ListPersonalities, &pb.ListPersonalitiesRequest{Workspace: "relative"}) },
-		"a voice setting": func() error {
-			return unary(cfg.SetConfigValue, &pb.SetConfigValueRequest{Workspace: dir, Key: "voice.enabled", Value: "true"})
-		},
-		"a bad trial workspace": func() error {
-			return unary(c.workspaces.TryPersonality, &pb.TryPersonalityRequest{Workspace: "relative", Text: "x"})
-		},
-		"a trial with a secret in it": func() error {
-			return unary(c.workspaces.TryPersonality, &pb.TryPersonalityRequest{Workspace: dir, Text: "Be kind.\nAKIAIOSFODNN7EXAMPLE"})
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := call()
-			require.Error(t, err)
-			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "%v", err)
-		})
-	}
+	assertInvalidPersonalityCalls(t, cfg, c, dir)
 	err = unary(cfg.DeletePersonality, &pb.DeletePersonalityRequest{Name: "mentor"})
 	assert.Equal(t, "READ_ONLY", reasonOf(err))
 	_, err = cfg.DeletePersonality(ctx, connect.NewRequest(&pb.DeletePersonalityRequest{Name: "coach"}))
 	require.NoError(t, err)
-	assert.NotContains(t, list(), "coach")
+	assert.NotContains(t, listPersonalitiesMap(t, cfg, dir), "coach")
 }
 
 // Settings that can't be read are said, not hidden.

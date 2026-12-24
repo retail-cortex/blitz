@@ -157,41 +157,49 @@ func fieldDocs() map[string]string {
 		if err != nil {
 			continue
 		}
-		for _, d := range f.Decls {
-			g, ok := d.(*ast.GenDecl)
-			if !ok || g.Tok != token.TYPE {
-				continue
-			}
-			for _, spec := range g.Specs {
-				ts := spec.(*ast.TypeSpec)
-				st, ok := ts.Type.(*ast.StructType)
-				if !ok {
-					continue
-				}
-				typeDoc := ts.Doc
-				if typeDoc == nil {
-					typeDoc = g.Doc
-				}
-				out[ts.Name.Name] = text(typeDoc)
-				prevDoc, prevLine := "", 0
-				for _, fld := range st.Fields.List {
-					doc := text(fld.Doc)
-					if doc == "" {
-						doc = text(fld.Comment)
-					}
-					line := fset.Position(fld.Pos()).Line
-					if doc == "" && fld.Doc == nil && line == prevLine+1 && !namedType(fld.Type) {
-						doc = prevDoc // the group's comment
-					}
-					prevDoc, prevLine = doc, fset.Position(fld.End()).Line
-					for _, n := range fld.Names {
-						out[ts.Name.Name+"."+n.Name] = doc
-					}
-				}
-			}
-		}
+		collectFileDocs(out, fset, f)
 	}
 	return out
+}
+
+func collectFileDocs(out map[string]string, fset *token.FileSet, f *ast.File) {
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range g.Specs {
+			ts := spec.(*ast.TypeSpec)
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			typeDoc := ts.Doc
+			if typeDoc == nil {
+				typeDoc = g.Doc
+			}
+			out[ts.Name.Name] = text(typeDoc)
+			collectStructDocs(out, fset, ts.Name.Name, st)
+		}
+	}
+}
+
+func collectStructDocs(out map[string]string, fset *token.FileSet, typeName string, st *ast.StructType) {
+	prevDoc, prevLine := "", 0
+	for _, fld := range st.Fields.List {
+		doc := text(fld.Doc)
+		if doc == "" {
+			doc = text(fld.Comment)
+		}
+		line := fset.Position(fld.Pos()).Line
+		if doc == "" && fld.Doc == nil && line == prevLine+1 && !namedType(fld.Type) {
+			doc = prevDoc // the group's comment
+		}
+		prevDoc, prevLine = doc, fset.Position(fld.End()).Line
+		for _, n := range fld.Names {
+			out[typeName+"."+n.Name] = doc
+		}
+	}
 }
 
 // namedType reports whether t is one of the package's types (a table),

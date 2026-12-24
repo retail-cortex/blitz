@@ -23,16 +23,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestConfigService(t *testing.T) {
+func newConfigServiceTestClient(t *testing.T) (clients, *Server, pb.ConfigServiceClient) {
+	t.Helper()
 	c, s := serve(t, nil, text("hi"))
 	for _, v := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
 		t.Setenv(v, "")
 	}
-	store := &secrets.Memory{}
-	secrets.SetDefault(store)
+	secrets.SetDefault(&secrets.Memory{})
 	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
-	cfg := pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+	t.Cleanup(srv.Close)
+	return c, s, pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+}
+
+func TestConfigService(t *testing.T) {
+	c, _, cfg := newConfigServiceTestClient(t)
 	ctx := context.Background()
 
 	// A global key goes to the keychain; the description never shows it.
@@ -83,28 +87,24 @@ func TestConfigService(t *testing.T) {
 			assert.Equal(t, "work", p.Profile, "anthropic: %v", p)
 		}
 	}
+}
+
+func TestConfigServiceValidationAndReference(t *testing.T) {
+	_, _, cfg := newConfigServiceTestClient(t)
+	ctx := context.Background()
 
 	// Bad input is refused as such.
 	for _, call := range []func() error{
+		func() error { return unary(cfg.SaveConfigFile, &pb.SaveConfigFileRequest{Text: "[llm\n"}) },
 		func() error {
-			_, err := cfg.SaveConfigFile(ctx, connect.NewRequest(&pb.SaveConfigFileRequest{Text: "[llm\n"}))
-			return err
+			return unary(cfg.SetConfigValue, &pb.SetConfigValueRequest{Key: "blitz.auto_approve", Value: "true"})
+		},
+		func() error { return unary(cfg.SetProvider, &pb.SetProviderRequest{Provider: "ollama", Key: "x"}) },
+		func() error {
+			return unary(cfg.SetProvider, &pb.SetProviderRequest{Provider: "openai", Auth: &pb.ProviderAuth{Method: "adc"}})
 		},
 		func() error {
-			_, err := cfg.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: "blitz.auto_approve", Value: "true"}))
-			return err
-		},
-		func() error {
-			_, err := cfg.SetProvider(ctx, connect.NewRequest(&pb.SetProviderRequest{Provider: "ollama", Key: "x"}))
-			return err
-		},
-		func() error {
-			_, err := cfg.SetProvider(ctx, connect.NewRequest(&pb.SetProviderRequest{Provider: "openai", Auth: &pb.ProviderAuth{Method: "adc"}}))
-			return err
-		},
-		func() error {
-			_, err := cfg.DescribeConfig(ctx, connect.NewRequest(&pb.DescribeConfigRequest{Workspace: "relative/dir"}))
-			return err
+			return unary(cfg.DescribeConfig, &pb.DescribeConfigRequest{Workspace: "relative/dir"})
 		},
 	} {
 		err := call()
@@ -123,7 +123,7 @@ func TestConfigService(t *testing.T) {
 	assert.True(t, checked.Msg.Problems[0].Error, "an invalid rule is an error")
 	assert.Equal(t, int32(3), checked.Msg.Problems[1].Line)
 	assert.False(t, checked.Msg.Problems[1].Error, "an unknown setting is a warning")
-	file, _ = cfg.GetConfigFile(ctx, connect.NewRequest(&pb.GetConfigFileRequest{}))
+	file, _ := cfg.GetConfigFile(ctx, connect.NewRequest(&pb.GetConfigFileRequest{}))
 	assert.NotContains(t, file.Msg.Text, "shell(", "checking saved the file")
 
 	ref, err := cfg.GetSettingsReference(ctx, connect.NewRequest(&pb.GetSettingsReferenceRequest{}))
@@ -132,13 +132,21 @@ func TestConfigService(t *testing.T) {
 	assert.Equal(t, "blitz", ref.Msg.Settings[0].Key)
 }
 
+func permissionRuleSources(t *testing.T, workspaces pb.WorkspaceServiceClient, dir string) map[string]string {
+	t.Helper()
+	res, err := workspaces.ListPermissionRules(context.Background(), connect.NewRequest(&pb.ListPermissionRulesRequest{Workspace: dir}))
+	require.NoError(t, err)
+	out := map[string]string{}
+	for _, r := range res.Msg.Rules {
+		out[r.Rule] = r.Source
+	}
+	return out
+}
+
 // Permission rules per scope: a workspace's add to the global ones, are
 // checked before saving, and apply at once to the open workspace.
 func TestConfigServicePermissions(t *testing.T) {
-	c, s := serve(t, nil, text("hi"))
-	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
-	cfg := pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+	c, _, cfg := newConfigServiceTestClient(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 	_, err := c.workspaces.ListAgents(ctx, connect.NewRequest(&pb.ListAgentsRequest{Workspace: dir}))
@@ -157,20 +165,58 @@ func TestConfigServicePermissions(t *testing.T) {
 	assert.True(t, desc.Msg.ReadOnlyDefaultsOn)
 	assert.Contains(t, desc.Msg.ReadOnlyCommands, "git log")
 
-	// The open workspace has them already.
-	sources := func() map[string]string {
-		res, err := c.workspaces.ListPermissionRules(ctx, connect.NewRequest(&pb.ListPermissionRulesRequest{Workspace: dir}))
-		require.NoError(t, err)
-		out := map[string]string{}
-		for _, r := range res.Msg.Rules {
-			out[r.Rule] = r.Source
-		}
-		return out
-	}
-	got := sources()
+	got := permissionRuleSources(t, c.workspaces, dir)
 	assert.Equal(t, "workspace", got["shell(make)"])
+	assert.Equal(t, "global", got["shell(git push)"])
+	assert.Equal(t, "built-in", got["shell(ls)"])
 
-	// Rules left out at a reload are reported with the rules.
+	// Checked, not saved.
+	check, err := cfg.CheckPermission(ctx, connect.NewRequest(&pb.CheckPermissionRequest{Effect: "allow", Rule: "shell(git log)", Sample: "git log --oneline"}))
+	require.NoError(t, err)
+	assert.Equal(t, "prefix", check.Msg.Form)
+	assert.True(t, check.Msg.Tested)
+	assert.True(t, check.Msg.Matches)
+	bad, err := cfg.CheckPermission(ctx, connect.NewRequest(&pb.CheckPermissionRequest{Effect: "allow", Rule: "shell(re:()"}))
+	require.NoError(t, err)
+	assert.Contains(t, bad.Msg.Error, "invalid")
+
+	// The built-in rules off for the workspace, then workspace rule removed.
+	_, err = cfg.SetReadOnlyDefaults(ctx, connect.NewRequest(&pb.SetReadOnlyDefaultsRequest{Workspace: dir, Value: "off"}))
+	require.NoError(t, err)
+	desc, _ = cfg.DescribePermissions(ctx, connect.NewRequest(&pb.DescribePermissionsRequest{Workspace: dir}))
+	assert.Equal(t, "off", desc.Msg.ReadOnlyDefaults)
+	assert.False(t, desc.Msg.ReadOnlyDefaultsOn)
+	assert.NotContains(t, permissionRuleSources(t, c.workspaces, dir), "shell(ls)")
+
+	removed, err := cfg.RemovePermission(ctx, connect.NewRequest(&pb.RemovePermissionRequest{Workspace: dir, Rule: "shell(make)"}))
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), removed.Msg.Removed)
+	assert.NotContains(t, permissionRuleSources(t, c.workspaces, dir), "shell(make)")
+
+	for _, call := range []func() error{
+		func() error {
+			return unary(cfg.AddPermission, &pb.AddPermissionRequest{Effect: "allow", Rule: "nope(x)"})
+		},
+		func() error { return unary(cfg.SetReadOnlyDefaults, &pb.SetReadOnlyDefaultsRequest{Value: "maybe"}) },
+		func() error {
+			return unary(cfg.RemovePermission, &pb.RemovePermissionRequest{Rule: "shell(x)", Effect: "maybe"})
+		},
+	} {
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(call()))
+	}
+}
+
+// Rules left out at a reload and global changes an open workspace can't take up
+// are reported back to the caller (SVC-55b).
+func TestConfigServicePermissionReloadProblems(t *testing.T) {
+	c, s, cfg := newConfigServiceTestClient(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	_, err := c.workspaces.ListAgents(ctx, connect.NewRequest(&pb.ListAgentsRequest{Workspace: dir}))
+	require.NoError(t, err, "opening the workspace")
+	_, err = cfg.AddPermission(ctx, connect.NewRequest(&pb.AddPermissionRequest{Effect: "deny", Rule: "shell(git push)"}))
+	require.NoError(t, err)
+
 	w, err := s.workspace(ctx, dir)
 	require.NoError(t, err)
 	broken := *w.Config()
@@ -183,8 +229,6 @@ func TestConfigServicePermissions(t *testing.T) {
 	fixed.Permissions.Deny = nil
 	require.NoError(t, w.ReloadPermissions(&fixed))
 
-	// A global change the open workspace can't take up says so, not only
-	// in the log (SVC-55b).
 	described, err := cfg.DescribeConfig(ctx, connect.NewRequest(&pb.DescribeConfigRequest{}))
 	require.NoError(t, err)
 	global, err := os.ReadFile(described.Msg.Path)
@@ -202,48 +246,6 @@ func TestConfigServicePermissions(t *testing.T) {
 		})
 	}
 	assert.Empty(t, configService{s}.changed(ctx, "", described.Msg.Path).Problems)
-	assert.Equal(t, "global", got["shell(git push)"])
-	assert.Equal(t, "built-in", got["shell(ls)"])
-
-	// Checked, not saved.
-	check, err := cfg.CheckPermission(ctx, connect.NewRequest(&pb.CheckPermissionRequest{Effect: "allow", Rule: "shell(git log)", Sample: "git log --oneline"}))
-	require.NoError(t, err)
-	assert.Equal(t, "prefix", check.Msg.Form)
-	assert.True(t, check.Msg.Tested)
-	assert.True(t, check.Msg.Matches)
-	bad, err := cfg.CheckPermission(ctx, connect.NewRequest(&pb.CheckPermissionRequest{Effect: "allow", Rule: "shell(re:()"}))
-	require.NoError(t, err)
-	assert.Contains(t, bad.Msg.Error, "invalid")
-
-	// The built-in rules off for the workspace.
-	_, err = cfg.SetReadOnlyDefaults(ctx, connect.NewRequest(&pb.SetReadOnlyDefaultsRequest{Workspace: dir, Value: "off"}))
-	require.NoError(t, err)
-	desc, _ = cfg.DescribePermissions(ctx, connect.NewRequest(&pb.DescribePermissionsRequest{Workspace: dir}))
-	assert.Equal(t, "off", desc.Msg.ReadOnlyDefaults)
-	assert.False(t, desc.Msg.ReadOnlyDefaultsOn)
-	assert.NotContains(t, sources(), "shell(ls)")
-
-	removed, err := cfg.RemovePermission(ctx, connect.NewRequest(&pb.RemovePermissionRequest{Workspace: dir, Rule: "shell(make)"}))
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), removed.Msg.Removed)
-	assert.NotContains(t, sources(), "shell(make)")
-
-	for _, call := range []func() error{
-		func() error {
-			_, err := cfg.AddPermission(ctx, connect.NewRequest(&pb.AddPermissionRequest{Effect: "allow", Rule: "nope(x)"}))
-			return err
-		},
-		func() error {
-			_, err := cfg.SetReadOnlyDefaults(ctx, connect.NewRequest(&pb.SetReadOnlyDefaultsRequest{Value: "maybe"}))
-			return err
-		},
-		func() error {
-			_, err := cfg.RemovePermission(ctx, connect.NewRequest(&pb.RemovePermissionRequest{Rule: "shell(x)", Effect: "maybe"}))
-			return err
-		},
-	} {
-		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(call()))
-	}
 }
 
 func entryStrings(es []*pb.PermissionEntry) []string {

@@ -161,55 +161,67 @@ func (c cronSchedule) Next(t time.Time) time.Time { return c.Schedule.Next(t) }
 func (sc *scheduler) rescan(ctx context.Context) {
 	seen := map[string]bool{}
 	for _, dir := range sc.cfg.Store.Workspaces() {
-		// A folder that's gone (moved, deleted, an unplugged drive) is said
-		// once, not every rescan; its workers run again if it comes back,
-		// and Settings › Jobs can forget them (WK-62).
-		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-			sc.mu.Lock()
-			said := sc.missing[dir]
-			sc.missing[dir] = true
-			sc.mu.Unlock()
-			if !said {
-				slog.Warn("workers: the workspace's folder is gone; its workers don't run until it's back", "workspace", dir)
-			}
+		sc.rescanWorkspace(ctx, dir, seen)
+	}
+	sc.pruneUnseen(seen)
+}
+
+func (sc *scheduler) rescanWorkspace(ctx context.Context, dir string, seen map[string]bool) {
+	// A folder that's gone (moved, deleted, an unplugged drive) is said
+	// once, not every rescan; its workers run again if it comes back,
+	// and Settings › Jobs can forget them (WK-62).
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		sc.markMissing(dir)
+		return
+	}
+	sc.mu.Lock()
+	delete(sc.missing, dir)
+	sc.mu.Unlock()
+	w, err := sc.s.workspace(ctx, dir)
+	if err != nil {
+		slog.Warn("workers: can't open workspace", "workspace", dir, "error", err)
+		sc.keepWorkspaceEntries(dir, seen)
+		return
+	}
+	list, err := w.ListWorkers()
+	if err != nil {
+		slog.Warn("workers: can't list the workspace's jobs", "workspace", dir, "error", err)
+		sc.keepWorkspaceEntries(dir, seen)
+		return
+	}
+	for _, info := range list {
+		// The organization's service runs its own (EN-40).
+		if info.State != api.StateEnabled || info.RunsOn == jobspec.Service {
 			continue
 		}
-		sc.mu.Lock()
-		delete(sc.missing, dir)
-		sc.mu.Unlock()
-		// A workspace that can't be read now keeps its jobs scheduled as
-		// they were, until it can.
-		keep := func() {
-			sc.mu.Lock()
-			for k := range sc.entries {
-				if strings.HasPrefix(k, dir+"\x00") {
-					seen[k] = true
-				}
-			}
-			sc.mu.Unlock()
-		}
-		w, err := sc.s.workspace(ctx, dir)
-		if err != nil {
-			slog.Warn("workers: can't open workspace", "workspace", dir, "error", err)
-			keep()
-			continue
-		}
-		list, err := w.ListWorkers()
-		if err != nil {
-			slog.Warn("workers: can't list the workspace's jobs", "workspace", dir, "error", err)
-			keep()
-			continue
-		}
-		for _, info := range list {
-			// The organization's service runs its own (EN-40).
-			if info.State != api.StateEnabled || info.RunsOn == jobspec.Service {
-				continue
-			}
-			k := key(dir, info.Name)
+		seen[key(dir, info.Name)] = true
+		sc.register(dir, info)
+	}
+}
+
+func (sc *scheduler) markMissing(dir string) {
+	sc.mu.Lock()
+	said := sc.missing[dir]
+	sc.missing[dir] = true
+	sc.mu.Unlock()
+	if !said {
+		slog.Warn("workers: the workspace's folder is gone; its workers don't run until it's back", "workspace", dir)
+	}
+}
+
+// keepWorkspaceEntries marks all currently scheduled jobs for dir as seen so a
+// workspace that can't be read right now keeps its jobs scheduled until it can.
+func (sc *scheduler) keepWorkspaceEntries(dir string, seen map[string]bool) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	for k := range sc.entries {
+		if strings.HasPrefix(k, dir+"\x00") {
 			seen[k] = true
-			sc.register(dir, info)
 		}
 	}
+}
+
+func (sc *scheduler) pruneUnseen(seen map[string]bool) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 	for k, e := range sc.entries {
@@ -242,21 +254,27 @@ func (sc *scheduler) register(dir string, info api.WorkerInfo) {
 		return
 	}
 	name := info.Name
-	id := sc.cron.Schedule(cronSchedule{sched}, cron.FuncJob(func() {
-		if _, err := sc.start(sc.base, dir, name, false); err != nil && !errors.Is(err, api.ErrRunInProgress) && !errors.Is(err, errStopped) {
-			slog.Warn("workers: run failed to start", "workspace", dir, "worker", name, "error", err)
-		}
-	}))
+	id := sc.cron.Schedule(cronSchedule{sched}, cron.FuncJob(func() { sc.runScheduled(dir, name) }))
 	sc.entries[k] = entry{id: id, hash: info.Hash, cron: info.Cron, tz: info.Timezone}
 	sc.mu.Unlock()
 	slog.Info("workers: scheduled", "workspace", dir, "worker", name, "cron", info.Cron, "next", sched.Next(time.Now()))
+	sc.maybeCatchUp(dir, info, sched, had)
+}
 
-	if !had && info.CatchUp == "once" {
-		if last := sc.cfg.Runs.Last(dir, name); !last.IsZero() && sched.Next(last).Before(time.Now()) {
-			sc.goTracked("scheduler-catchup:"+name, func() {
-				sc.start(sc.base, dir, name, false)
-			})
-		}
+func (sc *scheduler) runScheduled(dir, name string) {
+	if _, err := sc.start(sc.base, dir, name, false); err != nil && !errors.Is(err, api.ErrRunInProgress) && !errors.Is(err, errStopped) {
+		slog.Warn("workers: run failed to start", "workspace", dir, "worker", name, "error", err)
+	}
+}
+
+func (sc *scheduler) maybeCatchUp(dir string, info api.WorkerInfo, sched workers.Schedule, had bool) {
+	if had || info.CatchUp != "once" {
+		return
+	}
+	if last := sc.cfg.Runs.Last(dir, info.Name); !last.IsZero() && sched.Next(last).Before(time.Now()) {
+		sc.goTracked("scheduler-catchup:"+info.Name, func() {
+			sc.start(sc.base, dir, info.Name, false)
+		})
 	}
 }
 

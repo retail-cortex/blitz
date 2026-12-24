@@ -139,8 +139,6 @@ var languageTag = regexp.MustCompile(`^(system|[A-Za-z]{2,3}(-[A-Za-z0-9]+)*)$`)
 // maxRecent bounds the closed workspaces remembered.
 const maxRecent = 20
 
-var themes = map[string]bool{"system": true, "light": true, "dark": true}
-
 // lightThemes and darkThemes are the colour themes' IDs, as
 // pkg/webui/src/themes.ts lists them (a test holds them equal): another
 // is reset to "blitz".
@@ -149,62 +147,55 @@ var (
 	darkThemes  = []string{"blitz", "one-dark-pro"}
 )
 
+// normalizeChoice resets *v to def unless *v is one of allowed.
+func normalizeChoice(v *string, def string, allowed ...string) {
+	if !slices.Contains(allowed, *v) {
+		*v = def
+	}
+}
+
+// normalizeRange resets *v to def when *v is outside [lo, hi].
+func normalizeRange(v *int, lo, hi, def int) {
+	if *v < lo || *v > hi {
+		*v = def
+	}
+}
+
 // normalize fills in defaults and drops what can't be right: unknown
 // themes, duplicate or relative directories, and old closed workspaces.
 func (p *Prefs) normalize() {
-	if !themes[p.Theme] {
-		p.Theme = "system"
-	}
-	if p.Density != "compact" {
-		p.Density = "comfortable"
-	}
-	if p.Composer != "panel" {
-		p.Composer = "pinned"
-	}
-	if p.Width != "readable" {
-		p.Width = "full"
-	}
-	if p.DocWidth != "readable" {
-		p.DocWidth = "full"
-	}
-	if p.EditorZoom < 50 || p.EditorZoom > 200 {
-		p.EditorZoom = 100
-	}
-	if p.TerminalFontSize < 8 || p.TerminalFontSize > 32 {
-		p.TerminalFontSize = 13
-	}
+	p.normalizeChoices()
+	p.normalizeBounds()
+	p.normalizeWorkspaces()
+}
+
+func (p *Prefs) normalizeChoices() {
+	normalizeChoice(&p.Theme, "system", "system", "light", "dark")
+	normalizeChoice(&p.Density, "comfortable", "compact")
+	normalizeChoice(&p.Composer, "pinned", "panel")
+	normalizeChoice(&p.Width, "full", "readable")
+	normalizeChoice(&p.DocWidth, "full", "readable")
+	normalizeChoice(&p.Notifications, "on", "off")
+	normalizeChoice(&p.Transparency, "on", "off")
+	normalizeChoice(&p.Updates, "auto", "off")
+	normalizeChoice(&p.LightTheme, "blitz", lightThemes...)
+	normalizeChoice(&p.DarkTheme, "blitz", darkThemes...)
+	normalizeChoice(&p.GPU, "on", "off")
+	normalizeChoice(&p.FilesSort, "folders", "mixed", "type")
+	normalizeChoice(&p.FilesCompact, "on", "off")
+	normalizeChoice(&p.FilesFollow, "on", "off")
+}
+
+func (p *Prefs) normalizeBounds() {
+	normalizeRange(&p.EditorZoom, 50, 200, 100)
+	normalizeRange(&p.TerminalFontSize, 8, 32, 13)
+	normalizeRange(&p.ChatWidth, 0, 10000, 0)
+	normalizeRange(&p.FilesWidth, 0, 10000, 0)
 	if len(p.VoiceMic) > maxFontName {
 		p.VoiceMic = ""
 	}
 	if p.TerminalFont = strings.TrimSpace(p.TerminalFont); len(p.TerminalFont) > maxFontName {
 		p.TerminalFont = ""
-	}
-	if p.Notifications != "off" {
-		p.Notifications = "on"
-	}
-	if p.Transparency != "off" {
-		p.Transparency = "on"
-	}
-	if p.Updates != "off" {
-		p.Updates = "auto"
-	}
-	if !slices.Contains(lightThemes, p.LightTheme) {
-		p.LightTheme = "blitz"
-	}
-	if !slices.Contains(darkThemes, p.DarkTheme) {
-		p.DarkTheme = "blitz"
-	}
-	if p.GPU != "off" {
-		p.GPU = "on"
-	}
-	if p.FilesSort != "mixed" && p.FilesSort != "type" {
-		p.FilesSort = "folders"
-	}
-	if p.FilesCompact != "off" {
-		p.FilesCompact = "on"
-	}
-	if p.FilesFollow != "off" {
-		p.FilesFollow = "on"
 	}
 	for _, css := range []*string{&p.MarkdownCSSLight, &p.MarkdownCSSDark} {
 		if len(*css) > maxMarkdownCSS {
@@ -214,11 +205,9 @@ func (p *Prefs) normalize() {
 	if !languageTag.MatchString(p.Language) {
 		p.Language = "system"
 	}
-	for _, w := range []*int{&p.ChatWidth, &p.FilesWidth} {
-		if *w < 0 || *w > 10000 {
-			*w = 0
-		}
-	}
+}
+
+func (p *Prefs) normalizeWorkspaces() {
 	seen := map[string]bool{}
 	var open, closed []WorkspacePrefs
 	for _, w := range p.Workspaces {

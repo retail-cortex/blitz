@@ -53,14 +53,7 @@ func (h workspaceService) GetDiff(ctx context.Context, r req[pb.GetDiffRequest])
 	if err != nil {
 		return nil, err
 	}
-	scope := strings.TrimSpace(r.Msg.Scope)
-	if scope == "" {
-		if r.Msg.Git {
-			scope = "git"
-		} else {
-			scope = "session"
-		}
-	}
+	scope := diffScope(r.Msg)
 	switch scope {
 	case "session":
 		return ok(&pb.GetDiffResponse{Diff: w.SessionDiff()})
@@ -77,17 +70,35 @@ func (h workspaceService) GetDiff(ctx context.Context, r req[pb.GetDiffRequest])
 		}
 		return ok(&pb.GetDiffResponse{Diff: out, BaseRef: baseRef})
 	case "commit":
-		if strings.TrimSpace(r.Msg.Commit) == "" {
-			return nil, invalid(errors.New("commit is required for commit diff scope"))
-		}
-		diff, _, err := w.RevisionDiff(ctx, "", r.Msg.Commit, "", engine.AgainstParent)
+		res, err := commitDiff(ctx, w, r.Msg.Commit)
 		if err != nil {
-			return nil, fileError(err)
+			return nil, err
 		}
-		return ok(&pb.GetDiffResponse{Diff: diff})
+		return ok(res)
 	default:
 		return nil, invalid(fmt.Errorf("unknown diff scope %q", scope))
 	}
+}
+
+func diffScope(msg *pb.GetDiffRequest) string {
+	if scope := strings.TrimSpace(msg.Scope); scope != "" {
+		return scope
+	}
+	if msg.Git {
+		return "git"
+	}
+	return "session"
+}
+
+func commitDiff(ctx context.Context, w *workspace, commit string) (*pb.GetDiffResponse, error) {
+	if strings.TrimSpace(commit) == "" {
+		return nil, invalid(errors.New("commit is required for commit diff scope"))
+	}
+	diff, _, err := w.RevisionDiff(ctx, "", commit, "", engine.AgainstParent)
+	if err != nil {
+		return nil, fileError(err)
+	}
+	return &pb.GetDiffResponse{Diff: diff}, nil
 }
 
 func (h workspaceService) ListApprovals(ctx context.Context, r req[pb.ListApprovalsRequest]) (*connect.Response[pb.ListApprovalsResponse], error) {
@@ -405,19 +416,7 @@ func (h workspaceService) WatchTasks(ctx context.Context, r req[pb.WatchTasksReq
 	sessions := scopedSessions(r.Msg.SessionIds)
 	events := w.WatchTasks(ctx, sessions) // before the snapshot: nothing is missed between
 	send := func(ev *pb.TaskEvent) error { return stream.Send(&pb.WatchTasksResponse{Event: ev}) }
-	for _, t := range w.ListTasksIn(sessions) {
-		if t.Active() {
-			if err := send(&pb.TaskEvent{Kind: &pb.TaskEvent_Task{Task: taskMsg(t)}}); err != nil {
-				return err
-			}
-		}
-	}
-	for _, rq := range w.PendingTaskRequestsIn(sessions) {
-		if err := send(taskRequestMsg(rq)); err != nil {
-			return err
-		}
-	}
-	if err := send(&pb.TaskEvent{Kind: &pb.TaskEvent_Ready{Ready: true}}); err != nil {
+	if err := sendTaskSnapshot(w, sessions, send); err != nil {
 		return err
 	}
 	settings := w.SettingsChanges(ctx)
@@ -436,6 +435,22 @@ func (h workspaceService) WatchTasks(ctx context.Context, r req[pb.WatchTasksReq
 			}
 		}
 	}
+}
+
+func sendTaskSnapshot(w *workspace, sessions []string, send func(*pb.TaskEvent) error) error {
+	for _, t := range w.ListTasksIn(sessions) {
+		if t.Active() {
+			if err := send(&pb.TaskEvent{Kind: &pb.TaskEvent_Task{Task: taskMsg(t)}}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, rq := range w.PendingTaskRequestsIn(sessions) {
+		if err := send(taskRequestMsg(rq)); err != nil {
+			return err
+		}
+	}
+	return send(&pb.TaskEvent{Kind: &pb.TaskEvent_Ready{Ready: true}})
 }
 
 func (h workspaceService) ListTaskRequests(ctx context.Context, r req[pb.ListTaskRequestsRequest]) (*connect.Response[pb.ListTaskRequestsResponse], error) {

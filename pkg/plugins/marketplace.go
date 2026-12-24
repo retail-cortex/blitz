@@ -106,38 +106,9 @@ func FetchMarketplace(ctx context.Context, url string) (*Marketplace, func(), er
 	if err := checkURL(url); err != nil {
 		return nil, func() {}, err
 	}
-	cleanup := func() {}
-	var path string
-	switch {
-	case gitSource.MatchString(url):
-		tmp, err := os.MkdirTemp("", "blitz-market-")
-		if err != nil {
-			return nil, cleanup, err
-		}
-		cleanup = func() { os.RemoveAll(tmp) }
-		cmd := exec.CommandContext(ctx, "git", "clone", "--quiet", "--depth", "1", "--", url, filepath.Join(tmp, "m"))
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			cleanup()
-			return nil, func() {}, fmt.Errorf("git clone %s: %v: %s", url, err, strings.TrimSpace(string(out)))
-		}
-		path = filepath.Join(tmp, "m", IndexFile)
-	case strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://"):
-		tmp, err := os.MkdirTemp("", "blitz-market-")
-		if err != nil {
-			return nil, cleanup, err
-		}
-		cleanup = func() { os.RemoveAll(tmp) }
-		path = filepath.Join(tmp, IndexFile)
-		if err := download(ctx, url, path); err != nil {
-			cleanup()
-			return nil, func() {}, err
-		}
-	default:
-		path = url
-		if isDir(path) {
-			path = filepath.Join(path, IndexFile)
-		}
+	path, cleanup, err := fetchMarketplaceIndex(ctx, url)
+	if err != nil {
+		return nil, func() {}, err
 	}
 	var m Marketplace
 	if _, err := toml.DecodeFile(path, &m); err != nil {
@@ -148,38 +119,108 @@ func FetchMarketplace(ctx context.Context, url string) (*Marketplace, func(), er
 		cleanup()
 		return nil, func() {}, fmt.Errorf("%s: name %q", IndexFile, m.Name)
 	}
-	m.base = filepath.Dir(path)
-	if strings.HasPrefix(url, "http") && !gitSource.MatchString(url) {
-		m.base = strings.TrimSuffix(url, "/"+IndexFile) // relative sources are URLs next to it
-	}
+	m.base = marketplaceBase(url, path)
 	return &m, cleanup, nil
 }
 
+func fetchMarketplaceIndex(ctx context.Context, url string) (string, func(), error) {
+	switch {
+	case gitSource.MatchString(url):
+		return cloneMarketplace(ctx, url)
+	case isHTTPURL(url):
+		return downloadMarketplace(ctx, url)
+	default:
+		path := url
+		if isDir(path) {
+			path = filepath.Join(path, IndexFile)
+		}
+		return path, func() {}, nil
+	}
+}
+
+func cloneMarketplace(ctx context.Context, url string) (string, func(), error) {
+	tmp, err := os.MkdirTemp("", "blitz-market-")
+	if err != nil {
+		return "", func() {}, err
+	}
+	cleanup := func() { os.RemoveAll(tmp) }
+	cmd := exec.CommandContext(ctx, "git", "clone", "--quiet", "--depth", "1", "--", url, filepath.Join(tmp, "m"))
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		cleanup()
+		return "", func() {}, fmt.Errorf("git clone %s: %v: %s", url, err, strings.TrimSpace(string(out)))
+	}
+	return filepath.Join(tmp, "m", IndexFile), cleanup, nil
+}
+
+func downloadMarketplace(ctx context.Context, url string) (string, func(), error) {
+	tmp, err := os.MkdirTemp("", "blitz-market-")
+	if err != nil {
+		return "", func() {}, err
+	}
+	cleanup := func() { os.RemoveAll(tmp) }
+	path := filepath.Join(tmp, IndexFile)
+	if err := download(ctx, url, path); err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	return path, cleanup, nil
+}
+
+func marketplaceBase(url, path string) string {
+	if strings.HasPrefix(url, "http") && !gitSource.MatchString(url) {
+		return strings.TrimSuffix(url, "/"+IndexFile) // relative sources are URLs next to it
+	}
+	return filepath.Dir(path)
+}
+
 var qualified = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*)@([a-z0-9][a-z0-9._-]*)$`)
+
+type marketplaceMatch struct {
+	entry  Entry
+	market *Marketplace
+}
 
 // FromMarketplace fetches the plugin name (or name@marketplace) from the
 // user's marketplaces and checks its hash. ok is false when ref isn't a
 // marketplace name at all (a path or URL).
 func (s *Store) FromMarketplace(ctx context.Context, ref string) (st *Staged, ok bool, err error) {
-	name, market := ref, ""
-	if m := qualified.FindStringSubmatch(ref); m != nil {
-		name, market = m[1], m[2]
-	} else if !validName.MatchString(ref) || isDir(ref) || strings.HasSuffix(ref, ".zip") {
+	name, market, ok := parseMarketplaceRef(ref)
+	if !ok {
 		return nil, false, nil
 	}
 	known, err := s.Marketplaces()
 	if err != nil {
 		return nil, true, err
 	}
-	var found []Entry
-	var from []*Marketplace
-	var unread []error // marketplaces that couldn't be fetched: the others are still looked in
-	var cleanups []func()
+	found, unread, cleanups := searchMarketplaces(ctx, known, name, market)
 	defer func() {
 		for _, c := range cleanups {
 			c()
 		}
 	}()
+	match, isMarketRef, err := resolveMarketplaceMatch(ref, name, market, known, found, unread)
+	if err != nil || !isMarketRef {
+		return nil, isMarketRef, err
+	}
+	st, err = stageMarketplaceMatch(ctx, match, name)
+	return st, true, err
+}
+
+func parseMarketplaceRef(ref string) (name, market string, ok bool) {
+	if m := qualified.FindStringSubmatch(ref); m != nil {
+		return m[1], m[2], true
+	}
+	if !validName.MatchString(ref) || isDir(ref) || strings.HasSuffix(ref, ".zip") {
+		return "", "", false
+	}
+	return ref, "", true
+}
+
+func searchMarketplaces(ctx context.Context, known []Known, name, market string) ([]marketplaceMatch, []error, []func()) {
+	var found []marketplaceMatch
+	var unread []error // marketplaces that couldn't be fetched: the others are still looked in
+	var cleanups []func()
 	for _, k := range known {
 		if market != "" && k.Name != market {
 			continue
@@ -192,58 +233,84 @@ func (s *Store) FromMarketplace(ctx context.Context, ref string) (st *Staged, ok
 		cleanups = append(cleanups, cleanup)
 		for _, e := range m.Plugins {
 			if e.Name == name {
-				found, from = append(found, e), append(from, m)
+				found = append(found, marketplaceMatch{entry: e, market: m})
 			}
 		}
 	}
-	switch {
-	case len(found) == 0 && market == "" && len(known) == 0:
-		return nil, false, nil
-	case market != "" && !slices.ContainsFunc(known, func(k Known) bool { return k.Name == market }):
-		return nil, true, fmt.Errorf("no marketplace %q has been added (blitz plugin marketplace add <url>)", market)
-	case len(found) == 0 && len(unread) > 0:
-		return nil, true, fmt.Errorf("no marketplace that could be read offers %s: %w", ref, errors.Join(unread...))
-	case len(found) == 0:
-		return nil, true, fmt.Errorf("no marketplace offers %s", ref)
-	case len(found) > 1:
-		return nil, true, fmt.Errorf("several marketplaces offer %s: say which, %s@<marketplace>", name, name)
+	return found, unread, cleanups
+}
+
+func resolveMarketplaceMatch(ref, name, market string, known []Known, found []marketplaceMatch, unread []error) (marketplaceMatch, bool, error) {
+	if len(found) == 1 {
+		return found[0], true, nil
 	}
-	e, m := found[0], from[0]
-	src := e.Source
-	if !gitSource.MatchString(src) && !strings.HasPrefix(src, "http") && !filepath.IsAbs(src) {
-		if strings.HasPrefix(m.base, "http") {
-			src = m.base + "/" + src
-		} else {
-			src = filepath.Join(m.base, filepath.FromSlash(src))
-		}
+	if len(found) > 1 {
+		return marketplaceMatch{}, true, fmt.Errorf("several marketplaces offer %s: say which, %s@<marketplace>", name, name)
 	}
-	st, err = Fetch(ctx, src)
+	if market == "" && len(known) == 0 {
+		return marketplaceMatch{}, false, nil
+	}
+	if market != "" && !slices.ContainsFunc(known, func(k Known) bool { return k.Name == market }) {
+		return marketplaceMatch{}, true, fmt.Errorf("no marketplace %q has been added (blitz plugin marketplace add <url>)", market)
+	}
+	if len(unread) > 0 {
+		return marketplaceMatch{}, true, fmt.Errorf("no marketplace that could be read offers %s: %w", ref, errors.Join(unread...))
+	}
+	return marketplaceMatch{}, true, fmt.Errorf("no marketplace offers %s", ref)
+}
+
+func resolveMarketplaceSource(base, src string) string {
+	if gitSource.MatchString(src) || strings.HasPrefix(src, "http") || filepath.IsAbs(src) {
+		return src
+	}
+	if strings.HasPrefix(base, "http") {
+		return base + "/" + src
+	}
+	return filepath.Join(base, filepath.FromSlash(src))
+}
+
+func stageMarketplaceMatch(ctx context.Context, match marketplaceMatch, name string) (*Staged, error) {
+	e, m := match.entry, match.market
+	st, err := Fetch(ctx, resolveMarketplaceSource(m.base, e.Source))
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
-	if st.Name != e.Name {
+	if err := verifyMarketplacePlugin(st, e, m.Name); err != nil {
 		st.Discard()
-		return nil, true, fmt.Errorf("%s's source holds the plugin %q", e.Name, st.Name)
-	}
-	if e.Hash == "" {
-		st.Discard()
-		return nil, true, fmt.Errorf("marketplace %s gives no hash for %s: it can't be checked", m.Name, e.Name)
-	}
-	if h, err := Hash(st.Dir); err != nil || h != e.Hash {
-		st.Discard()
-		return nil, true, fmt.Errorf("%s's content doesn't match the hash marketplace %s gives (%s)", e.Name, m.Name, e.Hash)
+		return nil, err
 	}
 	if st.tmp == "" { // inside the marketplace: copy it out before that's removed
-		tmp, err := os.MkdirTemp("", "blitz-plugin-")
-		if err != nil {
-			return nil, true, err
+		if err := detachStaged(st); err != nil {
+			return nil, err
 		}
-		if err := copyTree(st.Dir, filepath.Join(tmp, "p")); err != nil {
-			os.RemoveAll(tmp)
-			return nil, true, err
-		}
-		st.tmp, st.Dir = tmp, filepath.Join(tmp, "p")
 	}
 	st.Source = name + "@" + m.Name
-	return st, true, nil
+	return st, nil
+}
+
+func verifyMarketplacePlugin(st *Staged, e Entry, marketName string) error {
+	if st.Name != e.Name {
+		return fmt.Errorf("%s's source holds the plugin %q", e.Name, st.Name)
+	}
+	if e.Hash == "" {
+		return fmt.Errorf("marketplace %s gives no hash for %s: it can't be checked", marketName, e.Name)
+	}
+	if h, err := Hash(st.Dir); err != nil || h != e.Hash {
+		return fmt.Errorf("%s's content doesn't match the hash marketplace %s gives (%s)", e.Name, marketName, e.Hash)
+	}
+	return nil
+}
+
+func detachStaged(st *Staged) error {
+	tmp, err := os.MkdirTemp("", "blitz-plugin-")
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(tmp, "p")
+	if err := copyTree(st.Dir, dst); err != nil {
+		os.RemoveAll(tmp)
+		return err
+	}
+	st.tmp, st.Dir = tmp, dst
+	return nil
 }

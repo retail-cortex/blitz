@@ -31,11 +31,27 @@ const specPath = "../../../docs/content/about/specs/spec_021_service.md"
 // isReason is what a reason looks like.
 var isReason = regexp.MustCompile(`^[A-Z][A-Z0-9_]*[A-Z0-9]$`)
 
-// sentReasons are the reasons the package's code sends, read from its
-// source: apiError's reason and ErrorInfo's Reason, a literal or a
-// constant. dynamic are the places a reason is made as the service runs
-// (file:function), which SVC-30 describes in words.
-func sentReasons(t *testing.T) (sent map[string]string, dynamic []string) {
+func collectStringConsts(f *ast.File, consts map[string]string) {
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range g.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, n := range vs.Names {
+				if i >= len(vs.Values) {
+					continue
+				}
+				if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					consts[n.Name], _ = strconv.Unquote(lit.Value)
+				}
+			}
+		}
+	}
+}
+
+func parsePackageSources(t *testing.T) (*token.FileSet, []*ast.File, map[string]string) {
 	t.Helper()
 	fset := token.NewFileSet()
 	names, err := filepath.Glob("*.go")
@@ -49,74 +65,98 @@ func sentReasons(t *testing.T) (sent map[string]string, dynamic []string) {
 		f, err := parser.ParseFile(fset, name, nil, 0)
 		require.NoError(t, err)
 		files = append(files, f)
-		for _, d := range f.Decls {
-			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.CONST {
-				for _, spec := range g.Specs {
-					vs := spec.(*ast.ValueSpec)
-					for i, n := range vs.Names {
-						if i < len(vs.Values) {
-							if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-								consts[n.Name], _ = strconv.Unquote(lit.Value)
-							}
-						}
-					}
-				}
-			}
-		}
+		collectStringConsts(f, consts)
 	}
 	require.NotEmpty(t, files, "the package's source is in the test's data")
+	return fset, files, consts
+}
+
+func errorInfoReasonExpr(lit *ast.CompositeLit) ast.Expr {
+	sel, ok := lit.Type.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "ErrorInfo" {
+		return nil
+	}
+	for _, e := range lit.Elts {
+		kv, ok := e.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "Reason" {
+			return kv.Value
+		}
+	}
+	return nil
+}
+
+func reasonExprFromNode(n ast.Node) ast.Expr {
+	switch n := n.(type) {
+	case *ast.CallExpr:
+		if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "apiError" && len(n.Args) > 1 {
+			return n.Args[1]
+		}
+	case *ast.CompositeLit:
+		return errorInfoReasonExpr(n)
+	}
+	return nil
+}
+
+func collectDynamicReasons(fn ast.Node, where string, sent map[string]string) {
+	ast.Inspect(fn, func(n ast.Node) bool {
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		if v, _ := strconv.Unquote(lit.Value); isReason.MatchString(v) {
+			sent[v] = where
+		}
+		return true
+	})
+}
+
+func recordReasonExpr(e ast.Expr, fn ast.Node, where string, consts, sent map[string]string) bool {
+	switch e := e.(type) {
+	case *ast.BasicLit:
+		v, _ := strconv.Unquote(e.Value)
+		sent[v] = where
+		return false
+	case *ast.Ident:
+		if v, ok := consts[e.Name]; ok {
+			sent[v] = where
+			return false
+		}
+	}
+	// Made as it runs (from a table, say): every literal in the
+	// function that could be a reason is taken as one.
+	collectDynamicReasons(fn, where, sent)
+	return true
+}
+
+func declName(d ast.Decl) string {
+	if fn, ok := d.(*ast.FuncDecl); ok {
+		return fn.Name.Name
+	}
+	return "var"
+}
+
+// sentReasons are the reasons the package's code sends, read from its
+// source: apiError's reason and ErrorInfo's Reason, a literal or a
+// constant. dynamic are the places a reason is made as the service runs
+// (file:function), which SVC-30 describes in words.
+func sentReasons(t *testing.T) (sent map[string]string, dynamic []string) {
+	t.Helper()
+	fset, files, consts := parsePackageSources(t)
 	sent = map[string]string{}
 	for _, f := range files {
 		for _, d := range f.Decls {
-			// A function, or a package-level variable (an error made once).
-			var fn ast.Node = d
-			name := "var"
-			if f, ok := d.(*ast.FuncDecl); ok {
-				name = f.Name.Name
-			}
-			where := fset.Position(d.Pos()).Filename + ":" + name
+			name := declName(d)
 			if name == "apiError" {
 				continue // the reason it's given
 			}
-			add := func(e ast.Expr) {
-				switch e := e.(type) {
-				case *ast.BasicLit:
-					v, _ := strconv.Unquote(e.Value)
-					sent[v] = where
-					return
-				case *ast.Ident:
-					if v, ok := consts[e.Name]; ok {
-						sent[v] = where
-						return
-					}
-				}
-				// Made as it runs (from a table, say): every literal in the
-				// function that could be a reason is taken as one.
-				ast.Inspect(fn, func(n ast.Node) bool {
-					if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						if v, _ := strconv.Unquote(lit.Value); isReason.MatchString(v) {
-							sent[v] = where
-						}
-					}
-					return true
-				})
-				dynamic = append(dynamic, where)
-			}
-			ast.Inspect(fn, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.CallExpr:
-					if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "apiError" && len(n.Args) > 1 {
-						add(n.Args[1])
-					}
-				case *ast.CompositeLit:
-					if sel, ok := n.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "ErrorInfo" {
-						for _, e := range n.Elts {
-							if kv, ok := e.(*ast.KeyValueExpr); ok {
-								if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "Reason" {
-									add(kv.Value)
-								}
-							}
-						}
+			where := fset.Position(d.Pos()).Filename + ":" + name
+			ast.Inspect(d, func(n ast.Node) bool {
+				if e := reasonExprFromNode(n); e != nil {
+					if recordReasonExpr(e, d, where, consts, sent) {
+						dynamic = append(dynamic, where)
 					}
 				}
 				return true

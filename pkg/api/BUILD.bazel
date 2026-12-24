@@ -46,6 +46,7 @@ go_test(
     size = "small",
     srcs = [
         "api_test.go",
+        "blitzcommands_test.go",
         "data_test.go",
         "evals_test.go",
         "ledger_test.go",

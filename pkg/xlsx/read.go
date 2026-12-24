@@ -125,6 +125,11 @@ func (it *RowIterator) Next() ([]string, error) {
 		it.lastFormats = nil
 		return nil, err
 	}
+	row, it.lastFormulas, it.lastFormats = it.enrichRow(row)
+	return row, nil
+}
+
+func (it *RowIterator) enrichRow(row []string) ([]string, []string, []string) {
 	nCols := max(len(row), len(it.columns))
 	var formulas []string
 	var formats []string
@@ -133,39 +138,52 @@ func (it *RowIterator) Next() ([]string, error) {
 		if cerr != nil {
 			continue
 		}
-		if formula, ferr := it.file.GetCellFormula(it.activeSheet, cell); ferr == nil && formula != "" {
+		if formula, val, ok := it.readCellFormula(cell); ok {
 			if formulas == nil {
 				formulas = make([]string, nCols)
 			}
-			formulas[c] = "=" + formula
-			val, cerr := it.file.CalcCellValue(it.activeSheet, cell)
-			if cerr != nil {
-				val = "#ERR"
-			}
+			formulas[c] = formula
 			for len(row) <= c {
 				row = append(row, "")
 			}
 			row[c] = val
 		}
-		if sid, serr := it.file.GetCellStyle(it.activeSheet, cell); serr == nil && sid > 0 {
-			encoded, cached := it.styleCache[sid]
-			if !cached {
-				if st, gerr := it.file.GetStyle(sid); gerr == nil {
-					encoded = encodeCellFormat(formatFromStyle(st))
-				}
-				it.styleCache[sid] = encoded
+		if encoded := it.readCellFormat(cell); encoded != "" {
+			if formats == nil {
+				formats = make([]string, nCols)
 			}
-			if encoded != "" {
-				if formats == nil {
-					formats = make([]string, nCols)
-				}
-				formats[c] = encoded
-			}
+			formats[c] = encoded
 		}
 	}
-	it.lastFormulas = formulas
-	it.lastFormats = formats
-	return row, nil
+	return row, formulas, formats
+}
+
+func (it *RowIterator) readCellFormula(cell string) (string, string, bool) {
+	formula, err := it.file.GetCellFormula(it.activeSheet, cell)
+	if err != nil || formula == "" {
+		return "", "", false
+	}
+	val, err := it.file.CalcCellValue(it.activeSheet, cell)
+	if err != nil {
+		val = "#ERR"
+	}
+	return "=" + formula, val, true
+}
+
+func (it *RowIterator) readCellFormat(cell string) string {
+	sid, err := it.file.GetCellStyle(it.activeSheet, cell)
+	if err != nil || sid <= 0 {
+		return ""
+	}
+	if encoded, cached := it.styleCache[sid]; cached {
+		return encoded
+	}
+	var encoded string
+	if st, err := it.file.GetStyle(sid); err == nil {
+		encoded = encodeCellFormat(formatFromStyle(st))
+	}
+	it.styleCache[sid] = encoded
+	return encoded
 }
 
 // Close releases the underlying excelize reader.

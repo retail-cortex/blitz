@@ -6,7 +6,6 @@ package secrets
 import (
 	"os"
 	"path/filepath"
-	goruntime "runtime"
 	"sync"
 	"testing"
 
@@ -72,12 +71,13 @@ func TestKeychain(t *testing.T) {
 
 	// A value security prints in hex comes back as it was written; one
 	// that only looks like hex is kept (N26 safety-enterprise#20).
-	for _, v := range []string{"{\n  \"type\": \"service_account\"\n}", "-----BEGIN KEY-----\nMIIE\n-----END KEY-----", "naïve", "deadbeef00ff", "0a0b0c0d", "plain"} {
+	for _, v := range []string{"{\n  \"type\": \"service_account\"\n}", "-----BEGIN KEY-----\nMIIE\n-----END KEY-----", "naïve", "deadbeef00ff", "0a0b0c0d", "61626364", "plain"} {
 		require.NoError(t, keychain{}.Set("multi", v))
 		got, err := keychain{}.Get("multi")
 		require.NoError(t, err)
 		assert.Equal(t, v, got)
 	}
+	assert.Equal(t, "61626364", fromSecurity("61626364"))
 }
 
 // TestKeychainErrors checks failures other than a missing item are reported.
@@ -116,34 +116,33 @@ func TestSecretServiceErrors(t *testing.T) {
 // TestDefault checks the store chosen for this machine: the Keychain on
 // macOS; on Linux the Secret Service when one answers, else the file.
 func TestDefault(t *testing.T) {
-	old := defaultStore
-	t.Cleanup(func() { defaultOnce, defaultStore = sync.Once{}, old })
+	oldStore, oldGOOS := defaultStore, currentGOOS
+	t.Cleanup(func() { defaultOnce, defaultStore, currentGOOS = sync.Once{}, oldStore, oldGOOS })
 	dir := t.TempDir()
 	fakeTools(t)
 
 	cases := map[string]struct {
-		fail  string
-		path  bool
-		linux Store
+		goos string
+		fail string
+		path bool
+		want Store
 	}{
-		"service answers": {path: true, linux: secretService{}},
-		"service fails":   {path: true, fail: "1", linux: &FileStore{Path: filepath.Join(dir, "secrets.toml")}},
-		"no secret-tool":  {linux: &FileStore{Path: filepath.Join(dir, "secrets.toml")}},
+		"darwin":          {goos: "darwin", path: true, want: keychain{}},
+		"linux answers":   {goos: "linux", path: true, want: secretService{}},
+		"linux fails":     {goos: "linux", path: true, fail: "1", want: &FileStore{Path: filepath.Join(dir, "secrets.toml")}},
+		"no secret-tool":  {goos: "linux", want: &FileStore{Path: filepath.Join(dir, "secrets.toml")}},
+		"windows osStore": {goos: "windows", path: true, want: osStore(dir)},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			currentGOOS = tc.goos
 			t.Setenv("FAKE_FAIL", tc.fail)
 			if !tc.path {
 				t.Setenv("PATH", t.TempDir())
 			}
 			defaultOnce = sync.Once{}
 			got := Default(dir)
-			switch goruntime.GOOS {
-			case "darwin":
-				assert.Equal(t, keychain{}, got)
-			case "linux":
-				assert.Equal(t, tc.linux, got)
-			}
+			assert.Equal(t, tc.want, got)
 			assert.Equal(t, got, Default("elsewhere"), "chosen once")
 		})
 	}

@@ -94,42 +94,48 @@ func ExpandBraces(glob string) []string {
 	return out
 }
 
+func splitBraceGroup(glob string, open int) (close int, alts []string, ok bool) {
+	depth, last := 0, open+1
+	for j := open; j < len(glob); j++ {
+		switch glob[j] {
+		case '{':
+			depth++
+		case ',':
+			if depth == 1 {
+				alts = append(alts, glob[last:j])
+				last = j + 1
+			}
+		case '}':
+			if depth--; depth > 0 {
+				continue
+			}
+			if len(alts) == 0 { // {x}: as written
+				return 0, nil, false
+			}
+			return j, append(alts, glob[last:j]), true
+		}
+	}
+	return 0, nil, false
+}
+
 func expandBraces(glob string) []string {
 	for i := 0; i < len(glob); i++ {
 		if glob[i] != '{' {
 			continue
 		}
-		depth, last := 0, i+1
-		var alts []string
-	scan:
-		for j := i; j < len(glob); j++ {
-			switch glob[j] {
-			case '{':
-				depth++
-			case ',':
-				if depth == 1 {
-					alts = append(alts, glob[last:j])
-					last = j + 1
+		j, alts, ok := splitBraceGroup(glob, i)
+		if !ok {
+			continue
+		}
+		var out []string
+		for _, a := range alts {
+			for _, g := range expandBraces(glob[:i] + a + glob[j+1:]) {
+				if out = append(out, g); len(out) > maxBraces {
+					return out
 				}
-			case '}':
-				if depth--; depth > 0 {
-					continue
-				}
-				if len(alts) == 0 { // {x}: as written
-					break scan
-				}
-				alts = append(alts, glob[last:j])
-				var out []string
-				for _, a := range alts {
-					for _, g := range expandBraces(glob[:i] + a + glob[j+1:]) {
-						if out = append(out, g); len(out) > maxBraces {
-							return out
-						}
-					}
-				}
-				return out
 			}
 		}
+		return out
 	}
 	return []string{glob}
 }

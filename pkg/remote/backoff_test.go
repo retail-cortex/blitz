@@ -66,6 +66,7 @@ func TestIsPermanentError(t *testing.T) {
 		{"x509 unknown authority", x509.UnknownAuthorityError{}, true},
 		{"x509 expired cert", x509.CertificateInvalidError{Reason: x509.Expired}, true},
 		{"tls alert cert revoked (44)", tls.AlertError(44), true},
+		{"tls alert non-permanent (0)", tls.AlertError(0), false},
 		{"slack invalid_auth", errors.New("slack invalid_auth"), true},
 		{"slack token_revoked", errors.New("slack token_revoked"), true},
 	}
@@ -211,7 +212,7 @@ func TestSleepDetectorAndStatusTracker(t *testing.T) {
 	assert.Equal(t, StateStopped, tracker.Snapshot().State)
 }
 
-func TestBackoffEdgeCasesAndCancellation(t *testing.T) {
+func TestBackoffConfigAndHelpers(t *testing.T) {
 	assert.Equal(t, "http 401", (&HTTPStatusError{StatusCode: 401}).Error())
 	assert.Equal(t, "http 403: denied", (&HTTPStatusError{StatusCode: 403, Body: "denied"}).Error())
 
@@ -239,7 +240,7 @@ func TestBackoffEdgeCasesAndCancellation(t *testing.T) {
 	sd := NewSleepDetector(0, time.Time{})
 	assert.False(t, sd.Check(time.Now()))
 
-	// StatusTracker nil safety and StateConnecting precedence.
+	// StatusTracker nil safety, empty transport ignored, and precedence.
 	var nilTracker *StatusTracker
 	nilTracker.Update(StreamStatus{Transport: "slack", State: StateConnected})
 	assert.Equal(t, BridgeStatus{}, nilTracker.Snapshot())
@@ -249,9 +250,11 @@ func TestBackoffEdgeCasesAndCancellation(t *testing.T) {
 	assert.Empty(t, tr.Snapshot().Transports)
 	tr.Update(StreamStatus{Transport: "a", State: StateConnecting})
 	tr.Update(StreamStatus{Transport: "b", State: StateStopped})
+	tr.Update(StreamStatus{Transport: "c", State: StateDisabled})
 	assert.Equal(t, StateConnecting, tr.Snapshot().State)
+}
 
-	// RunWithBackoff: pre-cancelled context, cancel during offline sleep, cancel during reconnect sleep, cancel during wake sleep.
+func TestRunWithBackoffCancellation(t *testing.T) {
 	t.Run("cancelled before start", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -260,14 +263,30 @@ func TestBackoffEdgeCasesAndCancellation(t *testing.T) {
 	})
 	t.Run("cancelled during wake cooldown", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
+		var gotCooldown time.Duration
 		err := RunWithBackoff(ctx, "slack", BackoffConfig{
 			SleepCheck: func() bool { return true },
-			Sleep: func(context.Context, time.Duration) error {
+			Sleep: func(_ context.Context, d time.Duration) error {
+				gotCooldown = d
 				cancel()
 				return context.Canceled
 			},
 		}, func(context.Context, func()) error { return nil })
 		assert.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, DefaultWakeCooldown, gotCooldown)
+	})
+	t.Run("pre-dial wake settles then connects cleanly", func(t *testing.T) {
+		woke := true
+		err := RunWithBackoff(context.Background(), "slack", BackoffConfig{
+			Online: func(context.Context) bool { return true },
+			SleepCheck: func() bool {
+				res := woke
+				woke = false
+				return res
+			},
+			Sleep: func(context.Context, time.Duration) error { return nil },
+		}, func(context.Context, func()) error { return nil })
+		assert.NoError(t, err)
 	})
 	t.Run("cancelled during offline wait", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -308,4 +327,134 @@ func TestBackoffEdgeCasesAndCancellation(t *testing.T) {
 		})
 		assert.ErrorIs(t, err, context.Canceled)
 	})
+}
+
+type retryEvent struct {
+	attempt int
+	delay   time.Duration
+	err     error
+}
+
+func TestRunWithBackoffHooksOnRetry(t *testing.T) {
+	errDial1 := errors.New("dial timeout 1")
+	errDial2 := errors.New("dial timeout 2")
+	errDrop := errors.New("stream reset")
+	errWake := errors.New("wake disconnect")
+
+	var retries []retryEvent
+	var permErr error
+	woke := false
+	step := 0
+
+	err := RunWithBackoff(context.Background(), "relay", BackoffConfig{
+		Base:         100 * time.Millisecond,
+		Max:          1 * time.Second,
+		WakeCooldown: 250 * time.Millisecond,
+		RandFloat64:  func() float64 { return 0.5 },
+		Online:       func(context.Context) bool { return true },
+		Sleep:        func(context.Context, time.Duration) error { return nil },
+		SleepCheck: func() bool {
+			if !woke {
+				return false
+			}
+			woke = false
+			return true
+		},
+		Hooks: BackoffHooks{
+			OnRetry: func(attempt int, delay time.Duration, err error) {
+				retries = append(retries, retryEvent{attempt: attempt, delay: delay, err: err})
+			},
+			OnPermanentError: func(err error) { permErr = err },
+		},
+	}, func(_ context.Context, markConnected func()) error {
+		step++
+		switch step {
+		case 1:
+			return errDial1
+		case 2:
+			return errDial2
+		case 3:
+			markConnected()
+			return errDrop
+		case 4:
+			woke = true
+			return errWake
+		default:
+			markConnected()
+			return nil
+		}
+	})
+
+	require.NoError(t, err)
+	assert.NoError(t, permErr)
+	assert.Equal(t, []retryEvent{
+		{attempt: 1, delay: 50 * time.Millisecond, err: errDial1},
+		{attempt: 2, delay: 100 * time.Millisecond, err: errDial2},
+		{attempt: 1, delay: 50 * time.Millisecond, err: errDrop},
+		{attempt: 0, delay: 250 * time.Millisecond, err: errWake},
+	}, retries)
+}
+
+func TestRunWithBackoffHooksOnPermanentError(t *testing.T) {
+	errEOF := errors.New("eof")
+	cases := []struct {
+		name        string
+		errs        []error
+		wantPerm    error
+		wantRetries []retryEvent
+	}{
+		{
+			name:     "immediate 401",
+			errs:     []error{&HTTPStatusError{StatusCode: http.StatusUnauthorized}},
+			wantPerm: &HTTPStatusError{StatusCode: http.StatusUnauthorized},
+		},
+		{
+			name:     "immediate 403",
+			errs:     []error{&HTTPStatusError{StatusCode: http.StatusForbidden}},
+			wantPerm: &HTTPStatusError{StatusCode: http.StatusForbidden},
+		},
+		{
+			name:     "immediate revoked cert",
+			errs:     []error{ErrCertRevoked},
+			wantPerm: ErrCertRevoked,
+		},
+		{
+			name:        "transient then auth rejected",
+			errs:        []error{errEOF, ErrAuthRejected},
+			wantPerm:    ErrAuthRejected,
+			wantRetries: []retryEvent{{attempt: 1, delay: 10 * time.Millisecond, err: errEOF}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var retries []retryEvent
+			var permErrs []error
+			idx := 0
+
+			err := RunWithBackoff(context.Background(), "relay", BackoffConfig{
+				Base:        10 * time.Millisecond,
+				Max:         100 * time.Millisecond,
+				RandFloat64: func() float64 { return 1.0 },
+				Online:      func(context.Context) bool { return true },
+				Sleep:       func(context.Context, time.Duration) error { return nil },
+				Hooks: BackoffHooks{
+					OnRetry: func(attempt int, delay time.Duration, err error) {
+						retries = append(retries, retryEvent{attempt: attempt, delay: delay, err: err})
+					},
+					OnPermanentError: func(err error) {
+						permErrs = append(permErrs, err)
+					},
+				},
+			}, func(context.Context, func()) error {
+				e := tc.errs[idx]
+				idx++
+				return e
+			})
+
+			assert.Equal(t, tc.wantPerm, err)
+			assert.Equal(t, []error{tc.wantPerm}, permErrs)
+			assert.Equal(t, tc.wantRetries, retries)
+		})
+	}
 }

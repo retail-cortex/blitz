@@ -96,23 +96,9 @@ func ReinstallCLI() (CLIInstall, error) {
 // reinstallCLI is ReinstallCLI's work, for cli, home, shell, goos and the
 // shell's path.
 func reinstallCLI(cli, home, shell, goos string, path []string) (CLIInstall, error) {
-	var removed []string
-	for _, d := range path {
-		if d == "" {
-			continue
-		}
-		p := filepath.Join(d, "blitz")
-		info, err := os.Lstat(p)
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		if _, err := os.Stat(p); err == nil {
-			continue // a live link: the shell may find it, below
-		}
-		if err := os.Remove(p); err != nil {
-			return CLIInstall{Removed: removed}, fmt.Errorf("%s is a dead link and couldn't be removed: %w", p, err)
-		}
-		removed = append(removed, p)
+	removed, err := removeDeadCLILinks(path)
+	if err != nil {
+		return CLIInstall{Removed: removed}, err
 	}
 	found := lookPathIn(path, "blitz")
 	if found == "" {
@@ -127,17 +113,46 @@ func reinstallCLI(cli, home, shell, goos string, path []string) (CLIInstall, err
 	if target, err := filepath.EvalSymlinks(found); err == nil && target == cli {
 		return out, nil
 	}
-	// A new link beside the old, renamed over it: never no blitz at all.
-	tmp := found + ".blitz-new"
+	return out, replaceSymlink(cli, found)
+}
+
+// removeDeadCLILinks removes dangling blitz symlinks on path and returns
+// the paths removed.
+func removeDeadCLILinks(path []string) ([]string, error) {
+	var removed []string
+	for _, d := range path {
+		if d == "" {
+			continue
+		}
+		p := filepath.Join(d, "blitz")
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if _, err := os.Stat(p); err == nil {
+			continue // a live link: the shell may find it, below
+		}
+		if err := os.Remove(p); err != nil {
+			return removed, fmt.Errorf("%s is a dead link and couldn't be removed: %w", p, err)
+		}
+		removed = append(removed, p)
+	}
+	return removed, nil
+}
+
+// replaceSymlink replaces link with a symlink to target via a sibling link
+// renamed over it, so there is never a gap without blitz.
+func replaceSymlink(target, link string) error {
+	tmp := link + ".blitz-new"
 	os.Remove(tmp)
-	if err := os.Symlink(cli, tmp); err != nil {
-		return out, err
+	if err := os.Symlink(target, tmp); err != nil {
+		return err
 	}
-	if err := os.Rename(tmp, found); err != nil {
+	if err := os.Rename(tmp, link); err != nil {
 		os.Remove(tmp)
-		return out, err
+		return err
 	}
-	return out, nil
+	return nil
 }
 
 func cliStatus(cli string, path []string) CLIStatus {

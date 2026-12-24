@@ -32,22 +32,18 @@ func TestOpenFolder(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("#!/bin/sh\n"), 0o755))
 	for _, tc := range []struct {
 		name, path string
-		ok         bool
+		errCheck   assert.ErrorAssertionFunc
+		wantOpened []string
 	}{
-		{"a folder", dir, true},
-		{"a file", file, false},
-		{"nothing there", filepath.Join(dir, "none"), false},
+		{"a folder", dir, assert.NoError, []string{dir}},
+		{"a file", file, assert.Error, nil},
+		{"nothing there", filepath.Join(dir, "none"), assert.Error, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opened = nil
 			err := OpenFolder(tc.path)
-			if tc.ok {
-				assert.NoError(t, err)
-				assert.Equal(t, []string{tc.path}, opened)
-			} else {
-				assert.Error(t, err)
-				assert.Empty(t, opened, "opened %v", opened)
-			}
+			tc.errCheck(t, err)
+			assert.Equal(t, tc.wantOpened, opened, "opened %v", opened)
 		})
 	}
 }
@@ -74,30 +70,26 @@ func TestOpenDocument(t *testing.T) {
 	real, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
 	for _, tc := range []struct {
-		name  string
-		opens string // what opens; "" refused
+		name     string
+		errCheck assert.ErrorAssertionFunc
+		opens    []string // expected opened targets; nil when refused
 	}{
-		{"spec.PDF", "spec.PDF"},
-		{"run.sh", ""},
-		{"evil.desktop", ""},
-		{"dir.pdf", ""},
-		{"none.pdf", ""},
-		{"chart.svg", ""},
-		{"chart.png", ""},
-		{"folder.png", ""},
-		{"paper.png", "spec.PDF"},
+		{"spec.PDF", assert.NoError, []string{filepath.Join(real, "spec.PDF")}},
+		{"run.sh", assert.Error, nil},
+		{"evil.desktop", assert.Error, nil},
+		{"dir.pdf", assert.Error, nil},
+		{"none.pdf", assert.Error, nil},
+		{"chart.svg", assert.Error, nil},
+		{"chart.png", assert.Error, nil},
+		{"folder.png", assert.Error, nil},
+		{"paper.png", assert.NoError, []string{filepath.Join(real, "spec.PDF")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opened = nil
 			p := filepath.Join(dir, tc.name)
 			err := OpenDocument(p)
-			if tc.opens != "" {
-				assert.NoError(t, err)
-				assert.Equal(t, []string{filepath.Join(real, tc.opens)}, opened, "the link's target opens")
-			} else {
-				assert.Error(t, err)
-				assert.Empty(t, opened)
-			}
+			tc.errCheck(t, err)
+			assert.Equal(t, tc.opens, opened, "opened %v", opened)
 		})
 	}
 }
@@ -139,29 +131,22 @@ func TestRevealPath(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("#!/bin/sh\n"), 0o755))
 	for _, tc := range []struct {
 		name, path string
-		fails      bool
-		ok         bool
+		stubErr    error
+		errCheck   assert.ErrorAssertionFunc
 		revealed   []string
 		opened     []string
 	}{
-		{"a file", file, false, true, []string{file}, nil},
-		{"a folder", dir + "/", false, true, []string{dir}, nil},
-		{"no file manager answers", file, true, true, []string{file}, []string{dir}},
-		{"nothing there", filepath.Join(dir, "none"), false, false, nil, nil},
-		{"relative", "run.sh", false, false, nil, nil},
+		{"a file", file, nil, assert.NoError, []string{file}, nil},
+		{"a folder", dir + "/", nil, assert.NoError, []string{dir}, nil},
+		{"no file manager answers", file, errors.New("no file manager"), assert.NoError, []string{file}, []string{dir}},
+		{"nothing there", filepath.Join(dir, "none"), nil, assert.Error, nil, nil},
+		{"relative", "run.sh", nil, assert.Error, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			revealed, opened = nil, nil
-			revealErr = nil
-			if tc.fails {
-				revealErr = errors.New("no file manager")
-			}
+			revealErr = tc.stubErr
 			err := RevealPath(tc.path)
-			if tc.ok {
-				assert.NoError(t, err)
-			} else {
-				assert.Error(t, err)
-			}
+			tc.errCheck(t, err)
 			assert.Equal(t, tc.revealed, revealed)
 			assert.Equal(t, tc.opened, opened)
 		})

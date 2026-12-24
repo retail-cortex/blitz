@@ -101,10 +101,7 @@ func (s *Server) busyIn(dir string) bool {
 // runSyncs keeps a syncer for each cloned sync workspace of c's while
 // signed in, until ctx ends, looking again every syncEvery and when kicked.
 func (s *Server) runSyncs(ctx context.Context, c *enterprise.Client, kick <-chan struct{}) {
-	every := s.ent.syncEvery
-	if every == 0 {
-		every = 30 * time.Second
-	}
+	every := cmp.Or(s.ent.syncEvery, 30*time.Second)
 	running := map[string]*orgSync{}
 	s.ent.syncs.mu.Lock()
 	s.ent.syncs.running = running
@@ -123,47 +120,8 @@ func (s *Server) runSyncs(ctx context.Context, c *enterprise.Client, kick <-chan
 		}
 	}()
 	for {
-		want := map[string]enterprise.Workspace{}
-		remotes := map[string]string{}
-		// Known: signed out (none wanted), or the list and the settings
-		// read. A list or settings that can't be read now (the service
-		// slow, a network blip) leaves the syncs running as they are:
-		// stopping them all on one failed request left every workspace
-		// unsynced until the next look.
-		known := !c.Status().SignedIn
-		if !known {
-			if list, err := c.Workspaces(ctx); err == nil {
-				if cfg, err := config.Load(s.configDir); err == nil {
-					known = true
-					folder := s.orgFolder(c, cfg)
-					shared := sharedFor(c.URL())
-					for _, w := range list {
-						dir, remote := orgDir(shared, folder, w.Handle)
-						if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil && w.Sync && !w.Archived && w.Role != "viewer" {
-							want[dir], remotes[dir] = w, remote
-						}
-					}
-				} else {
-					slog.Debug("the organization's workspaces to sync: the settings", "error", err)
-				}
-			} else if ctx.Err() == nil {
-				slog.Debug("the organization's workspaces to sync", "error", err)
-			}
-		}
-		if known {
-			for dir := range running {
-				if _, ok := want[dir]; !ok {
-					stop(dir)
-				}
-			}
-			for dir, w := range want {
-				if running[dir] == nil {
-					r := s.startSync(ctx, c, dir, w.Handle, remotes[dir])
-					s.ent.syncs.mu.Lock()
-					running[dir] = r
-					s.ent.syncs.mu.Unlock()
-				}
-			}
+		if want, remotes, known := s.desiredSyncs(ctx, c); known {
+			s.reconcileSyncs(ctx, c, running, want, remotes, stop)
 		}
 		t := time.NewTimer(every)
 		select {
@@ -174,6 +132,54 @@ func (s *Server) runSyncs(ctx context.Context, c *enterprise.Client, kick <-chan
 		case <-t.C:
 		}
 		t.Stop()
+	}
+}
+
+// desiredSyncs returns the cloned syncable workspaces and their remotes when
+// the desired set is known (signed out means none wanted; a transient list or
+// settings error returns known=false so running syncs stay up).
+func (s *Server) desiredSyncs(ctx context.Context, c *enterprise.Client) (want map[string]enterprise.Workspace, remotes map[string]string, known bool) {
+	want = map[string]enterprise.Workspace{}
+	remotes = map[string]string{}
+	if !c.Status().SignedIn {
+		return want, remotes, true
+	}
+	list, err := c.Workspaces(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Debug("the organization's workspaces to sync", "error", err)
+		}
+		return nil, nil, false
+	}
+	cfg, err := config.Load(s.configDir)
+	if err != nil {
+		slog.Debug("the organization's workspaces to sync: the settings", "error", err)
+		return nil, nil, false
+	}
+	folder := s.orgFolder(c, cfg)
+	shared := sharedFor(c.URL())
+	for _, w := range list {
+		dir, remote := orgDir(shared, folder, w.Handle)
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil && w.Sync && !w.Archived && w.Role != "viewer" {
+			want[dir], remotes[dir] = w, remote
+		}
+	}
+	return want, remotes, true
+}
+
+func (s *Server) reconcileSyncs(ctx context.Context, c *enterprise.Client, running map[string]*orgSync, want map[string]enterprise.Workspace, remotes map[string]string, stop func(string)) {
+	for dir := range running {
+		if _, ok := want[dir]; !ok {
+			stop(dir)
+		}
+	}
+	for dir, w := range want {
+		if running[dir] == nil {
+			r := s.startSync(ctx, c, dir, w.Handle, remotes[dir])
+			s.ent.syncs.mu.Lock()
+			running[dir] = r
+			s.ent.syncs.mu.Unlock()
+		}
 	}
 }
 

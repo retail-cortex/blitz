@@ -41,6 +41,7 @@ func TestMain(m *testing.M) {
 
 // useTestHelper makes Text read in this test binary, as the helper.
 func useTestHelper(t *testing.T) {
+	t.Helper()
 	helperExe.Store(os.Args[0])
 	t.Cleanup(func() { helperExe.Store("") })
 }
@@ -215,17 +216,27 @@ func (failing) Write([]byte) (int, error) { return 0, errors.New("broken pipe") 
 // the answer can't be written.
 func TestServe(t *testing.T) {
 	data := makePDF(t, "hello")
+	noResErr := func(t *testing.T, got string) {
+		t.Helper()
+		assert.Empty(t, got)
+	}
+	resErrContains := func(sub string) func(*testing.T, string) {
+		return func(t *testing.T, got string) {
+			t.Helper()
+			assert.Contains(t, got, sub)
+		}
+	}
 	for name, tc := range map[string]struct {
-		in        io.Reader
-		out       io.Writer
-		status    int
-		wantText  string
-		wantError string
+		in       io.Reader
+		out      io.Writer
+		status   int
+		wantText string
+		checkErr func(*testing.T, string)
 	}{
-		"text":       {in: bytes.NewReader(data), wantText: "hello"},
-		"unreadable": {in: strings.NewReader("%PDF-1.7\n1 0 obj\n"), wantError: "unreadable PDF"},
-		"no input":   {in: failing{}, wantError: "broken pipe"},
-		"no output":  {in: bytes.NewReader(data), out: failing{}, status: 1},
+		"text":       {in: bytes.NewReader(data), wantText: "hello", checkErr: noResErr},
+		"unreadable": {in: strings.NewReader("%PDF-1.7\n1 0 obj\n"), checkErr: resErrContains("unreadable PDF")},
+		"no input":   {in: failing{}, checkErr: resErrContains("broken pipe")},
+		"no output":  {in: bytes.NewReader(data), out: failing{}, status: 1, checkErr: noResErr},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
@@ -240,11 +251,7 @@ func TestServe(t *testing.T) {
 			var res helperResult
 			require.NoError(t, json.Unmarshal(buf.Bytes(), &res))
 			assert.Contains(t, res.Text, tc.wantText)
-			if tc.wantError != "" {
-				assert.Contains(t, res.Error, tc.wantError)
-			} else {
-				assert.Empty(t, res.Error)
-			}
+			tc.checkErr(t, res.Error)
 		})
 	}
 }

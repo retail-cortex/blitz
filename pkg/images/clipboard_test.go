@@ -24,39 +24,90 @@ func fakeTool(t *testing.T, dir, name, script string) {
 // On Linux the clipboard is read with wl-paste, else xclip; a tool that
 // fails or prints nothing is skipped, and none at all is no image.
 func TestReadClipboardLinux(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the Linux clipboard tools")
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
 	}
-	cases := map[string]struct {
-		wlPaste, xclip string // scripts; "" means not installed
-		want           string
+	wantBytes := func(want string) func(*testing.T, []byte, error) {
+		return func(t *testing.T, got []byte, err error) {
+			t.Helper()
+			require.NoError(t, err)
+			assert.Equal(t, want, string(got))
+		}
+	}
+	cases := []struct {
+		name  string
+		tools map[string]string
+		check func(t *testing.T, got []byte, err error)
 	}{
-		"wl-paste":             {wlPaste: "printf wl", xclip: "printf xc", want: "wl"},
-		"wl-paste fails":       {wlPaste: "exit 1", xclip: "printf xc", want: "xc"},
-		"wl-paste empty":       {wlPaste: "true", xclip: "printf xc", want: "xc"},
-		"xclip only":           {xclip: "printf xc", want: "xc"},
-		"neither has an image": {wlPaste: "exit 1", xclip: "exit 1"},
-		"no tools":             {},
+		{name: "wl-paste", tools: map[string]string{"wl-paste": "printf wl", "xclip": "printf xc"}, check: wantBytes("wl")},
+		{name: "wl-paste fails", tools: map[string]string{"wl-paste": "exit 1", "xclip": "printf xc"}, check: wantBytes("xc")},
+		{name: "wl-paste empty", tools: map[string]string{"wl-paste": "true", "xclip": "printf xc"}, check: wantBytes("xc")},
+		{name: "xclip only", tools: map[string]string{"xclip": "printf xc"}, check: wantBytes("xc")},
+		{name: "neither has an image", tools: map[string]string{"wl-paste": "exit 1", "xclip": "exit 1"}, check: wantNoClipboardImage},
+		{name: "no tools", check: wantNoClipboardImage},
 	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			bin := t.TempDir()
-			if tc.wlPaste != "" {
-				fakeTool(t, bin, "wl-paste", tc.wlPaste)
-			}
-			if tc.xclip != "" {
-				fakeTool(t, bin, "xclip", tc.xclip)
+			for tool, script := range tc.tools {
+				fakeTool(t, bin, tool, script)
 			}
 			t.Setenv("PATH", bin)
-			got, err := readClipboard(context.Background())
-			if tc.want == "" {
-				assert.ErrorIs(t, err, ErrNoClipboardImage)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, string(got))
+			got, err := readClipboardForOS(context.Background(), "linux")
+			tc.check(t, got, err)
 		})
 	}
+}
+
+func TestReadClipboardDarwinAndWindows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	wantBytes := func(want string) func(*testing.T, []byte, error) {
+		return func(t *testing.T, got []byte, err error) {
+			t.Helper()
+			require.NoError(t, err)
+			assert.Equal(t, want, string(got))
+		}
+	}
+	darwinOK := "rest=${2#*POSIX file \\\"}; p=${rest%%\\\"*}; printf darwin-png > \"$p\""
+	winOK := "rest=${4#*Save(\\'}; p=${rest%%\\'*}; printf win-png > \"$p\""
+	cases := []struct {
+		name  string
+		goos  string
+		tools map[string]string
+		check func(t *testing.T, got []byte, err error)
+	}{
+		{name: "darwin writes png", goos: "darwin", tools: map[string]string{"osascript": darwinOK}, check: wantBytes("darwin-png")},
+		{name: "darwin fails", goos: "darwin", tools: map[string]string{"osascript": "exit 1"}, check: wantNoClipboardImage},
+		{name: "windows writes png", goos: "windows", tools: map[string]string{"powershell": winOK}, check: wantBytes("win-png")},
+		{name: "windows fails", goos: "windows", tools: map[string]string{"powershell": "exit 1"}, check: wantNoClipboardImage},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			for tool, script := range tc.tools {
+				fakeTool(t, bin, tool, script)
+			}
+			t.Setenv("PATH", bin)
+			got, err := readClipboardForOS(context.Background(), tc.goos)
+			tc.check(t, got, err)
+		})
+	}
+}
+
+func TestReadClipboardDefaultNoTools(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	t.Setenv("PATH", t.TempDir())
+	_, err := readClipboard(context.Background())
+	assert.ErrorIs(t, err, ErrNoClipboardImage)
+}
+
+func wantNoClipboardImage(t *testing.T, _ []byte, err error) {
+	t.Helper()
+	assert.ErrorIs(t, err, ErrNoClipboardImage)
 }
 
 // viaTempFile returns what the command wrote to the file it was given, and
@@ -67,12 +118,18 @@ func TestViaTempFile(t *testing.T) {
 	}
 	cases := map[string]struct {
 		script string
-		want   string
+		check  func(t *testing.T, got []byte, err error)
 	}{
-		"written": {script: `printf png > "$1"`, want: "png"},
-		"fails":   {script: `printf png > "$1"; exit 1`},
-		"empty":   {script: `: > "$1"`},
-		"nothing": {script: `true`},
+		"written": {
+			script: `printf png > "$1"`,
+			check: func(t *testing.T, got []byte, err error) {
+				require.NoError(t, err)
+				assert.Equal(t, "png", string(got))
+			},
+		},
+		"fails":   {script: `printf png > "$1"; exit 1`, check: wantNoClipboardImage},
+		"empty":   {script: `: > "$1"`, check: wantNoClipboardImage},
+		"nothing": {script: `true`, check: wantNoClipboardImage},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -81,12 +138,7 @@ func TestViaTempFile(t *testing.T) {
 				path = p
 				return exec.Command("sh", "-c", tc.script, "sh", p)
 			})
-			if tc.want == "" {
-				assert.ErrorIs(t, err, ErrNoClipboardImage)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, tc.want, string(got))
-			}
+			tc.check(t, got, err)
 			assert.NoDirExists(t, filepath.Dir(path), "the temporary directory is removed")
 		})
 	}

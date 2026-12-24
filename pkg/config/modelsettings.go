@@ -219,23 +219,38 @@ func sameNumber(v any, text string) bool {
 func removeEmptyTable(doc, table string) string {
 	lines := strings.Split(doc, "\n")
 	for i, l := range lines {
-		m := tableRE.FindStringSubmatch(l)
-		if m == nil || m[1] != table || strings.HasPrefix(strings.TrimSpace(l), "[[") {
+		if !isTableHeader(l, table) {
 			continue
 		}
-		for _, next := range lines[i+1:] {
-			if tableRE.MatchString(next) {
-				break
-			}
-			if t := strings.TrimSpace(next); t != "" && !strings.HasPrefix(t, "#") {
-				return doc
-			}
+		if tableHasContent(lines[i+1:]) {
+			return doc
 		}
 		lines = append(lines[:i], lines[i+1:]...)
-		if i > 0 && i < len(lines) && strings.TrimSpace(lines[i-1]) == "" && strings.TrimSpace(lines[i]) == "" {
+		if isDoubleBlankAt(lines, i) {
 			lines = append(lines[:i], lines[i+1:]...) // don't leave a double blank line
 		}
 		return strings.Join(lines, "\n")
 	}
 	return doc
+}
+
+func isTableHeader(line, table string) bool {
+	m := tableRE.FindStringSubmatch(line)
+	return m != nil && m[1] == table && !strings.HasPrefix(strings.TrimSpace(line), "[[")
+}
+
+func tableHasContent(rest []string) bool {
+	for _, next := range rest {
+		if tableRE.MatchString(next) {
+			return false
+		}
+		if t := strings.TrimSpace(next); t != "" && !strings.HasPrefix(t, "#") {
+			return true
+		}
+	}
+	return false
+}
+
+func isDoubleBlankAt(lines []string, i int) bool {
+	return i > 0 && i < len(lines) && strings.TrimSpace(lines[i-1]) == "" && strings.TrimSpace(lines[i]) == ""
 }

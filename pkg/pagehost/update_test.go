@@ -27,6 +27,7 @@ import (
 // releaseServer serves latest as the latest release, with a Windows zip
 // of the app.
 func releaseServer(t *testing.T, latest string) selfupdate.Source {
+	t.Helper()
 	var zb bytes.Buffer
 	zw := zip.NewWriter(&zb)
 	w, err := zw.Create("Blitz/Blitz.exe")
@@ -53,6 +54,7 @@ func releaseServer(t *testing.T, latest string) selfupdate.Source {
 // installed makes an installed Windows app in a folder, and returns its
 // host's program.
 func installedApp(t *testing.T) string {
+	t.Helper()
 	exe := filepath.Join(t.TempDir(), "Blitz", "resources", "app", "bin", "blitz-tray.exe")
 	require.NoError(t, os.MkdirAll(filepath.Dir(exe), 0o755))
 	require.NoError(t, os.WriteFile(exe, []byte("tray"), 0o755))
@@ -60,6 +62,7 @@ func installedApp(t *testing.T) string {
 }
 
 func trustPackages(t *testing.T) {
+	t.Helper()
 	old := selfupdate.VerifyPackage
 	t.Cleanup(func() { selfupdate.VerifyPackage = old })
 	selfupdate.VerifyPackage = func(context.Context, io.Reader, []byte, string) error { return nil }
@@ -307,4 +310,55 @@ func TestUpdaterPrunesDownloads(t *testing.T) {
 	assert.Contains(t, string(body), `"releases":["v0.9.12"]`)
 	code, _ = call(t, h, "PruneUpdateDownloads", "all")
 	assert.Equal(t, http.StatusInternalServerError, code)
+}
+
+// PruneDownloads does nothing while a download is running, and reports
+// folders it cannot remove.
+func TestUpdaterPruneEdgeCases(t *testing.T) {
+	trustPackages(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/releases/latest" {
+			fmt.Fprint(w, `{"tag_name": "v0.9.13"}`)
+			return
+		}
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-release
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "v0.9.10"), 0o700))
+	u := &Updater{
+		Version: "0.9.11", HostExe: installedApp(t), Dir: dir, CacheDir: t.TempDir(),
+		Source: func() selfupdate.Source {
+			return selfupdate.Source{API: srv.URL + "/api", Download: srv.URL + "/download"}
+		},
+		GOOS: "windows", GOARCH: "amd64",
+	}
+	u.Check(context.Background(), false)
+
+	done := make(chan UpdateStatus, 1)
+	go func() { done <- u.Download(context.Background()) }()
+	<-started
+	got, err := u.PruneDownloads(0)
+	require.NoError(t, err)
+	assert.Contains(t, got.Releases, "v0.9.10", "nothing removed while downloading")
+	close(release)
+	<-done
+
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(dir, "v0.9.10")
+		require.NoError(t, os.WriteFile(filepath.Join(locked, "file"), []byte("x"), 0o600))
+		require.NoError(t, os.Chmod(locked, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		_, err = u.PruneDownloads(0)
+		assert.Error(t, err)
+	}
 }

@@ -6,7 +6,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "i18n",
-    srcs = ["i18n.go"],
+    srcs = [
+        "i18n.go",
+        "localizer.go",
+    ],
     embedsrcs = [
         "locales/en-US.json",
         "locales/es.json",

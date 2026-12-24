@@ -76,20 +76,10 @@ const (
 // entryName is a rule's or guardrail's name, as the service allows.
 var entryName = regexp.MustCompile(`^[a-z0-9]+([-_][a-z0-9]+)*$`)
 
-// RefreshPolicy asks the service for the person's effective policy (with
-// the ETag of the one kept), checks its signature, and writes it to dir:
-// policy.json with why each setting is what it is, and the rules and
-// guardrails it switches on, built beside the old ones and swapped in
-// whole. It reports whether it changed. A service before /api/v1/policy
-// answers 404: ErrNoPolicyAPI, and the catalog's policy stands.
-func (c *Client) RefreshPolicy(ctx context.Context, dir string) (bool, error) {
-	token, err := c.AccessToken(ctx)
-	if err != nil {
-		return false, err
-	}
+func (c *Client) fetchPolicy(ctx context.Context, token, dir string) (int, string, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/api/v1/policy", nil)
 	if err != nil {
-		return false, err
+		return 0, "", nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	// The ETag only stands for a policy kept: with policy.json gone, the
@@ -102,46 +92,25 @@ func (c *Client) RefreshPolicy(ctx context.Context, dir string) (bool, error) {
 	}
 	res, err := c.hc.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("reaching the organization's service: %w", err)
+		return 0, "", nil, fmt.Errorf("reaching the organization's service: %w", err)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	if err != nil {
-		return false, err
+		return 0, "", nil, err
 	}
-	switch res.StatusCode {
-	case http.StatusNotModified:
-		return false, nil
-	case http.StatusNotFound:
-		return false, ErrNoPolicyAPI
-	case http.StatusOK:
-	default:
-		var r struct{ Code, Message string }
-		_ = json.Unmarshal(data, &r)
-		if res.StatusCode == http.StatusUnauthorized {
-			c.Invalidate()
-		}
-		return false, &Refusal{Status: res.StatusCode, Code: r.Code, Message: r.Message}
+	return res.StatusCode, res.Header.Get("ETag"), data, nil
+}
+
+func restorePolicyFile(dir string, prev []byte, hadPrev error) {
+	if hadPrev == nil {
+		_ = writeFile(dir, PolicyFile, prev)
+		return
 	}
-	var env PolicyEnvelope
-	keys, err := c.catalogKeys(ctx, false)
-	if err == nil {
-		if err = openSigned(data, keys, &env); errors.Is(err, ErrSignature) {
-			if keys, err = c.catalogKeys(ctx, true); err == nil {
-				err = openSigned(data, keys, &env)
-			}
-		}
-	}
-	if err != nil {
-		return false, err
-	}
-	if env.Schema > PolicySchema {
-		return false, fmt.Errorf("%w (schema %d; this reads %d)", ErrPolicySchema, env.Schema, PolicySchema)
-	}
-	next, err := stagePolicy(dir, env)
-	if err != nil {
-		return false, err
-	}
+	_ = os.Remove(filepath.Join(dir, PolicyFile))
+}
+
+func commitPolicy(dir, next, etag string, env PolicyEnvelope) (bool, error) {
 	// What the settings read as they load: the policy, why, the expiry.
 	// Written before swapping policy/ into place so readers never see the
 	// new rules or guardrails ahead of their matching policy.json.
@@ -161,17 +130,51 @@ func (c *Client) RefreshPolicy(ctx context.Context, dir string) (bool, error) {
 		// The old policy/ is back in place (swapPolicy): so is the
 		// policy.json that goes with it (EN-33c, security review
 		// enterprise#10).
-		if hadPrev == nil {
-			_ = writeFile(dir, PolicyFile, prev)
-		} else {
-			_ = os.Remove(filepath.Join(dir, PolicyFile))
-		}
+		restorePolicyFile(dir, prev, hadPrev)
 		return false, err
 	}
-	if err := writeFile(dir, policyETag, []byte(res.Header.Get("ETag"))); err != nil {
+	if err := writeFile(dir, policyETag, []byte(etag)); err != nil {
 		return true, err
 	}
 	return true, nil
+}
+
+// RefreshPolicy asks the service for the person's effective policy (with
+// the ETag of the one kept), checks its signature, and writes it to dir:
+// policy.json with why each setting is what it is, and the rules and
+// guardrails it switches on, built beside the old ones and swapped in
+// whole. It reports whether it changed. A service before /api/v1/policy
+// answers 404: ErrNoPolicyAPI, and the catalog's policy stands.
+func (c *Client) RefreshPolicy(ctx context.Context, dir string) (bool, error) {
+	token, err := c.AccessToken(ctx)
+	if err != nil {
+		return false, err
+	}
+	status, etag, data, err := c.fetchPolicy(ctx, token, dir)
+	if err != nil {
+		return false, err
+	}
+	switch status {
+	case http.StatusNotModified:
+		return false, nil
+	case http.StatusNotFound:
+		return false, ErrNoPolicyAPI
+	case http.StatusOK:
+	default:
+		return false, c.refuseStatus(status, data)
+	}
+	var env PolicyEnvelope
+	if _, err := c.openSignedWithKeys(ctx, data, &env); err != nil {
+		return false, err
+	}
+	if env.Schema > PolicySchema {
+		return false, fmt.Errorf("%w (schema %d; this reads %d)", ErrPolicySchema, env.Schema, PolicySchema)
+	}
+	next, err := stagePolicy(dir, env)
+	if err != nil {
+		return false, err
+	}
+	return commitPolicy(dir, next, etag, env)
 }
 
 // stagePolicy writes env's rules, guardrails and library items to
@@ -244,6 +247,58 @@ func itemRoot(kind, name string) (string, bool) {
 	return "", false
 }
 
+func validatePolicyItem(it PolicyItem) error {
+	if !entryName.MatchString(it.Name) || len(it.Name) > 64 {
+		return fmt.Errorf("the organization offers a %s that can't be a file: %q", it.Kind, it.Name)
+	}
+	// A skill's version names its folder under versions/ (packages#2).
+	if it.Kind == "skill" && !agentpkg.ValidVersion(it.Version) {
+		return fmt.Errorf("the organization offers skill %s with a version that can't be a folder: %q", it.Name, it.Version)
+	}
+	if got := agentpkg.Digest(it.Files); got != it.SHA256 {
+		return fmt.Errorf("the organization's %s %s %s doesn't match its digest", it.Kind, it.Name, it.Version)
+	}
+	return nil
+}
+
+func validItemPath(p, root string, folder bool) bool {
+	if path.Clean(p) != p || strings.Contains(p, "..") {
+		return false
+	}
+	if folder {
+		return strings.HasPrefix(p, root)
+	}
+	return p == root
+}
+
+func itemDestPaths(next string, it PolicyItem, p, root string) []string {
+	var dests []string
+	if it.State == config.OrgAvailable || it.State == config.OrgRequired {
+		dests = append(dests, filepath.Join(next, it.State, filepath.FromSlash(p)))
+	}
+	if it.Kind == "skill" {
+		dests = append(dests, filepath.Join(next, config.OrgVersions, "skills", it.Name+"@"+it.Version, filepath.FromSlash(strings.TrimPrefix(p, root))))
+	}
+	return dests
+}
+
+func writePolicyItemFiles(next string, it PolicyItem, root string, folder bool) error {
+	for p, text := range it.Files {
+		if !validItemPath(p, root, folder) {
+			return fmt.Errorf("the organization's %s %s has a file that isn't its own: %q", it.Kind, it.Name, p)
+		}
+		for _, d := range itemDestPaths(next, it, p, root) {
+			if err := os.MkdirAll(filepath.Dir(d), 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(d, []byte(text), 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // layOutItems writes the library's assets the person has into next
 // (EN-80): each under available/ or required/ as its state is, and each
 // skill's version (theirs, and every one an asset of theirs locks to)
@@ -259,36 +314,11 @@ func layOutItems(next string, items []PolicyItem) error {
 		if !it.On || root == "" {
 			continue
 		}
-		if !entryName.MatchString(it.Name) || len(it.Name) > 64 {
-			return fmt.Errorf("the organization offers a %s that can't be a file: %q", it.Kind, it.Name)
+		if err := validatePolicyItem(it); err != nil {
+			return err
 		}
-		// A skill's version names its folder under versions/ (packages#2).
-		if it.Kind == "skill" && !agentpkg.ValidVersion(it.Version) {
-			return fmt.Errorf("the organization offers skill %s with a version that can't be a folder: %q", it.Name, it.Version)
-		}
-		if got := agentpkg.Digest(it.Files); got != it.SHA256 {
-			return fmt.Errorf("the organization's %s %s %s doesn't match its digest", it.Kind, it.Name, it.Version)
-		}
-		for p, text := range it.Files {
-			clean := path.Clean(p)
-			if clean != p || strings.Contains(p, "..") || (folder && !strings.HasPrefix(p, root)) || (!folder && p != root) {
-				return fmt.Errorf("the organization's %s %s has a file that isn't its own: %q", it.Kind, it.Name, p)
-			}
-			var dests []string
-			if it.State == config.OrgAvailable || it.State == config.OrgRequired {
-				dests = append(dests, filepath.Join(next, it.State, filepath.FromSlash(p)))
-			}
-			if it.Kind == "skill" {
-				dests = append(dests, filepath.Join(next, config.OrgVersions, "skills", it.Name+"@"+it.Version, filepath.FromSlash(strings.TrimPrefix(p, root))))
-			}
-			for _, d := range dests {
-				if err := os.MkdirAll(filepath.Dir(d), 0o700); err != nil {
-					return err
-				}
-				if err := os.WriteFile(d, []byte(text), 0o600); err != nil {
-					return err
-				}
-			}
+		if err := writePolicyItemFiles(next, it, root, folder); err != nil {
+			return err
 		}
 	}
 	b, err := json.MarshalIndent(index, "", "  ")

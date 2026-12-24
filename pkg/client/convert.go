@@ -315,39 +315,57 @@ func event(ev *pb.TurnEvent) (api.Event, bool) {
 		out.ToolCall = &api.ToolCall{ID: k.ToolCall.Id, Name: k.ToolCall.Name, Args: k.ToolCall.GetArgs().AsMap(), Partial: k.ToolCall.Partial}
 	case *pb.TurnEvent_ToolResult:
 		out.ToolResult = &api.ToolResult{ID: k.ToolResult.Id, Name: k.ToolResult.Name, Result: k.ToolResult.GetResult().AsMap()}
-	case *pb.TurnEvent_Tasks:
-		out.Tasks = []api.Task{}
-		for _, t := range k.Tasks.Items {
-			out.Tasks = append(out.Tasks, api.Task{Content: t.Content, Status: t.Status})
+	case *pb.TurnEvent_Citations:
+		out.Citations = eventCitations(k.Citations)
+	default:
+		if !populateAuxEvent(&out, ev.Kind) {
+			return api.Event{}, false
 		}
+	}
+	return out, true
+}
+
+func populateAuxEvent(out *api.Event, kind any) bool {
+	switch k := kind.(type) {
+	case *pb.TurnEvent_Tasks:
+		out.Tasks = eventTasks(k.Tasks)
 	case *pb.TurnEvent_ReflectDue:
 		out.Reflect = &api.ReflectDue{Patterns: int(k.ReflectDue.Patterns), Score: int(k.ReflectDue.Score)}
 	case *pb.TurnEvent_SelfImproveDue:
-		si := k.SelfImproveDue
-		out.SelfImprove = &api.SelfImproveDue{
-			Target:      si.Target,
-			Reason:      si.Reason,
-			Patterns:    int(si.Patterns),
-			CodingModel: si.CodingModel,
-			ExpandModel: si.ExpandModel,
-			JudgeModel:  si.JudgeModel,
-			EstCostUSD:  si.EstCostUsd,
-			MaxCostUSD:  si.MaxCostUsd,
-			Command:     si.Command,
-		}
-	case *pb.TurnEvent_Citations:
-		for _, c := range k.Citations.Items {
-			out.Citations = append(out.Citations, api.Citation{Title: c.Title, URL: c.Url, Text: c.Text})
-		}
+		out.SelfImprove = eventSelfImprove(k.SelfImproveDue)
 	case *pb.TurnEvent_Notice:
 		out.Notice = &api.Notice{Text: k.Notice.Text, Error: k.Notice.Error, Transient: k.Notice.Transient}
 	case *pb.TurnEvent_FlowStep:
 		s := k.FlowStep
 		out.Step = &api.FlowStep{Workflow: s.Workflow, ID: s.Id, Title: s.Title, Type: s.Type, Index: int(s.Index), Count: int(s.Count), Status: s.Status, Output: s.Output, Error: s.Error, Run: s.Run}
 	default:
-		return api.Event{}, false
+		return false
 	}
-	return out, true
+	return true
+}
+
+func eventTasks(tasks *pb.Tasks) []api.Task {
+	out := []api.Task{}
+	for _, t := range tasks.Items {
+		out = append(out, api.Task{Content: t.Content, Status: t.Status})
+	}
+	return out
+}
+
+func eventCitations(citations *pb.Citations) []api.Citation {
+	var out []api.Citation
+	for _, c := range citations.Items {
+		out = append(out, api.Citation{Title: c.Title, URL: c.Url, Text: c.Text})
+	}
+	return out
+}
+
+func eventSelfImprove(si *pb.SelfImproveDue) *api.SelfImproveDue {
+	return &api.SelfImproveDue{
+		Target: si.Target, Reason: si.Reason, Patterns: int(si.Patterns),
+		CodingModel: si.CodingModel, ExpandModel: si.ExpandModel, JudgeModel: si.JudgeModel,
+		EstCostUSD: si.EstCostUsd, MaxCostUSD: si.MaxCostUsd, Command: si.Command,
+	}
 }
 
 // contextMsgs is what the user added to a turn from elsewhere, for the

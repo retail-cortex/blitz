@@ -14,6 +14,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func recvTestRequest(t *testing.T, ctx context.Context, tr Transport, wantMethod string) (Request, bool) {
+	t.Helper()
+	msg, err := tr.Receive(ctx)
+	if err != nil {
+		return Request{}, false
+	}
+	var req Request
+	_ = json.Unmarshal(msg, &req)
+	if wantMethod != "" {
+		assert.Equal(t, wantMethod, req.Method)
+	}
+	return req, true
+}
+
+func sendTestResponse(t *testing.T, ctx context.Context, tr Transport, id ID, result any, rpcErr *RPCError) {
+	t.Helper()
+	resp := Response{JSONRPC: "2.0", ID: id, Error: rpcErr}
+	if result != nil {
+		raw, err := json.Marshal(result)
+		require.NoError(t, err)
+		resp.Result = raw
+	}
+	b, err := json.Marshal(resp)
+	require.NoError(t, err)
+	_ = tr.Send(ctx, b)
+}
+
+func sendTestNotification(t *testing.T, ctx context.Context, tr Transport, method string, params any) {
+	t.Helper()
+	raw, err := json.Marshal(params)
+	require.NoError(t, err)
+	b, err := json.Marshal(Notification{JSONRPC: "2.0", Method: method, Params: raw})
+	require.NoError(t, err)
+	_ = tr.Send(ctx, b)
+}
+
 func TestClientInitializeAndPrompt(t *testing.T) {
 	clientTransport, serverTransport := NewPipePair()
 	t.Cleanup(func() { _ = serverTransport.Close() })
@@ -26,88 +62,38 @@ func TestClientInitializeAndPrompt(t *testing.T) {
 
 	var wg sync.WaitGroup
 	wg.Add(1)
-
-	// Mock ACP Server
 	go func() {
 		defer wg.Done()
-
-		// Handle initialize
-		msg, err := serverTransport.Receive(ctx)
-		if err != nil {
+		req, ok := recvTestRequest(t, ctx, serverTransport, "initialize")
+		if !ok {
 			return
 		}
-		var req Request
-		_ = json.Unmarshal(msg, &req)
-		assert.Equal(t, "initialize", req.Method)
-
-		initRes, _ := json.Marshal(InitializeResult{
+		sendTestResponse(t, ctx, serverTransport, req.ID, InitializeResult{
 			ProtocolVersion: ProtocolVersion,
-			AgentInfo: AgentInfo{
-				Name:    "antigravity",
-				Version: "2.0",
-				Vendor:  "google",
-			},
-			Capabilities: Capabilities{Streaming: true, Tools: true},
-		})
-		resp := Response{JSONRPC: "2.0", ID: req.ID, Result: initRes}
-		b, _ := json.Marshal(resp)
-		_ = serverTransport.Send(ctx, b)
+			AgentInfo:       AgentInfo{Name: "antigravity", Version: "2.0", Vendor: "google"},
+			Capabilities:    Capabilities{Streaming: true, Tools: true},
+		}, nil)
+		_, _ = serverTransport.Receive(ctx) // initialized notification
 
-		// Handle initialized notification
-		_, _ = serverTransport.Receive(ctx)
-
-		// Handle session/create
-		msg, err = serverTransport.Receive(ctx)
-		if err != nil {
+		req, ok = recvTestRequest(t, ctx, serverTransport, "session/create")
+		if !ok {
 			return
 		}
-		_ = json.Unmarshal(msg, &req)
-		assert.Equal(t, "session/create", req.Method)
+		sendTestResponse(t, ctx, serverTransport, req.ID, SessionCreateResult{
+			SessionID: "test-sess", Status: "ready",
+		}, nil)
 
-		createRes, _ := json.Marshal(SessionCreateResult{
-			SessionID: "test-sess",
-			Status:    "ready",
-		})
-		resp = Response{JSONRPC: "2.0", ID: req.ID, Result: createRes}
-		b, _ = json.Marshal(resp)
-		_ = serverTransport.Send(ctx, b)
-
-		// Handle session/prompt
-		msg, err = serverTransport.Receive(ctx)
-		if err != nil {
+		req, ok = recvTestRequest(t, ctx, serverTransport, "session/prompt")
+		if !ok {
 			return
 		}
-		_ = json.Unmarshal(msg, &req)
-		assert.Equal(t, "session/prompt", req.Method)
-
-		// Send streaming event
-		ev := Notification{
-			JSONRPC: "2.0",
-			Method:  "session/event",
-		}
-		evPayload, _ := json.Marshal(SessionEvent{
-			SessionID: "test-sess",
-			Type:      EventTextDelta,
-			Text:      "Hello world",
+		sendTestNotification(t, ctx, serverTransport, "session/event", SessionEvent{
+			SessionID: "test-sess", Type: EventTextDelta, Text: "Hello world",
 		})
-		ev.Params = evPayload
-		b, _ = json.Marshal(ev)
-		_ = serverTransport.Send(ctx, b)
-
-		// Send prompt completion response
-		promptRes, _ := json.Marshal(SessionPromptResult{
-			Message: PromptMessage{
-				Role:    "assistant",
-				Content: "Hello world",
-			},
-			Usage: &Usage{
-				InputTokens:  100,
-				OutputTokens: 20,
-			},
-		})
-		resp = Response{JSONRPC: "2.0", ID: req.ID, Result: promptRes}
-		b, _ = json.Marshal(resp)
-		_ = serverTransport.Send(ctx, b)
+		sendTestResponse(t, ctx, serverTransport, req.ID, SessionPromptResult{
+			Message: PromptMessage{Role: "assistant", Content: "Hello world"},
+			Usage:   &Usage{InputTokens: 100, OutputTokens: 20},
+		}, nil)
 	}()
 
 	initRes, err := client.Initialize(ctx, ClientInfo{Name: "blitz", Version: "1.3.5"})
@@ -194,6 +180,34 @@ func TestClientToolCallDelegation(t *testing.T) {
 	wg.Wait()
 }
 
+func runSessionUpdateMockServer(t *testing.T, ctx context.Context, tr Transport) {
+	t.Helper()
+	req, ok := recvTestRequest(t, ctx, tr, "session/new")
+	require.True(t, ok)
+	sendTestResponse(t, ctx, tr, req.ID, SessionNewResult{SessionID: "sess-update-test"}, nil)
+
+	req, ok = recvTestRequest(t, ctx, tr, "session/prompt")
+	require.True(t, ok)
+
+	updates := []map[string]any{
+		{"sessionUpdate": "agent_thought_chunk", "content": map[string]string{"type": "text", "text": "pondering..."}},
+		{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "answer text"}},
+		{"sessionUpdate": "tool_call", "toolCallId": "c-1", "name": "test_tool", "args": map[string]string{"key": "val"}},
+		{"sessionUpdate": "usage_update", "used": 1234},
+	}
+	for _, u := range updates {
+		sendTestNotification(t, ctx, tr, "session/update", map[string]any{
+			"sessionId": "sess-update-test",
+			"update":    u,
+		})
+	}
+
+	sendTestResponse(t, ctx, tr, req.ID, SessionPromptResult{
+		StopReason: "end_turn",
+		Usage:      &Usage{InputTokens: 1234, OutputTokens: 56, ThoughtTokens: 12},
+	}, nil)
+}
+
 func TestClientSessionUpdateNotifications(t *testing.T) {
 	clientTransport, serverTransport := NewPipePair()
 	t.Cleanup(func() { _ = serverTransport.Close() })
@@ -206,76 +220,9 @@ func TestClientSessionUpdateNotifications(t *testing.T) {
 
 	var wg sync.WaitGroup
 	wg.Add(1)
-
 	go func() {
 		defer wg.Done()
-
-		// Expect session/new
-		msg, err := serverTransport.Receive(ctx)
-		require.NoError(t, err)
-		var req Request
-		_ = json.Unmarshal(msg, &req)
-		assert.Equal(t, "session/new", req.Method)
-
-		newRes, _ := json.Marshal(SessionNewResult{
-			SessionID: "sess-update-test",
-		})
-		resp := Response{JSONRPC: "2.0", ID: req.ID, Result: newRes}
-		b, _ := json.Marshal(resp)
-		_ = serverTransport.Send(ctx, b)
-
-		// Expect session/prompt
-		msg, err = serverTransport.Receive(ctx)
-		require.NoError(t, err)
-		_ = json.Unmarshal(msg, &req)
-		assert.Equal(t, "session/prompt", req.Method)
-
-		// Send session/update notifications as emitted by agy acp
-		sendUpdate := func(updateMap map[string]any) {
-			payload, _ := json.Marshal(map[string]any{
-				"sessionId": "sess-update-test",
-				"update":    updateMap,
-			})
-			notif := Notification{
-				JSONRPC: "2.0",
-				Method:  "session/update",
-				Params:  payload,
-			}
-			nb, _ := json.Marshal(notif)
-			_ = serverTransport.Send(ctx, nb)
-		}
-
-		sendUpdate(map[string]any{
-			"sessionUpdate": "agent_thought_chunk",
-			"content":       map[string]string{"type": "text", "text": "pondering..."},
-		})
-		sendUpdate(map[string]any{
-			"sessionUpdate": "agent_message_chunk",
-			"content":       map[string]string{"type": "text", "text": "answer text"},
-		})
-		sendUpdate(map[string]any{
-			"sessionUpdate": "tool_call",
-			"toolCallId":    "c-1",
-			"name":          "test_tool",
-			"args":          map[string]string{"key": "val"},
-		})
-		sendUpdate(map[string]any{
-			"sessionUpdate": "usage_update",
-			"used":          1234,
-		})
-
-		// Send final prompt completion
-		promptRes, _ := json.Marshal(SessionPromptResult{
-			StopReason: "end_turn",
-			Usage: &Usage{
-				InputTokens:   1234,
-				OutputTokens:  56,
-				ThoughtTokens: 12,
-			},
-		})
-		resp = Response{JSONRPC: "2.0", ID: req.ID, Result: promptRes}
-		b, _ = json.Marshal(resp)
-		_ = serverTransport.Send(ctx, b)
+		runSessionUpdateMockServer(t, ctx, serverTransport)
 	}()
 
 	newRes, err := client.NewSession(ctx, SessionNewParams{
@@ -285,8 +232,7 @@ func TestClientSessionUpdateNotifications(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sess-update-test", newRes.SessionID)
 
-	var thoughts []string
-	var texts []string
+	var thoughts, texts []string
 	var tools []*ToolCall
 	var usages []int64
 
@@ -568,65 +514,26 @@ func TestClientInitializeAndFallbackErrors(t *testing.T) {
 	client := NewClient(clientTransport)
 	defer func() { _ = client.Close() }()
 
+	replies := []struct {
+		result any
+		rpcErr *RPCError
+	}{
+		{rpcErr: &RPCError{Code: CodeInternalError, Message: "init failed"}},
+		{rpcErr: &RPCError{Code: CodeMethodNotFound, Message: "method not found"}},
+		{rpcErr: &RPCError{Code: CodeInternalError, Message: "create failed"}},
+		{rpcErr: &RPCError{Code: CodeMethodNotFound, Message: "method not found"}},
+		{rpcErr: &RPCError{Code: CodeInternalError, Message: "new failed"}},
+		{result: "not-an-int"},
+	}
+
 	go func() {
-		// Initialize failure
-		msg, _ := serverTransport.Receive(ctx)
-		var req Request
-		_ = json.Unmarshal(msg, &req)
-		b, _ := json.Marshal(Response{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &RPCError{Code: CodeInternalError, Message: "init failed"},
-		})
-		_ = serverTransport.Send(ctx, b)
-
-		// NewSession -> MethodNotFound -> CreateSession -> error
-		msg, _ = serverTransport.Receive(ctx)
-		_ = json.Unmarshal(msg, &req)
-		b, _ = json.Marshal(Response{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &RPCError{Code: CodeMethodNotFound, Message: "method not found"},
-		})
-		_ = serverTransport.Send(ctx, b)
-
-		msg, _ = serverTransport.Receive(ctx)
-		_ = json.Unmarshal(msg, &req)
-		b, _ = json.Marshal(Response{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &RPCError{Code: CodeInternalError, Message: "create failed"},
-		})
-		_ = serverTransport.Send(ctx, b)
-
-		// CreateSession -> MethodNotFound -> NewSession -> error
-		msg, _ = serverTransport.Receive(ctx)
-		_ = json.Unmarshal(msg, &req)
-		b, _ = json.Marshal(Response{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &RPCError{Code: CodeMethodNotFound, Message: "method not found"},
-		})
-		_ = serverTransport.Send(ctx, b)
-
-		msg, _ = serverTransport.Receive(ctx)
-		_ = json.Unmarshal(msg, &req)
-		b, _ = json.Marshal(Response{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &RPCError{Code: CodeInternalError, Message: "new failed"},
-		})
-		_ = serverTransport.Send(ctx, b)
-
-		// Unmarshal result error
-		msg, _ = serverTransport.Receive(ctx)
-		_ = json.Unmarshal(msg, &req)
-		b, _ = json.Marshal(Response{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result:  json.RawMessage(`"not-an-int"`),
-		})
-		_ = serverTransport.Send(ctx, b)
+		for _, r := range replies {
+			req, ok := recvTestRequest(t, ctx, serverTransport, "")
+			if !ok {
+				return
+			}
+			sendTestResponse(t, ctx, serverTransport, req.ID, r.result, r.rpcErr)
+		}
 	}()
 
 	_, err := client.Initialize(ctx, ClientInfo{Name: "test"})
@@ -796,4 +703,23 @@ func TestClientSessionBothMethodsNotFoundNoRecursion(t *testing.T) {
 
 	require.NoError(t, client.Close())
 	assert.True(t, client.Closed())
+}
+
+func TestClientSendResponseErrors(t *testing.T) {
+	clientTransport, serverTransport := NewPipePair()
+	defer func() { _ = serverTransport.Close() }()
+
+	client := NewClient(clientTransport)
+	defer func() { _ = client.Close() }()
+
+	// Marshal error: unmarshalable RPCError.Data should be safely skipped without sending.
+	client.sendResponse(Response{
+		JSONRPC: "2.0",
+		ID:      ID{Num: 1},
+		Error:   &RPCError{Code: CodeInternalError, Message: "bad", Data: make(chan int)},
+	})
+
+	// Send error on closed transport should not panic.
+	require.NoError(t, client.Close())
+	client.sendError(ID{Num: 2}, CodeInternalError, "after close")
 }

@@ -19,6 +19,80 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func assertWorkspaceHealthCheckFlow(t *testing.T, ctx context.Context, w pb.WorkspaceServiceClient, dir string) {
+	t.Helper()
+	only := &pb.HealthCheckScope{Items: []string{"agent/writer"}}
+	est, err := w.EstimateHealthCheck(ctx, connect.NewRequest(&pb.EstimateHealthCheckRequest{Workspace: dir, Scope: only}))
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), est.Msg.Items)
+
+	stream, err := w.CheckWorkspaceHealth(ctx, connect.NewRequest(&pb.CheckWorkspaceHealthRequest{Workspace: dir, Scope: only}))
+	require.NoError(t, err)
+	var msgs []*pb.CheckWorkspaceHealthResponse
+	for stream.Receive() {
+		msgs = append(msgs, stream.Msg())
+	}
+	require.NoError(t, stream.Err())
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "agent/writer", msgs[0].Item)
+	assert.NotEmpty(t, msgs[0].Error, "the judge had no answer")
+	assert.True(t, msgs[1].Done)
+	assert.Zero(t, msgs[1].Judged)
+
+	got, err := w.GetWorkspaceHealth(ctx, connect.NewRequest(&pb.GetWorkspaceHealthRequest{Workspace: dir}))
+	require.NoError(t, err)
+	assert.NotNil(t, got.Msg.Health.LastCheck)
+	assert.NotNil(t, got.Msg.Health.Next, "the schedule runs once there's been a check")
+
+	// Started in the service, it goes on alone; the dashboard says it's going, then how it ended.
+	_, err = w.StartHealthCheck(ctx, connect.NewRequest(&pb.StartHealthCheckRequest{Workspace: dir, Scope: &pb.HealthCheckScope{Items: []string{"agent/writer"}, Force: true}}))
+	require.NoError(t, err)
+	for {
+		got, err = w.GetWorkspaceHealth(ctx, connect.NewRequest(&pb.GetWorkspaceHealthRequest{Workspace: dir}))
+		require.NoError(t, err)
+		if !got.Msg.Health.Checking {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.Zero(t, got.Msg.Health.LastJudged)
+	require.Len(t, got.Msg.Health.LastErrors, 1, "the judge had no answer")
+	assert.Contains(t, got.Msg.Health.LastErrors[0], "agent/writer")
+}
+
+func assertWorkspaceHealthBusyAndValidation(t *testing.T, ctx context.Context, s *Server, w pb.WorkspaceServiceClient, dir string) {
+	t.Helper()
+	s.upkeep.checks.Store(dir, context.CancelFunc(func() {}))
+	s.upkeep.progress.Store(dir, engine.HealthProgress{Item: "agent/writer", Index: 1, Total: 2})
+	got, err := w.GetWorkspaceHealth(ctx, connect.NewRequest(&pb.GetWorkspaceHealthRequest{Workspace: dir}))
+	require.NoError(t, err)
+	assert.True(t, got.Msg.Health.Checking)
+	require.NotNil(t, got.Msg.Health.Progress)
+	assert.Equal(t, "agent/writer", got.Msg.Health.Progress.Item)
+	_, err = w.StartHealthCheck(ctx, connect.NewRequest(&pb.StartHealthCheckRequest{Workspace: dir}))
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "one at a time")
+	s.upkeep.progress.Delete(dir)
+	busy, err := w.CheckWorkspaceHealth(ctx, connect.NewRequest(&pb.CheckWorkspaceHealthRequest{Workspace: dir}))
+	require.NoError(t, err)
+	assert.False(t, busy.Receive())
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(busy.Err()))
+	_, err = w.StopHealthCheck(ctx, connect.NewRequest(&pb.StopHealthCheckRequest{Workspace: dir}))
+	assert.NoError(t, err)
+	s.upkeep.checks.Delete(dir)
+	_, err = w.StopHealthCheck(ctx, connect.NewRequest(&pb.StopHealthCheckRequest{Workspace: dir}))
+	assert.NoError(t, err, "nothing to stop")
+
+	for _, call := range []func() error{
+		func() error { return unary(w.GetWorkspaceHealth, &pb.GetWorkspaceHealthRequest{Workspace: "relative"}) },
+		func() error {
+			return unary(w.EstimateHealthCheck, &pb.EstimateHealthCheckRequest{Workspace: "relative"})
+		},
+		func() error { return unary(w.StopHealthCheck, &pb.StopHealthCheckRequest{Workspace: "relative"}) },
+	} {
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(call()))
+	}
+}
+
 // The dashboard over the API: it's served and streamed with the
 // workspace's items; a check is estimated, streams each item (here the
 // judge has nothing to say) and ends with a summary; one check at a time;
@@ -58,81 +132,8 @@ func TestWorkspaceHealthOverTheAPI(t *testing.T) {
 	assert.Len(t, watch.Msg().Health.Items, len(h.Items))
 	watch.Close()
 
-	only := &pb.HealthCheckScope{Items: []string{"agent/writer"}}
-	est, err := c.workspaces.EstimateHealthCheck(ctx, connect.NewRequest(&pb.EstimateHealthCheckRequest{Workspace: dir, Scope: only}))
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), est.Msg.Items)
-
-	stream, err := c.workspaces.CheckWorkspaceHealth(ctx, connect.NewRequest(&pb.CheckWorkspaceHealthRequest{Workspace: dir, Scope: only}))
-	require.NoError(t, err)
-	var msgs []*pb.CheckWorkspaceHealthResponse
-	for stream.Receive() {
-		msgs = append(msgs, stream.Msg())
-	}
-	require.NoError(t, stream.Err())
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "agent/writer", msgs[0].Item)
-	assert.NotEmpty(t, msgs[0].Error, "the judge had no answer")
-	assert.True(t, msgs[1].Done)
-	assert.Zero(t, msgs[1].Judged)
-
-	got, err = c.workspaces.GetWorkspaceHealth(ctx, connect.NewRequest(&pb.GetWorkspaceHealthRequest{Workspace: dir}))
-	require.NoError(t, err)
-	assert.NotNil(t, got.Msg.Health.LastCheck)
-	assert.NotNil(t, got.Msg.Health.Next, "the schedule runs once there's been a check")
-
-	// Started in the service, it goes on alone; the dashboard says it's
-	// going, then how it ended.
-	_, err = c.workspaces.StartHealthCheck(ctx, connect.NewRequest(&pb.StartHealthCheckRequest{Workspace: dir, Scope: &pb.HealthCheckScope{Items: []string{"agent/writer"}, Force: true}}))
-	require.NoError(t, err)
-	for {
-		got, err = c.workspaces.GetWorkspaceHealth(ctx, connect.NewRequest(&pb.GetWorkspaceHealthRequest{Workspace: dir}))
-		require.NoError(t, err)
-		if !got.Msg.Health.Checking {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	assert.Zero(t, got.Msg.Health.LastJudged)
-	require.Len(t, got.Msg.Health.LastErrors, 1, "the judge had no answer")
-	assert.Contains(t, got.Msg.Health.LastErrors[0], "agent/writer")
-
-	s.upkeep.checks.Store(dir, context.CancelFunc(func() {}))
-	s.upkeep.progress.Store(dir, engine.HealthProgress{Item: "agent/writer", Index: 1, Total: 2})
-	got, err = c.workspaces.GetWorkspaceHealth(ctx, connect.NewRequest(&pb.GetWorkspaceHealthRequest{Workspace: dir}))
-	require.NoError(t, err)
-	assert.True(t, got.Msg.Health.Checking)
-	require.NotNil(t, got.Msg.Health.Progress)
-	assert.Equal(t, "agent/writer", got.Msg.Health.Progress.Item)
-	_, err = c.workspaces.StartHealthCheck(ctx, connect.NewRequest(&pb.StartHealthCheckRequest{Workspace: dir}))
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "one at a time")
-	s.upkeep.progress.Delete(dir)
-	busy, err := c.workspaces.CheckWorkspaceHealth(ctx, connect.NewRequest(&pb.CheckWorkspaceHealthRequest{Workspace: dir}))
-	require.NoError(t, err)
-	assert.False(t, busy.Receive())
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(busy.Err()))
-	_, err = c.workspaces.StopHealthCheck(ctx, connect.NewRequest(&pb.StopHealthCheckRequest{Workspace: dir}))
-	assert.NoError(t, err)
-	s.upkeep.checks.Delete(dir)
-	_, err = c.workspaces.StopHealthCheck(ctx, connect.NewRequest(&pb.StopHealthCheckRequest{Workspace: dir}))
-	assert.NoError(t, err, "nothing to stop")
-
-	for _, call := range []func() error{
-		func() error {
-			_, err := c.workspaces.GetWorkspaceHealth(ctx, connect.NewRequest(&pb.GetWorkspaceHealthRequest{Workspace: "relative"}))
-			return err
-		},
-		func() error {
-			_, err := c.workspaces.EstimateHealthCheck(ctx, connect.NewRequest(&pb.EstimateHealthCheckRequest{Workspace: "relative"}))
-			return err
-		},
-		func() error {
-			_, err := c.workspaces.StopHealthCheck(ctx, connect.NewRequest(&pb.StopHealthCheckRequest{Workspace: "relative"}))
-			return err
-		},
-	} {
-		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(call()))
-	}
+	assertWorkspaceHealthCheckFlow(t, ctx, c.workspaces, dir)
+	assertWorkspaceHealthBusyAndValidation(t, ctx, s, c.workspaces, dir)
 }
 
 // A verdict carries each rubric line's score and reason, and its grade.
@@ -183,4 +184,27 @@ func TestHealthMsgItems(t *testing.T) {
 	require.Len(t, m.Signals, 1)
 	assert.Equal(t, "prompt_injection", m.Signals[0].About)
 	assert.True(t, m.Checking)
+}
+
+func TestHealthRunCheckClosedAndScheduled(t *testing.T) {
+	_, s := serve(t, nil)
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	w, err := s.workspace(ctx, dir)
+	require.NoError(t, err)
+
+	// Scheduled check runs cleanly via goUpkeep.
+	assert.True(t, s.runCheck(w, engine.HealthCheck{}, true))
+	require.Eventually(t, func() bool { return !s.checking(w.Dir()) }, 5*time.Second, 10*time.Millisecond)
+
+	// reflectDue skips when a reflection is already marked busy.
+	s.upkeep.reflections.Store(w.Dir(), true)
+	s.reflectDue()
+	s.upkeep.reflections.Delete(w.Dir())
+
+	// Closed server rejects new background health checks cleanly.
+	s.Close()
+	assert.False(t, s.runCheck(w, engine.HealthCheck{}, false))
+	assert.False(t, s.checking(w.Dir()))
 }

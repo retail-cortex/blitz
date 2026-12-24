@@ -8,11 +8,12 @@
 // sheet over the window's middle (the Files shelf, the editor, the chat
 // and the pinned input) to the status bar. The title bar stays: its menus
 // work and it moves the window. Only its ✕ or Escape (with the focus in it) closes it.
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { mdiClose, mdiUndoVariant } from "@mdi/js";
 import { t } from "./i18n";
-import { Button, Dialog, Icon, IconButton } from "./controls";
+import { Button, Icon, IconButton } from "./buttons";
+import { Dialog } from "./dialog";
 import { DrawerClaims, type Ask, type Claim } from "./drawerClaims";
 
 interface DrawerState {
@@ -23,6 +24,36 @@ interface DrawerState {
 }
 
 const DrawerContext = createContext<DrawerState | null>(null);
+const DrawerSlotContext = createContext<(el: HTMLElement | null) => void>(() => {});
+
+function DiscardDialog({ pending, clear }: { pending: Ask; clear: () => void }) {
+  const keep = () => {
+    pending.keep();
+    clear();
+  };
+  const discard = () => {
+    pending.discard();
+    clear();
+  };
+  return createPortal(
+    <Dialog
+      title={t("desktop.agents.discard_title")}
+      icon={mdiUndoVariant}
+      onClose={keep}
+      footer={
+        <>
+          <Button onClick={keep}>{t("desktop.cancel")}</Button>
+          <Button variant="filled" danger onClick={discard}>
+            {t("desktop.agents.discard")}
+          </Button>
+        </>
+      }
+    >
+      <p>{t("desktop.agents.discard_body", { name: pending.name })}</p>
+    </Dialog>,
+    document.body,
+  );
+}
 
 /**
  * Holds the window's one drawer: a drawer that opens closes the one that
@@ -36,55 +67,101 @@ export function DrawerProvider({ children }: { children: ReactNode }) {
   const claim = useCallback((c: Claim) => claims.claim(c), [claims]);
   const requestClose = useCallback((c: Claim) => claims.requestClose(c), [claims]);
   const value = useMemo<DrawerState>(() => ({ slot, current, claim, requestClose }), [slot, current, claim, requestClose]);
+  const clear = useCallback(() => setPending(null), []);
   return (
     <DrawerContext.Provider value={value}>
       <DrawerSlotContext.Provider value={setSlot}>{children}</DrawerSlotContext.Provider>
-      {pending &&
-        createPortal(
-          <Dialog
-            title={t("desktop.agents.discard_title")}
-            icon={mdiUndoVariant}
-            onClose={() => {
-              pending.keep();
-              setPending(null);
-            }}
-            footer={
-              <>
-                <Button
-                  onClick={() => {
-                    pending.keep();
-                    setPending(null);
-                  }}
-                >
-                  {t("desktop.cancel")}
-                </Button>
-                <Button
-                  variant="filled"
-                  danger
-                  onClick={() => {
-                    pending.discard();
-                    setPending(null);
-                  }}
-                >
-                  {t("desktop.agents.discard")}
-                </Button>
-              </>
-            }
-          >
-            <p>{t("desktop.agents.discard_body", { name: pending.name })}</p>
-          </Dialog>,
-          document.body,
-        )}
+      {pending && <DiscardDialog pending={pending} clear={clear} />}
     </DrawerContext.Provider>
   );
 }
-
-const DrawerSlotContext = createContext<(el: HTMLElement | null) => void>(() => {});
 
 /** The frame the drawer slides down in: the main area under the title bar. */
 export function DrawerSlot() {
   const set = useContext(DrawerSlotContext);
   return <div className="drawer-slot" ref={set} />;
+}
+
+/** Escape closes the drawer when focus is inside and no modal or completion menu is open. */
+function useDrawerEscape(ref: RefObject<HTMLElement | null>, enabled: boolean, close: () => void) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !enabled) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      if ((e.target as HTMLElement | null)?.closest?.(".suggest-field")?.querySelector(".command-menu")) return;
+      e.preventDefault();
+      close();
+    };
+    el.addEventListener("keydown", key);
+    return () => el.removeEventListener("keydown", key);
+  }, [ref, enabled, close]);
+}
+
+/** Moves focus into the drawer when shown and restores it when hidden. */
+function useDrawerFocus(ref: RefObject<HTMLElement | null>, shown: boolean) {
+  useEffect(() => {
+    if (!shown) return;
+    const before = document.activeElement as HTMLElement | null;
+    const el = ref.current;
+    const first = el?.querySelector<HTMLElement>("[data-autofocus]") ?? el?.querySelector<HTMLElement>("input, textarea, select, [autofocus]");
+    (first ?? el)?.focus({ preventScroll: true });
+    return () => {
+      if (before?.isConnected && (!document.activeElement || document.activeElement === document.body || el?.contains(document.activeElement))) {
+        before.focus({ preventScroll: true });
+      }
+    };
+  }, [ref, shown]);
+}
+
+function DrawerHeader({
+  title,
+  icon,
+  headerActions,
+  headBelow,
+  onClose,
+}: {
+  title: ReactNode;
+  icon?: string;
+  headerActions?: ReactNode;
+  headBelow: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <header className={headBelow ? "drawer-head below" : "drawer-head"}>
+      {icon && <Icon path={icon} className="muted" />}
+      {typeof title === "string" ? <h2 className="t-title spacer">{title}</h2> : <div className="drawer-title spacer">{title}</div>}
+      {headerActions}
+      <IconButton icon={mdiClose} label={t("desktop.close")} onClick={onClose} />
+    </header>
+  );
+}
+
+interface DrawerProps {
+  /** Its title, or what stands in the header in its place (a terminal's tabs). */
+  title: ReactNode;
+  icon?: string;
+  onClose: () => void;
+  footer?: ReactNode;
+  /** Beside the title, before ✕ (a chip, buttons). */
+  headerActions?: ReactNode;
+  /** A class for the drawer (what's in it, laid out its own way). */
+  className?: string;
+  /** Unsaved changes: closing asks first. */
+  dirty?: boolean;
+  /** Bumped to close it from outside (its menu button again), as its ✕ does: asking first when dirty. */
+  closeRequest?: number;
+  /** Whether it's shown: false keeps it mounted and hidden, not holding the drawer. */
+  open?: boolean;
+  /** Whether Escape closes it (not where Escape is the content's, as in a terminal). */
+  escapeCloses?: boolean;
+  /** The header under the body, not over it (a terminal's: the shell's lines start at the top). */
+  headBelow?: boolean;
+  /** Its name for the accessibility tree, when the title isn't text. */
+  label?: string;
+  /** Its own size (a height the user dragged it to). */
+  style?: CSSProperties;
+  children: ReactNode;
 }
 
 let nextId = 0;
@@ -112,32 +189,7 @@ export function Drawer({
   label,
   style,
   children,
-}: {
-  /** Its title, or what stands in the header in its place (a terminal's tabs). */
-  title: ReactNode;
-  icon?: string;
-  onClose: () => void;
-  footer?: ReactNode;
-  /** Beside the title, before ✕ (a chip, buttons). */
-  headerActions?: ReactNode;
-  /** A class for the drawer (what's in it, laid out its own way). */
-  className?: string;
-  /** Unsaved changes: closing asks first. */
-  dirty?: boolean;
-  /** Bumped to close it from outside (its menu button again), as its ✕ does: asking first when dirty. */
-  closeRequest?: number;
-  /** Whether it's shown: false keeps it mounted and hidden, not holding the drawer. */
-  open?: boolean;
-  /** Whether Escape closes it (not where Escape is the content's, as in a terminal). */
-  escapeCloses?: boolean;
-  /** The header under the body, not over it (a terminal's: the shell's lines start at the top). */
-  headBelow?: boolean;
-  /** Its name for the accessibility tree, when the title isn't text. */
-  label?: string;
-  /** Its own size (a height the user dragged it to). */
-  style?: CSSProperties;
-  children: ReactNode;
-}) {
+}: DrawerProps) {
   const host = useContext(DrawerContext);
   const ref = useRef<HTMLElement>(null);
   const [id] = useState(() => ++nextId);
@@ -145,75 +197,26 @@ export function Drawer({
   const live = useRef({ onClose, dirty, name });
   live.current = { onClose, dirty, name };
   const me = useMemo<Claim>(
-    () => ({
-      id,
-      close: () => live.current.onClose(),
-      dirty: () => live.current.dirty,
-      name: () => live.current.name ?? "",
-    }),
+    () => ({ id, close: () => live.current.onClose(), dirty: () => live.current.dirty, name: () => live.current.name ?? "" }),
     [id],
   );
   const claim = host?.claim;
   useLayoutEffect(() => (open ? claim?.(me) : undefined), [claim, me, open]);
   const close = useCallback(() => (host ? host.requestClose(me) : me.close()), [host, me]);
   const shown = open && (!host || host.current === id);
-  // Only a request made while it's open: the count it opened with is old.
   const closeAsked = useRef(closeRequest);
   useEffect(() => {
     if (closeRequest === closeAsked.current) return;
     closeAsked.current = closeRequest;
     close();
   }, [closeRequest, close]);
+  useDrawerEscape(ref, shown && escapeCloses, close);
+  useDrawerFocus(ref, shown);
 
-  // Escape closes it when the focus is inside and no dialog is over it.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !shown || !escapeCloses) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
-      // A completion menu open in the field (SuggestTextarea's) takes it:
-      // React's handler runs after this one, so it can't say so first.
-      if ((e.target as HTMLElement | null)?.closest?.(".suggest-field")?.querySelector(".command-menu")) return;
-      e.preventDefault();
-      close();
-    };
-    el.addEventListener("keydown", key);
-    return () => el.removeEventListener("keydown", key);
-  }, [shown, close, escapeCloses]);
-  // The focus goes in when it opens (to what asks for it, else the first
-  // field, else the drawer), and back where it was when it closes.
-  useEffect(() => {
-    if (!shown) return;
-    const before = document.activeElement as HTMLElement | null;
-    const el = ref.current;
-    const first = el?.querySelector<HTMLElement>("[data-autofocus]") ?? el?.querySelector<HTMLElement>("input, textarea, select, [autofocus]");
-    (first ?? el)?.focus({ preventScroll: true });
-    return () => {
-      if (before?.isConnected && (!document.activeElement || document.activeElement === document.body || el?.contains(document.activeElement))) before.focus({ preventScroll: true });
-    };
-  }, [shown]);
-
-  // One waiting behind a question (keep its changes, or not) stays mounted,
-  // hidden, so keeping them finds them as they were.
   if (host && !host.slot) return null;
-  const head = (
-    <header className={headBelow ? "drawer-head below" : "drawer-head"}>
-      {icon && <Icon path={icon} className="muted" />}
-      {typeof title === "string" ? <h2 className="t-title spacer">{title}</h2> : <div className="drawer-title spacer">{title}</div>}
-      {headerActions}
-      <IconButton icon={mdiClose} label={t("desktop.close")} onClick={close} />
-    </header>
-  );
+  const head = <DrawerHeader title={title} icon={icon} headerActions={headerActions} headBelow={headBelow} onClose={close} />;
   const drawer = (
-    <aside
-      ref={ref}
-      className={`drawer ${className}`}
-      hidden={!shown}
-      style={style}
-      role="complementary"
-      aria-label={name}
-      tabIndex={-1}
-    >
+    <aside ref={ref} className={`drawer ${className}`} hidden={!shown} style={style} role="complementary" aria-label={name} tabIndex={-1}>
       {!headBelow && head}
       <div className="body">{children}</div>
       {headBelow && head}

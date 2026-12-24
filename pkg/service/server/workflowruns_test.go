@@ -19,13 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A workflow run in the background is listed while it runs, with the
-// background run following it; its receipt streams as it changes; it's
-// stopped through its receipt; it's then listed as stopped, with its
-// steps, and its whole receipt has its events.
-func TestWorkflowRunsOverTheAPI(t *testing.T) {
-	watchTasksEvery, watchRunEvery = 20*time.Millisecond, 20*time.Millisecond
-	t.Cleanup(func() { watchTasksEvery, watchRunEvery = time.Second, 300*time.Millisecond })
+func newHoldHTTPServer(t *testing.T) *httptest.Server {
+	t.Helper()
 	hold := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		select {
@@ -33,8 +28,61 @@ func TestWorkflowRunsOverTheAPI(t *testing.T) {
 		case <-hold:
 		}
 	}))
-	defer srv.Close()
-	defer close(hold)
+	t.Cleanup(func() {
+		close(hold)
+		srv.Close()
+	})
+	return srv
+}
+
+func assertWorkflowRunStoppedListingAndReceipt(t *testing.T, ctx context.Context, w pb.WorkspaceServiceClient, dir, runID string) {
+	t.Helper()
+	list, err := w.ListWorkflowRuns(ctx, connect.NewRequest(&pb.ListWorkflowRunsRequest{Workspace: dir, Workflow: "slow"}))
+	require.NoError(t, err)
+	require.Len(t, list.Msg.Runs, 1)
+	assert.Len(t, list.Msg.Runs[0].Steps, 2)
+	assert.Empty(t, list.Msg.Runs[0].Events)
+	none, err := w.ListWorkflowRuns(ctx, connect.NewRequest(&pb.ListWorkflowRunsRequest{Workflow: "other", Limit: 1}))
+	require.NoError(t, err)
+	assert.Empty(t, none.Msg.Runs)
+
+	got, err := w.GetWorkflowRun(ctx, connect.NewRequest(&pb.GetWorkflowRunRequest{Workspace: dir, Id: runID}))
+	require.NoError(t, err)
+	assert.Equal(t, "stopped", got.Msg.Run.Status)
+	assert.NotEmpty(t, got.Msg.Run.Events)
+	assert.NotNil(t, got.Msg.Run.Usage)
+	assert.NotNil(t, got.Msg.Run.Steps[0].Started)
+}
+
+func assertWorkflowRunNotFoundCases(t *testing.T, ctx context.Context, w pb.WorkspaceServiceClient, dir, runID string) {
+	t.Helper()
+	for _, tc := range []struct{ name, workspace, id string }{
+		{name: "unknown", workspace: dir, id: "flow-nothing"},
+		{name: "another workspace's", workspace: "/elsewhere", id: runID},
+		{name: "a path", workspace: dir, id: "../x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := w.GetWorkflowRun(ctx, connect.NewRequest(&pb.GetWorkflowRunRequest{Workspace: tc.workspace, Id: tc.id}))
+			assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+			_, err = w.StopWorkflowRun(ctx, connect.NewRequest(&pb.StopWorkflowRunRequest{Workspace: tc.workspace, Id: tc.id}))
+			assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+			watch, err := w.WatchWorkflowRun(ctx, connect.NewRequest(&pb.WatchWorkflowRunRequest{Workspace: tc.workspace, Id: tc.id}))
+			require.NoError(t, err)
+			assert.False(t, watch.Receive())
+			assert.Equal(t, connect.CodeNotFound, connect.CodeOf(watch.Err()))
+			watch.Close()
+		})
+	}
+}
+
+// A workflow run in the background is listed while it runs, with the
+// background run following it; its receipt streams as it changes; it's
+// stopped through its receipt; it's then listed as stopped, with its
+// steps, and its whole receipt has its events.
+func TestWorkflowRunsOverTheAPI(t *testing.T) {
+	watchTasksEvery, watchRunEvery = 20*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { watchTasksEvery, watchRunEvery = time.Second, 300*time.Millisecond })
+	srv := newHoldHTTPServer(t)
 	c, _ := serve(t, configtest.RunTools)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -100,39 +148,8 @@ func TestWorkflowRunsOverTheAPI(t *testing.T) {
 		}
 	}
 
-	list, err := c.workspaces.ListWorkflowRuns(ctx, connect.NewRequest(&pb.ListWorkflowRunsRequest{Workspace: dir, Workflow: "slow"}))
-	require.NoError(t, err)
-	require.Len(t, list.Msg.Runs, 1)
-	assert.Len(t, list.Msg.Runs[0].Steps, 2)
-	assert.Empty(t, list.Msg.Runs[0].Events)
-	none, err := c.workspaces.ListWorkflowRuns(ctx, connect.NewRequest(&pb.ListWorkflowRunsRequest{Workflow: "other", Limit: 1}))
-	require.NoError(t, err)
-	assert.Empty(t, none.Msg.Runs)
-
-	got, err := c.workspaces.GetWorkflowRun(ctx, connect.NewRequest(&pb.GetWorkflowRunRequest{Workspace: dir, Id: run.Id}))
-	require.NoError(t, err)
-	assert.Equal(t, "stopped", got.Msg.Run.Status)
-	assert.NotEmpty(t, got.Msg.Run.Events)
-	assert.NotNil(t, got.Msg.Run.Usage)
-	assert.NotNil(t, got.Msg.Run.Steps[0].Started)
-
-	for _, tc := range []struct{ name, workspace, id string }{
-		{name: "unknown", workspace: dir, id: "flow-nothing"},
-		{name: "another workspace's", workspace: "/elsewhere", id: run.Id},
-		{name: "a path", workspace: dir, id: "../x"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := c.workspaces.GetWorkflowRun(ctx, connect.NewRequest(&pb.GetWorkflowRunRequest{Workspace: tc.workspace, Id: tc.id}))
-			assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
-			_, err = c.workspaces.StopWorkflowRun(ctx, connect.NewRequest(&pb.StopWorkflowRunRequest{Workspace: tc.workspace, Id: tc.id}))
-			assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
-			w, err := c.workspaces.WatchWorkflowRun(ctx, connect.NewRequest(&pb.WatchWorkflowRunRequest{Workspace: tc.workspace, Id: tc.id}))
-			require.NoError(t, err)
-			assert.False(t, w.Receive())
-			assert.Equal(t, connect.CodeNotFound, connect.CodeOf(w.Err()))
-			w.Close()
-		})
-	}
+	assertWorkflowRunStoppedListingAndReceipt(t, ctx, c.workspaces, dir, run.Id)
+	assertWorkflowRunNotFoundCases(t, ctx, c.workspaces, dir, run.Id)
 }
 
 // A background run's agent step that asks for approval: its receipt names

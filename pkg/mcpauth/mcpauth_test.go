@@ -25,11 +25,22 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// oauthServers are an authorization server and an MCP server that wants
-// its tokens.
-func oauthServers(t *testing.T) (mcpURL string, refreshed *atomic.Int32) {
+func handleToken(w http.ResponseWriter, r *http.Request, refreshed *atomic.Int32) {
+	r.ParseForm()
+	access := "token-1"
+	if r.Form.Get("grant_type") == "refresh_token" {
+		refreshed.Add(1)
+		access = "token-2"
+	} else if r.Form.Get("code") != "the-code" || r.Form.Get("code_verifier") == "" {
+		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"access_token": access, "token_type": "Bearer", "refresh_token": "refresh-1", "expires_in": 3600})
+}
+
+func startAuthServer(t *testing.T, refreshed *atomic.Int32) *httptest.Server {
 	t.Helper()
-	refreshed = &atomic.Int32{}
 	var as *httptest.Server
 	as = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -54,22 +65,21 @@ func oauthServers(t *testing.T) (mcpURL string, refreshed *atomic.Int32) {
 			to.RawQuery = url.Values{"code": {"the-code"}, "state": {q.Get("state")}}.Encode()
 			http.Redirect(w, r, to.String(), http.StatusFound)
 		case "/token":
-			r.ParseForm()
-			access := "token-1"
-			if r.Form.Get("grant_type") == "refresh_token" {
-				refreshed.Add(1)
-				access = "token-2"
-			} else if r.Form.Get("code") != "the-code" || r.Form.Get("code_verifier") == "" {
-				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]any{"access_token": access, "token_type": "Bearer", "refresh_token": "refresh-1", "expires_in": 3600})
+			handleToken(w, r, refreshed)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(as.Close)
+	return as
+}
+
+// oauthServers are an authorization server and an MCP server that wants
+// its tokens.
+func oauthServers(t *testing.T) (mcpURL string, refreshed *atomic.Int32) {
+	t.Helper()
+	refreshed = &atomic.Int32{}
+	as := startAuthServer(t, refreshed)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
@@ -230,6 +240,7 @@ func (c *closeRecorder) Close() error { c.closed = true; return nil }
 // authorizeRedirect asks the authorization server for a code, as a browser
 // would, and returns the callback address it redirects to (not followed).
 func authorizeRedirect(t *testing.T, authURL string) string {
+	t.Helper()
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := c.Get(authURL)
 	if err != nil {
@@ -242,6 +253,7 @@ func authorizeRedirect(t *testing.T, authURL string) string {
 
 // get fetches u and returns its status.
 func get(t *testing.T, u string) int {
+	t.Helper()
 	resp, err := http.Get(u)
 	if err != nil {
 		t.Error(err)

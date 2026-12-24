@@ -52,6 +52,7 @@ func run(t *testing.T, dir string, args ...string) string {
 // shared is a workspace's repository with a first commit, and two people's
 // clones of it.
 func shared(t *testing.T) (bare, ana, bo string) {
+	t.Helper()
 	root := t.TempDir()
 	bare, seed := filepath.Join(root, "plans.git"), filepath.Join(root, "seed")
 	run(t, root, "init", "-q", "--bare", "-b", "main", bare)
@@ -68,6 +69,7 @@ func shared(t *testing.T) (bare, ana, bo string) {
 
 // start runs a syncer for who in dir until the test ends.
 func start(t *testing.T, who, dir string, busy *atomic.Bool, signedOut *atomic.Bool) *Syncer {
+	t.Helper()
 	s := &Syncer{Dir: dir, Git: gitAs(who, signedOut), Who: who, Quiet: 50 * time.Millisecond, Poll: 20 * time.Millisecond, Fetch: time.Hour,
 		Busy: func() bool { return busy != nil && busy.Load() }, SignedIn: func() bool { return signedOut == nil || !signedOut.Load() }}
 	ctx, cancel := context.WithCancel(context.Background())

@@ -370,18 +370,24 @@ func (c *Client) AccessToken(ctx context.Context) (string, error) {
 	if c.run != nil {
 		return c.runToken(ctx)
 	}
-	r := c.load()
-	if r == nil {
+	if c.load() == nil {
 		return "", ErrNotSignedIn
 	}
 	if c.access != "" && c.now().Before(c.renewAt()) {
 		return c.access, nil
 	}
+	return c.renewSession(ctx)
+}
+
+// renewSession reloads the latest refresh token from the store and exchanges
+// it for a fresh session. Called with c.mu held.
+func (c *Client) renewSession(ctx context.Context) (string, error) {
 	// Another process on this computer may have renewed since this one
 	// read the sign-in: renew with the latest refresh token kept, since
 	// an earlier one would end the session.
 	c.loaded = false
-	if r = c.load(); r == nil {
+	r := c.load()
+	if r == nil {
 		c.access = ""
 		return "", ErrNotSignedIn
 	}

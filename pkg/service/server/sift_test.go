@@ -28,6 +28,48 @@ import (
 	"google.golang.org/genai"
 )
 
+const siftTestBenchEvalCmd = `grep -q improved app.txt && echo '{"score": 1.0}' || echo '{"score": 0.2}'`
+
+func assertSiftRecommendations(t *testing.T, ctx context.Context, w pb.WorkspaceServiceClient, dir, sessID string) {
+	t.Helper()
+	rec, err := w.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
+		Workspace: dir,
+		SessionId: sessID,
+		Target:    "habits",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "habits", rec.Msg.Target)
+	assert.Equal(t, "habits", rec.Msg.ArtifactKind)
+	assert.NotEmpty(t, rec.Msg.DefaultAllowPaths)
+	assert.Equal(t, "synthesized habit cases", rec.Msg.EvalSource)
+	assert.False(t, rec.Msg.RequiresEvalCmd)
+	assert.Equal(t, "claude-haiku-4-5", rec.Msg.CodingModel)
+	assert.Greater(t, rec.Msg.EstTotalUsd, 0.0)
+
+	// SIFTA-04: RecommendSelfImproveResponse returns artifact metadata for typed targets.
+	scriptRec, err := w.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
+		Workspace: dir,
+		SessionId: sessID,
+		Target:    "script:.agents/scripts/check.py",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "script", scriptRec.Msg.ArtifactKind)
+	assert.Equal(t, []string{".agents/scripts/check.py"}, scriptRec.Msg.DefaultAllowPaths)
+	assert.Equal(t, "eval_cmd", scriptRec.Msg.EvalSource)
+	assert.True(t, scriptRec.Msg.RequiresEvalCmd)
+
+	metaRec, err := w.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
+		Workspace: dir,
+		SessionId: sessID,
+		Target:    "eval:basics",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "eval", metaRec.Msg.ArtifactKind)
+	assert.Equal(t, "meta_eval", metaRec.Msg.Mode)
+	assert.Equal(t, []string{".agents/evals/basics.md"}, metaRec.Msg.DefaultAllowPaths)
+	assert.False(t, metaRec.Msg.RequiresEvalCmd)
+}
+
 func TestServerSelfImproveRPCs(t *testing.T) {
 	ctx := context.Background()
 	c, _ := serveEvery(t, func(cfg *config.Config) {
@@ -60,42 +102,7 @@ func TestServerSelfImproveRPCs(t *testing.T) {
 	assert.True(t, setRes.Msg.Settings.Enabled)
 	assert.InDelta(t, 4.50, setRes.Msg.Settings.MaxCostUsd, 1e-6)
 
-	rec, err := c.workspaces.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
-		Workspace: dir,
-		SessionId: sessID,
-		Target:    "habits",
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, "habits", rec.Msg.Target)
-	assert.Equal(t, "habits", rec.Msg.ArtifactKind)
-	assert.NotEmpty(t, rec.Msg.DefaultAllowPaths)
-	assert.Equal(t, "synthesized habit cases", rec.Msg.EvalSource)
-	assert.False(t, rec.Msg.RequiresEvalCmd)
-	assert.Equal(t, "claude-haiku-4-5", rec.Msg.CodingModel)
-	assert.Greater(t, rec.Msg.EstTotalUsd, 0.0)
-
-	// SIFTA-04: RecommendSelfImproveResponse returns artifact metadata for typed targets.
-	scriptRec, err := c.workspaces.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
-		Workspace: dir,
-		SessionId: sessID,
-		Target:    "script:.agents/scripts/check.py",
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, "script", scriptRec.Msg.ArtifactKind)
-	assert.Equal(t, []string{".agents/scripts/check.py"}, scriptRec.Msg.DefaultAllowPaths)
-	assert.Equal(t, "eval_cmd", scriptRec.Msg.EvalSource)
-	assert.True(t, scriptRec.Msg.RequiresEvalCmd)
-
-	metaRec, err := c.workspaces.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
-		Workspace: dir,
-		SessionId: sessID,
-		Target:    "eval:basics",
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, "eval", metaRec.Msg.ArtifactKind)
-	assert.Equal(t, "meta_eval", metaRec.Msg.Mode)
-	assert.Equal(t, []string{".agents/evals/basics.md"}, metaRec.Msg.DefaultAllowPaths)
-	assert.False(t, metaRec.Msg.RequiresEvalCmd)
+	assertSiftRecommendations(t, ctx, c.workspaces, dir, sessID)
 
 	runs, err := c.workspaces.ListSelfImproveRuns(ctx, connect.NewRequest(&pb.ListSelfImproveRunsRequest{Workspace: dir, Limit: 5}))
 	require.NoError(t, err)
@@ -394,7 +401,7 @@ func TestServerStartSelfImproveE2EAndDiffApply(t *testing.T) {
 		Mode:       "code",
 		AllowPaths: []string{"app.txt"},
 		EasyCmd:    "test -f app.txt",
-		EvalCmd:    `grep -q improved app.txt && echo '{"score": 1.0}' || echo '{"score": 0.2}'`,
+		EvalCmd:    siftTestBenchEvalCmd,
 		Settings: &pb.SelfImproveSettings{
 			MaxCostUsd: 5.0, MaxNodes: 2, MaxComparisons: 1, MaxWallTime: "2m",
 		},

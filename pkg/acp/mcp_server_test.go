@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"testing"
@@ -297,4 +298,85 @@ func TestIDEMCPServerClose(t *testing.T) {
 	_ = conn.Close()
 	_, err = net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
 	assert.Error(t, err)
+}
+
+type timeoutNetError struct{}
+
+func (timeoutNetError) Error() string   { return "accept timeout" }
+func (timeoutNetError) Timeout() bool   { return true }
+func (timeoutNetError) Temporary() bool { return true }
+
+type stubAcceptResult struct {
+	conn net.Conn
+	err  error
+}
+
+type fakeListener struct {
+	results []stubAcceptResult
+	idx     int
+}
+
+func (f *fakeListener) Accept() (net.Conn, error) {
+	if f.idx >= len(f.results) {
+		return nil, errors.New("listener exhausted")
+	}
+	res := f.results[f.idx]
+	f.idx++
+	return res.conn, res.err
+}
+
+func (f *fakeListener) Close() error   { return nil }
+func (f *fakeListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+func TestIDEMCPServerAcceptLoopEdgeCases(t *testing.T) {
+	t.Run("retries timeout error then exits on fatal accept error", func(t *testing.T) {
+		ln := &fakeListener{
+			results: []stubAcceptResult{
+				{err: timeoutNetError{}},
+				{err: errors.New("permanent failure")},
+			},
+		}
+		srv := &IDEMCPServer{
+			listener: ln,
+			conns:    make(map[net.Conn]struct{}),
+			done:     make(chan struct{}),
+		}
+		srv.acceptLoop()
+		assert.Equal(t, 2, ln.idx)
+	})
+
+	t.Run("closes accepted connection when server already marked closed", func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		t.Cleanup(func() {
+			_ = c1.Close()
+			_ = c2.Close()
+		})
+		ln := &fakeListener{
+			results: []stubAcceptResult{{conn: c1}},
+		}
+		srv := &IDEMCPServer{
+			listener: ln,
+			conns:    make(map[net.Conn]struct{}),
+			closed:   true,
+			done:     make(chan struct{}),
+		}
+		srv.acceptLoop()
+		assert.Equal(t, 1, ln.idx)
+		_, err := c2.Write([]byte("after close"))
+		assert.Error(t, err)
+	})
+}
+
+func TestIDEMCPServerSendRawJSONMarshalError(t *testing.T) {
+	c1, c2 := net.Pipe()
+	t.Cleanup(func() {
+		_ = c1.Close()
+		_ = c2.Close()
+	})
+	srv := &IDEMCPServer{
+		conns: make(map[net.Conn]struct{}),
+		done:  make(chan struct{}),
+	}
+	// Channel cannot be marshaled to JSON; sendRawJSON returns without writing to c1.
+	srv.sendRawJSON(c1, make(chan int))
 }

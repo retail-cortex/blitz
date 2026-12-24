@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +39,7 @@ func TestCompareVersions(t *testing.T) {
 		{"v1.0.0-beta", "v1.0.0-alpha.2", 1},
 		{"v1.0.0-alpha", "v1.0.0-alpha.1", -1},
 		{"v1.0.0-alpha.1", "v1.0.0-alpha.beta", -1},
+		{"v1.0.0-alpha.beta", "v1.0.0-alpha.1", 1},
 		{"v1.0.0-rc.1", "v1.0.0-rc.1", 0},
 	} {
 		t.Run(tt.a+" "+tt.b, func(t *testing.T) {
@@ -71,12 +74,25 @@ func sign(n int) int {
 	return 0
 }
 
-// CheckSum needs the file's line in checksums.txt.
+// CheckSum verifies matching checksums and rejects missing or mismatched entries.
 func TestCheckSum(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "a.tar.gz")
-	require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
+	payload := []byte("release-payload")
+	require.NoError(t, os.WriteFile(file, payload, 0o644))
+	sum := sha256.Sum256(payload)
+	hexSum := hex.EncodeToString(sum[:])
+
 	sums := filepath.Join(dir, "checksums.txt")
+	require.NoError(t, os.WriteFile(sums, []byte(hexSum+"  a.tar.gz\n"), 0o644))
+	require.NoError(t, CheckSum(sums, file))
+
+	require.NoError(t, os.WriteFile(sums, []byte(hexSum+" *a.tar.gz\n"), 0o644))
+	require.NoError(t, CheckSum(sums, file))
+
+	require.NoError(t, os.WriteFile(sums, []byte("deadbeef  a.tar.gz\n"), 0o644))
+	assert.ErrorContains(t, CheckSum(sums, file), "checksum doesn't match")
+
 	require.NoError(t, os.WriteFile(sums, []byte("abc  other.tar.gz\nmalformed\n"), 0o644))
 	assert.ErrorContains(t, CheckSum(sums, file), "a.tar.gz isn't in checksums.txt")
 	assert.Error(t, CheckSum(filepath.Join(dir, "missing.txt"), file), "no checksums file")
@@ -124,7 +140,7 @@ func TestExtractPrograms(t *testing.T) {
 	t.Run("truncated tar", func(t *testing.T) {
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)
-		gz.Write([]byte("this is not a tar header but long enough to be read as one, almost"))
+		gz.Write([]byte(testTruncatedTarPayload))
 		gz.Close()
 		p := filepath.Join(dir, "trunc.tar.gz")
 		require.NoError(t, os.WriteFile(p, buf.Bytes(), 0o644))
@@ -279,4 +295,90 @@ func TestExtractAndReplaceFailures(t *testing.T) {
 	folder := filepath.Join(dir, "blitz")
 	require.NoError(t, os.Mkdir(folder, 0o755))
 	assert.ErrorContains(t, ReplaceFiles([][2]string{{src, folder}}), "is a folder")
+}
+
+func TestExtractProgramsTarAndZipErrors(t *testing.T) {
+	dir := t.TempDir()
+	t.Run("valid tar.gz extracts requested programs", func(t *testing.T) {
+		pkg := tarOf(t, map[string]string{
+			"blitz-desktop/" + ProgramName("blitz"):  "new blitz",
+			"blitz-desktop/" + ProgramName("blitzd"): "new blitzd",
+			"blitz-desktop/README.md":                "ignored",
+		})
+		archive := filepath.Join(dir, "release.tar.gz")
+		require.NoError(t, os.WriteFile(archive, pkg, 0o600))
+		out := t.TempDir()
+		files, err := ExtractPrograms(archive, out, "blitz", "blitzd")
+		require.NoError(t, err)
+		assert.Len(t, files, 2)
+		data, err := os.ReadFile(files["blitz"])
+		require.NoError(t, err)
+		assert.Equal(t, "new blitz", string(data))
+	})
+	t.Run("zip unsupported compression method", func(t *testing.T) {
+		archive := filepath.Join(dir, "method.zip")
+		require.NoError(t, os.WriteFile(archive, badMethodZip(t, "bin/"+ProgramName("blitz")), 0o600))
+		_, err := ExtractPrograms(archive, t.TempDir(), "blitz")
+		assert.ErrorIs(t, err, zip.ErrAlgorithm)
+	})
+}
+
+func TestLatestInvalidURL(t *testing.T) {
+	_, err := Source{API: "http://bad host"}.Latest(context.Background())
+	assert.Error(t, err)
+}
+
+func TestReplaceFilesRollbackEdgeCases(t *testing.T) {
+	t.Run("fresh destination removed on later failure", func(t *testing.T) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "src")
+		require.NoError(t, os.WriteFile(src, []byte("new"), 0o644))
+		busy := filepath.Join(dir, "busy")
+		require.NoError(t, os.MkdirAll(filepath.Join(busy, "child"), 0o755))
+		fresh := filepath.Join(dir, "fresh")
+		err := ReplaceFiles([][2]string{{src, fresh}, {src, busy}})
+		assert.Error(t, err)
+		assert.NoFileExists(t, fresh)
+	})
+	t.Run("rename failure restores existing destination", func(t *testing.T) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "src")
+		dst := filepath.Join(dir, "blitz")
+		require.NoError(t, os.WriteFile(src, []byte("new"), 0o644))
+		require.NoError(t, os.WriteFile(dst, []byte("old"), 0o755))
+		err := ReplaceFiles([][2]string{{src, dst}, {src, dst}})
+		assert.Error(t, err)
+		assert.FileExists(t, dst)
+	})
+	t.Run("keepOld errors on non-dir parent and unremovable old dir", func(t *testing.T) {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "file")
+		require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
+		_, err := keepOld(filepath.Join(file, "child"))
+		assert.Error(t, err)
+
+		dst := filepath.Join(dir, "prog")
+		require.NoError(t, os.WriteFile(dst, []byte("old"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(dst+".old", "nested"), 0o755))
+		_, err = keepOld(dst)
+		assert.Error(t, err)
+	})
+}
+
+func TestFileExists(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "present")
+	require.NoError(t, os.WriteFile(existing, []byte("ok"), 0o644))
+	for _, tc := range []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"existing file", existing, true},
+		{"missing file", filepath.Join(dir, "absent"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, FileExists(tc.path))
+		})
+	}
 }

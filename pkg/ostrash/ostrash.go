@@ -35,6 +35,9 @@ var ErrUnavailable = errors.New("the system's trash isn't available here")
 // osascript runs the macOS script; a variable for tests.
 var osascript = "/usr/bin/osascript"
 
+// currentGOOS is the operating system name; a variable for tests.
+var currentGOOS = runtime.GOOS
+
 // macTimeout is how long macOS has to move a file to the Trash.
 const macTimeout = 30 * time.Second
 
@@ -90,7 +93,7 @@ func Available() bool {
 	if inTest() {
 		return false
 	}
-	switch runtime.GOOS {
+	switch currentGOOS {
 	case "darwin":
 		_, err := os.Stat(osascript)
 		return err == nil
@@ -123,7 +126,7 @@ func Trash(ctx context.Context, path string) (string, error) {
 	if inTest() {
 		return "", ErrUnavailable
 	}
-	switch runtime.GOOS {
+	switch currentGOOS {
 	case "darwin":
 		return macTrash(ctx, abs)
 	case "linux", "freebsd", "openbsd", "netbsd", "dragonfly":

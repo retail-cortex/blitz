@@ -6,7 +6,16 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "enterprisetest",
     testonly = True,
-    srcs = ["enterprisetest.go"],
+    srcs = [
+        "enterprisetest.go",
+        "provider.go",
+        "service_auth.go",
+        "service_catalog.go",
+        "service_jobs.go",
+        "service_resources.go",
+        "service_runs.go",
+        "service_workspaces.go",
+    ],
     importpath = "github.com/retail-cortex/blitz/pkg/enterprise/enterprisetest",
     visibility = ["//visibility:public"],
     deps = [
@@ -19,7 +28,10 @@ go_library(
 
 go_test(
     name = "enterprisetest_test",
-    srcs = ["enterprisetest_test.go"],
+    srcs = [
+        "enterprisetest_test.go",
+        "service_routes_test.go",
+    ],
     embed = [":enterprisetest"],
     deps = [
         "@com_github_stretchr_testify//assert",

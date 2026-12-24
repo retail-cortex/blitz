@@ -46,6 +46,20 @@ var claudeEvents = map[string]string{
 	"SubagentStart": "subagent_start", "PermissionRequest": "permission_request", "PostCompact": "post_compact",
 }
 
+// sseSkipReason explains why SSE MCP servers aren't imported.
+const sseSkipReason = ": SSE transport (Blitz speaks stdio and streamable HTTP)"
+
+type claudeHookEntry struct {
+	Type    string `json:"type"`
+	Command string `json:"command"`
+	Timeout int    `json:"timeout"`
+}
+
+type claudeHookMatcher struct {
+	Matcher string            `json:"matcher"`
+	Hooks   []claudeHookEntry `json:"hooks"`
+}
+
 // ImportClaude converts the Claude Code plugin in src (.claude-plugin/
 // plugin.json, commands/, agents/, skills/, hooks/hooks.json, .mcp.json)
 // into a Blitz plugin in out.
@@ -69,54 +83,66 @@ func ImportClaude(src, out string) (*Report, error) {
 	r.copyDir(src, "commands", CommandsDir, rootVars)
 	r.copySkills(src)
 	r.convertAgents(filepath.Join(src, "agents"))
+	if err := r.importClaudeHooks(src); err != nil {
+		return nil, err
+	}
+	if err := r.importClaudeMCP(src); err != nil {
+		return nil, err
+	}
+	for _, other := range []string{"output-styles", "lsp", ".lsp.json", "settings.json"} {
+		if exists(filepath.Join(src, other)) {
+			r.Skipped = append(r.Skipped, other+": not supported by Blitz plugins")
+		}
+	}
+	return r, r.finish()
+}
 
+func (r *Report) importClaudeHooks(src string) error {
 	var hooks struct {
-		Hooks map[string][]struct {
-			Matcher string `json:"matcher"`
-			Hooks   []struct {
-				Type    string `json:"type"`
-				Command string `json:"command"`
-				Timeout int    `json:"timeout"`
-			} `json:"hooks"`
-		} `json:"hooks"`
+		Hooks map[string][]claudeHookMatcher `json:"hooks"`
 	}
-	if err := readJSON(filepath.Join(src, "hooks", "hooks.json"), &hooks); err == nil {
-		var h config.HooksConfig
-		byEvent := h.Events()
-		events := sortedKeysOf(hooks.Hooks)
-		for _, ev := range events {
-			event, ok := claudeEvents[ev]
-			if !ok {
-				r.Skipped = append(r.Skipped, "hook event "+ev+": Blitz has no such event")
-				continue
-			}
-			for _, m := range hooks.Hooks[ev] {
-				matches, unmapped := toolMatches(m.Matcher)
-				if len(unmapped) > 0 {
-					r.Skipped = append(r.Skipped, fmt.Sprintf("%s hook matcher %q: no Blitz tool for %s", ev, m.Matcher, strings.Join(unmapped, ", ")))
-					if len(matches) == 0 {
-						continue
-					}
-				}
-				for _, hk := range m.Hooks {
-					if hk.Type != "" && hk.Type != "command" {
-						r.Skipped = append(r.Skipped, fmt.Sprintf("%s hook of type %s", ev, hk.Type))
-						continue
-					}
-					for _, match := range matches {
-						*byEvent[event] = append(*byEvent[event], config.HookConfig{Match: match, Command: rootVars(hk.Command), TimeoutSeconds: hk.Timeout})
-						r.Added = append(r.Added, fmt.Sprintf("%s hook: %s", event, hk.Command))
-					}
-				}
-			}
+	if err := readJSON(filepath.Join(src, "hooks", "hooks.json"), &hooks); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			r.Skipped = append(r.Skipped, "hooks/hooks.json: "+err.Error())
 		}
-		if err := writeTOML(filepath.Join(out, HooksFile), h); err != nil {
-			return nil, err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		r.Skipped = append(r.Skipped, "hooks/hooks.json: "+err.Error())
+		return nil
 	}
+	var h config.HooksConfig
+	byEvent := h.Events()
+	for _, ev := range sortedKeysOf(hooks.Hooks) {
+		event, ok := claudeEvents[ev]
+		if !ok {
+			r.Skipped = append(r.Skipped, "hook event "+ev+": Blitz has no such event")
+			continue
+		}
+		for _, m := range hooks.Hooks[ev] {
+			r.addClaudeHookMatcher(ev, event, byEvent[event], m)
+		}
+	}
+	return writeTOML(filepath.Join(r.Out, HooksFile), h)
+}
 
+func (r *Report) addClaudeHookMatcher(ev, event string, target *[]config.HookConfig, m claudeHookMatcher) {
+	matches, unmapped := toolMatches(m.Matcher)
+	if len(unmapped) > 0 {
+		r.Skipped = append(r.Skipped, fmt.Sprintf("%s hook matcher %q: no Blitz tool for %s", ev, m.Matcher, strings.Join(unmapped, ", ")))
+		if len(matches) == 0 {
+			return
+		}
+	}
+	for _, hk := range m.Hooks {
+		if hk.Type != "" && hk.Type != "command" {
+			r.Skipped = append(r.Skipped, fmt.Sprintf("%s hook of type %s", ev, hk.Type))
+			continue
+		}
+		for _, match := range matches {
+			*target = append(*target, config.HookConfig{Match: match, Command: rootVars(hk.Command), TimeoutSeconds: hk.Timeout})
+			r.Added = append(r.Added, fmt.Sprintf("%s hook: %s", event, hk.Command))
+		}
+	}
+}
+
+func (r *Report) importClaudeMCP(src string) error {
 	var mcp struct {
 		Servers map[string]struct {
 			Type    string            `json:"type"`
@@ -127,117 +153,25 @@ func ImportClaude(src, out string) (*Report, error) {
 			Headers map[string]string `json:"headers"`
 		} `json:"mcpServers"`
 	}
-	if err := readJSON(filepath.Join(src, ".mcp.json"), &mcp); err == nil {
-		var servers []config.MCPServerConfig
-		for _, name := range sortedKeysOf(mcp.Servers) {
-			s := mcp.Servers[name]
-			if s.Type == "sse" {
-				r.Skipped = append(r.Skipped, "MCP server "+name+": SSE transport (Blitz speaks stdio and streamable HTTP)")
-				continue
-			}
-			servers = append(servers, config.MCPServerConfig{
-				Name: name, Command: rootVars(s.Command), Args: rootVarsAll(s.Args), Env: rootVarsMap(s.Env), URL: s.URL, Headers: s.Headers,
-			})
-			r.Added = append(r.Added, "MCP server: "+name)
+	if err := readJSON(filepath.Join(src, ".mcp.json"), &mcp); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			r.Skipped = append(r.Skipped, ".mcp.json: "+err.Error())
 		}
-		if err := writeTOML(filepath.Join(out, MCPFile), config.MCPConfig{Servers: servers}); err != nil {
-			return nil, err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		r.Skipped = append(r.Skipped, ".mcp.json: "+err.Error())
-	}
-	for _, other := range []string{"output-styles", "lsp", ".lsp.json", "settings.json"} {
-		if exists(filepath.Join(src, other)) {
-			r.Skipped = append(r.Skipped, other+": not supported by Blitz plugins")
-		}
-	}
-	return r, r.finish()
-}
-
-// ImportGemini converts the Gemini CLI extension in src
-// (gemini-extension.json, commands/**/*.toml) into a Blitz plugin in out.
-func ImportGemini(src, out string) (*Report, error) {
-	var manifest struct {
-		Name            string   `json:"name"`
-		Version         string   `json:"version"`
-		Description     string   `json:"description"`
-		ContextFileName any      `json:"contextFileName"`
-		ExcludeTools    []string `json:"excludeTools"`
-		MCPServers      map[string]struct {
-			Command string            `json:"command"`
-			Args    []string          `json:"args"`
-			Env     map[string]string `json:"env"`
-			Cwd     string            `json:"cwd"`
-			URL     string            `json:"url"`
-			HTTPURL string            `json:"httpUrl"`
-			Headers map[string]string `json:"headers"`
-			Timeout int               `json:"timeout"`
-		} `json:"mcpServers"`
-	}
-	if err := readJSON(filepath.Join(src, "gemini-extension.json"), &manifest); err != nil {
-		return nil, fmt.Errorf("not a Gemini CLI extension: %w", err)
-	}
-	r := &Report{Plugin: Meta{Name: slug(manifest.Name), Version: manifest.Version, Description: manifest.Description}, Out: out}
-	if err := r.start(); err != nil {
-		return nil, err
+		return nil
 	}
 	var servers []config.MCPServerConfig
-	for _, name := range sortedKeysOf(manifest.MCPServers) {
-		s := manifest.MCPServers[name]
-		url := s.HTTPURL
-		if url == "" && s.URL != "" {
-			r.Skipped = append(r.Skipped, "MCP server "+name+": SSE transport (Blitz speaks stdio and streamable HTTP)")
+	for _, name := range sortedKeysOf(mcp.Servers) {
+		s := mcp.Servers[name]
+		if s.Type == "sse" {
+			r.Skipped = append(r.Skipped, "MCP server "+name+sseSkipReason)
 			continue
 		}
-		if s.Cwd != "" {
-			r.Skipped = append(r.Skipped, "MCP server "+name+": cwd (it runs in the workspace)")
-		}
 		servers = append(servers, config.MCPServerConfig{
-			Name: name, Command: geminiVars(s.Command), Args: geminiVarsAll(s.Args), Env: s.Env, URL: url, Headers: s.Headers,
-			TimeoutSeconds: s.Timeout / 1000,
+			Name: name, Command: rootVars(s.Command), Args: rootVarsAll(s.Args), Env: rootVarsMap(s.Env), URL: s.URL, Headers: s.Headers,
 		})
 		r.Added = append(r.Added, "MCP server: "+name)
 	}
-	if len(servers) > 0 {
-		if err := writeTOML(filepath.Join(out, MCPFile), config.MCPConfig{Servers: servers}); err != nil {
-			return nil, err
-		}
-	}
-	// commands/a/b.toml is /a:b in Gemini; here a-b.
-	root := filepath.Join(src, "commands")
-	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".toml") {
-			return nil
-		}
-		var c struct {
-			Description string `toml:"description"`
-			Prompt      string `toml:"prompt"`
-		}
-		rel, _ := filepath.Rel(root, p)
-		name := slug(strings.ReplaceAll(strings.TrimSuffix(filepath.ToSlash(rel), ".toml"), "/", "-"))
-		if _, err := toml.DecodeFile(p, &c); err != nil || strings.TrimSpace(c.Prompt) == "" {
-			r.Skipped = append(r.Skipped, "command "+rel+": no prompt")
-			return nil
-		}
-		body := strings.ReplaceAll(c.Prompt, "{{args}}", "$ARGUMENTS")
-		if regexp.MustCompile(`!\{|@\{`).MatchString(body) {
-			r.Skipped = append(r.Skipped, "command "+rel+": !{…} and @{…} are kept as text (Blitz doesn't run them)")
-		}
-		md := "---\ndescription: " + yamlString(c.Description) + "\n---\n" + body + "\n"
-		if err := write(filepath.Join(out, CommandsDir, name+".md"), md); err != nil {
-			r.Skipped = append(r.Skipped, "command "+rel+": "+err.Error())
-		} else {
-			r.Added = append(r.Added, "command: /"+name)
-		}
-		return nil
-	})
-	if manifest.ContextFileName != nil || exists(filepath.Join(src, "GEMINI.md")) {
-		r.Skipped = append(r.Skipped, "context file: plugins don't add instructions (put it in the project's AGENTS.md or BLITZ.md)")
-	}
-	if len(manifest.ExcludeTools) > 0 {
-		r.Skipped = append(r.Skipped, "excludeTools: use deny rules in your settings instead")
-	}
-	return r, r.finish()
+	return writeTOML(filepath.Join(r.Out, MCPFile), config.MCPConfig{Servers: servers})
 }
 
 func (r *Report) start() error {
@@ -301,49 +235,63 @@ func (r *Report) copySkills(src string) {
 // tools mapped to Blitz's names; model and colour dropped.
 func (r *Report) convertAgents(dir string) {
 	for _, name := range mdNames(dir) {
-		data, err := os.ReadFile(filepath.Join(dir, name+".md"))
-		if err != nil {
-			r.Skipped = append(r.Skipped, "agent "+name+": "+err.Error())
-			continue
+		r.convertAgent(dir, name)
+	}
+}
+
+func (r *Report) convertAgent(dir, name string) {
+	data, err := os.ReadFile(filepath.Join(dir, name+".md"))
+	if err != nil {
+		r.Skipped = append(r.Skipped, "agent "+name+": "+err.Error())
+		return
+	}
+	head, body, ok := splitFrontmatter(data)
+	var fm map[string]any
+	if !ok || yaml.Unmarshal(head, &fm) != nil {
+		r.Skipped = append(r.Skipped, "agent "+name+": no frontmatter")
+		return
+	}
+	meta := map[string]any{"name": fm["name"], "description": fm["description"]}
+	if meta["name"] == nil {
+		meta["name"] = name
+	}
+	if tools, ok := fm["tools"]; ok {
+		r.applyAgentTools(name, meta, tools)
+	}
+	if m, _ := fm["model"].(string); m != "" && m != "inherit" {
+		r.Skipped = append(r.Skipped, fmt.Sprintf("agent %s: model %q (pin one with /pin_model)", name, m))
+	}
+	out, _ := yaml.Marshal(meta)
+	if err := write(filepath.Join(r.Out, AgentsDir, name+".md"), "---\n"+string(out)+"---\n"+rootVars(string(body))); err != nil {
+		r.Skipped = append(r.Skipped, "agent "+name+": "+err.Error())
+		return
+	}
+	r.Added = append(r.Added, "agent: "+name)
+}
+
+func (r *Report) applyAgentTools(name string, meta map[string]any, raw any) {
+	mapped, unmapped, scoped := mapTools(extractAgentTools(raw))
+	meta["tools"] = mapped
+	if len(unmapped) > 0 {
+		r.Skipped = append(r.Skipped, fmt.Sprintf("agent %s: no Blitz tool for %s", name, strings.Join(unmapped, ", ")))
+	}
+	if len(scoped) > 0 {
+		r.Skipped = append(r.Skipped, fmt.Sprintf("agent %s: %s not given: a Blitz tool can't be limited to some uses, so it would get all of it (add the tool to the agent and an allow or deny rule if it should)", name, strings.Join(scoped, ", ")))
+	}
+}
+
+func extractAgentTools(raw any) []string {
+	switch t := raw.(type) {
+	case string:
+		return strings.Split(t, ",")
+	case []any:
+		list := make([]string, 0, len(t))
+		for _, v := range t {
+			list = append(list, fmt.Sprint(v))
 		}
-		head, body, ok := splitFrontmatter(data)
-		var fm map[string]any
-		if !ok || yaml.Unmarshal(head, &fm) != nil {
-			r.Skipped = append(r.Skipped, "agent "+name+": no frontmatter")
-			continue
-		}
-		meta := map[string]any{"name": fm["name"], "description": fm["description"]}
-		if meta["name"] == nil {
-			meta["name"] = name
-		}
-		if tools, ok := fm["tools"]; ok {
-			var list []string
-			switch t := tools.(type) {
-			case string:
-				list = strings.Split(t, ",")
-			case []any:
-				for _, v := range t {
-					list = append(list, fmt.Sprint(v))
-				}
-			}
-			mapped, unmapped, scoped := mapTools(list)
-			meta["tools"] = mapped
-			if len(unmapped) > 0 {
-				r.Skipped = append(r.Skipped, fmt.Sprintf("agent %s: no Blitz tool for %s", name, strings.Join(unmapped, ", ")))
-			}
-			if len(scoped) > 0 {
-				r.Skipped = append(r.Skipped, fmt.Sprintf("agent %s: %s not given: a Blitz tool can't be limited to some uses, so it would get all of it (add the tool to the agent and an allow or deny rule if it should)", name, strings.Join(scoped, ", ")))
-			}
-		}
-		if m, ok := fm["model"].(string); ok && m != "" && m != "inherit" {
-			r.Skipped = append(r.Skipped, fmt.Sprintf("agent %s: model %q (pin one with /pin_model)", name, m))
-		}
-		out, _ := yaml.Marshal(meta)
-		if err := write(filepath.Join(r.Out, AgentsDir, name+".md"), "---\n"+string(out)+"---\n"+rootVars(string(body))); err != nil {
-			r.Skipped = append(r.Skipped, "agent "+name+": "+err.Error())
-			continue
-		}
-		r.Added = append(r.Added, "agent: "+name)
+		return list
+	default:
+		return nil
 	}
 }
 
@@ -434,18 +382,6 @@ func rootVarsMap(m map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range m {
 		out[k] = rootVars(v)
-	}
-	return out
-}
-
-func geminiVars(s string) string {
-	return strings.ReplaceAll(s, "${extensionPath}", RootVar)
-}
-
-func geminiVarsAll(list []string) []string {
-	var out []string
-	for _, v := range list {
-		out = append(out, geminiVars(v))
 	}
 	return out
 }

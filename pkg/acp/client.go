@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 )
@@ -173,36 +174,22 @@ func (c *Client) Call(ctx context.Context, method string, params any, result any
 		return fmt.Errorf("marshal acp params: %w", err)
 	}
 
-	idVal := c.nextID.Add(1)
-	reqID := ID{Num: idVal}
-
-	req := Request{
+	reqID := ID{Num: c.nextID.Add(1)}
+	rawReq, err := json.Marshal(Request{
 		JSONRPC: "2.0",
 		ID:      reqID,
 		Method:  method,
 		Params:  rawParams,
-	}
-
-	rawReq, err := json.Marshal(req)
+	})
 	if err != nil {
 		return fmt.Errorf("marshal acp request: %w", err)
 	}
 
-	ch := make(chan *Response, 1)
-
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return errors.New("acp client closed")
+	ch, unregister, err := c.registerPendingRequest(reqID.String())
+	if err != nil {
+		return err
 	}
-	c.pending[reqID.String()] = ch
-	c.mu.Unlock()
-
-	defer func() {
-		c.mu.Lock()
-		delete(c.pending, reqID.String())
-		c.mu.Unlock()
-	}()
+	defer unregister()
 
 	if err := c.transport.Send(ctx, rawReq); err != nil {
 		return fmt.Errorf("acp send: %w", err)
@@ -214,19 +201,42 @@ func (c *Client) Call(ctx context.Context, method string, params any, result any
 	case <-c.done:
 		return c.err
 	case resp := <-ch:
-		if resp == nil {
-			return errors.New("acp client closed without response")
-		}
-		if resp.Error != nil {
-			return resp.Error
-		}
-		if result != nil && len(resp.Result) > 0 {
-			if err := json.Unmarshal(resp.Result, result); err != nil {
-				return fmt.Errorf("unmarshal acp result: %w", err)
-			}
-		}
-		return nil
+		return decodeCallResponse(resp, result)
 	}
+}
+
+func (c *Client) registerPendingRequest(id string) (chan *Response, func(), error) {
+	ch := make(chan *Response, 1)
+
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil, nil, errors.New("acp client closed")
+	}
+	c.pending[id] = ch
+	c.mu.Unlock()
+
+	unregister := func() {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+	}
+	return ch, unregister, nil
+}
+
+func decodeCallResponse(resp *Response, result any) error {
+	if resp == nil {
+		return errors.New("acp client closed without response")
+	}
+	if resp.Error != nil {
+		return resp.Error
+	}
+	if result != nil && len(resp.Result) > 0 {
+		if err := json.Unmarshal(resp.Result, result); err != nil {
+			return fmt.Errorf("unmarshal acp result: %w", err)
+		}
+	}
+	return nil
 }
 
 // Notify sends a one-way JSON-RPC notification.
@@ -369,14 +379,16 @@ func (c *Client) handleServerRequest(id ID, method string, rawParams json.RawMes
 				c.sendError(id, CodeInternalError, err.Error())
 				return
 			}
-			rawRes, _ := json.Marshal(res)
-			resp := Response{
+			rawRes, err := json.Marshal(res)
+			if err != nil {
+				c.sendError(id, CodeInternalError, fmt.Sprintf("marshal tool result: %v", err))
+				return
+			}
+			c.sendResponse(Response{
 				JSONRPC: "2.0",
 				ID:      id,
 				Result:  rawRes,
-			}
-			b, _ := json.Marshal(resp)
-			_ = c.transport.Send(context.Background(), b)
+			})
 		}()
 	} else {
 		c.sendError(id, CodeMethodNotFound, fmt.Sprintf("method %s not supported by client", method))
@@ -384,16 +396,27 @@ func (c *Client) handleServerRequest(id ID, method string, rawParams json.RawMes
 }
 
 func (c *Client) sendError(id ID, code int, msg string) {
-	resp := Response{
+	c.sendResponse(Response{
 		JSONRPC: "2.0",
 		ID:      id,
 		Error: &RPCError{
 			Code:    code,
 			Message: msg,
 		},
+	})
+}
+
+func (c *Client) sendResponse(resp Response) {
+	b, err := json.Marshal(resp)
+	if err != nil {
+		slog.Warn("acp: failed to marshal response", "id", resp.ID.String(), "error", err)
+		return
 	}
-	b, _ := json.Marshal(resp)
-	_ = c.transport.Send(context.Background(), b)
+	if err := c.transport.Send(context.Background(), b); err != nil {
+		// Server-request replies run asynchronously outside any caller context;
+		// transport failures also surface via readLoop and pending requests.
+		slog.Debug("acp: failed to send response", "id", resp.ID.String(), "error", err)
+	}
 }
 
 func (c *Client) handleServerNotification(method string, rawParams json.RawMessage) {
@@ -402,69 +425,72 @@ func (c *Client) handleServerNotification(method string, rawParams json.RawMessa
 		if err := json.Unmarshal(rawParams, &ev); err != nil {
 			return
 		}
-		c.mu.Lock()
-		handler := c.eventHandlers[ev.SessionID]
-		c.mu.Unlock()
-
-		if handler != nil {
-			handler(ev)
-		}
+		c.dispatchEvent(ev)
 		return
 	}
 
 	if method == "session/update" {
-		var rawUpdate struct {
-			SessionID string `json:"sessionId"`
-			Update    struct {
-				SessionUpdate string          `json:"sessionUpdate"`
-				Content       *ContentBlock   `json:"content,omitempty"`
-				ToolCallID    string          `json:"toolCallId,omitempty"`
-				Name          string          `json:"name,omitempty"`
-				Args          json.RawMessage `json:"args,omitempty"`
-				Used          int64           `json:"used,omitempty"`
-				Size          int64           `json:"size,omitempty"`
-			} `json:"update"`
-		}
-		if err := json.Unmarshal(rawParams, &rawUpdate); err != nil {
+		ev, ok := parseSessionUpdateEvent(rawParams)
+		if !ok {
 			return
 		}
+		c.dispatchEvent(ev)
+	}
+}
 
-		c.mu.Lock()
-		handler := c.eventHandlers[rawUpdate.SessionID]
-		c.mu.Unlock()
-
-		if handler == nil {
-			return
-		}
-
-		ev := SessionEvent{SessionID: rawUpdate.SessionID}
-		switch rawUpdate.Update.SessionUpdate {
-		case "agent_message_chunk":
-			ev.Type = EventTextDelta
-			if rawUpdate.Update.Content != nil {
-				ev.Text = rawUpdate.Update.Content.Text
-			}
-		case "agent_thought_chunk":
-			ev.Type = EventThoughtDelta
-			if rawUpdate.Update.Content != nil {
-				ev.Thought = rawUpdate.Update.Content.Text
-			}
-		case "tool_call":
-			ev.Type = EventToolCall
-			ev.ToolCall = &ToolCall{
-				ID:        rawUpdate.Update.ToolCallID,
-				Name:      rawUpdate.Update.Name,
-				Arguments: rawUpdate.Update.Args,
-			}
-		case "usage_update":
-			ev.Type = EventUsage
-			ev.Usage = &Usage{
-				InputTokens: rawUpdate.Update.Used,
-			}
-		default:
-			return
-		}
-
+func (c *Client) dispatchEvent(ev SessionEvent) {
+	c.mu.Lock()
+	handler := c.eventHandlers[ev.SessionID]
+	c.mu.Unlock()
+	if handler != nil {
 		handler(ev)
 	}
+}
+
+func parseSessionUpdateEvent(rawParams json.RawMessage) (SessionEvent, bool) {
+	var rawUpdate struct {
+		SessionID string `json:"sessionId"`
+		Update    struct {
+			SessionUpdate string          `json:"sessionUpdate"`
+			Content       *ContentBlock   `json:"content,omitempty"`
+			ToolCallID    string          `json:"toolCallId,omitempty"`
+			Name          string          `json:"name,omitempty"`
+			Args          json.RawMessage `json:"args,omitempty"`
+			Used          int64           `json:"used,omitempty"`
+			Size          int64           `json:"size,omitempty"`
+		} `json:"update"`
+	}
+	if err := json.Unmarshal(rawParams, &rawUpdate); err != nil {
+		return SessionEvent{}, false
+	}
+
+	ev := SessionEvent{SessionID: rawUpdate.SessionID}
+	switch rawUpdate.Update.SessionUpdate {
+	case "agent_message_chunk":
+		ev.Type = EventTextDelta
+		if rawUpdate.Update.Content != nil {
+			ev.Text = rawUpdate.Update.Content.Text
+		}
+	case "agent_thought_chunk":
+		ev.Type = EventThoughtDelta
+		if rawUpdate.Update.Content != nil {
+			ev.Thought = rawUpdate.Update.Content.Text
+		}
+	case "tool_call":
+		ev.Type = EventToolCall
+		ev.ToolCall = &ToolCall{
+			ID:        rawUpdate.Update.ToolCallID,
+			Name:      rawUpdate.Update.Name,
+			Arguments: rawUpdate.Update.Args,
+		}
+	case "usage_update":
+		ev.Type = EventUsage
+		ev.Usage = &Usage{
+			InputTokens: rawUpdate.Update.Used,
+		}
+	default:
+		return SessionEvent{}, false
+	}
+
+	return ev, true
 }

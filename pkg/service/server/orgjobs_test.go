@@ -24,12 +24,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A job in Studio the service hasn't got says why, with what to do (the
-// owner, 2026-11-02: "doesn't seem to have a matching action"): its
-// WORKER.md is where the service doesn't look; it isn't on main, and
-// Push to main puts it there and has the service read it; sync is putting
-// it there; or main has it and the service doesn't run it.
-func TestWhyNotServiceJob(t *testing.T) {
+type orgJobFixture struct {
+	s   *Server
+	org *enterprisetest.Service
+	c   pb.ConfigServiceClient
+	ctx context.Context
+	dir string
+}
+
+func newOrgJobFixture(t *testing.T) *orgJobFixture {
+	t.Helper()
 	t.Cleanup(http.DefaultClient.CloseIdleConnections)
 	_, s := serve(t, nil)
 	secrets.SetDefault(&secrets.Memory{})
@@ -53,84 +57,122 @@ func TestWhyNotServiceJob(t *testing.T) {
 	}
 	require.NoError(t, stream.Err())
 	_ = stream.Close()
-	token, err := s.ent.c.AccessToken(ctx)
-	require.NoError(t, err)
-	t.Setenv("BLITZ_TEST_TOKEN", token)
-	s.ent.gitHelper = `!f() { echo username=blitz; echo "password=$BLITZ_TEST_TOKEN"; }; f`
+	setEnterpriseTestGitHelper(t, s)
 	opened, err := c.OpenOrgWorkspace(ctx, connect.NewRequest(&pb.OpenOrgWorkspaceRequest{Handle: "plans"}))
 	require.NoError(t, err)
 	dir := opened.Msg.Dir
 	for _, kv := range [][2]string{{"user.name", "Ana"}, {"user.email", "ana@acme.com"}} {
 		require.NoError(t, exec.Command("git", "-C", dir, "config", kv[0], kv[1]).Run())
 	}
-	write := func(name, front string) string {
-		p := filepath.Join(dir, ".agents", "workers", name, "WORKER.md")
-		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
-		require.NoError(t, os.WriteFile(p, []byte("---\n"+front+"\n---\nWrite it.\n"), 0o644))
-		return p
-	}
-	why := func(name, path string) *pb.GetServiceJobResponse {
-		t.Helper()
-		got, err := c.GetServiceJob(ctx, connect.NewRequest(&pb.GetServiceJobRequest{Workspace: dir, Name: name, Path: path}))
-		require.NoError(t, err)
-		return got.Msg
-	}
+	return &orgJobFixture{s: s, org: org, c: c, ctx: ctx, dir: dir}
+}
 
+func (f *orgJobFixture) writeWorker(t *testing.T, name, front string) string {
+	t.Helper()
+	p := filepath.Join(f.dir, ".agents", "workers", name, "WORKER.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+	require.NoError(t, os.WriteFile(p, []byte("---\n"+front+"\n---\nWrite it.\n"), 0o644))
+	return p
+}
+
+func (f *orgJobFixture) why(t *testing.T, name, path string) *pb.GetServiceJobResponse {
+	t.Helper()
+	got, err := f.c.GetServiceJob(f.ctx, connect.NewRequest(&pb.GetServiceJobRequest{Workspace: f.dir, Name: name, Path: path}))
+	require.NoError(t, err)
+	return got.Msg
+}
+
+func (f *orgJobFixture) withSyncer(t *testing.T, sy *orgsync.Syncer) {
+	t.Helper()
+	// A map of the test's own: runSyncs reads its own map unlocked, as its only writer.
+	f.s.ent.syncs.mu.Lock()
+	was := f.s.ent.syncs.running
+	f.s.ent.syncs.running = map[string]*orgSync{f.dir: {s: sy}}
+	f.s.ent.syncs.mu.Unlock()
+	t.Cleanup(func() {
+		f.s.ent.syncs.mu.Lock()
+		f.s.ent.syncs.running = was
+		f.s.ent.syncs.mu.Unlock()
+	})
+}
+
+func (f *orgJobFixture) pushRunBranch(t *testing.T, bare, id, file, body string) string {
+	t.Helper()
+	work := t.TempDir()
+	for _, args := range [][]string{{"clone", "-q", bare, "."}, {"checkout", "-q", "-b", "run"}} {
+		out, err := exec.Command("git", append([]string{"-C", work}, args...)...).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(work, file), []byte(body), 0o644))
+	branch := "blitz/jobs/digest/" + id
+	for _, args := range [][]string{
+		{"add", "-A"},
+		{"-c", "user.name=Blitz job digest", "-c", "user.email=jobs@blitz.invalid", "commit", "-qm", "digest: run " + id},
+		{"push", "-q", "origin", "HEAD:refs/heads/" + branch},
+	} {
+		out, err := exec.Command("git", append([]string{"-C", work}, args...)...).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	return branch
+}
+
+func (f *orgJobFixture) takeRun(id string) (*pb.ServiceRun, error) {
+	got, err := f.c.TakeServiceRun(f.ctx, connect.NewRequest(&pb.TakeServiceRunRequest{Workspace: f.dir, JobId: "job-digest", RunId: id}))
+	if err != nil {
+		return nil, err
+	}
+	return got.Msg.Run, nil
+}
+
+func testOrgJobPushAndGitChecks(t *testing.T, f *orgJobFixture) {
+	t.Helper()
 	t.Run("where the service doesn't look", func(t *testing.T) {
-		got := why("digest", filepath.Join(dir, "jobs", "digest.md"))
+		got := f.why(t, "digest", filepath.Join(f.dir, "jobs", "digest.md"))
 		assert.Equal(t, "outside", got.Reason)
 		assert.Equal(t, ".agents/workers/digest/WORKER.md", got.Detail)
 	})
 
 	t.Run("not on main, then pushed and read", func(t *testing.T) {
-		p := write("digest", "runs_on: service\nschedule: Daily at 6 AM")
-		got := why("digest", p)
+		p := f.writeWorker(t, "digest", "runs_on: service\nschedule: Daily at 6 AM")
+		got := f.why(t, "digest", p)
 		assert.Equal(t, "not_pushed", got.Reason, "not committed")
-		assert.Empty(t, org.Reads, "nothing to read yet")
+		assert.Empty(t, f.org.Reads, "nothing to read yet")
 
-		pushed, err := c.PushServiceJob(ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: dir, Name: "digest"}))
+		pushed, err := f.c.PushServiceJob(f.ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: f.dir, Name: "digest"}))
 		require.NoError(t, err)
 		require.True(t, pushed.Msg.Job.Found, "%+v", pushed.Msg.Job)
 		assert.Equal(t, "job-digest", pushed.Msg.Job.Job.Id)
-		assert.Contains(t, org.Reads, "plans", "the service read main at once")
-		log, err := exec.Command("git", "--git-dir", org.Repo("plans"), "log", "-1", "--format=%s", "main").Output()
+		assert.Contains(t, f.org.Reads, "plans", "the service read main at once")
+		log, err := exec.Command("git", "--git-dir", f.org.Repo("plans"), "log", "-1", "--format=%s", "main").Output()
 		require.NoError(t, err)
 		assert.Contains(t, string(log), "the job digest")
-		assert.True(t, why("digest", p).Found)
+		assert.True(t, f.why(t, "digest", p).Found)
 	})
 
 	t.Run("git failing isn't read as changes", func(t *testing.T) {
-		// The organization's remote isn't there: diff fails, which isn't
-		// "ahead" (EN-42a).
-		require.NoError(t, exec.Command("git", "-C", dir, "remote", "rename", "origin", "elsewhere").Run())
-		defer func() {
-			require.NoError(t, exec.Command("git", "-C", dir, "remote", "rename", "elsewhere", "origin").Run())
-		}()
-		got := why("ghost", "")
+		// The organization's remote isn't there: diff fails, which isn't "ahead" (EN-42a).
+		require.NoError(t, exec.Command("git", "-C", f.dir, "remote", "rename", "origin", "elsewhere").Run())
+		t.Cleanup(func() {
+			require.NoError(t, exec.Command("git", "-C", f.dir, "remote", "rename", "elsewhere", "origin").Run())
+		})
+		got := f.why(t, "ghost", "")
 		assert.Equal(t, "not_read", got.Reason)
 		assert.Contains(t, got.Detail, "origin/main", "git's own words")
 	})
 
 	t.Run("committed here but not pushed", func(t *testing.T) {
-		write("tidy", "runs_on: service")
-		require.NoError(t, exec.Command("git", "-C", dir, "add", "-A").Run())
-		require.NoError(t, exec.Command("git", "-C", dir, "commit", "-qm", "tidy").Run())
-		assert.Equal(t, "not_pushed", why("tidy", "").Reason)
+		f.writeWorker(t, "tidy", "runs_on: service")
+		require.NoError(t, exec.Command("git", "-C", f.dir, "add", "-A").Run())
+		require.NoError(t, exec.Command("git", "-C", f.dir, "commit", "-qm", "tidy").Run())
+		assert.Equal(t, "not_pushed", f.why(t, "tidy", "").Reason)
 	})
+}
 
+func testOrgJobSyncStates(t *testing.T, f *orgJobFixture) {
+	t.Helper()
 	t.Run("sync is putting it there", func(t *testing.T) {
-		// A map of the test's own: runSyncs reads its own map unlocked, as
-		// its only writer.
-		s.ent.syncs.mu.Lock()
-		was := s.ent.syncs.running
-		s.ent.syncs.running = map[string]*orgSync{dir: {s: &orgsync.Syncer{Dir: dir}}}
-		s.ent.syncs.mu.Unlock()
-		defer func() {
-			s.ent.syncs.mu.Lock()
-			s.ent.syncs.running = was
-			s.ent.syncs.mu.Unlock()
-		}()
-		got := why("tidy", "")
+		f.withSyncer(t, &orgsync.Syncer{Dir: f.dir})
+		got := f.why(t, "tidy", "")
 		assert.Equal(t, "saving", got.Reason)
 		assert.Equal(t, orgsync.Saving, got.SyncState)
 	})
@@ -141,200 +183,187 @@ func TestWhyNotServiceJob(t *testing.T) {
 		refused := func(context.Context, string, ...string) ([]byte, error) {
 			return nil, errors.New("exit status 1: error: remote unpack failed: reference delta not found")
 		}
-		sy := &orgsync.Syncer{Dir: dir, Git: refused, SignedIn: func() bool { return true }, Poll: 10 * time.Millisecond}
-		rctx, stop := context.WithCancel(ctx)
+		sy := &orgsync.Syncer{Dir: f.dir, Git: refused, SignedIn: func() bool { return true }, Poll: 10 * time.Millisecond}
+		rctx, stop := context.WithCancel(f.ctx)
 		done := make(chan struct{})
 		go func() { sy.Run(rctx); close(done) }()
-		defer func() { stop(); <-done }()
+		t.Cleanup(func() { stop(); <-done })
 		require.Eventually(t, func() bool { return sy.State().State == orgsync.Refused }, 5*time.Second, 10*time.Millisecond)
-		s.ent.syncs.mu.Lock()
-		was := s.ent.syncs.running
-		s.ent.syncs.running = map[string]*orgSync{dir: {s: sy}}
-		s.ent.syncs.mu.Unlock()
-		defer func() {
-			s.ent.syncs.mu.Lock()
-			s.ent.syncs.running = was
-			s.ent.syncs.mu.Unlock()
-		}()
-		st, err := c.GetOrgSync(ctx, connect.NewRequest(&pb.GetOrgSyncRequest{Workspace: dir}))
+		f.withSyncer(t, sy)
+		st, err := f.c.GetOrgSync(f.ctx, connect.NewRequest(&pb.GetOrgSyncRequest{Workspace: f.dir}))
 		require.NoError(t, err)
 		assert.Equal(t, orgsync.Refused, st.Msg.State)
 		assert.Contains(t, st.Msg.Error, "reference delta not found")
-		got := why("tidy", "")
+		got := f.why(t, "tidy", "")
 		assert.Equal(t, "saving", got.Reason)
 		assert.Equal(t, orgsync.Refused, got.SyncState)
 		assert.Contains(t, got.Detail, "remote unpack failed")
 	})
+}
 
+func testOrgJobNotServiceAndRefusals(t *testing.T, f *orgJobFixture) {
+	t.Helper()
 	t.Run("on main, but not the service's", func(t *testing.T) {
-		write("mine", "schedule: hourly")
-		_, err := c.PushServiceJob(ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: dir, Name: "mine"}))
+		f.writeWorker(t, "mine", "schedule: hourly")
+		_, err := f.c.PushServiceJob(f.ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: f.dir, Name: "mine"}))
 		require.NoError(t, err)
-		got := why("mine", "")
+		got := f.why(t, "mine", "")
 		assert.Equal(t, "not_service", got.Reason)
 		assert.Contains(t, got.Detail, "runs_on: service")
-		write("odd", "runs_on: moon")
-		pushed, err := c.PushServiceJob(ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: dir, Name: "odd"}))
+		f.writeWorker(t, "odd", "runs_on: moon")
+		pushed, err := f.c.PushServiceJob(f.ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: f.dir, Name: "odd"}))
 		require.NoError(t, err)
 		assert.Equal(t, "not_service", pushed.Msg.Job.Reason)
 		assert.Contains(t, pushed.Msg.Job.Detail, "doesn't read")
 	})
 
 	t.Run("a service that can't say", func(t *testing.T) {
-		org.Mu.Lock()
-		org.JobsRefused = true
-		org.Mu.Unlock()
-		defer func() {
-			org.Mu.Lock()
-			org.JobsRefused = false
-			org.Mu.Unlock()
-		}()
-		_, err := c.GetServiceJob(ctx, connect.NewRequest(&pb.GetServiceJobRequest{Workspace: dir, Name: "ghost"}))
+		f.org.Mu.Lock()
+		f.org.JobsRefused = true
+		f.org.Mu.Unlock()
+		t.Cleanup(func() {
+			f.org.Mu.Lock()
+			f.org.JobsRefused = false
+			f.org.Mu.Unlock()
+		})
+		_, err := f.c.GetServiceJob(f.ctx, connect.NewRequest(&pb.GetServiceJobRequest{Workspace: f.dir, Name: "ghost"}))
 		assert.Error(t, err, "its jobs refused")
 	})
 
 	t.Run("on main nowhere", func(t *testing.T) {
-		got := why("ghost", "")
+		got := f.why(t, "ghost", "")
 		assert.Equal(t, "not_read", got.Reason)
 		assert.Empty(t, got.Detail)
 
-		// The service can't say: it doesn't know the workspace.
-		org.Mu.Lock()
-		w := org.Workspaces["plans"]
-		delete(org.Workspaces, "plans")
-		org.Mu.Unlock()
-		defer func() {
-			org.Mu.Lock()
-			org.Workspaces["plans"] = w
-			org.Mu.Unlock()
-		}()
-		got = why("ghost", "")
+		f.org.Mu.Lock()
+		w := f.org.Workspaces["plans"]
+		delete(f.org.Workspaces, "plans")
+		f.org.Mu.Unlock()
+		t.Cleanup(func() {
+			f.org.Mu.Lock()
+			f.org.Workspaces["plans"] = w
+			f.org.Mu.Unlock()
+		})
+		got = f.why(t, "ghost", "")
 		assert.Equal(t, "not_read", got.Reason)
 		assert.NotEmpty(t, got.Detail)
 	})
 
 	t.Run("refusals", func(t *testing.T) {
-		_, err := c.PushServiceJob(ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: dir, Name: "nowhere"}))
+		_, err := f.c.PushServiceJob(f.ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: f.dir, Name: "nowhere"}))
 		_, info := errorReason(t, err)
 		assert.Equal(t, "PUSH_FAILED", info.Reason, "no such folder to commit")
 
 		for _, name := range []string{"", "..", "a/b"} {
-			_, err = c.PushServiceJob(ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: dir, Name: name}))
+			_, err = f.c.PushServiceJob(f.ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: f.dir, Name: name}))
 			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), name)
 		}
-		_, err = c.PushServiceJob(ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: t.TempDir(), Name: "x"}))
+		_, err = f.c.PushServiceJob(f.ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: t.TempDir(), Name: "x"}))
 		_, info = errorReason(t, err)
 		assert.Equal(t, "NOT_ORG_WORKSPACE", info.Reason)
 
-		// A push the service refuses says so.
-		write("late", "runs_on: service")
+		f.writeWorker(t, "late", "runs_on: service")
 		t.Setenv("BLITZ_TEST_TOKEN", "not a token")
-		_, err = c.PushServiceJob(ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: dir, Name: "late"}))
+		_, err = f.c.PushServiceJob(f.ctx, connect.NewRequest(&pb.PushServiceJobRequest{Workspace: f.dir, Name: "late"}))
 		_, info = errorReason(t, err)
 		assert.Equal(t, "PUSH_FAILED", info.Reason)
 	})
+}
 
+func testOrgJobTakeRunPushAndRemoteErrors(t *testing.T, f *orgJobFixture, bare string) {
+	t.Helper()
+	// Main refused by the service: it says so, and the run stays as it was.
+	f.org.Mu.Lock()
+	f.org.ServiceRuns["job-digest"] = append(f.org.ServiceRuns["job-digest"], enterprisetest.ServiceRun{ID: "r4", Status: "succeeded", Branch: f.pushRunBranch(t, bare, "r4", "notes.md", "Notes.\n")})
+	f.org.Mu.Unlock()
+	hook := filepath.Join(bare, "hooks", "pre-receive")
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/main ] && exit 1; done; exit 0\n"), 0o755))
+	_, err := f.takeRun("r4")
+	require.NoError(t, os.Remove(hook))
+	_, info := errorReason(t, err)
+	assert.Equal(t, "PUSH_FAILED", info.Reason)
+
+	_, err = f.c.TakeServiceRun(f.ctx, connect.NewRequest(&pb.TakeServiceRunRequest{Workspace: f.dir, JobId: "job-nope", RunId: "r4"}))
+	assert.Error(t, err, "no such job")
+
+	// A folder sync keeps in step fetches main at once.
+	f.withSyncer(t, &orgsync.Syncer{Dir: f.dir})
+	_, err = f.takeRun("r4")
+	require.NoError(t, err, "main as the service has it now")
+
+	// The service out of reach: the clone the merge is made in fails.
+	url, err := exec.Command("git", "-C", f.dir, "remote", "get-url", "origin").Output()
+	require.NoError(t, err)
+	require.NoError(t, exec.Command("git", "-C", f.dir, "remote", "set-url", "origin", "http://127.0.0.1:1/plans.git").Run())
+	t.Cleanup(func() {
+		_ = exec.Command("git", "-C", f.dir, "remote", "set-url", "origin", strings.TrimSpace(string(url))).Run()
+	})
+	f.org.Mu.Lock()
+	f.org.ServiceRuns["job-digest"] = append(f.org.ServiceRuns["job-digest"], enterprisetest.ServiceRun{ID: "r5", Status: "succeeded", Branch: f.pushRunBranch(t, bare, "r5", "more.md", "More.\n")})
+	f.org.Mu.Unlock()
+
+	require.NoError(t, exec.Command("git", "-C", f.dir, "remote", "rename", "origin", "elsewhere").Run())
+	_, err = f.takeRun("r5")
+	require.NoError(t, exec.Command("git", "-C", f.dir, "remote", "rename", "elsewhere", "origin").Run())
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+
+	_, err = f.takeRun("r5")
+	_, info = errorReason(t, err)
+	assert.Equal(t, "CLONE_FAILED", info.Reason)
+}
+
+func testOrgJobTakeRun(t *testing.T, f *orgJobFixture) {
+	t.Helper()
 	t.Run("a run's changes added to main", func(t *testing.T) {
-		// A run's branch on the service, as the runner leaves it.
-		bare := org.Repo("plans")
-		run := func(id, file, body string) string {
-			t.Helper()
-			work := t.TempDir()
-			for _, args := range [][]string{{"clone", "-q", bare, "."}, {"checkout", "-q", "-b", "run"}} {
-				out, err := exec.Command("git", append([]string{"-C", work}, args...)...).CombinedOutput()
-				require.NoError(t, err, "%s", out)
-			}
-			require.NoError(t, os.WriteFile(filepath.Join(work, file), []byte(body), 0o644))
-			branch := "blitz/jobs/digest/" + id
-			for _, args := range [][]string{{"add", "-A"}, {"-c", "user.name=Blitz job digest", "-c", "user.email=jobs@blitz.invalid", "commit", "-qm", "digest: run " + id},
-				{"push", "-q", "origin", "HEAD:refs/heads/" + branch}} {
-				out, err := exec.Command("git", append([]string{"-C", work}, args...)...).CombinedOutput()
-				require.NoError(t, err, "%s", out)
-			}
-			return branch
-		}
-		org.Mu.Lock()
-		org.ServiceRuns = map[string][]enterprisetest.ServiceRun{"job-digest": {
-			{ID: "r1", Status: "succeeded", Branch: run("r1", "recipe.md", "Soup.\n")},
-			{ID: "r2", Status: "succeeded", Branch: run("r2", "recipe.md", "Stew.\n")},
+		bare := f.org.Repo("plans")
+		f.org.Mu.Lock()
+		f.org.ServiceRuns = map[string][]enterprisetest.ServiceRun{"job-digest": {
+			{ID: "r1", Status: "succeeded", Branch: f.pushRunBranch(t, bare, "r1", "recipe.md", "Soup.\n")},
+			{ID: "r2", Status: "succeeded", Branch: f.pushRunBranch(t, bare, "r2", "recipe.md", "Stew.\n")},
 			{ID: "r3", Status: "succeeded"},
 		}}
-		org.Mu.Unlock()
-		take := func(id string) (*pb.ServiceRun, error) {
-			got, err := c.TakeServiceRun(ctx, connect.NewRequest(&pb.TakeServiceRunRequest{Workspace: dir, JobId: "job-digest", RunId: id}))
-			if err != nil {
-				return nil, err
-			}
-			return got.Msg.Run, nil
-		}
-		got, err := take("r1")
+		f.org.Mu.Unlock()
+
+		got, err := f.takeRun("r1")
 		require.NoError(t, err)
 		assert.True(t, got.Merged)
 		out, err := exec.Command("git", "--git-dir", bare, "show", "main:recipe.md").Output()
 		require.NoError(t, err)
 		assert.Equal(t, "Soup.\n", string(out), "on main")
-		_, err = take("r1")
+		_, err = f.takeRun("r1")
 		require.NoError(t, err, "again: it's on main already")
 
-		_, err = take("r2")
+		for _, tc := range []struct {
+			runID  string
+			reason string
+		}{
+			{"r2", "CONFLICTS"},
+			{"r3", "NO_CHANGES"},
+			{"r9", "UNKNOWN_RUN"},
+		} {
+			_, err = f.takeRun(tc.runID)
+			_, info := errorReason(t, err)
+			assert.Equal(t, tc.reason, info.Reason, tc.runID)
+		}
+		_, err = f.c.TakeServiceRun(f.ctx, connect.NewRequest(&pb.TakeServiceRunRequest{Workspace: t.TempDir(), JobId: "job-digest", RunId: "r1"}))
 		_, info := errorReason(t, err)
-		assert.Equal(t, "CONFLICTS", info.Reason, "both changed recipe.md")
-		_, err = take("r3")
-		_, info = errorReason(t, err)
-		assert.Equal(t, "NO_CHANGES", info.Reason)
-		_, err = take("r9")
-		_, info = errorReason(t, err)
-		assert.Equal(t, "UNKNOWN_RUN", info.Reason)
-		_, err = c.TakeServiceRun(ctx, connect.NewRequest(&pb.TakeServiceRunRequest{Workspace: t.TempDir(), JobId: "job-digest", RunId: "r1"}))
-		_, info = errorReason(t, err)
 		assert.Equal(t, "NOT_ORG_WORKSPACE", info.Reason)
 
-		// Main refused by the service: it says so, and the run stays as it was.
-		org.Mu.Lock()
-		org.ServiceRuns["job-digest"] = append(org.ServiceRuns["job-digest"], enterprisetest.ServiceRun{ID: "r4", Status: "succeeded", Branch: run("r4", "notes.md", "Notes.\n")})
-		org.Mu.Unlock()
-		hook := filepath.Join(bare, "hooks", "pre-receive")
-		require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/main ] && exit 1; done; exit 0\n"), 0o755))
-		_, err = take("r4")
-		require.NoError(t, os.Remove(hook))
-		_, info = errorReason(t, err)
-		assert.Equal(t, "PUSH_FAILED", info.Reason)
-
-		_, err = c.TakeServiceRun(ctx, connect.NewRequest(&pb.TakeServiceRunRequest{Workspace: dir, JobId: "job-nope", RunId: "r4"}))
-		assert.Error(t, err, "no such job")
-
-		// A folder sync keeps in step fetches main at once.
-		sy := &orgsync.Syncer{Dir: dir}
-		s.ent.syncs.mu.Lock()
-		was := s.ent.syncs.running
-		s.ent.syncs.running = map[string]*orgSync{dir: {s: sy}}
-		s.ent.syncs.mu.Unlock()
-		defer func() {
-			s.ent.syncs.mu.Lock()
-			s.ent.syncs.running = was
-			s.ent.syncs.mu.Unlock()
-		}()
-		_, err = take("r4")
-		require.NoError(t, err, "main as the service has it now")
-
-		// The service out of reach: the clone the merge is made in fails.
-		url, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
-		require.NoError(t, err)
-		require.NoError(t, exec.Command("git", "-C", dir, "remote", "set-url", "origin", "http://127.0.0.1:1/plans.git").Run())
-		defer exec.Command("git", "-C", dir, "remote", "set-url", "origin", strings.TrimSpace(string(url))).Run()
-		org.Mu.Lock()
-		org.ServiceRuns["job-digest"] = append(org.ServiceRuns["job-digest"], enterprisetest.ServiceRun{ID: "r5", Status: "succeeded", Branch: run("r5", "more.md", "More.\n")})
-		org.Mu.Unlock()
-		// A folder without the organization's remote.
-		require.NoError(t, exec.Command("git", "-C", dir, "remote", "rename", "origin", "elsewhere").Run())
-		_, err = take("r5")
-		require.NoError(t, exec.Command("git", "-C", dir, "remote", "rename", "elsewhere", "origin").Run())
-		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-
-		_, err = take("r5")
-		_, info = errorReason(t, err)
-		assert.Equal(t, "CLONE_FAILED", info.Reason)
+		testOrgJobTakeRunPushAndRemoteErrors(t, f, bare)
 	})
+}
+
+// A job in Studio the service hasn't got says why, with what to do (the
+// owner, 2026-11-02: "doesn't seem to have a matching action"): its
+// WORKER.md is where the service doesn't look; it isn't on main, and
+// Push to main puts it there and has the service read it; sync is putting
+// it there; or main has it and the service doesn't run it.
+func TestWhyNotServiceJob(t *testing.T) {
+	f := newOrgJobFixture(t)
+	testOrgJobPushAndGitChecks(t, f)
+	testOrgJobSyncStates(t, f)
+	testOrgJobNotServiceAndRefusals(t, f)
+	testOrgJobTakeRun(t, f)
 }
 
 // A folder shared in place follows the organization's main (Changes'

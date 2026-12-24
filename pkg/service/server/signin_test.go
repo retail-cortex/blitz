@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -85,4 +87,174 @@ func TestCredentialsChanged(t *testing.T) {
 	for stream.Receive() {
 	}
 	assert.Error(t, stream.Err())
+}
+
+func isolateSignInEnv(t *testing.T, binDir string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", binDir)
+	t.Setenv("SHELL", "/nonexistent")
+	for _, k := range []string{
+		"GOOGLE_APPLICATION_CREDENTIALS",
+		"CLOUDSDK_CONFIG",
+		"AWS_PROFILE",
+		"AWS_ACCESS_KEY_ID",
+		"AWS_CONFIG_FILE",
+		"AWS_SHARED_CREDENTIALS_FILE",
+		"AWS_WEB_IDENTITY_TOKEN_FILE",
+		"AWS_CONTAINER_CREDENTIALS_FULL_URI",
+		"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+		"AWS_BEARER_TOKEN_BEDROCK",
+		"AZURE_CLIENT_ID",
+		"AZURE_FEDERATED_TOKEN_FILE",
+		"IDENTITY_ENDPOINT",
+		"MSI_ENDPOINT",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+func writeFakeTool(t *testing.T, binDir, name, script string) {
+	t.Helper()
+	p := filepath.Join(binDir, name)
+	require.NoError(t, os.WriteFile(p, []byte("#!/bin/sh\n"+script+"\n"), 0o755))
+}
+
+func newSignInClient(t *testing.T) pb.ConfigServiceClient {
+	t.Helper()
+	s := New(nil, WithConfigDir(t.TempDir()))
+	t.Cleanup(func() { s.Close() })
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	return pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+}
+
+func TestGetSignIn(t *testing.T) {
+	binDir := t.TempDir()
+	isolateSignInEnv(t, binDir)
+	writeFakeTool(t, binDir, "gcloud", "exit 0")
+	cc := newSignInClient(t)
+	ws := t.TempDir()
+
+	t.Run("all providers global scope", func(t *testing.T) {
+		res, err := cc.GetSignIn(context.Background(), connect.NewRequest(&pb.GetSignInRequest{}))
+		require.NoError(t, err)
+		require.Len(t, res.Msg.Statuses, len(signin.Providers))
+		assert.Equal(t, signin.Google, res.Msg.Statuses[0].Provider)
+		assert.True(t, res.Msg.Statuses[0].ToolFound)
+	})
+
+	t.Run("single provider workspace scope", func(t *testing.T) {
+		res, err := cc.GetSignIn(context.Background(), connect.NewRequest(&pb.GetSignInRequest{
+			Workspace: ws,
+			Provider:  signin.Google,
+		}))
+		require.NoError(t, err)
+		require.Len(t, res.Msg.Statuses, 1)
+		assert.Equal(t, "gcloud", res.Msg.Statuses[0].Tool)
+	})
+
+	errCases := []struct {
+		name   string
+		req    *pb.GetSignInRequest
+		reason string
+	}{
+		{name: "unknown provider", req: &pb.GetSignInRequest{Provider: "bogus"}, reason: "UNKNOWN_PROVIDER"},
+		{name: "invalid profile", req: &pb.GetSignInRequest{Provider: signin.AWS, Profile: "bad profile!"}, reason: "INVALID_PROFILE"},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := cc.GetSignIn(context.Background(), connect.NewRequest(tc.req))
+			require.Error(t, err)
+			assert.Equal(t, tc.reason, errorInfo(err).GetReason())
+		})
+	}
+}
+
+func TestSignInStreamSuccess(t *testing.T) {
+	binDir := t.TempDir()
+	isolateSignInEnv(t, binDir)
+	writeFakeTool(t, binDir, "gcloud", `echo "Visit https://example.com/auth code ABCD-1234"`)
+	cc := newSignInClient(t)
+
+	stream, err := cc.SignIn(context.Background(), connect.NewRequest(&pb.SignInRequest{
+		Workspace: t.TempDir(),
+		Provider:  signin.Google,
+	}))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stream.Close() })
+
+	var got []*pb.SignInResponse
+	for stream.Receive() {
+		got = append(got, stream.Msg())
+	}
+	require.NoError(t, stream.Err())
+	require.Len(t, got, 2)
+	assert.Equal(t, "https://example.com/auth", got[0].Url)
+	assert.Equal(t, "ABCD-1234", got[0].Code)
+	assert.True(t, got[1].Done)
+	require.NotNil(t, got[1].Status)
+	assert.Equal(t, signin.Google, got[1].Status.Provider)
+}
+
+func TestSignInStreamErrors(t *testing.T) {
+	binDir := t.TempDir()
+	isolateSignInEnv(t, binDir)
+	writeFakeTool(t, binDir, "gcloud", `echo "auth failed"; exit 1`)
+	cc := newSignInClient(t)
+
+	cases := []struct {
+		name     string
+		provider string
+		reason   string
+	}{
+		{name: "tool exits non-zero", provider: signin.Google, reason: "SIGN_IN_FAILED"},
+		{name: "missing tool", provider: signin.Anthropic, reason: "NO_TOOL"},
+		{name: "unknown provider", provider: "bogus", reason: "UNKNOWN_PROVIDER"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := cc.SignIn(context.Background(), connect.NewRequest(&pb.SignInRequest{Provider: tc.provider}))
+			require.NoError(t, err)
+			for stream.Receive() {
+			}
+			require.Error(t, stream.Err())
+			assert.Equal(t, tc.reason, errorInfo(stream.Err()).GetReason())
+		})
+	}
+}
+
+func TestSignOut(t *testing.T) {
+	binDir := t.TempDir()
+	isolateSignInEnv(t, binDir)
+	writeFakeTool(t, binDir, "gcloud", "exit 0")
+	writeFakeTool(t, binDir, "aws", "exit 1")
+	cc := newSignInClient(t)
+
+	t.Run("success", func(t *testing.T) {
+		res, err := cc.SignOut(context.Background(), connect.NewRequest(&pb.SignOutRequest{
+			Workspace: t.TempDir(),
+			Provider:  signin.Google,
+		}))
+		require.NoError(t, err)
+		require.NotNil(t, res.Msg.Status)
+		assert.Equal(t, signin.Google, res.Msg.Status.Provider)
+	})
+
+	errCases := []struct {
+		name     string
+		provider string
+		reason   string
+	}{
+		{name: "tool fails", provider: signin.AWS, reason: "SIGN_IN_FAILED"},
+		{name: "missing tool", provider: signin.Anthropic, reason: "NO_TOOL"},
+		{name: "unknown provider", provider: "bogus", reason: "UNKNOWN_PROVIDER"},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := cc.SignOut(context.Background(), connect.NewRequest(&pb.SignOutRequest{Provider: tc.provider}))
+			require.Error(t, err)
+			assert.Equal(t, tc.reason, errorInfo(err).GetReason())
+		})
+	}
 }

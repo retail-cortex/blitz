@@ -162,9 +162,7 @@ func (s *Server) startExec(w *workspace, label string, opts bgStartOpts, exec fu
 	if opts.sessionID != "" {
 		sid, title, wt, prNum = sessionMeta(w, opts.sessionID)
 	}
-	if opts.worktree != "" {
-		wt = opts.worktree
-	}
+	wt = cmp.Or(opts.worktree, wt)
 	// Checked and added in one step: a run Close's stopRuns misses would
 	// never be cancelled.
 	s.mu.Lock()
@@ -184,80 +182,96 @@ func (s *Server) startExec(w *workspace, label string, opts bgStartOpts, exec fu
 		kind:      threadKindBackground,
 		cancel:    cancel,
 	})
+	r := s.registerBgRun(w, first, cancel, tp)
+	started := make(chan struct{})
+	s.runs.wg.Go("bg-run:"+r.id, func() { s.runBgExec(ctx, cancel, w, r, tp, started, exec) })
+	s.mu.Unlock()
+	<-started
+	return r, nil
+}
+
+func (s *Server) registerBgRun(w *workspace, prompt string, cancel context.CancelFunc, tp *threadProc) *bgRun {
 	s.runs.mu.Lock()
 	s.runs.next++
 	r := &bgRun{
-		id: fmt.Sprintf("bg-%d", s.runs.next), workspace: w.Dir(), prompt: first, started: time.Now(),
+		id: fmt.Sprintf("bg-%d", s.runs.next), workspace: w.Dir(), prompt: prompt, started: time.Now(),
 		cancel: cancel, done: make(chan struct{}), proc: tp, w: w, state: "running", notify: map[chan struct{}]struct{}{},
 	}
 	s.runs.list = append(s.runs.list, r)
 	s.runs.prune()
 	s.runs.mu.Unlock()
 	s.notifyProcWatchers()
+	return r
+}
 
-	started := make(chan struct{})
-	s.runs.wg.Go("bg-run:"+r.id, func() {
-		var res api.TurnResult
-		var err error
-		completed := false
-		var once sync.Once
-		defer func() {
-			if !completed {
-				err = errors.New("background run failed unexpectedly")
-			}
+func (s *Server) runBgExec(
+	ctx context.Context, cancel context.CancelFunc, w *workspace, r *bgRun, tp *threadProc,
+	started chan struct{}, exec func(ctx context.Context, started func(string), on func(api.Event)) (api.TurnResult, error),
+) {
+	var res api.TurnResult
+	var err error
+	completed := false
+	var once sync.Once
+	defer func() {
+		s.finishBgRun(ctx, cancel, w, r, tp, started, &once, res, err, completed)
+	}()
+	sinkCtx := withSink(ctx, func(ev *pb.TurnEvent) {
+		// Auto-wake a snoozed session when a background run raises a pending approval or question (Implements: DESK-10, SES-62).
+		if requestID(ev) != "" {
 			r.mu.Lock()
-			switch {
-			case ctx.Err() != nil:
-				r.state = "stopped"
-			case err != nil:
-				r.state, r.errText = "failed", err.Error()
-			default:
-				r.state = "done"
-			}
-			state := r.state
-			r.ended = time.Now()
-			if r.session != "" {
-				r.cost = w.UsageOf(r.session).CostUSD
-			}
-			r.w = nil
+			sid := r.session
 			r.mu.Unlock()
-			cancel() // its context's done with
-			once.Do(func() { close(started) })
-			r.add(&pb.TurnEvent{Kind: &pb.TurnEvent_Finished{Finished: &pb.TurnFinished{
-				Output: res.Output, Before: usageMsg(res.Before), After: usageMsg(res.After), Leftover: res.Leftover, Error: errorInfo(err),
-			}}})
-			if s.threads.finish(tp, state, err) {
-				s.notifyProcWatchers()
+			if sid != "" {
+				w.WakeSnoozedSession(sid)
 			}
-			close(r.done)
-		}()
-		sinkCtx := withSink(ctx, func(ev *pb.TurnEvent) {
-			// Auto-wake a snoozed session when a background run raises a pending approval or question (Implements: DESK-10, SES-62).
-			if requestID(ev) != "" {
-				r.mu.Lock()
-				sid := r.session
-				r.mu.Unlock()
-				if sid != "" {
-					w.WakeSnoozedSession(sid)
-				}
-			}
-			r.add(ev)
-		})
-		res, err = exec(sinkCtx, func(id string) {
-			r.mu.Lock()
-			r.session = id
-			r.mu.Unlock()
-			_, t2, wt2, pr2 := sessionMeta(w, id)
-			if s.threads.setSession(tp, id, t2, wt2, pr2) {
-				s.notifyProcWatchers()
-			}
-			once.Do(func() { close(started) })
-		}, func(e api.Event) { r.add(eventMsg(e)) })
-		completed = true
+		}
+		r.add(ev)
 	})
-	s.mu.Unlock()
-	<-started
-	return r, nil
+	res, err = exec(sinkCtx, func(id string) {
+		r.mu.Lock()
+		r.session = id
+		r.mu.Unlock()
+		_, t2, wt2, pr2 := sessionMeta(w, id)
+		if s.threads.setSession(tp, id, t2, wt2, pr2) {
+			s.notifyProcWatchers()
+		}
+		once.Do(func() { close(started) })
+	}, func(e api.Event) { r.add(eventMsg(e)) })
+	completed = true
+}
+
+func (s *Server) finishBgRun(
+	ctx context.Context, cancel context.CancelFunc, w *workspace, r *bgRun, tp *threadProc,
+	started chan struct{}, once *sync.Once, res api.TurnResult, err error, completed bool,
+) {
+	if !completed {
+		err = errors.New("background run failed unexpectedly")
+	}
+	r.mu.Lock()
+	switch {
+	case ctx.Err() != nil:
+		r.state = "stopped"
+	case err != nil:
+		r.state, r.errText = "failed", err.Error()
+	default:
+		r.state = "done"
+	}
+	state := r.state
+	r.ended = time.Now()
+	if r.session != "" {
+		r.cost = w.UsageOf(r.session).CostUSD
+	}
+	r.w = nil
+	r.mu.Unlock()
+	cancel() // its context's done with
+	once.Do(func() { close(started) })
+	r.add(&pb.TurnEvent{Kind: &pb.TurnEvent_Finished{Finished: &pb.TurnFinished{
+		Output: res.Output, Before: usageMsg(res.Before), After: usageMsg(res.After), Leftover: res.Leftover, Error: errorInfo(err),
+	}}})
+	if s.threads.finish(tp, state, err) {
+		s.notifyProcWatchers()
+	}
+	close(r.done)
 }
 
 // prune forgets the oldest ended runs beyond keptEndedRuns. Call with mu

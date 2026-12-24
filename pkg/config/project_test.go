@@ -106,15 +106,20 @@ func item(items []ProjectItem, kind, key, value string) (ProjectItem, bool) {
 	return items[i], true
 }
 
-func TestProjectTiers(t *testing.T) {
+func loadProjectTiersFixture(t *testing.T) (*Config, *Project) {
+	t.Helper()
 	home := isolateConfigEnv(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".blitz"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".blitz", ".env.toml"), []byte("[sandbox]\nallow_network = false\n"), 0o600))
 	ws := projectWorkspace(t, map[string]string{".blitz/settings.toml": projectToml, "scripts/check.sh": "echo ok"})
 	cfg, err := LoadWorkspace("", ws)
 	require.NoError(t, err)
-	p := cfg.Project
-	require.NotNil(t, p)
+	require.NotNil(t, cfg.Project)
+	return cfg, cfg.Project
+}
+
+func TestProjectTiers(t *testing.T) {
+	cfg, p := loadProjectTiersFixture(t)
 	assert.Equal(t, []string{".blitz/settings.toml"}, p.Files)
 	assert.False(t, cfg.Sandbox.ShareADC, "a project shared the user's ADC sign-in")
 
@@ -164,6 +169,10 @@ func TestProjectTiers(t *testing.T) {
 		assert.True(t, ok)
 		assert.Equal(t, ReasonNotStricter, it.Reason)
 	})
+}
+
+func TestProjectTiersPendingAndTrusted(t *testing.T) {
+	cfg, p := loadProjectTiersFixture(t)
 
 	t.Run("code and loosening wait for trust", func(t *testing.T) {
 		for _, want := range []struct{ kind, key, value string }{
@@ -259,11 +268,7 @@ func TestProjectHash(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got := hashOf(c.settings, c.script)
-			if c.same {
-				assert.Equal(t, want, got)
-			} else {
-				assert.NotEqual(t, want, got)
-			}
+			assert.Equal(t, c.same, got == want, "got %s vs want %s", got, want)
 		})
 	}
 	t.Run("a script edited past what's read", func(t *testing.T) {

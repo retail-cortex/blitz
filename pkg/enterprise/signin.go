@@ -129,6 +129,48 @@ func (c *Client) signInBrand() *signedin.Brand {
 		Logo: cmp.Or(b.Images["logo.svg"], b.Images["logo.png"], b.Images["icon.png"]), LogoDark: b.Images["logo-dark.svg"]}
 }
 
+func (c *Client) callbackHandler(state string, codes chan<- url.Values) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/callback" || r.URL.Query().Get("state") != state {
+			http.NotFound(w, r)
+			return
+		}
+		page := signedin.Page{Title: i18n.T("signin.page.done_title"), Open: true, Brand: c.signInBrand(),
+			Message: i18n.T("signin.page.done_org")}
+		if page.Brand != nil && page.Brand.Name != "" {
+			page.Message = i18n.T("signin.page.done_named", "org", page.Brand.Name)
+		}
+		if e := r.URL.Query().Get("error"); e != "" {
+			page.Title, page.Failed = i18n.T("signin.page.failed_title"), true
+			page.Message = i18n.T("signin.page.refused", "error", e)
+		}
+		signedin.Write(w, http.StatusOK, page)
+		select {
+		case codes <- r.URL.Query():
+		default:
+		}
+	})
+}
+
+func waitForCallback(ctx context.Context, state string, codes <-chan url.Values, pasted <-chan string) (url.Values, error) {
+	for {
+		select {
+		case q := <-codes:
+			return q, nil
+		case s, ok := <-pasted:
+			if !ok {
+				pasted = nil
+				continue
+			}
+			if u, err := url.Parse(strings.TrimSpace(s)); err == nil && u.Query().Get("state") == state {
+				return u.Query(), nil
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // SignInBrowser signs in through a browser, for the desktop app and the
 // tray: the authorization code with PKCE, received on a redirect to this
 // computer (EN-12). show gets the address to open; pasted takes the
@@ -149,46 +191,15 @@ func (c *Client) SignInBrowser(ctx context.Context, show func(Prompt), pasted <-
 	state := random()
 	verifier := oauth2.GenerateVerifier()
 	codes := make(chan url.Values, 1)
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/callback" || r.URL.Query().Get("state") != state {
-			http.NotFound(w, r)
-			return
-		}
-		page := signedin.Page{Title: i18n.T("signin.page.done_title"), Open: true, Brand: c.signInBrand(),
-			Message: i18n.T("signin.page.done_org")}
-		if page.Brand != nil && page.Brand.Name != "" {
-			page.Message = i18n.T("signin.page.done_named", "org", page.Brand.Name)
-		}
-		if e := r.URL.Query().Get("error"); e != "" {
-			page.Title, page.Failed = i18n.T("signin.page.failed_title"), true
-			page.Message = i18n.T("signin.page.refused", "error", e)
-		}
-		signedin.Write(w, http.StatusOK, page)
-		select {
-		case codes <- r.URL.Query():
-		default:
-		}
-	})}
+	srv := &http.Server{Handler: c.callbackHandler(state, codes)}
 	go srv.Serve(ln)
 	defer signedin.Close(srv)
 
 	nonce := random()
 	show(Prompt{URL: cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("nonce", nonce))})
-	var q url.Values
-	for q == nil {
-		select {
-		case q = <-codes:
-		case s, ok := <-pasted:
-			if !ok {
-				pasted = nil
-				continue
-			}
-			if u, err := url.Parse(strings.TrimSpace(s)); err == nil && u.Query().Get("state") == state {
-				q = u.Query()
-			}
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	q, err := waitForCallback(ctx, state, codes, pasted)
+	if err != nil {
+		return err
 	}
 	if e := q.Get("error"); e != "" {
 		return fmt.Errorf("the identity provider refused the sign-in: %s %s", e, q.Get("error_description"))

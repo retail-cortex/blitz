@@ -154,21 +154,7 @@ func NeedsLogin(server string) auth.OAuthHandler {
 	return &storedHandler{server: server}
 }
 
-// Login signs in to server at serverURL: it registers Blitz with the
-// server's authorization server, has the user authorize it in a browser
-// (show gets the URL to open), and receives the code on a local callback,
-// or from pasted when the browser is elsewhere (an SSH session: paste the
-// address the browser ends on, whose state is checked; a code alone isn't
-// taken, as its state can't be). The sign-in is saved in store.
-func Login(ctx context.Context, store secrets.Store, server, serverURL string, show func(authURL string), pasted <-chan string) error {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	defer ln.Close()
-	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", ln.Addr().(*net.TCPAddr).Port)
-
-	results := make(chan *auth.AuthorizationResult, 1)
+func startCallbackServer(ln net.Listener, server string, results chan<- *auth.AuthorizationResult) *http.Server {
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/callback" {
 			http.NotFound(w, r)
@@ -188,6 +174,44 @@ func Login(ctx context.Context, store secrets.Store, server, serverURL string, s
 		}
 	})}
 	go srv.Serve(ln)
+	return srv
+}
+
+func waitForAuthResult(ctx context.Context, results <-chan *auth.AuthorizationResult, pasted <-chan string) (*auth.AuthorizationResult, error) {
+	for {
+		select {
+		case res := <-results:
+			return res, nil
+		case p, ok := <-pasted:
+			if !ok {
+				pasted = nil
+				continue
+			}
+			if res := parsePasted(p); res != nil {
+				return res, nil
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// Login signs in to server at serverURL: it registers Blitz with the
+// server's authorization server, has the user authorize it in a browser
+// (show gets the URL to open), and receives the code on a local callback,
+// or from pasted when the browser is elsewhere (an SSH session: paste the
+// address the browser ends on, whose state is checked; a code alone isn't
+// taken, as its state can't be). The sign-in is saved in store.
+func Login(ctx context.Context, store secrets.Store, server, serverURL string, show func(authURL string), pasted <-chan string) error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", ln.Addr().(*net.TCPAddr).Port)
+
+	results := make(chan *auth.AuthorizationResult, 1)
+	srv := startCallbackServer(ln, server, results)
 	defer signedin.Close(srv)
 
 	var saved *Record
@@ -201,22 +225,7 @@ func Login(ctx context.Context, store secrets.Store, server, serverURL string, s
 		RequestRefreshToken: true,
 		AuthorizationCodeFetcher: func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
 			show(args.URL)
-			for {
-				select {
-				case res := <-results:
-					return res, nil
-				case p, ok := <-pasted:
-					if !ok {
-						pasted = nil
-						continue
-					}
-					if res := parsePasted(p); res != nil {
-						return res, nil
-					}
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-			}
+			return waitForAuthResult(ctx, results, pasted)
 		},
 		NewTokenSource: func(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
 			saved = &Record{

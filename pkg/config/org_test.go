@@ -28,6 +28,32 @@ func writeOrg(t *testing.T, home, policy string, files map[string]string) string
 	return dir
 }
 
+func appendUserMCPServers(t *testing.T, home string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(home, ".blitz", ".env.toml"), os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString("\n[[mcp.servers]]\nname = \"github\"\ncommand = \"mine\"\n\n[[mcp.servers]]\nname = \"notes\"\ncommand = \"notes\"\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+}
+
+func setupOrgWithUserMCP(t *testing.T) string {
+	t.Helper()
+	home, _ := keysEnv(t)
+	_, err := SetEnterpriseURL("", "https://blitz.acme.com")
+	require.NoError(t, err)
+	appendUserMCPServers(t, home)
+	return home
+}
+
+func mcpCommandMap(servers []MCPServerConfig) map[string]string {
+	names := make(map[string]string, len(servers))
+	for _, s := range servers {
+		names[s.Name] = s.Command
+	}
+	return names
+}
+
 // The organization's catalog shapes the settings as they load: its layers
 // around the person's and the workspace's folders, its tools denied, its
 // MCP servers merged by lock (the person's own dropped unless allowed),
@@ -44,11 +70,7 @@ func TestOrgLayer(t *testing.T) {
 	require.Len(t, cfg.Warnings, 1)
 	assert.Contains(t, cfg.Warnings[0], "policy.json) can't be read (not fetched yet)")
 
-	f, err := os.OpenFile(filepath.Join(home, ".blitz", ".env.toml"), os.O_APPEND|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	_, err = f.WriteString("\n[[mcp.servers]]\nname = \"github\"\ncommand = \"mine\"\n\n[[mcp.servers]]\nname = \"notes\"\ncommand = \"notes\"\n")
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
+	appendUserMCPServers(t, home)
 
 	expires := time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
 	dir := writeOrg(t, home, `{"policy":{"tools":{"off":["web_fetch"]},"mcp":{"own":false}},"expires":"2026-11-09T00:00:00Z"}`, map[string]string{
@@ -64,8 +86,7 @@ func TestOrgLayer(t *testing.T) {
 	assert.Contains(t, cfg.Permissions.Deny, "web_fetch")
 
 	ws := t.TempDir()
-	agents := cfg.AgentSearchPaths(ws)
-	for _, d := range append(agents, cfg.SkillSearchPaths(ws)...) {
+	for _, d := range append(cfg.AgentSearchPaths(ws), cfg.SkillSearchPaths(ws)...) {
 		assert.NotContains(t, d, "catalog", "the organization's agents and skills no longer come to Blitz (spec_012_policy PO-42)")
 	}
 	rules := cfg.Org.LockedFirst([]string{"ws"}, "rules", "guardrails")
@@ -77,21 +98,20 @@ func TestOrgLayer(t *testing.T) {
 	assert.Equal(t, "default", cfg.Org.LockOf(filepath.Join(dir, "catalog", "default", "agents", "a.md")))
 	assert.Equal(t, "", cfg.Org.LockOf(filepath.Join(home, ".blitz", "agents", "a.md")))
 	assert.Equal(t, "", OrgLayer{}.LockOf("/x"))
+	assert.Equal(t, map[string]string{"github": "theirs", "jira": "jira"}, mcpCommandMap(cfg.MCP.Servers), "the person's own dropped; the locked one; the default one")
+}
 
-	names := map[string]string{}
-	for _, s := range cfg.MCP.Servers {
-		names[s.Name] = s.Command
-	}
-	assert.Equal(t, map[string]string{"github": "theirs", "jira": "jira"}, names, "the person's own dropped; the locked one; the default one")
+func TestOrgLayerPolicyVariants(t *testing.T) {
+	home := setupOrgWithUserMCP(t)
+	writeOrg(t, home, `{"policy":{"mcp":{"own":true}}}`, map[string]string{
+		"locked/mcp/github.toml": "command = \"theirs\"\n",
+		"default/mcp/jira.toml":  "command = \"jira\"\n",
+	})
 
 	t.Run("the person's own allowed", func(t *testing.T) {
-		writeOrg(t, home, `{"policy":{"mcp":{"own":true}}}`, nil)
 		cfg, err := Load("")
 		require.NoError(t, err)
-		names := map[string]string{}
-		for _, s := range cfg.MCP.Servers {
-			names[s.Name] = s.Command
-		}
+		names := mcpCommandMap(cfg.MCP.Servers)
 		assert.Equal(t, "theirs", names["github"], "locked wins over theirs")
 		assert.Equal(t, "notes", names["notes"])
 		assert.Equal(t, "jira", names["jira"])
@@ -115,11 +135,7 @@ func TestOrgLayer(t *testing.T) {
 		assert.True(t, cfg.Org.Expired(time.Now()))
 		assert.Equal(t, OrgPolicy{}, cfg.Org.Policy, "the strictest policy, not the damaged file's")
 		assert.Equal(t, cfg.Org, OrgLayerFor(""), "the connectors see it too")
-		names := map[string]string{}
-		for _, s := range cfg.MCP.Servers {
-			names[s.Name] = s.Command
-		}
-		assert.NotContains(t, names, "notes", "the person's own servers are dropped")
+		assert.NotContains(t, mcpCommandMap(cfg.MCP.Servers), "notes", "the person's own servers are dropped")
 		assert.Len(t, cfg.Warnings, 1)
 	})
 	t.Run("the person's own plugins", func(t *testing.T) {

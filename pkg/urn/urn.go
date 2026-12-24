@@ -78,6 +78,18 @@ func (n Name) Parent() (Name, bool) {
 	return Name{}, false
 }
 
+func checkPath(p string) error {
+	if p == "" {
+		return nil
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("%w: the path %q", ErrName, p)
+		}
+	}
+	return nil
+}
+
 func (n Name) check() error {
 	want, ok := ids[n.Kind]
 	switch {
@@ -93,14 +105,7 @@ func (n Name) check() error {
 			return fmt.Errorf("%w: %q isn't an ID", ErrName, id)
 		}
 	}
-	if n.Path != "" {
-		for _, seg := range strings.Split(n.Path, "/") {
-			if seg == "" || seg == "." || seg == ".." {
-				return fmt.Errorf("%w: the path %q", ErrName, n.Path)
-			}
-		}
-	}
-	return nil
+	return checkPath(n.Path)
 }
 
 // String is n as a URN, its path encoded (RN-01, RN-02).

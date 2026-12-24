@@ -20,6 +20,7 @@ import (
 
 // record replaces RunSystem for a test and returns what ran.
 func record(t *testing.T) *[]string {
+	t.Helper()
 	var ran []string
 	old := RunSystem
 	RunSystem = func(name string, args ...string) error {
@@ -30,10 +31,15 @@ func record(t *testing.T) *[]string {
 	return &ran
 }
 
-func TestInstallStopUninstall(t *testing.T) {
+func requireUnixLoginItems(t *testing.T) {
+	t.Helper()
 	if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
 		t.Skip("login items are only supported on macOS and Linux")
 	}
+}
+
+func TestInstallStopUninstall(t *testing.T) {
+	requireUnixLoginItems(t)
 	t.Setenv("HOME", t.TempDir())
 	ran := record(t)
 	bin := "/opt/blitz & co/blitzd" // escaped in the plist, quoted in the unit
@@ -44,14 +50,7 @@ func TestInstallStopUninstall(t *testing.T) {
 	require.True(t, Installed(), "login item not written: %v", err)
 	switch goruntime.GOOS {
 	case "darwin":
-		dec := xml.NewDecoder(strings.NewReader(string(data)))
-		for {
-			if _, err := dec.Token(); err == io.EOF {
-				break
-			} else if err != nil {
-				t.Fatalf("plist isn't well-formed: %v", err)
-			}
-		}
+		wellFormed(t, string(data))
 		assert.Contains(t, string(data), "/opt/blitz &amp; co/blitzd", "plist doesn't run blitzd:\n%s", data)
 		assert.Len(t, *ran, 2, "install ran %q", *ran)
 		assert.True(t, strings.HasPrefix((*ran)[0], "launchctl bootout gui/"), "install ran %q", *ran)
@@ -111,9 +110,7 @@ func TestFindService(t *testing.T) {
 // Start and Restart need the login item, and ask the system to start or
 // restart it.
 func TestStartRestart(t *testing.T) {
-	if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
-		t.Skip("login items are only supported on macOS and Linux")
-	}
+	requireUnixLoginItems(t)
 	t.Setenv("HOME", t.TempDir())
 	ran := record(t)
 	assert.ErrorIs(t, Start(), ErrNotInstalled)
@@ -121,23 +118,18 @@ func TestStartRestart(t *testing.T) {
 	assert.Empty(t, *ran, "ran without a login item")
 	require.NoError(t, Install("/opt/blitz/blitzd"))
 	for _, tc := range []struct {
-		name  string
-		f     func() error
-		linux string
-		mac   string
+		name string
+		f    func() error
+		want map[string]string
 	}{
-		{"start", Start, "systemctl --user start blitz.service", "launchctl kickstart gui/"},
-		{"restart", Restart, "systemctl --user restart blitz.service", "launchctl kickstart -k gui/"},
+		{"start", Start, map[string]string{"linux": "systemctl --user start blitz.service", "darwin": "launchctl kickstart " + domain() + "/"}},
+		{"restart", Restart, map[string]string{"linux": "systemctl --user restart blitz.service", "darwin": "launchctl kickstart -k " + domain() + "/"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			*ran = nil
 			require.NoError(t, tc.f())
 			last := (*ran)[len(*ran)-1]
-			if goruntime.GOOS == "linux" {
-				assert.Equal(t, tc.linux, last)
-			} else {
-				assert.True(t, strings.HasPrefix(last, tc.mac), "ran %q", *ran)
-			}
+			assert.True(t, strings.HasPrefix(last, tc.want[goruntime.GOOS]), "ran %q", *ran)
 		})
 	}
 }
@@ -145,9 +137,7 @@ func TestStartRestart(t *testing.T) {
 // The tray starts at login from its own entry, which runs the program
 // given, quoted as the format needs.
 func TestInstallTray(t *testing.T) {
-	if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
-		t.Skip("login items are only supported on macOS and Linux")
-	}
+	requireUnixLoginItems(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
 	record(t)
@@ -194,17 +184,18 @@ func wellFormed(t *testing.T, data string) {
 // they're built on every OS, so they're checked on every OS.
 func TestPlists(t *testing.T) {
 	bin := `/opt/a & "b"/blitzd`
+	const escapedBin = "<string>/opt/a &amp; &#34;b&#34;/blitzd</string>"
 	svc := launchdPlist(bin, "/logs/<x>.log")
 	wellFormed(t, svc)
 	assert.Contains(t, svc, "<string>"+Label+"</string>")
-	assert.Contains(t, svc, "<string>/opt/a &amp; &#34;b&#34;/blitzd</string>")
+	assert.Contains(t, svc, escapedBin)
 	assert.Contains(t, svc, "<string>/logs/&lt;x&gt;.log</string>")
 	assert.Contains(t, svc, "<key>SuccessfulExit</key>", "restarted after a failure")
 
 	tray := trayPlist(bin)
 	wellFormed(t, tray)
 	assert.Contains(t, tray, "<string>"+TrayLabel+"</string>")
-	assert.Contains(t, tray, "<string>/opt/a &amp; &#34;b&#34;/blitzd</string>")
+	assert.Contains(t, tray, escapedBin)
 }
 
 // The log file is under ~/.blitz, and launchd's domain is the user's GUI
@@ -322,15 +313,16 @@ func TestSnapCurrent(t *testing.T) {
 	old := snapRoot
 	snapRoot = root
 	t.Cleanup(func() { snapRoot = old })
+	const snapRelBin = "/usr/lib/blitz-desktop/resources/app/bin/blitzd"
 	bin := filepath.Join(root, "blitz-desktop", "current", "usr", "lib", "blitz-desktop", "resources", "app", "bin")
 	require.NoError(t, os.MkdirAll(bin, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "blitzd"), nil, 0o755))
 	for _, tc := range []struct{ name, in, want string }{
-		{"a revision", root + "/blitz-desktop/12/usr/lib/blitz-desktop/resources/app/bin/blitzd", root + "/blitz-desktop/current/usr/lib/blitz-desktop/resources/app/bin/blitzd"},
-		{"current already", root + "/blitz-desktop/current/usr/lib/blitz-desktop/resources/app/bin/blitzd", root + "/blitz-desktop/current/usr/lib/blitz-desktop/resources/app/bin/blitzd"},
+		{"a revision", root + "/blitz-desktop/12" + snapRelBin, root + "/blitz-desktop/current" + snapRelBin},
+		{"current already", root + "/blitz-desktop/current" + snapRelBin, root + "/blitz-desktop/current" + snapRelBin},
 		{"not under current", root + "/blitz-desktop/12/usr/bin/other", root + "/blitz-desktop/12/usr/bin/other"},
 		{"the snap's own folder", root + "/blitz-desktop/12", root + "/blitz-desktop/12"},
-		{"not a snap", "/usr/lib/blitz-desktop/resources/app/bin/blitzd", "/usr/lib/blitz-desktop/resources/app/bin/blitzd"},
+		{"not a snap", snapRelBin, snapRelBin},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, SnapCurrent(tc.in))

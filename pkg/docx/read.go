@@ -97,18 +97,26 @@ func readRels(f *zip.File) map[string]string {
 	return rels
 }
 
-func readBody(dec *xml.Decoder, rels map[string]string) (string, error) {
-	var out []string
-	var p *readPara
-	var bold, italic, inText bool
-	var inHyperlink bool
-	var linkTarget string
-	var linkText strings.Builder
+// bodyReader holds the streaming state while decoding word/document.xml.
+type bodyReader struct {
+	rels        map[string]string
+	out         []string
+	p           *readPara
+	bold        bool
+	italic      bool
+	inText      bool
+	inHyperlink bool
+	linkTarget  string
+	linkText    strings.Builder
 	// A table: its rows of cells, each cell's paragraphs joined.
-	var table [][]string
-	var row []string
-	var cell []string
-	depth := 0 // table nesting: inner tables' text joins their cell
+	table [][]string
+	row   []string
+	cell  []string
+	depth int // table nesting: inner tables' text joins their cell
+}
+
+func readBody(dec *xml.Decoder, rels map[string]string) (string, error) {
+	r := &bodyReader{rels: rels}
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -119,118 +127,179 @@ func readBody(dec *xml.Decoder, rels map[string]string) (string, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			switch t.Name.Local {
-			case "tbl":
-				depth++
-				if depth == 1 {
-					table = nil
-				}
-			case "tr":
-				if depth == 1 {
-					row = nil
-				}
-			case "tc":
-				if depth == 1 {
-					cell = nil
-				}
-			case "p":
-				p = &readPara{}
-			case "pStyle":
-				if p != nil {
-					p.style = attr(t, "val")
-				}
-			case "numPr":
-				if p != nil {
-					p.list = true
-				}
-			case "r":
-				bold, italic = false, false
-			case "b":
-				bold = attr(t, "val") != "0" && attr(t, "val") != "false"
-			case "i":
-				italic = attr(t, "val") != "0" && attr(t, "val") != "false"
-			case "t":
-				inText = true
-			case "br":
-				if p != nil {
-					p.text.WriteString("  \n")
-				}
-			case "tab":
-				if p != nil {
-					p.text.WriteString("\t")
-				}
-			case "hyperlink":
-				if id := attr(t, "id"); id != "" && rels != nil {
-					if tgt := rels[id]; tgt != "" {
-						inHyperlink = true
-						linkTarget = tgt
-						linkText.Reset()
-					}
-				}
-			}
+			r.startElement(t)
 		case xml.CharData:
-			if inText && p != nil {
-				s := string(t)
-				switch {
-				case bold && italic && strings.TrimSpace(s) != "":
-					s = "***" + s + "***"
-				case bold && strings.TrimSpace(s) != "":
-					s = "**" + s + "**"
-				case italic && strings.TrimSpace(s) != "":
-					s = "*" + s + "*"
-				}
-				if inHyperlink {
-					linkText.WriteString(s)
-				} else {
-					p.text.WriteString(s)
-				}
-			}
+			r.charData(t)
 		case xml.EndElement:
-			switch t.Name.Local {
-			case "hyperlink":
-				if inHyperlink {
-					if p != nil {
-						txt := strings.TrimSpace(linkText.String())
-						if txt != "" && linkTarget != "" {
-							p.text.WriteString("[" + txt + "](" + linkTarget + ")")
-						} else {
-							p.text.WriteString(linkText.String())
-						}
-					}
-					inHyperlink = false
-					linkTarget = ""
-					linkText.Reset()
-				}
-			case "t":
-				inText = false
-			case "p":
-				if p == nil {
-					continue
-				}
-				line := paraMarkdown(p)
-				if depth > 0 {
-					cell = append(cell, strings.TrimSpace(p.text.String()))
-				} else if line != "" {
-					out = append(out, line)
-				}
-				p = nil
-			case "tc":
-				if depth == 1 {
-					row = append(row, strings.Join(cell, " "))
-				}
-			case "tr":
-				if depth == 1 {
-					table = append(table, row)
-				}
-			case "tbl":
-				if depth == 1 {
-					out = append(out, tableMarkdown(table))
-				}
-				depth--
-			}
+			r.endElement(t)
 		}
 	}
-	return strings.Join(out, "\n\n") + "\n", nil
+	return strings.Join(r.out, "\n\n") + "\n", nil
+}
+
+func (r *bodyReader) startElement(t xml.StartElement) {
+	if r.startTableElement(t.Name.Local) || r.startRunElement(t) {
+		return
+	}
+	switch t.Name.Local {
+	case "p":
+		r.p = &readPara{}
+	case "pStyle":
+		if r.p != nil {
+			r.p.style = attr(t, "val")
+		}
+	case "numPr":
+		if r.p != nil {
+			r.p.list = true
+		}
+	case "hyperlink":
+		r.startHyperlink(t)
+	}
+}
+
+func (r *bodyReader) startTableElement(name string) bool {
+	switch name {
+	case "tbl":
+		r.depth++
+		if r.depth == 1 {
+			r.table = nil
+		}
+	case "tr":
+		if r.depth == 1 {
+			r.row = nil
+		}
+	case "tc":
+		if r.depth == 1 {
+			r.cell = nil
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (r *bodyReader) startRunElement(t xml.StartElement) bool {
+	switch t.Name.Local {
+	case "r":
+		r.bold, r.italic = false, false
+	case "b":
+		r.bold = isToggleOn(t)
+	case "i":
+		r.italic = isToggleOn(t)
+	case "t":
+		r.inText = true
+	case "br":
+		r.writePara("  \n")
+	case "tab":
+		r.writePara("\t")
+	default:
+		return false
+	}
+	return true
+}
+
+func isToggleOn(t xml.StartElement) bool {
+	v := attr(t, "val")
+	return v != "0" && v != "false"
+}
+
+func (r *bodyReader) writePara(s string) {
+	if r.p != nil {
+		r.p.text.WriteString(s)
+	}
+}
+
+func (r *bodyReader) startHyperlink(t xml.StartElement) {
+	id := attr(t, "id")
+	if id == "" || r.rels == nil {
+		return
+	}
+	if tgt := r.rels[id]; tgt != "" {
+		r.inHyperlink = true
+		r.linkTarget = tgt
+		r.linkText.Reset()
+	}
+}
+
+func (r *bodyReader) charData(t xml.CharData) {
+	if !r.inText || r.p == nil {
+		return
+	}
+	s := formatRun(string(t), r.bold, r.italic)
+	if r.inHyperlink {
+		r.linkText.WriteString(s)
+	} else {
+		r.p.text.WriteString(s)
+	}
+}
+
+func formatRun(s string, bold, italic bool) string {
+	if strings.TrimSpace(s) == "" {
+		return s
+	}
+	switch {
+	case bold && italic:
+		return "***" + s + "***"
+	case bold:
+		return "**" + s + "**"
+	case italic:
+		return "*" + s + "*"
+	}
+	return s
+}
+
+func (r *bodyReader) endElement(t xml.EndElement) {
+	switch t.Name.Local {
+	case "hyperlink":
+		r.endHyperlink()
+	case "t":
+		r.inText = false
+	case "p":
+		r.endParagraph()
+	case "tc":
+		if r.depth == 1 {
+			r.row = append(r.row, strings.Join(r.cell, " "))
+		}
+	case "tr":
+		if r.depth == 1 {
+			r.table = append(r.table, r.row)
+		}
+	case "tbl":
+		if r.depth == 1 {
+			r.out = append(r.out, tableMarkdown(r.table))
+		}
+		r.depth--
+	}
+}
+
+func (r *bodyReader) endHyperlink() {
+	if !r.inHyperlink {
+		return
+	}
+	if r.p != nil {
+		txt := strings.TrimSpace(r.linkText.String())
+		if txt != "" && r.linkTarget != "" {
+			r.p.text.WriteString("[" + txt + "](" + r.linkTarget + ")")
+		} else {
+			r.p.text.WriteString(r.linkText.String())
+		}
+	}
+	r.inHyperlink = false
+	r.linkTarget = ""
+	r.linkText.Reset()
+}
+
+func (r *bodyReader) endParagraph() {
+	if r.p == nil {
+		return
+	}
+	line := paraMarkdown(r.p)
+	if r.depth > 0 {
+		r.cell = append(r.cell, strings.TrimSpace(r.p.text.String()))
+	} else if line != "" {
+		r.out = append(r.out, line)
+	}
+	r.p = nil
 }
 
 func paraMarkdown(p *readPara) string {

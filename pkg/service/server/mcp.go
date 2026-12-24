@@ -87,45 +87,61 @@ func (h configService) ListMCPServerConfigs(_ context.Context, r req[pb.ListMCPS
 	if err != nil {
 		return nil, invalid(err)
 	}
-	out := &pb.ListMCPServerConfigsResponse{Path: path}
 	if dir == "" {
+		out := &pb.ListMCPServerConfigsResponse{Path: path}
 		for _, s := range global {
 			s.Scope = config.MCPScopeGlobal
 			out.Servers = append(out.Servers, mcpConfigMsg(s))
 		}
 		return ok(out)
 	}
-	// A workspace's: every server it runs, as the merge has them (the
-	// global ones it turned off marked so, those its own stand in for
-	// left out), then its project's, which run once the project's
-	// settings are trusted.
-	cfg, err := config.LoadWorkspace(h.s.configDir, dir)
+	out, err := workspaceMCPConfigs(h.s.configDir, dir)
 	if err != nil {
 		return nil, invalid(err)
 	}
-	if _, _, out.Path, err = config.ScopeMCP(h.s.configDir, dir); err != nil {
-		return nil, invalid(err)
+	return ok(out)
+}
+
+// workspaceMCPConfigs returns every MCP server a workspace runs (global and
+// workspace-scoped from the merged config) followed by its pending project
+// servers, which run once the project's settings are trusted.
+func workspaceMCPConfigs(configDir, dir string) (*pb.ListMCPServerConfigsResponse, error) {
+	cfg, err := config.LoadWorkspace(configDir, dir)
+	if err != nil {
+		return nil, err
 	}
+	_, _, path, err := config.ScopeMCP(configDir, dir)
+	if err != nil {
+		return nil, err
+	}
+	out := &pb.ListMCPServerConfigsResponse{Path: path}
 	for _, s := range cfg.MCP.Servers {
 		if s.Scope == config.MCPScopeGlobal || s.Scope == config.MCPScopeWorkspace {
 			out.Servers = append(out.Servers, mcpConfigMsg(s))
 		}
 	}
-	if cfg.Project != nil {
-		for _, it := range cfg.Project.Pending {
-			if it.Kind != config.ProjectMCP {
-				continue
-			}
-			m := &pb.MCPServerConfig{Name: it.Key, Scope: config.MCPScopeProject}
-			if strings.HasPrefix(it.Value, "http://") || strings.HasPrefix(it.Value, "https://") {
-				m.Url = it.Value
-			} else {
-				m.Command = it.Value
-			}
-			out.Servers = append(out.Servers, m)
-		}
+	out.Servers = append(out.Servers, pendingProjectMCPConfigs(cfg.Project)...)
+	return out, nil
+}
+
+func pendingProjectMCPConfigs(proj *config.Project) []*pb.MCPServerConfig {
+	if proj == nil {
+		return nil
 	}
-	return ok(out)
+	var out []*pb.MCPServerConfig
+	for _, it := range proj.Pending {
+		if it.Kind != config.ProjectMCP {
+			continue
+		}
+		m := &pb.MCPServerConfig{Name: it.Key, Scope: config.MCPScopeProject}
+		if strings.HasPrefix(it.Value, "http://") || strings.HasPrefix(it.Value, "https://") {
+			m.Url = it.Value
+		} else {
+			m.Command = it.Value
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func (h configService) SaveMCPServer(ctx context.Context, r req[pb.SaveMCPServerRequest]) (*connect.Response[pb.SaveMCPServerResponse], error) {

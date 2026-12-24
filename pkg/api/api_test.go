@@ -135,3 +135,44 @@ func TestLooser(t *testing.T) {
 		})
 	}
 }
+
+func TestListedModelRef(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider string
+		model    ListedModel
+		want     string
+	}{
+		{name: "gemini model", provider: "gemini", model: ListedModel{ID: "gemini-2.5-pro"}, want: "gemini/gemini-2.5-pro"},
+		{name: "ollama model", provider: "ollama", model: ListedModel{ID: "qwen3:32b"}, want: "ollama/qwen3:32b"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.model.Ref(tc.provider))
+		})
+	}
+}
+
+func TestChoicesContext(t *testing.T) {
+	sample := []Choice{
+		{Label: "SQLite", Summary: "Local file DB", Details: "Zero setup", Why: "Fastest start"},
+		{Label: "Postgres", Summary: "Server DB", Details: "Scales well", Why: "Team use"},
+	}
+	tests := []struct {
+		name        string
+		ctx         context.Context
+		wantChoices []Choice
+		wantOrder   string
+	}{
+		{name: "plain context", ctx: context.Background(), wantChoices: nil, wantOrder: ""},
+		{name: "empty choices returns unchanged", ctx: WithChoices(context.Background(), nil, "ignored"), wantChoices: nil, wantOrder: ""},
+		{name: "populated choices", ctx: WithChoices(context.Background(), sample, "recommended"), wantChoices: sample, wantOrder: "recommended"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotChoices, gotOrder := ChoicesOf(tc.ctx)
+			assert.Equal(t, tc.wantChoices, gotChoices)
+			assert.Equal(t, tc.wantOrder, gotOrder)
+		})
+	}
+}

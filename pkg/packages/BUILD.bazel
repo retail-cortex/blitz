@@ -5,7 +5,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "packages",
-    srcs = ["packages.go"],
+    srcs = [
+        "add.go",
+        "packages.go",
+    ],
     importpath = "github.com/retail-cortex/blitz/pkg/packages",
     visibility = ["//visibility:public"],
     deps = [

@@ -43,20 +43,8 @@ func writeTestLedger(t *testing.T, storageDir, id, workspace string, calls []api
 	}
 }
 
-func TestAggregateUsageWindowsAndMetrics(t *testing.T) {
-	storageDir := t.TempDir()
-	c, _ := serve(t, func(cfg *config.Config) {
-		cfg.Session.StorageDir = storageDir
-	})
-
-	fixedNow := time.Date(2026, 12, 11, 18, 0, 0, 0, time.UTC)
-	origNow := timeNow
-	timeNow = func() time.Time { return fixedNow }
-	t.Cleanup(func() { timeNow = origNow })
-
-	wsA, _ := filepath.EvalSymlinks(t.TempDir())
-	wsB, _ := filepath.EvalSymlinks(t.TempDir())
-
+func seedAggregateUsageLedgers(t *testing.T, storageDir string, fixedNow time.Time, wsA, wsB string) {
+	t.Helper()
 	haikuPrice := &api.Price{Input: 1.0, CachedInput: 0.1, CacheWrite: 1.25, Output: 5.0}
 	opusPrice := &api.Price{Input: 5.0, CachedInput: 0.5, CacheWrite: 6.25, Output: 25.0}
 
@@ -127,6 +115,44 @@ func TestAggregateUsageWindowsAndMetrics(t *testing.T) {
 			Usage:   api.Usage{Calls: 1, Input: 500_000, Output: 50_000, CostUSD: 0.75, Priced: true},
 		},
 	})
+}
+
+func assertAggregateUsage7dMetrics(t *testing.T, ctx context.Context, sessions pb.SessionServiceClient, wsA string) {
+	t.Helper()
+	// Verify 7d metrics on wsA: cache hit rate, cache savings, and tiering savings.
+	resp7d, err := sessions.AggregateUsage(ctx, connect.NewRequest(&pb.AggregateUsageRequest{
+		Workspace: wsA,
+		Window:    "7d",
+	}))
+	require.NoError(t, err)
+	m := resp7d.Msg
+	assert.InDelta(t, 3.05, m.Total.CostUsd, 1e-6)
+	assert.InDelta(t, 500_000.0/1_200_000.0, m.CacheHitRate, 1e-6)
+	// Cached 500k tokens on Haiku saved (1.0 - 0.1) * 0.5 = $0.45.
+	assert.InDelta(t, 0.45, m.CacheSavingsUsd, 1e-6)
+	// Frontier baseline is Opus: Haiku call (500k uncached, 500k cached, 100k output) on Opus =
+	// (500k*5 + 500k*0.5 + 100k*25)/1e6 = $5.25 vs actual $1.05 -> $4.20 saved!
+	assert.Equal(t, "claude-opus-5-5", m.FrontierModel)
+	assert.InDelta(t, 7.25, m.FrontierBaselineUsd, 1e-6)
+	assert.InDelta(t, 4.20, m.TierSavingsUsd, 1e-6)
+	assert.Len(t, m.ByModel, 2)
+	assert.Len(t, m.ByPurpose, 2)
+}
+
+func TestAggregateUsageWindowsAndMetrics(t *testing.T) {
+	storageDir := t.TempDir()
+	c, _ := serve(t, func(cfg *config.Config) {
+		cfg.Session.StorageDir = storageDir
+	})
+
+	fixedNow := time.Date(2026, 12, 11, 18, 0, 0, 0, time.UTC)
+	origNow := timeNow
+	timeNow = func() time.Time { return fixedNow }
+	t.Cleanup(func() { timeNow = origNow })
+
+	wsA, _ := filepath.EvalSymlinks(t.TempDir())
+	wsB, _ := filepath.EvalSymlinks(t.TempDir())
+	seedAggregateUsageLedgers(t, storageDir, fixedNow, wsA, wsB)
 
 	ctx := context.Background()
 
@@ -158,24 +184,7 @@ func TestAggregateUsageWindowsAndMetrics(t *testing.T) {
 		})
 	}
 
-	// Verify 7d metrics on wsA: cache hit rate, cache savings, and tiering savings.
-	resp7d, err := c.sessions.AggregateUsage(ctx, connect.NewRequest(&pb.AggregateUsageRequest{
-		Workspace: wsA,
-		Window:    "7d",
-	}))
-	require.NoError(t, err)
-	m := resp7d.Msg
-	assert.InDelta(t, 3.05, m.Total.CostUsd, 1e-6)
-	assert.InDelta(t, 500_000.0/1_200_000.0, m.CacheHitRate, 1e-6)
-	// Cached 500k tokens on Haiku saved (1.0 - 0.1) * 0.5 = $0.45.
-	assert.InDelta(t, 0.45, m.CacheSavingsUsd, 1e-6)
-	// Frontier baseline is Opus: Haiku call (500k uncached, 500k cached, 100k output) on Opus =
-	// (500k*5 + 500k*0.5 + 100k*25)/1e6 = $5.25 vs actual $1.05 -> $4.20 saved!
-	assert.Equal(t, "claude-opus-5-5", m.FrontierModel)
-	assert.InDelta(t, 7.25, m.FrontierBaselineUsd, 1e-6)
-	assert.InDelta(t, 4.20, m.TierSavingsUsd, 1e-6)
-	assert.Len(t, m.ByModel, 2)
-	assert.Len(t, m.ByPurpose, 2)
+	assertAggregateUsage7dMetrics(t, ctx, c.sessions, wsA)
 
 	// All workspaces (24h) includes wsA and wsB.
 	respAll, err := c.sessions.AggregateUsage(ctx, connect.NewRequest(&pb.AggregateUsageRequest{
