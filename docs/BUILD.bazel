@@ -258,6 +258,7 @@ go_library(
         "content/guide/self-improvement.md",
         "content/releases/blitz-1.7.0.md",
         "content/releases/blitz-1.7.1.md",
+        "content/releases/blitz-1.8.0.md",
     ],
     importpath = "github.com/retail-cortex/blitz/docs",
     visibility = ["//visibility:public"],
