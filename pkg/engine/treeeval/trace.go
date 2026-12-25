@@ -62,7 +62,7 @@ func (tr Trace) Authors() []string {
 		add(c.Author)
 	}
 	if len(tr.RootReplies) > 0 && len(out) == 0 {
-		add("blitz")
+		add("conductor")
 	}
 	for _, a := range slices.Sorted(maps.Keys(tr.SubReplies)) {
 		add(a)
@@ -84,7 +84,7 @@ func (tr Trace) DelegatedTo() []string {
 		if c.Tool == "invoke_agent" || c.Tool == "transfer_to_agent" {
 			add(strArg(c.Args, "agent_name"))
 		}
-		if c.Subagent || (c.Author != "" && c.Author != "blitz" && c.Author != "user") {
+		if c.Subagent || (c.Author != "" && c.Author != "conductor" && c.Author != "user") {
 			add(c.Author)
 		}
 	}

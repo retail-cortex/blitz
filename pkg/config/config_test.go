@@ -15,7 +15,7 @@ import (
 
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
-	assert.Equal(t, "blitz", cfg.Blitz.DefaultAgent, "expected 'blitz', got '%s'", cfg.Blitz.DefaultAgent)
+	assert.Equal(t, "conductor", cfg.Blitz.DefaultAgent, "expected 'conductor', got '%s'", cfg.Blitz.DefaultAgent)
 	assert.Equal(t, string(AgencyHigh), cfg.Blitz.AgencyLevel, "expected 'high', got '%s'", cfg.Blitz.AgencyLevel)
 	assert.True(t, cfg.Skills.Enabled, "expected skills enabled by default")
 }
@@ -24,7 +24,7 @@ func TestModenvLoad(t *testing.T) {
 	tmpDir := t.TempDir()
 	tomlContent := `
 [blitz]
-default_agent = "helios"
+default_agent = "fabricator"
 agency_level = "extreme"
 
 [llm]
@@ -40,7 +40,7 @@ model = "gpt-4o"
 	cfg, err := Load(tmpDir)
 	require.NoError(t, err, "Load returned unexpected error")
 
-	assert.Equal(t, "helios", cfg.Blitz.DefaultAgent, "expected 'helios', got '%s'", cfg.Blitz.DefaultAgent)
+	assert.Equal(t, "fabricator", cfg.Blitz.DefaultAgent, "expected 'fabricator', got '%s'", cfg.Blitz.DefaultAgent)
 	assert.Equal(t, "extreme", cfg.Blitz.AgencyLevel, "expected 'extreme', got '%s'", cfg.Blitz.AgencyLevel)
 	assert.Equal(t, "test-openai-key", cfg.LLM.OpenAI.APIKey, "expected 'test-openai-key', got '%s'", cfg.LLM.OpenAI.APIKey)
 }
@@ -125,7 +125,7 @@ func TestLoadWithoutAnyConfig(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cfg, err := Load("")
 	require.NoError(t, err, "Load")
-	assert.Equal(t, "blitz", cfg.Blitz.DefaultAgent, "expected defaults, got %q", cfg.Blitz.DefaultAgent)
+	assert.Equal(t, "conductor", cfg.Blitz.DefaultAgent, "expected defaults, got %q", cfg.Blitz.DefaultAgent)
 }
 
 func TestExpandHome(t *testing.T) {
@@ -306,7 +306,7 @@ func TestCountsUsage(t *testing.T) {
 		want       bool
 	}{
 		{"no settings", "", true},
-		{"settings without it", "[blitz]\ndefault_agent = \"blitz\"\n", true},
+		{"settings without it", "[blitz]\ndefault_agent = \"conductor\"\n", true},
 		{"switched off", "[usage]\ncount = false\n", false},
 		{"settings it can't read", "[usage\n", false},
 	} {
@@ -328,7 +328,7 @@ func TestNetworkCAFile(t *testing.T) {
 	home := t.TempDir()
 	for _, tc := range []struct{ name, file, want string }{
 		{"no settings", "", ""},
-		{"none set", "[blitz]\ndefault_agent = \"blitz\"\n", ""},
+		{"none set", "[blitz]\ndefault_agent = \"conductor\"\n", ""},
 		{"set", "[network]\nca_file = \"~/corp.pem\"\n", filepath.Join(home, "corp.pem")},
 		{"settings it can't read", "[network\n", ""},
 	} {

@@ -5,7 +5,7 @@ tags: [sql, databases, migrations, connectors, query, testing, development]
 version: "2.2.0"
 author: "Blitz"
 category: development
-agents: [blitz, coder, qa, helios, model-judge]
+agents: [conductor, architect, sentinel, fabricator, arbiter]
 trigger_phrases:
   - write sql
   - add a database migration

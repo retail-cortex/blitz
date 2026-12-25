@@ -112,6 +112,9 @@ type Prefs struct {
 	// ("" for the system's): one computer's, so the window's, not the
 	// settings file's (spec_063_voice VOX-04).
 	VoiceMic string `json:"voice_mic,omitempty"`
+	// PaneOrder is the horizontal left-to-right order of the three top-level
+	// workspace frames ("files", "content", "chat") (Implements: DESK-14).
+	PaneOrder []string `json:"pane_order"`
 }
 
 // maxFontName caps the terminal font's name.
@@ -145,7 +148,35 @@ const maxRecent = 20
 var (
 	lightThemes = []string{"blitz", "one-light"}
 	darkThemes  = []string{"blitz", "one-dark-pro"}
+	// defaultPaneOrder is the default horizontal left-to-right frame order (Implements: DESK-14).
+	defaultPaneOrder = []string{"files", "content", "chat"}
 )
+
+// normalizePaneOrder returns a fresh 3-element permutation of
+// {"files", "content", "chat"}, resetting invalid values to defaultPaneOrder
+// (Implements: DESK-14).
+func normalizePaneOrder(in []string) []string {
+	if len(in) != len(defaultPaneOrder) {
+		return slices.Clone(defaultPaneOrder)
+	}
+	var hasFiles, hasContent, hasChat bool
+	for _, pane := range in {
+		switch pane {
+		case "files":
+			hasFiles = true
+		case "content":
+			hasContent = true
+		case "chat":
+			hasChat = true
+		default:
+			return slices.Clone(defaultPaneOrder)
+		}
+	}
+	if !hasFiles || !hasContent || !hasChat {
+		return slices.Clone(defaultPaneOrder)
+	}
+	return slices.Clone(in)
+}
 
 // normalizeChoice resets *v to def unless *v is one of allowed.
 func normalizeChoice(v *string, def string, allowed ...string) {
@@ -184,6 +215,7 @@ func (p *Prefs) normalizeChoices() {
 	normalizeChoice(&p.FilesSort, "folders", "mixed", "type")
 	normalizeChoice(&p.FilesCompact, "on", "off")
 	normalizeChoice(&p.FilesFollow, "on", "off")
+	p.PaneOrder = normalizePaneOrder(p.PaneOrder)
 }
 
 func (p *Prefs) normalizeBounds() {

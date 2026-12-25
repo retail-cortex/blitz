@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/api"
@@ -83,6 +84,9 @@ type Registry struct {
 	mediaMu    sync.RWMutex
 	mediaCheck MediaCheck   // nil: every supported type
 	lsp        *lsp.Manager // language servers (nil: none configured)
+	// toolchainCfg holds an immutable snapshot of cfg.Dir and cfg.Toolchain for
+	// live LSP binary resolution and child env construction (Implements: ENV-02, ENV-04).
+	toolchainCfg atomic.Pointer[config.Config]
 
 	notesMu   sync.Mutex
 	notes     NoteSaver           // nil: notes off
@@ -501,6 +505,7 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		policy:          policy,
 		exec:            env,
 	}
+	r.setToolchainConfig(cfg)
 	r.hooks.SetRules(rules)
 	policy.SetRules(rules)
 
@@ -715,7 +720,8 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 	}
 
 	if servers := lspServers(cfg); len(servers) > 0 {
-		r.lsp = lsp.NewManager(ws.Dir(), servers, lspLauncher(env))
+		r.lsp = lsp.NewManager(ws.Dir(), servers, lspLauncherWithConfig(env, ws.Dir(), r.toolchainConfig))
+		r.lsp.SetResolver(lspResolver(ws.Dir(), r.toolchainConfig))
 		if r.tools["lsp"], err = NewLSPTool(ws, r.lsp); err != nil {
 			r.Close()
 			return nil, fmt.Errorf("failed to create the lsp tool: %w", err)
@@ -889,9 +895,26 @@ func (r *Registry) LSP() *lsp.Manager { return r.lsp }
 // were at the start: they start when the workspace opens again.
 var ErrLSPNeedsRestart = errors.New("language servers were added where none were configured; they start when the workspace opens again")
 
+func (r *Registry) setToolchainConfig(cfg *config.Config) {
+	if cfg == nil {
+		r.toolchainCfg.Store(nil)
+		return
+	}
+	snap := &config.Config{
+		Dir:       cfg.Dir,
+		Toolchain: cfg.Toolchain.Merge(config.ToolchainConfig{}),
+	}
+	r.toolchainCfg.Store(snap)
+}
+
+func (r *Registry) toolchainConfig() *config.Config {
+	return r.toolchainCfg.Load()
+}
+
 // ReloadLSP applies cfg's language servers (the settings changed):
 // changed ones start again as configured on their next request.
 func (r *Registry) ReloadLSP(cfg *config.Config) error {
+	r.setToolchainConfig(cfg)
 	servers := lspServers(cfg)
 	if r.lsp == nil {
 		if len(servers) > 0 {

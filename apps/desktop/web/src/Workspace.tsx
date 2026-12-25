@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SandboxNotice } from "./SandboxNotice";
 import { useOnConfigChanged, useWorkspaceSettings } from "./workspaceSettings";
 import { mdiCodeBraces, mdiMagnify, mdiFileTreeOutline, mdiMessageTextOutline } from "@mdi/js";
@@ -12,7 +12,8 @@ import { CommitDialog } from "./CommitDialog";
 import { Conversation } from "./Conversation";
 import { changesAfter, filesTouchedEvent, goToFile, historyEvent, openFileEvent, openSiftConfigEvent, openTerminalEvent, openWebEvent, revealInTreeEvent, takePendingView, viewEvent, type HistoryDetail, type OpenFileDetail, type OpenSiftConfigDetail, type OpenTerminalDetail, type OpenWebDetail, type ViewDetail } from "./events";
 import { HistoryDrawer } from "./files/HistoryDrawer";
-import { EditorPane } from "./files/EditorPane"; // .agents/specs/007 DESK-02
+import { EditorSplitView } from "./files/EditorSplitView"; // .agents/specs/007 DESK-02, DESK-14
+import type { SplitDirection } from "./files/editorGroups";
 import { FilesShelf } from "./files/FilesShelf";
 import { FileLinksProvider } from "./files/links";
 import { filterNonNestedRoots, normalizeSlash, type ExternalRootInfo } from "./files/roots";
@@ -21,6 +22,7 @@ import { useEditor } from "./files/useEditor";
 import { useScratchController } from "./files/useScratchController";
 import { renderMarkdown } from "./files/languageUi";
 import { workspaceColor } from "./palette";
+import { filesLeading, resizeEdgeFor, type PaneId } from "./paneLayout";
 import { displayName, type WorkspacePrefs } from "./prefs";
 import { waiting } from "./project";
 import { ProjectDialog } from "./ProjectDialog";
@@ -230,6 +232,12 @@ export function Workspace({
     setModal(null);
   }, []);
 
+  const openTo = useCallback((path: string, direction: SplitDirection, line?: number, column?: number, find?: string[]) => {
+    editorRef.current.openTo(path, direction, line, column, find);
+    setWide((w) => (w === "chat" ? "" : w));
+    setModal(null);
+  }, []);
+
   const showEditor = useCallback(() => {
     setWide((w) => (w === "chat" ? "" : w));
     setModal(null);
@@ -353,6 +361,11 @@ export function Workspace({
   const editorWide = wide === "editor" && editor.tabs.length > 0;
   const toggleWide = (pane: "chat" | "editor") => setWide((w) => (w === pane ? "" : pane));
   const chatCenter = editor.tabs.length === 0 || chatWide;
+  // Horizontal top-level frame arrangement (Implements: DESK-14).
+  const flexPane: PaneId = chatCenter ? "chat" : "content";
+  const filesEdge = resizeEdgeFor(prefs.pane_order, "files", flexPane);
+  const chatEdge = resizeEdgeFor(prefs.pane_order, "chat", flexPane);
+  const isFilesLeading = filesLeading(prefs.pane_order);
   const revealInTree = (path: string) => {
     if (!prefs.files) update((p) => ({ ...p, files: true }));
     setReveal({ path });
@@ -360,30 +373,33 @@ export function Workspace({
   const revealRef = useRef(revealInTree);
   revealRef.current = revealInTree;
 
-  // The menus start at the center panel's left edge (the editor's, or the
-  // chat's at center stage), following the Files shelf as it opens,
-  // closes or is resized; the brand takes the room before it.
+  // When the Files frame leads on the left, align the menu bar with its right
+  // edge; otherwise let the brand take its natural width (Implements: DESK-14).
   const bodyRef = useRef<HTMLDivElement>(null);
   const [lead, setLead] = useState(0);
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body || !visible) return;
+    if (!isFilesLeading) {
+      setLead(0);
+      return;
+    }
     const measure = () => {
-      const center = body.querySelector<HTMLElement>(":scope > .workspace-center:not([hidden]), :scope > .chat-panel.center");
-      if (center) setLead(Math.round(center.getBoundingClientRect().left));
+      const filesEl = body.querySelector<HTMLElement>(":scope > .files-shelf, :scope > .files-rail:not(.pane-rail)");
+      setLead(filesEl ? Math.round(filesEl.getBoundingClientRect().right) : 0);
     };
     measure();
     const seen = new ResizeObserver(measure);
     seen.observe(body);
     for (const el of Array.from(body.children)) seen.observe(el);
     return () => seen.disconnect();
-  }, [visible, chatCenter, prefs.files]);
+  }, [visible, chatCenter, prefs.files, isFilesLeading, prefs.pane_order]);
 
   const name = displayName(ws);
   return (
     <section className="workspace" hidden={!visible} aria-label={name} style={{ ["--ws-color" as string]: workspaceColor(ws.color, theme) }}>
       <header className="topbar drag-region">
-        <div className={`topbar-lead ${lead > 0 && lead < 180 ? "narrow" : ""}`} style={lead > 0 ? { width: lead } : undefined}>
+        <div className={`topbar-lead ${lead === 0 ? "auto" : lead < 180 ? "narrow" : ""}`} style={lead > 0 ? { width: lead } : undefined}>
           <Brand />
         </div>
         <MenuBar
@@ -404,85 +420,123 @@ export function Workspace({
       </header>
       {settingsReason === "SANDBOX_UNAVAILABLE" && <SandboxNotice error={settingsError} onFixed={refreshSettings} />}
       <div className="workspace-body" ref={bodyRef}>
-        {prefs.files ? (
-          <FilesShelf
-            key={effectiveDir}
-            dir={effectiveDir}
-            readOnly={settings?.readOnly ?? ""}
-            width={filesWidth}
-            onResize={(w) => update((p) => ({ ...p, files_width: w }))}
-            showHidden={prefs.show_hidden}
-            onToggleHidden={() => update((p) => ({ ...p, show_hidden: !p.show_hidden }))}
-            onCommit={() => setModal({ kind: "commit" })}
-            onTerminal={(folder) => void newTerminal(effectiveDir, folder).catch((e: unknown) => snack(message(e), { error: true }))}
-            active={editor.active}
-            refresh={touched}
-            poll={tick}
-            reveal={reveal}
-            onOpen={open}
-            onMoved={editor.moved}
-            onChanged={() => setTouched((n) => n + 1)}
-            onDiskChange={() => void editorRef.current.check()}
-            onExternalRoots={setExternalRoots}
-            scratches={scratchCtrl.scratches}
-            onNewScratch={scratchCtrl.openNewPicker}
-            onChangeScratchType={scratchCtrl.openChangeTypeForEntry}
-            onPromoteScratchDialog={scratchCtrl.openPromoteForEntry}
-            onAttachScratch={scratchCtrl.attachEntry}
-            onDropPromoteScratch={scratchCtrl.dropPromote}
-            onMovedScratch={(from, to) => void editorRef.current.movedScratch(from, to)}
-            onClose={() => update((p) => ({ ...p, files: false }))}
-          />
-        ) : (
-          <nav className="files-rail" aria-label={t("desktop.files.title")}>
-            <IconButton icon={mdiFileTreeOutline} label={t("desktop.files.show")} onClick={() => update((p) => ({ ...p, files: true }))} />
-            <IconButton icon={mdiMagnify} label={t("desktop.files.go_to")} onClick={() => goToFile({ dir: effectiveDir })} />
-          </nav>
-        )}
-        {/* With no file open, the chat takes the middle (center stage). */}
-        {editor.tabs.length > 0 && (
-          <div className="workspace-center" hidden={chatWide}>
-            <EditorPane
-              model={editor}
-              externalRoots={externalRoots}
-              onReveal={revealInTree}
-              onCursor={(cursor) => publishStatus(dir, { cursor })}
-              expand={{ expanded: editorWide, toggle: () => toggleWide("editor") }}
-              onChangeScratchType={scratchCtrl.openChangeTypeForTab}
-              onPromoteScratch={scratchCtrl.openPromoteForTab}
-              readOnlyWorkspace={Boolean(settings?.readOnly)}
-            />
-          </div>
-        )}
-        {chatWide && <PaneRail side="left" icon={mdiCodeBraces} name={t("desktop.pane.editor")} label={t("desktop.pane.show_editor", { n: editor.tabs.length })} badge={editor.tabs.length} onShow={() => setWide("")} />}
-        {editorWide && <PaneRail side="right" icon={mdiMessageTextOutline} name={t("desktop.pane.chat")} label={t("desktop.pane.show_chat")} waiting={!!activity[dir]?.waiting} onShow={() => setWide("")} />}
-        <aside hidden={editorWide} className={`chat-panel ${chatCenter ? "center" : ""}`} style={chatCenter ? undefined : { width: effectiveChatWidth }} aria-label={t("desktop.view.chat")}>
-          {!chatCenter && (
-            <ResizeHandle
-              width={effectiveChatWidth}
-              edge="left"
-              min={320 + pinnedWidth}
-              max={() => chatMax(window.innerWidth)}
-              label={t("desktop.chat.resize")}
-              onResize={(w) => update((p) => ({ ...p, chat_width: Math.max(320, w - pinnedWidth) }))}
-            />
-          )}
-          <FileLinksProvider dir={effectiveDir} refresh={touched + tick} externalRoots={externalRoots}>
-            <Conversation
-              dir={dir}
-              name={name}
-              visible={visible}
-              settings={settings}
-              modelProblem={modelProblem}
-              projectWaiting={reviewing ? 0 : waiting(project)} // the dialog says it while it's open
-              onReviewProject={() => setReviewing(true)}
-              onSettingsChanged={refreshSettings}
-              onOpenView={showView}
-              onActiveSessionChange={setActiveSession}
-              expand={editor.tabs.length > 0 ? { expanded: chatWide, toggle: () => toggleWide("chat") } : undefined}
-            />
-          </FileLinksProvider>
-        </aside>
+        {prefs.pane_order.map((pane) => {
+          if (pane === "files") {
+            return (
+              <Fragment key={pane}>
+                {prefs.files ? (
+                  <FilesShelf
+                    key={effectiveDir}
+                    dir={effectiveDir}
+                    edge={filesEdge}
+                    readOnly={settings?.readOnly ?? ""}
+                    width={filesWidth}
+                    onResize={(w) => update((p) => ({ ...p, files_width: w }))}
+                    showHidden={prefs.show_hidden}
+                    onToggleHidden={() => update((p) => ({ ...p, show_hidden: !p.show_hidden }))}
+                    onCommit={() => setModal({ kind: "commit" })}
+                    onTerminal={(folder) => void newTerminal(effectiveDir, folder).catch((e: unknown) => snack(message(e), { error: true }))}
+                    active={editor.active}
+                    refresh={touched}
+                    poll={tick}
+                    reveal={reveal}
+                    onOpen={open}
+                    onOpenTo={openTo}
+                    onMoved={editor.moved}
+                    onChanged={() => setTouched((n) => n + 1)}
+                    onDiskChange={() => void editorRef.current.check()}
+                    onExternalRoots={setExternalRoots}
+                    scratches={scratchCtrl.scratches}
+                    onNewScratch={scratchCtrl.openNewPicker}
+                    onChangeScratchType={scratchCtrl.openChangeTypeForEntry}
+                    onPromoteScratchDialog={scratchCtrl.openPromoteForEntry}
+                    onAttachScratch={scratchCtrl.attachEntry}
+                    onDropPromoteScratch={scratchCtrl.dropPromote}
+                    onMovedScratch={(from, to) => void editorRef.current.movedScratch(from, to)}
+                    onClose={() => update((p) => ({ ...p, files: false }))}
+                  />
+                ) : (
+                  <nav className="files-rail" aria-label={t("desktop.files.title")}>
+                    <IconButton icon={mdiFileTreeOutline} label={t("desktop.files.show")} onClick={() => update((p) => ({ ...p, files: true }))} />
+                    <IconButton icon={mdiMagnify} label={t("desktop.files.go_to")} onClick={() => goToFile({ dir: effectiveDir })} />
+                  </nav>
+                )}
+              </Fragment>
+            );
+          }
+          if (pane === "content") {
+            return (
+              <Fragment key={pane}>
+                {/* With no file open, the chat takes the middle (center stage). */}
+                {editor.tabs.length > 0 && (
+                  <div className="workspace-center" hidden={chatWide}>
+                    <EditorSplitView
+                      model={editor}
+                      externalRoots={externalRoots}
+                      onReveal={revealInTree}
+                      onCursor={(cursor) => publishStatus(dir, { cursor })}
+                      expand={{ expanded: editorWide, toggle: () => toggleWide("editor") }}
+                      onChangeScratchType={scratchCtrl.openChangeTypeForTab}
+                      onPromoteScratch={scratchCtrl.openPromoteForTab}
+                      readOnlyWorkspace={Boolean(settings?.readOnly)}
+                    />
+                  </div>
+                )}
+                {chatWide && (
+                  <PaneRail
+                    side={resizeEdgeFor(prefs.pane_order, "content", "chat") === "right" ? "left" : "right"}
+                    icon={mdiCodeBraces}
+                    name={t("desktop.pane.editor")}
+                    label={t("desktop.pane.show_editor", { n: editor.tabs.length })}
+                    badge={editor.tabs.length}
+                    onShow={() => setWide("")}
+                  />
+                )}
+              </Fragment>
+            );
+          }
+          return (
+            <Fragment key={pane}>
+              {editorWide && (
+                <PaneRail
+                  side={chatEdge === "right" ? "left" : "right"}
+                  icon={mdiMessageTextOutline}
+                  name={t("desktop.pane.chat")}
+                  label={t("desktop.pane.show_chat")}
+                  waiting={!!activity[dir]?.waiting}
+                  onShow={() => setWide("")}
+                />
+              )}
+              <aside hidden={editorWide} className={`chat-panel ${chatCenter ? "center" : ""}`} style={chatCenter ? undefined : { width: effectiveChatWidth }} aria-label={t("desktop.view.chat")}>
+                {!chatCenter && (
+                  <ResizeHandle
+                    width={effectiveChatWidth}
+                    edge={chatEdge}
+                    min={320 + pinnedWidth}
+                    max={() => chatMax(window.innerWidth)}
+                    label={t("desktop.chat.resize")}
+                    onResize={(w) => update((p) => ({ ...p, chat_width: Math.max(320, w - pinnedWidth) }))}
+                  />
+                )}
+                <FileLinksProvider dir={effectiveDir} refresh={touched + tick} externalRoots={externalRoots}>
+                  <Conversation
+                    dir={dir}
+                    name={name}
+                    visible={visible}
+                    settings={settings}
+                    modelProblem={modelProblem}
+                    projectWaiting={reviewing ? 0 : waiting(project)} // the dialog says it while it's open
+                    onReviewProject={() => setReviewing(true)}
+                    onSettingsChanged={refreshSettings}
+                    onOpenView={showView}
+                    onActiveSessionChange={setActiveSession}
+                    expand={editor.tabs.length > 0 ? { expanded: chatWide, toggle: () => toggleWide("chat") } : undefined}
+                  />
+                </FileLinksProvider>
+              </aside>
+            </Fragment>
+          );
+        })}
       </div>
       {visible && drawer?.kind === "history" && (
         <HistoryDrawer key={`${effectiveDir}#${drawer.path}#${drawer.folder}`} dir={effectiveDir} path={drawer.path} folder={drawer.folder} onClose={() => setDrawer(null)} onRestored={() => setTouched((n) => n + 1)} />

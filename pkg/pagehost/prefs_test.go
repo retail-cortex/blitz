@@ -39,6 +39,7 @@ func TestPrefsDefaults(t *testing.T) {
 	require.Equal(t, "on", p.FilesCompact)
 	require.Equal(t, "on", p.FilesFollow)
 	require.False(t, p.FilesNest)
+	require.Equal(t, []string{"files", "content", "chat"}, p.PaneOrder)
 	for name, tc := range map[string]struct{ sort, compact, follow, wantSort, wantCompact, wantFollow string }{
 		"chosen":  {"type", "off", "off", "type", "off", "off"},
 		"mixed":   {"mixed", "on", "on", "mixed", "on", "on"},
@@ -225,4 +226,69 @@ func TestPrefsUnwritable(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	_, err := s.Save(Prefs{})
 	assert.Error(t, err)
+}
+
+// TestPrefsPaneOrder verifies horizontal frame arrangement defaults, round-trip
+// persistence across all 6 valid permutations, and malformed input recovery
+// (Implements: DESK-14).
+func TestPrefsPaneOrder(t *testing.T) {
+	t.Parallel()
+	valid := []struct {
+		name  string
+		order []string
+	}{
+		{"files-content-chat", []string{"files", "content", "chat"}},
+		{"files-chat-content", []string{"files", "chat", "content"}},
+		{"content-files-chat", []string{"content", "files", "chat"}},
+		{"content-chat-files", []string{"content", "chat", "files"}},
+		{"chat-files-content", []string{"chat", "files", "content"}},
+		{"chat-content-files", []string{"chat", "content", "files"}},
+	}
+	for _, tc := range valid {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := NewPrefsStore(filepath.Join(t.TempDir(), "desktop.json"))
+			saved, err := s.Save(Prefs{PaneOrder: tc.order})
+			require.NoError(t, err)
+			assert.Equal(t, tc.order, saved.PaneOrder)
+			loaded, err := s.Load()
+			require.NoError(t, err)
+			assert.Equal(t, tc.order, loaded.PaneOrder)
+		})
+	}
+
+	invalid := []struct {
+		name string
+		in   []string
+	}{
+		{"nil", nil},
+		{"empty", []string{}},
+		{"too short", []string{"files", "content"}},
+		{"too long", []string{"files", "content", "chat", "extra"}},
+		{"duplicates", []string{"files", "files", "chat"}},
+		{"unknown id", []string{"files", "editor", "chat"}},
+	}
+	wantDefault := []string{"files", "content", "chat"}
+	for _, tc := range invalid {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := NewPrefsStore(filepath.Join(t.TempDir(), "desktop.json"))
+			saved, err := s.Save(Prefs{PaneOrder: tc.in})
+			require.NoError(t, err)
+			assert.Equal(t, wantDefault, saved.PaneOrder)
+			loaded, err := s.Load()
+			require.NoError(t, err)
+			assert.Equal(t, wantDefault, loaded.PaneOrder)
+			data, err := json.Marshal(loaded)
+			require.NoError(t, err)
+			assert.Contains(t, string(data), `"pane_order":["files","content","chat"]`)
+		})
+	}
+
+	t.Run("returns fresh copy", func(t *testing.T) {
+		t.Parallel()
+		p := Defaults()
+		p.PaneOrder[0] = "mutated"
+		assert.Equal(t, wantDefault, Defaults().PaneOrder)
+	})
 }

@@ -43,15 +43,15 @@ func TestEmbeddedRegistry(t *testing.T) {
 	list := reg.List()
 	assert.Len(t, list, 6, "expected 6 orthogonal embedded agents, got %d", len(list))
 
-	puppy, ok := reg.Get("blitz")
-	require.True(t, ok, "expected to find 'blitz' agent")
-	require.NotNil(t, puppy, "expected to find 'blitz' agent")
+	conductor, ok := reg.Get("conductor")
+	require.True(t, ok, "expected to find 'conductor' agent")
+	require.NotNil(t, conductor, "expected to find 'conductor' agent")
 
-	assert.Equal(t, "Blitz", puppy.DisplayName, "expected 'Blitz', got '%s'", puppy.DisplayName)
+	assert.Equal(t, "Conductor", conductor.DisplayName, "expected 'Conductor', got '%s'", conductor.DisplayName)
 
-	helios, ok := reg.Get("helios")
-	require.True(t, ok, "expected to find 'helios' agent")
-	require.NotNil(t, helios, "expected to find 'helios' agent")
+	fabricator, ok := reg.Get("fabricator")
+	require.True(t, ok, "expected to find 'fabricator' agent")
+	require.NotNil(t, fabricator, "expected to find 'fabricator' agent")
 
 	// Retired sequential workflow agents are now built-in skills, not built-in agents.
 	for _, retired := range []string{"planning-agent", "project-setup", "project-spec", "agent-creator", "harness-reflect", "harness-update"} {
@@ -59,10 +59,10 @@ func TestEmbeddedRegistry(t *testing.T) {
 		assert.False(t, ok, "retired agent %s should no longer be registered", retired)
 	}
 
-	// Blitz is the thin router; it owns the harness/setup tools so sequential
+	// Conductor is the thin router; it owns the harness/setup tools so sequential
 	// workflow skills run in-context without a separate agent handoff.
 	for _, tool := range []string{"harness_evidence", "harness_propose", "save_global_experience", "install_secret_hook"} {
-		assert.Contains(t, puppy.Tools, tool)
+		assert.Contains(t, conductor.Tools, tool)
 	}
 
 	// Every built-in agent carries {agency_instructions} so runtime agency
@@ -71,78 +71,78 @@ func TestEmbeddedRegistry(t *testing.T) {
 		assert.Contains(t, spec.SystemPrompt, "{agency_instructions}", "agent %s must interpolate {agency_instructions}", spec.Name)
 	}
 
-	// Helios lists only real universal_constructor actions, carries skill tools,
-	// and avoids codebase patch/edit tools reserved for coder.
-	assert.Contains(t, helios.SystemPrompt, `action: "delete"`)
-	assert.NotContains(t, helios.SystemPrompt, `action="info"`)
+	// Fabricator lists only real universal_constructor actions, carries skill tools,
+	// and avoids codebase patch/edit tools reserved for architect.
+	assert.Contains(t, fabricator.SystemPrompt, `action: "delete"`)
+	assert.NotContains(t, fabricator.SystemPrompt, `action="info"`)
 	for _, tool := range []string{"universal_constructor", "activate_skill", "read_skill_file", "run_skill_script"} {
-		assert.Contains(t, helios.Tools, tool)
+		assert.Contains(t, fabricator.Tools, tool)
 	}
 	for _, forbidden := range []string{"invoke_agent", "edit", "replace_in_file", "apply_patch", "lsp"} {
-		assert.NotContains(t, helios.Tools, forbidden)
+		assert.NotContains(t, fabricator.Tools, forbidden)
 	}
 
-	// Web Retriever is a lightweight external researcher without shell or code-edit tools.
-	web, ok := reg.Get("web-retriever")
+	// Seeker is a lightweight external researcher without shell or code-edit tools.
+	seeker, ok := reg.Get("seeker")
 	require.True(t, ok)
 	for _, tool := range []string{"web_fetch", "web_search", "browser", "read_file"} {
-		assert.Contains(t, web.Tools, tool)
+		assert.Contains(t, seeker.Tools, tool)
 	}
 	for _, forbidden := range []string{"invoke_agent", "activate_skill", "run_shell_command", "edit", "replace_in_file"} {
-		assert.NotContains(t, web.Tools, forbidden)
+		assert.NotContains(t, seeker.Tools, forbidden)
 	}
 
-	// Model Judge stays read-only + report creation with AST/graph and skill rubrics.
-	judge, ok := reg.Get("model-judge")
+	// Arbiter stays read-only + report creation with AST/graph and skill rubrics.
+	arbiter, ok := reg.Get("arbiter")
 	require.True(t, ok)
 	for _, tool := range []string{"graph_workspace", "lsp", "activate_skill", "read_skill_file"} {
-		assert.Contains(t, judge.Tools, tool)
+		assert.Contains(t, arbiter.Tools, tool)
 	}
 	for _, forbidden := range []string{"invoke_agent", "run_shell_command", "edit", "replace_in_file", "delete_file"} {
-		assert.NotContains(t, judge.Tools, forbidden)
+		assert.NotContains(t, arbiter.Tools, forbidden)
 	}
 
-	// QA is the fresh-context verifier with AST/graph, skill, and browser tools, without invoke_agent.
-	qa, ok := reg.Get("qa")
+	// Sentinel is the fresh-context verifier with AST/graph, skill, and browser tools, without invoke_agent.
+	sentinel, ok := reg.Get("sentinel")
 	require.True(t, ok)
-	assert.True(t, reg.IsBuiltin("qa"))
-	assert.NotContains(t, qa.Tools, "invoke_agent")
+	assert.True(t, reg.IsBuiltin("sentinel"))
+	assert.NotContains(t, sentinel.Tools, "invoke_agent")
 	for _, tool := range []string{"list_or_search_skills", "activate_skill", "read_skill_file", "run_skill_script", "browser", "lsp", "graph_workspace"} {
-		assert.Contains(t, qa.Tools, tool)
+		assert.Contains(t, sentinel.Tools, tool)
 	}
 
-	// Blitz is the generalist; the coder is its coding specialist. Both
+	// Conductor is the generalist; architect is its coding specialist. Both
 	// keep the working rules word for word: they're what makes the code
 	// good, whoever writes it.
-	coder, ok := reg.Get("coder")
+	architect, ok := reg.Get("architect")
 	require.True(t, ok)
-	assert.True(t, reg.IsBuiltin("coder"))
-	assert.NotContains(t, puppy.SystemPrompt, "a coding agent")
-	assert.Contains(t, puppy.Tools, "invoke_agent")
-	assert.Contains(t, puppy.SystemPrompt, "goes to `coder`")
-	assert.Contains(t, puppy.SystemPrompt, "Make a small change yourself")
-	assert.Contains(t, puppy.SystemPrompt, "Never answer that you have no access, no history or no context: look.")
-	assert.Contains(t, puppy.Tools, "recall_session")
-	assert.Contains(t, puppy.SystemPrompt, "read that session's summary with `recall_session`")
-	assert.Contains(t, puppy.SystemPrompt, "When the user just talks (a greeting, small talk, a thank-you), answer in a sentence of plain text, with no tools.")
+	assert.True(t, reg.IsBuiltin("architect"))
+	assert.NotContains(t, conductor.SystemPrompt, "a coding agent")
+	assert.Contains(t, conductor.Tools, "invoke_agent")
+	assert.Contains(t, conductor.SystemPrompt, "goes to `architect`")
+	assert.Contains(t, conductor.SystemPrompt, "Make a small change yourself")
+	assert.Contains(t, conductor.SystemPrompt, "Never answer that you have no access, no history or no context: look.")
+	assert.Contains(t, conductor.Tools, "recall_session")
+	assert.Contains(t, conductor.SystemPrompt, "read that session's summary with `recall_session`")
+	assert.Contains(t, conductor.SystemPrompt, "When the user just talks (a greeting, small talk, a thank-you), answer in a sentence of plain text, with no tools.")
 	// Not every task is code: a picture isn't a reason to explore the files.
-	assert.Contains(t, puppy.SystemPrompt, "Not every task is code")
-	assert.Contains(t, puppy.SystemPrompt, "Don't explore for a task that doesn't need the workspace's files")
-	assert.Contains(t, puppy.Tools, "generate_image")
-	assert.Contains(t, puppy.SystemPrompt, "draw it with `generate_image`")
-	assert.NotContains(t, puppy.SystemPrompt, "Explore directories with `list_files`", "exploring isn't a rule for every task")
+	assert.Contains(t, conductor.SystemPrompt, "Not every task is code")
+	assert.Contains(t, conductor.SystemPrompt, "Don't explore for a task that doesn't need the workspace's files")
+	assert.Contains(t, conductor.Tools, "generate_image")
+	assert.Contains(t, conductor.SystemPrompt, "draw it with `generate_image`")
+	assert.NotContains(t, conductor.SystemPrompt, "Explore directories with `list_files`", "exploring isn't a rule for every task")
 	for _, tool := range []string{"activate_skill", "list_or_search_skills", "read_skill_file", "run_skill_script", "run_shell_command", "edit", "lsp", "graph_workspace"} {
-		assert.Contains(t, coder.Tools, tool)
+		assert.Contains(t, architect.Tools, tool)
 	}
 	for _, tool := range []string{"read_skill_file", "run_skill_script", "graph_workspace"} {
-		assert.Contains(t, puppy.Tools, tool)
+		assert.Contains(t, conductor.Tools, tool)
 	}
-	assert.NotContains(t, coder.Tools, "invoke_agent", "a specialist doesn't hand on")
-	assert.Contains(t, coder.SystemPrompt, "Load the stack's skills")
-	assert.Contains(t, coder.SystemPrompt, "typescript")
-	assert.Contains(t, coder.SystemPrompt, "sql")
-	assert.Contains(t, coder.SystemPrompt, "outline")
-	assert.Contains(t, puppy.SystemPrompt, "outline")
+	assert.NotContains(t, architect.Tools, "invoke_agent", "a specialist doesn't hand on")
+	assert.Contains(t, architect.SystemPrompt, "Load the stack's skills")
+	assert.Contains(t, architect.SystemPrompt, "typescript")
+	assert.Contains(t, architect.SystemPrompt, "sql")
+	assert.Contains(t, architect.SystemPrompt, "outline")
+	assert.Contains(t, conductor.SystemPrompt, "outline")
 	for _, rule := range []string{
 		"Be terse. No greetings, filler, jokes or commentary on yourself",
 		"to sound engineering: small, focused changes; DRY, YAGNI and clear names; tests alongside behaviour changes.",
@@ -153,8 +153,8 @@ func TestEmbeddedRegistry(t *testing.T) {
 		"never with `find`",
 		"cite each ID where it's done", // traced to the specification (spec_057 SDD-30)
 	} {
-		assert.Contains(t, puppy.SystemPrompt, rule)
-		assert.Contains(t, coder.SystemPrompt, rule)
+		assert.Contains(t, conductor.SystemPrompt, rule)
+		assert.Contains(t, architect.SystemPrompt, rule)
 	}
 }
 
@@ -329,12 +329,12 @@ func TestAgentTierFrontmatter(t *testing.T) {
 	reg, err := NewRegistry()
 	require.NoError(t, err)
 	wantBuiltin := map[string]string{
-		"web-retriever": TierLightweight,
-		"blitz":         TierMid,
-		"coder":         TierMid,
-		"qa":            TierMid,
-		"helios":        TierMid,
-		"model-judge":   TierFrontier,
+		"seeker":     TierLightweight,
+		"conductor":  TierMid,
+		"architect":  TierMid,
+		"sentinel":   TierMid,
+		"fabricator": TierMid,
+		"arbiter":    TierFrontier,
 	}
 	assert.Len(t, reg.List(), len(wantBuiltin))
 	for name, wantTier := range wantBuiltin {

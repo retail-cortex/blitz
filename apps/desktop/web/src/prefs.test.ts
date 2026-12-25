@@ -132,6 +132,14 @@ describe("normalizePrefs", () => {
     expect(normalizePrefs({ gpu: "maybe" }).gpu).toBe("on");
     expect(normalizePrefs({ width: "huge" }).width).toBe("full");
   });
+  it("normalizes pane_order to a valid horizontal permutation (DESK-14)", () => {
+    expect(defaultPrefs.pane_order).toEqual(["files", "content", "chat"]);
+    expect(normalizePrefs({}).pane_order).toEqual(["files", "content", "chat"]);
+    expect(normalizePrefs({ pane_order: ["chat", "content", "files"] }).pane_order).toEqual(["chat", "content", "files"]);
+    expect(normalizePrefs({ pane_order: ["files", "chat", "content"] }).pane_order).toEqual(["files", "chat", "content"]);
+    expect(normalizePrefs({ pane_order: ["files", "files", "chat"] }).pane_order).toEqual(["files", "content", "chat"]);
+    expect(normalizePrefs({ pane_order: "invalid" }).pane_order).toEqual(["files", "content", "chat"]);
+  });
 });
 
 describe("markdown css", () => {

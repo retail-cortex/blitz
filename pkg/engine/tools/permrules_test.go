@@ -313,7 +313,7 @@ func TestMCPRulesBeatAutoApprove(t *testing.T) {
 }
 
 func TestToolDenied(t *testing.T) {
-	r := rulesOf(t, nil, nil, []string{"web_search", "agent(helios)", "skill(deploy-*)"})
+	r := rulesOf(t, nil, nil, []string{"web_search", "agent(fabricator)", "skill(deploy-*)"})
 	for _, c := range []struct {
 		tool string
 		args map[string]any
@@ -322,8 +322,8 @@ func TestToolDenied(t *testing.T) {
 		{"web_search", nil, true},
 		{"WEB_SEARCH", nil, true},
 		{"web_fetch", nil, false},
-		{"invoke_agent", map[string]any{"agent_name": "helios"}, true},
-		{"invoke_agent", map[string]any{"agent_name": "qa"}, false},
+		{"invoke_agent", map[string]any{"agent_name": "fabricator"}, true},
+		{"invoke_agent", map[string]any{"agent_name": "sentinel"}, false},
 		{"activate_skill", map[string]any{"skill_name": "deploy-prod"}, true},
 		{"run_skill_script", map[string]any{"skill": "deploy-prod"}, true},
 		{"run_skill_script", map[string]any{"skill": "lint"}, false},

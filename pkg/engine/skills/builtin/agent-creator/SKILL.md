@@ -5,7 +5,7 @@ tags: [agents, authoring, customization, harness]
 version: "1.1.0"
 author: "Blitz"
 category: workflow
-agents: [blitz]
+agents: [conductor]
 trigger_phrases:
   - create a custom agent
   - add a new agent
@@ -14,7 +14,7 @@ trigger_phrases:
 ---
 # Agent Creator
 
-Design, author, and validate high-precision custom agent specifications for Blitz. Always call `list_agents` first (and `list_or_search_skills`) so the new agent never collides with a built-in agent name (`blitz`, `coder`, `qa`, `helios`, `web-retriever`, `model-judge`) and complements existing skills.
+Design, author, and validate high-precision custom agent specifications for Blitz. Always call `list_agents` first (and `list_or_search_skills`) so the new agent never collides with a built-in agent name (`conductor`, `architect`, `sentinel`, `fabricator`, `seeker`, `arbiter`) and complements existing skills.
 
 ## 1. Agent vs. Skill Decision Gate
 
@@ -28,7 +28,7 @@ Agent frontmatter is parsed strictly (`frontmatter.Strict` rejects unknown or mi
 - **Required & core identity:**
   - `name`: lowercase alphanumeric identifier with `-` or `_`, max 64 chars (`^[a-z0-9][a-z0-9_-]{0,63}$`), never a built-in's name.
   - `display_name`: concise human-readable title.
-  - `description`: crisp 1-sentence routing contract (`blitz` reads this to decide when to delegate via `invoke_agent`).
+  - `description`: crisp 1-sentence routing contract (`conductor` reads this to decide when to delegate via `invoke_agent`).
   - `tools`: least-privilege list of exact Blitz tool names (e.g. `read_file`, `list_files`, `glob`, `grep`, `search_workspace`, `graph_workspace`, `lsp`, `edit`, `replace_in_file`, `create_file`, `run_shell_command`, `web_fetch`, `browser`, `ask_user_question`, `todo`). Omit write and shell tools for read-only reviewers.
   - `agency_level`: `"low"`, `"medium"`, `"high"`, or `"extreme"` (no other values load).
 - **Skill linkages (`skills:` + skill tools):**

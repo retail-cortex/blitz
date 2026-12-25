@@ -709,15 +709,15 @@ edges:
 		const step3Out = "FRONTIER-STEP3-FINAL"
 
 		w, llmMid := openTestWith(t, configtest.RunTools, text(step1Out))
-		// Pin qa to a distinct Frontier mock model so coder (mid) ->
-		// qa (frontier) is a heterogeneous (agent, modelKey) handoff.
+		// Pin sentinel to a distinct Frontier mock model so architect (mid) ->
+		// sentinel (frontier) is a heterogeneous (agent, modelKey) handoff.
 		llmFrontier := runtime.NewMockLLM("claude-opus-5", text(step2Out), text(step3Out))
-		require.NoError(t, w.engine.PinModel(context.Background(), "qa", llmFrontier))
+		require.NoError(t, w.engine.PinModel(context.Background(), "sentinel", llmFrontier))
 
 		writeFlow(t, w, "hetero", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Implement, instructions: Implement the feature.}
-  - {id: s2, type: agent, agent: qa, title: Review, instructions: Review the implementation.}
-  - {id: s3, type: refine, agent: qa, title: Summarize, instructions: Condense the review.}
+  - {id: s1, type: agent, agent: architect, title: Implement, instructions: Implement the feature.}
+  - {id: s2, type: agent, agent: sentinel, title: Review, instructions: Review the implementation.}
+  - {id: s3, type: refine, agent: sentinel, title: Summarize, instructions: Condense the review.}
 edges:
   - {from: s1, to: s2}
   - {from: s2, to: s3}
@@ -774,20 +774,20 @@ edges:
 			text("INITIAL-READ-DONE"),
 		)
 		require.NoError(t, os.WriteFile(filepath.Join(w.Dir(), "big.txt"), []byte(bigContent), 0o644))
-		require.NoError(t, w.engine.SetActiveAgent(context.Background(), "coder"))
+		require.NoError(t, w.engine.SetActiveAgent(context.Background(), "architect"))
 
 		s := newSession(t, w)
 		_, err := w.Run(context.Background(), s.ID, api.Turn{Text: "read big.txt"}, func(api.Event) {})
 		require.NoError(t, err)
 		require.Len(t, llmBase.Requests, 2)
 
-		// Switch coder to claude-sonnet-5 and run a workflow step on s.ID so the
+		// Switch architect to claude-sonnet-5 and run a workflow step on s.ID so the
 		// cross-model switch archives big.txt's read_file payload into s.ID's obsArchive.
 		llmMid := runtime.NewMockLLM("claude-sonnet-5", text("STEP1-MID-SUMMARY"))
-		require.NoError(t, w.engine.PinModel(context.Background(), "coder", llmMid))
+		require.NoError(t, w.engine.PinModel(context.Background(), "architect", llmMid))
 		var archivedObsID string
 		writeFlow(t, w, "archive-step", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Summarize, instructions: Summarize what was read.}
+  - {id: s1, type: agent, agent: architect, title: Summarize, instructions: Summarize what was read.}
 `)
 		_, err = w.Run(context.Background(), s.ID, api.Turn{Text: "/archive-step", Command: true}, func(api.Event) {})
 		require.NoError(t, err)
@@ -801,11 +801,11 @@ edges:
 		}
 		require.Regexp(t, `^obs_[0-9a-f]{64}$`, archivedObsID, "parent session should have archived read_file payload")
 
-		// Now run a heterogeneous workflow (coder -> qa): Step 2 runs
+		// Now run a heterogeneous workflow (architect -> sentinel): Step 2 runs
 		// in an isolated ephemeral step session with WithOwnerSession(s.ID) and
 		// invokes recall_observation to retrieve archivedObsID from parent s.ID.
 		llmMid2 := runtime.NewMockLLM("claude-sonnet-5", text("STEP1-HANDOFF-SUMMARY"))
-		require.NoError(t, w.engine.PinModel(context.Background(), "coder", llmMid2))
+		require.NoError(t, w.engine.PinModel(context.Background(), "architect", llmMid2))
 		llmFrontier := runtime.NewMockLLM("claude-opus-5",
 			&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
 				ID:   "r1",
@@ -814,11 +814,11 @@ edges:
 			}}}},
 			text("FRONTIER-RECALLED-OK"),
 		)
-		require.NoError(t, w.engine.PinModel(context.Background(), "qa", llmFrontier))
+		require.NoError(t, w.engine.PinModel(context.Background(), "sentinel", llmFrontier))
 
 		writeFlow(t, w, "recall-check", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Prepare, instructions: Prepare summary.}
-  - {id: s2, type: agent, agent: qa, title: Review, instructions: Recall parent observation and review.}
+  - {id: s1, type: agent, agent: architect, title: Prepare, instructions: Prepare summary.}
+  - {id: s2, type: agent, agent: sentinel, title: Review, instructions: Recall parent observation and review.}
 edges:
   - {from: s1, to: s2}
 `)
@@ -851,11 +851,11 @@ edges:
 		const step1Out = "MID-SHARED-OUTPUT"
 		w, llmMid := openTestWith(t, configtest.RunTools, text(step1Out))
 		llmFrontier := runtime.NewMockLLM("claude-opus-5", text("FRONTIER-WITH-HISTORY"))
-		require.NoError(t, w.engine.PinModel(context.Background(), "qa", llmFrontier))
+		require.NoError(t, w.engine.PinModel(context.Background(), "sentinel", llmFrontier))
 
 		writeFlow(t, w, "shared-opt-in", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Draft, instructions: Draft the plan.}
-  - {id: s2, type: agent, agent: qa, share_history: true, title: Audit, instructions: Audit everything above.}
+  - {id: s1, type: agent, agent: architect, title: Draft, instructions: Draft the plan.}
+  - {id: s2, type: agent, agent: sentinel, share_history: true, title: Audit, instructions: Audit everything above.}
 edges:
   - {from: s1, to: s2}
 `)
@@ -880,12 +880,12 @@ edges:
 
 		w, llmMid := openTestWith(t, configtest.RunTools, text(step1Out), text(step3Out))
 		llmFrontier := runtime.NewMockLLM("claude-opus-5", text(step2Out))
-		require.NoError(t, w.engine.PinModel(context.Background(), "qa", llmFrontier))
+		require.NoError(t, w.engine.PinModel(context.Background(), "sentinel", llmFrontier))
 
 		writeFlow(t, w, "mid-frontier-mid", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Implement, instructions: Implement the widget.}
-  - {id: s2, type: agent, agent: qa, title: Review, instructions: Review the widget diff.}
-  - {id: s3, type: agent, agent: coder, title: Fix, instructions: Apply the review feedback.}
+  - {id: s1, type: agent, agent: architect, title: Implement, instructions: Implement the widget.}
+  - {id: s2, type: agent, agent: sentinel, title: Review, instructions: Review the widget diff.}
+  - {id: s3, type: agent, agent: architect, title: Fix, instructions: Apply the review feedback.}
 edges:
   - {from: s1, to: s2}
   - {from: s2, to: s3}

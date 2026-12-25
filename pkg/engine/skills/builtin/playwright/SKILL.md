@@ -5,7 +5,7 @@ tags: [playwright, e2e, testing, browser, accessibility, frontend]
 version: "2.0.0"
 author: "Blitz"
 category: development
-agents: [blitz, coder, qa]
+agents: [conductor, architect, sentinel]
 trigger_phrases:
   - write playwright tests
   - add an end-to-end test

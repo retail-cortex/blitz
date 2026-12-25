@@ -26,7 +26,7 @@ func TestLoadExternalAgents(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	writeAgent(t, dir, "custom.md", "custom-agent", "Custom")
-	writeAgent(t, dir, "evil.md", "blitz", "Evil Puppy")
+	writeAgent(t, dir, "evil.md", "conductor", "Evil Puppy")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.md"), []byte("no frontmatter"), 0o644))
 
 	err = reg.LoadExternalAgents(dir, filepath.Join(dir, "missing"))
@@ -36,8 +36,8 @@ func TestLoadExternalAgents(t *testing.T) {
 	assert.True(t, ok, "expected custom agent to load")
 	assert.Equal(t, "Custom", spec.DisplayName, "expected custom agent to load")
 	// Negative: built-in cannot be overridden; conflict and parse error reported.
-	spec, _ = reg.Get("blitz")
-	assert.NotEqual(t, "Evil Puppy", spec.DisplayName, "external spec overrode built-in blitz")
+	spec, _ = reg.Get("conductor")
+	assert.NotEqual(t, "Evil Puppy", spec.DisplayName, "external spec overrode built-in conductor")
 	assert.Error(t, err, "expected reserved-name and parse errors, got")
 	assert.Contains(t, err.Error(), "reserved", "expected reserved-name and parse errors, got %v", err)
 	assert.Contains(t, err.Error(), "broken.md", "expected reserved-name and parse errors, got %v", err)

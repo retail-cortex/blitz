@@ -141,7 +141,7 @@ func TestSubagentToolsDoNotTakeTheParentsSteer(t *testing.T) {
 	sub := NewMockLLM("sub", toolCall("list_files", map[string]any{}), textContent("sub done"))
 	require.NoError(t, f.eng.SetModel(context.Background(), sub))
 	ctx := context.WithValue(context.Background(), runStateKey{}, &runState{sessionID: "s"})
-	_, err := f.eng.InvokeSubagent(ctx, "qa", "check")
+	_, err := f.eng.InvokeSubagent(ctx, "sentinel", "check")
 	require.NoError(t, err)
 	left := f.eng.TakeSteers("s")
 	require.Len(t, left, 1, "sub-agent took the parent's steer: left %v", left)

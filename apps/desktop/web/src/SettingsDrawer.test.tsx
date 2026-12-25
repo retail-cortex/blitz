@@ -20,6 +20,7 @@ let SettingsDrawer: typeof import("./SettingsDrawer").SettingsDrawer;
 let AppStateProvider: typeof import("./state").AppStateProvider;
 let createRoot: typeof import("react-dom/client").createRoot;
 let t: typeof import("./i18n").t;
+let getPrefs: typeof import("./desktop").getPrefs;
 let savePrefs: typeof import("./desktop").savePrefs;
 let defaultPrefs: typeof import("./prefs").defaultPrefs;
 
@@ -59,7 +60,7 @@ beforeAll(async () => {
   ({ AppStateProvider } = await import("./state"));
   ({ createRoot } = await import("react-dom/client"));
   ({ t } = await import("./i18n"));
-  ({ savePrefs } = await import("./desktop"));
+  ({ getPrefs, savePrefs } = await import("./desktop"));
   ({ defaultPrefs } = await import("./prefs"));
 }, 60_000);
 
@@ -155,5 +156,69 @@ describe("SettingsDrawer organization and Appearance grouping", () => {
     await vi.waitFor(() => expect(host!.querySelectorAll('.settings-pane > .tabs [role="tab"]').length).toBe(2));
     const permTabs = [...host.querySelectorAll<HTMLButtonElement>('.settings-pane > .tabs [role="tab"]')].map((b) => b.textContent?.trim());
     expect(permTabs).toEqual(["Permissions", "Secrets"]);
+  });
+
+  // Implements: DESK-14
+  it.each([
+    { mode: "simple", advanced: false },
+    { mode: "advanced", advanced: true },
+  ])("shows frame arrangement control in Appearance › Layout & Reading ($mode mode) and updates prefs.pane_order", async ({ advanced }) => {
+    setMockTransport();
+    await savePrefs({ ...defaultPrefs, advanced, pane_order: ["files", "content", "chat"], workspaces: [], active: "" });
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        <SnackbarProvider>
+          <AppStateProvider>
+            <SettingsDrawer initial="appearance" onClose={() => {}} />
+          </AppStateProvider>
+        </SnackbarProvider>,
+      );
+    });
+
+    await vi.waitFor(() => expect(host!.querySelector(".pane-order-strip")).not.toBeNull());
+    const layoutCard = [...host.querySelectorAll(".settings-group")].find(
+      (g) => g.querySelector(".settings-group-title")?.textContent?.trim() === t("desktop.settings.appearance.group.layout"),
+    );
+    expect(layoutCard?.querySelector(".pane-order-strip")).not.toBeNull();
+
+    const slots = () => [...host!.querySelectorAll<HTMLElement>(".pane-order-slot")].map((s) => s.dataset.pane);
+    expect(slots()).toEqual(["files", "content", "chat"]);
+
+    const moveFilesRight = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${t("desktop.settings.pane_order.move_right", { pane: t("desktop.settings.pane_order.files") })}"]`,
+    )!;
+    act(() => moveFilesRight.click());
+    await vi.waitFor(() => expect(slots()).toEqual(["content", "files", "chat"]));
+    await vi.waitFor(async () => expect((await getPrefs()).pane_order).toEqual(["content", "files", "chat"]));
+  });
+
+  it("renders the About section with an Info | Image layout and 250px min/max width robot image on the right", async () => {
+    setMockTransport();
+    await savePrefs({ ...defaultPrefs, workspaces: [], active: "" });
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        <SnackbarProvider>
+          <AppStateProvider>
+            <SettingsDrawer initial="about" onClose={() => {}} />
+          </AppStateProvider>
+        </SnackbarProvider>,
+      );
+    });
+
+    await vi.waitFor(() => expect(host!.querySelector(".settings-pane img")).not.toBeNull());
+    const img = host!.querySelector<HTMLImageElement>(".settings-pane img")!;
+    expect(img.getAttribute("src")).toBeTruthy();
+    expect(img.style.minWidth).toBe("250px");
+    expect(img.style.maxWidth).toBe("250px");
+    const layout = img.parentElement!;
+    expect(layout.classList.contains("row")).toBe(true);
+    expect(layout.lastElementChild).toBe(img);
+    expect(layout.firstElementChild?.classList.contains("stack")).toBe(true);
   });
 });

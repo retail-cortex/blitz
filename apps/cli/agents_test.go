@@ -77,7 +77,7 @@ func TestBackgroundNeedsItsArguments(t *testing.T) {
 		"allow":           {"--bg", "--allow", "shell(go test *)", "hello"},
 		"permission-mode": {"--bg", "--permission-mode", "plan", "hello"},
 		"model":           {"--bg", "--model", "m", "hello"},
-		"agent":           {"--bg", "-a", "qa", "hello"},
+		"agent":           {"--bg", "-a", "sentinel", "hello"},
 		"effort":          {"--bg", "--effort", "high", "hello"},
 		"name":            {"--bg", "--name", "n", "hello"},
 		"add-dir":         {"--bg", "--add-dir", "/tmp", "hello"},

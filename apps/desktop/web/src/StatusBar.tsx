@@ -55,7 +55,8 @@ import { FlowRunsItem } from "./FlowRunAlerts";
 import { useSiftRuns } from "./siftRuns";
 import { showTasks, useTasks } from "./humanTasks";
 import { message, reason } from "./errors";
-import { configChanged, configChangedEvent, type ConfigChangedDetail, filesTouchedEvent, openTerminal, showPending, showUsage, showView } from "./events";
+import { configChanged, configChangedEvent, type ConfigChangedDetail, filesTouchedEvent, openSettings, openTerminal, showPending, showUsage, showView } from "./events";
+import { ServerState } from "./gen/blitz/v1/language_pb";
 import type { AgentInfo, GetGitStatusResponse, WorkspaceProcess } from "./gen/blitz/v1/workspace_pb";
 import type { GetOrgSyncResponse } from "./gen/blitz/v1/config_pb";
 import { t, tn } from "./i18n";
@@ -629,11 +630,15 @@ function WorkspaceItems({ dir, onWorkspaceSettings }: { dir: string; onWorkspace
   // The agent working on the conversation: /agent's list, switched from
   // the next turn on (SetAgent), the history kept.
   const [agents, setAgents] = useState<AgentInfo[]>([]);
-  const loadAgents = () =>
-    workspaces.listAgents({ workspace: dir }).then(
-      (r) => setAgents(r.agents),
-      () => {},
-    );
+  const loadAgents = useCallback(
+    () =>
+      workspaces.listAgents({ workspace: dir }).then(
+        (r) => setAgents(r.agents),
+        () => {},
+      ),
+    [dir],
+  );
+  useEffect(() => void loadAgents(), [loadAgents, s]);
   const setAgent = async (name: string, shown: string) => {
     try {
       const r = await workspaces.setAgent({ workspace: dir, name });
@@ -661,11 +666,16 @@ function WorkspaceItems({ dir, onWorkspaceSettings }: { dir: string; onWorkspace
   useEffect(() => {
     const on = (e: Event) => {
       const d = (e as CustomEvent<ConfigChangedDetail>).detail;
-      if (!d.dir || d.dir === dir) void loadPersonalities();
+      if (!d.dir || d.dir === dir) {
+        void loadAgents();
+        void loadPersonalities();
+      }
     };
     window.addEventListener(configChangedEvent, on);
     return () => window.removeEventListener(configChangedEvent, on);
-  }, [dir, loadPersonalities]);
+  }, [dir, loadAgents, loadPersonalities]);
+  const activeAgent = agents.find((a) => a.name === s?.agent) ?? agents.find((a) => a.active);
+  const agentLabel = activeAgent?.displayName || activeAgent?.name || s?.agent || "";
   const personality = personalities.find((p) => p.workspaceChoice);
   const setPersonality = async (p: Personality) => {
     try {
@@ -702,11 +712,23 @@ function WorkspaceItems({ dir, onWorkspaceSettings }: { dir: string; onWorkspace
               )}
             </span>
           )}
-          {c.server && (
-            <span className="sb-low ellipsis sb-server" title={c.server}>
-              {c.server}
-            </span>
-          )}
+          {/* Implements: ENV-06 */}
+          {c.server &&
+            (c.serverState === ServerState.MISSING || c.serverState === ServerState.FAILED ? (
+              <button
+                type="button"
+                className={`sb-item sb-button sb-low sb-server ${c.serverState === ServerState.FAILED ? "sb-error" : "sb-warn"}`}
+                title={`${c.server} — ${t("desktop.env.open_settings")}`}
+                aria-label={`${c.server} — ${t("desktop.env.open_settings")}`}
+                onClick={() => openSettings({ section: "language-servers", scope: dir })}
+              >
+                <span className="ellipsis">{c.server}</span>
+              </button>
+            ) : (
+              <span className="sb-low ellipsis sb-server" title={c.server}>
+                {c.server}
+              </span>
+            ))}
         </span>
       )}
       {voiceOpen && (
@@ -720,9 +742,9 @@ function WorkspaceItems({ dir, onWorkspaceSettings }: { dir: string; onWorkspace
           placement="up end"
           className="wide-menu"
           trigger={(p) => (
-            <button className="sb-item sb-button sb-agent" title={t("desktop.status.agent_title", { agent: s.agent })} {...p} onClick={() => (loadAgents(), void loadPersonalities(), p.onClick())}>
+            <button className="sb-item sb-button sb-agent" title={t("desktop.status.agent_title", { agent: agentLabel })} {...p} onClick={() => (void loadAgents(), void loadPersonalities(), p.onClick())}>
               <Icon path={mdiRobotOutline} size="sm" />
-              <span className="ellipsis">{agentWithPersonality(s.agent, personality)}</span>
+              <span className="ellipsis">{agentWithPersonality(agentLabel, personality)}</span>
             </button>
           )}
           items={[

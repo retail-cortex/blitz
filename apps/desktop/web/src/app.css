@@ -176,7 +176,7 @@
    set from the panel's place, Workspace.tsx). */
 .topbar-lead { flex: none; display: flex; align-items: center; min-width: 120px; padding-left: 84px; box-sizing: border-box; }
 .topbar-lead.narrow .brand-name { display: none; }
-.welcome-bar .topbar-lead { padding-right: 20px; }
+.topbar-lead.auto, .welcome-bar .topbar-lead { padding-right: 20px; }
 .this-workspace { gap: 12px; }
 
 /* The menu bar: Editor, then menus (Changes, Agents, Workers, Workspaces,
@@ -207,20 +207,21 @@
 /* The app's mark and name. */
 .brand { display: flex; align-items: center; gap: 6px; flex: none; font: 500 20px/28px var(--md-font-display); }
 .workspace-body { position: relative; display: flex; flex: 1; min-height: 0; }
+.workspace-body > :not([hidden]) ~ :not([hidden]) { border-left: 1px solid var(--md-outline-variant); }
 .workspace-center { flex: 1; min-width: 160px; display: flex; flex-direction: column; min-height: 0; }
 .workspace-center[hidden] { display: none; }
-.chat-panel { position: relative; flex: none; display: flex; flex-direction: column; min-width: 320px; min-height: 0; border-left: 1px solid var(--md-outline-variant); background: var(--md-surface); }
+.chat-panel { position: relative; flex: none; display: flex; flex-direction: column; min-width: 320px; min-height: 0; background: var(--md-surface); }
 .panel-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
 .panel-resize:hover, body.resizing .panel-resize { background: color-mix(in srgb, var(--md-primary) 30%, transparent); }
 .panel-resize.right { left: auto; right: -3px; }
 body.resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }
-body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
-.files-rail { flex: none; width: 48px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; border-right: 1px solid var(--md-outline-variant); background: var(--md-surface-container-low); }
-.chat-panel.center { flex: 1; min-width: 0; border-left: none; }
+body.resizing-row { cursor: row-resize; -webkit-user-select: none; user-select: none; }
+body.resizing iframe, body.resizing .cm-editor, body.resizing-row iframe, body.resizing-row .cm-editor { pointer-events: none; }
+.files-rail { flex: none; width: 48px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; background: var(--md-surface-container-low); }
+.chat-panel.center { flex: 1; min-width: 0; }
 .chat-panel[hidden] { display: none; }
 /* A pane shrunk behind the other (Workspace.tsx PaneRail): the Files
-   rail's look, on the side the pane was, saying it's there. */
-.pane-rail.right { border-right: none; border-left: 1px solid var(--md-outline-variant); }
+   rail's look, in the slot the pane occupies, saying it's there. */
 .pane-rail-button { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 44px; padding: 8px 0; border: none; border-radius: var(--md-shape-sm); background: none; color: var(--md-on-surface-variant); cursor: pointer; }
 .pane-rail-button:hover { background: color-mix(in srgb, var(--md-on-surface) 8%, transparent); color: var(--md-on-surface); }
 .pane-rail-button:focus-visible { outline: 2px solid var(--focus-ring); }
@@ -720,6 +721,26 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 }
 .setting { display: flex; align-items: center; gap: 24px; padding: 16px 0; border-bottom: 1px solid var(--md-outline-variant); }
 .setting > .stack { flex: 1; min-width: 200px; }
+/* Stacked setting row (e.g. horizontal workspace frame strip, DESK-14). */
+.setting-stacked { flex-direction: column; align-items: stretch; gap: 10px; }
+.setting-stacked > .stack { flex: none; min-width: 0; }
+.pane-order-control { display: flex; flex-direction: column; gap: 8px; }
+.pane-order-strip { display: flex; align-items: stretch; gap: 8px; width: 100%; }
+.pane-order-slot {
+  flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  gap: 6px; padding: 10px 8px 6px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-md);
+  background: var(--md-surface-container-low); color: var(--md-on-surface); cursor: grab; user-select: none;
+  transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
+}
+.pane-order-slot.pane-order-flex { flex: 1.4 1 0; background: var(--md-surface-container); }
+.pane-order-slot:hover { border-color: var(--md-outline); background: var(--md-surface-container-high); }
+.pane-order-slot:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.pane-order-slot.dragging { opacity: 0.45; cursor: grabbing; }
+.pane-order-slot.drop-target { border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 12%, var(--md-surface-container-low)); }
+.pane-order-slot-head { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.pane-order-slot-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-order-slot-actions { display: flex; align-items: center; gap: 2px; }
+.pane-order-footer { display: flex; justify-content: flex-end; }
 /* Categorized settings cards (Appearance): clean group title, divider between rows, none after the last. */
 .settings-group { padding: 12px 16px 4px; }
 .settings-group-title { margin: 0 0 4px; color: var(--md-on-surface-variant); text-transform: uppercase; letter-spacing: 0.04em; }
@@ -927,7 +948,7 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 /* Files (spec_029_files): the shelf, the editor beside the conversation. */
 /* Always in the row, never over the editor or the chat: in a narrow
    window it gives way down to 180 px, as the editor does to 160 px. */
-.files-shelf { position: relative; width: 272px; flex: 0 1 auto; min-width: 180px; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--md-outline-variant); background: var(--md-surface-container-low); }
+.files-shelf { position: relative; width: 272px; flex: 0 1 auto; min-width: 180px; display: flex; flex-direction: column; min-height: 0; background: var(--md-surface-container-low); }
 .files-head { padding: 10px 6px 6px 16px; gap: 0; }
 /* A Viewer's clone (EN-60): its files read, never change. */
 .files-read-only { margin: 2px 10px 6px; gap: 6px; font-size: 12px; }
@@ -994,7 +1015,29 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 .tree-ro-badge { flex: none; font-size: 11px; padding: 1px 6px; border-radius: var(--md-shape-xs); border: 1px solid var(--md-outline-variant); }
 .tree-input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; font: 400 13px/20px var(--md-font); }
 
+/* Split Content editor groups (Implements: DESK-14). */
+.editor-split { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.editor-split.horizontal { flex-direction: row; }
+.editor-split.vertical { flex-direction: column; }
+.editor-split-child { display: flex; min-width: 160px; min-height: 120px; overflow: hidden; }
+.editor-group-slot { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; }
+.editor-split-handle { position: relative; flex: none; z-index: 4; background: var(--md-outline-variant); transition: background 0.12s; }
+.editor-split-handle.horizontal { width: 1px; cursor: col-resize; }
+.editor-split-handle.horizontal::before { content: ""; position: absolute; inset: 0 -3px; }
+.editor-split-handle.vertical { height: 1px; cursor: row-resize; }
+.editor-split-handle.vertical::before { content: ""; position: absolute; inset: -3px 0; }
+.editor-split-handle:hover,
+.editor-split-handle:focus-visible,
+body.resizing .editor-split-handle.horizontal,
+body.resizing-row .editor-split-handle.vertical { background: var(--md-primary); outline: none; }
 .editor-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--md-surface); }
+.editor-pane.focused { box-shadow: inset 0 2px 0 0 var(--md-primary); }
+.editor-drop-overlay { position: absolute; pointer-events: none; z-index: 10; background: color-mix(in srgb, var(--md-primary) 16%, transparent); border: 2px solid var(--md-primary); border-radius: var(--md-shape-xs); }
+.editor-drop-overlay.center { inset: 4px; }
+.editor-drop-overlay.left { top: 4px; bottom: 4px; left: 4px; right: 50%; }
+.editor-drop-overlay.right { top: 4px; bottom: 4px; left: 50%; right: 4px; }
+.editor-drop-overlay.top { top: 4px; bottom: 50%; left: 4px; right: 4px; }
+.editor-drop-overlay.bottom { top: 50%; bottom: 4px; left: 4px; right: 4px; }
 .editor-tabs { display: flex; align-items: center; gap: 2px; min-height: 40px; padding: 4px 6px 0; overflow-x: auto; border-bottom: 1px solid var(--md-outline-variant); background: var(--md-surface-container-low); }
 .editor-tab { display: flex; align-items: center; gap: 6px; max-width: 220px; height: 34px; padding: 0 2px 0 10px; border-radius: var(--md-shape-xs) var(--md-shape-xs) 0 0; color: var(--md-on-surface-variant); font: 400 13px/20px var(--md-font); cursor: pointer; flex: none; }
 .editor-tab:hover { background: color-mix(in srgb, var(--md-on-surface) 6%, transparent); }
@@ -1015,6 +1058,9 @@ body.resizing iframe, body.resizing .cm-editor { pointer-events: none; }
 .chip.small { height: 26px; padding: 0 8px; font-size: 12px; gap: 4px; }
 .editor-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; font: 400 13px/18px var(--md-font); }
 .editor-bar.warn { background: var(--md-warning-container); color: var(--md-on-warning-container); }
+/* Missing language server inline banner (Implements: ENV-06). */
+.editor-lsp-bar { border-bottom: 1px solid var(--md-outline-variant); flex-wrap: wrap; }
+.editor-lsp-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .editor-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .editor-host { flex: 1; min-height: 0; }
 .editor-host[hidden] { display: none; }
@@ -1581,14 +1627,48 @@ fieldset.rule-form { border: none; margin: 0; padding: 0; min-width: 0; }
 .signin-code { font: 600 24px/32px var(--md-mono); letter-spacing: 3px; padding: 4px 12px; border-radius: var(--md-shape-sm); background: var(--accent-tint); color: var(--on-accent-tint); }
 :root[data-glass="on"] .signin-card { background: var(--glass-strong); }
 
-/* Settings › Workspaces › Language servers (spec_037_visual_editor VE-45). */
-.lsp-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
-.lsp-row { display: grid; grid-template-columns: 10px 96px minmax(0, 1fr) minmax(0, 1.4fr) 32px; align-items: center; gap: 10px; min-height: 36px; }
+/* Settings › Workspaces › Language servers & toolchains (spec_037_visual_editor VE-45; Implements: ENV-05, ENV-07). */
+.env-card { display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--md-outline-variant); background: var(--md-surface-container-low); }
+.env-card-head { display: flex; align-items: flex-start; gap: 10px; }
+.env-card-head > .icon { margin-top: 2px; color: var(--md-primary); flex: none; }
+.env-card-titles { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.env-card-titles h3, .env-card-titles p { margin: 0; }
+.env-card-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.env-card-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: var(--md-shape-sm); background: var(--md-surface-container); }
+.env-card-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.env-card-name { font-weight: 500; }
+.env-card-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.env-card-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.lsp-servers { display: flex; flex-direction: column; gap: 12px; }
+.lsp-head { align-items: center; gap: 8px; }
+.lsp-head p { margin: 0; }
+.lsp-sandbox-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-sm); background: var(--md-surface-container-lowest); }
+.lsp-sandbox-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lsp-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.lsp-row { display: grid; grid-template-columns: 10px minmax(96px, auto) minmax(0, 1fr) minmax(0, 1.3fr) auto; align-items: center; gap: 10px; min-height: 36px; }
+.lsp-name-col { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .lsp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--md-outline-variant); }
 .lsp-dot.lsp-ready { background: var(--md-primary); }
 .lsp-dot.lsp-starting { background: var(--md-tertiary); }
 .lsp-dot.lsp-missing, .lsp-dot.lsp-failed { background: var(--md-error); }
 .lsp-command { color: var(--md-on-surface-variant); }
+.lsp-actions { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
+.lsp-source { font-size: 11px; }
+
+.env-toolchains { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--md-outline-variant); }
+.env-toolchains-title { margin: 0; }
+.env-toolchain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.env-toolchain-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-shape-sm); background: var(--md-surface-container-lowest); }
+.env-toolchain-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.env-toolchain-info { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.env-toolchain-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.env-toolchain-name { font-weight: 500; }
+.env-toolchain-meta { overflow-wrap: anywhere; }
+.env-detected-badge { background: var(--md-primary-container); color: var(--md-on-primary-container); border-color: transparent; }
+.env-version-control { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-left: 18px; }
+.env-version-label { flex: none; }
+.env-version-input { width: 150px; min-width: 110px; height: 30px; padding: 2px 8px; font-size: 12px; }
 
 /* Every editor's tooltips (codemirror.ts tooltipLayer): fixed over the
    window, so the boxes the editors put there never make the page taller;

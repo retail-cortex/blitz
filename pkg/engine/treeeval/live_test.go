@@ -90,9 +90,9 @@ func newLiveHarness(t *testing.T, llm model.LLM, opts Options) *Harness {
 	return h
 }
 
-func TestLiveBlitzDirectAndCoderGoTree(t *testing.T) {
+func TestLiveConductorDirectAndArchitectGoTree(t *testing.T) {
 	llm, ref := liveEvalModel(t)
-	t.Logf("evaluating blitz direct + coder Go execution tree against %s", ref)
+	t.Logf("evaluating conductor direct + architect Go execution tree against %s", ref)
 
 	t.Run("conversational_zero_tools", func(t *testing.T) {
 		t.Parallel()
@@ -119,14 +119,14 @@ func TestLiveBlitzDirectAndCoderGoTree(t *testing.T) {
 
 		tr, err := h.RunTurn(ctx, "live-typo", "Fix the single-word typo 'Welcom' to 'Welcome' in README.md.")
 		require.NoError(t, err)
-		t.Logf("calls=%v delegated=%v", tr.ToolsCalledBy("blitz"), tr.DelegatedTo())
+		t.Logf("calls=%v delegated=%v", tr.ToolsCalledBy("conductor"), tr.DelegatedTo())
 		assert.Empty(t, tr.DelegatedTo())
 		updated, err := h.ReadFile("README.md")
 		require.NoError(t, err)
 		assert.Contains(t, updated, "Welcome to ServiceX")
 	})
 
-	t.Run("blitz_to_coder_go_skill_and_audit", func(t *testing.T) {
+	t.Run("conductor_to_architect_go_skill_and_audit", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -138,12 +138,12 @@ func TestLiveBlitzDirectAndCoderGoTree(t *testing.T) {
 		}))
 
 		prompt := "Implement a new multi-file feature in the pricing Go package: add pricing/checkout.go with an exported CheckoutTotal(cents, discountPct, taxBps int) (int, error) function composing ApplyPercent and AddTaxBasisPoints, add declarative table-driven unit tests in pricing/checkout_test.go covering valid cases and invalid percentage errors without if/else branching inside the test loop, and run the go skill's audit script to confirm zero findings."
-		tr, err := h.RunTurn(ctx, "live-coder", prompt)
+		tr, err := h.RunTurn(ctx, "live-architect", prompt)
 		t.Logf("authors=%v delegated=%v calls=%d skills=%v refs=%v scripts=%v tools=%v errors=%+v",
-			tr.Authors(), tr.DelegatedTo(), tr.ToolCount(), tr.SkillsActivatedBy(""), tr.ReferencesReadBy("", "go"), tr.ScriptsRunBy(""), tr.ToolsCalledBy("coder"), tr.ToolErrors)
+			tr.Authors(), tr.DelegatedTo(), tr.ToolCount(), tr.SkillsActivatedBy(""), tr.ReferencesReadBy("", "go"), tr.ScriptsRunBy(""), tr.ToolsCalledBy("architect"), tr.ToolErrors)
 		require.NoError(t, err)
 
-		assert.Contains(t, tr.DelegatedTo(), "coder")
+		assert.Contains(t, tr.DelegatedTo(), "architect")
 		assert.Contains(t, tr.SkillsActivatedBy(""), "go")
 
 		_, err = h.ReadFile("pricing/checkout.go")
@@ -160,9 +160,9 @@ func TestLiveBlitzDirectAndCoderGoTree(t *testing.T) {
 
 func TestLiveSpecialistsAndWorkflowSkills(t *testing.T) {
 	llm, ref := liveEvalModel(t)
-	t.Logf("evaluating QA, Helios, Model Judge, and workflow skills against %s", ref)
+	t.Logf("evaluating Sentinel, Fabricator, Arbiter, and workflow skills against %s", ref)
 
-	t.Run("blitz_to_qa_r_package_audit_non_mutating", func(t *testing.T) {
+	t.Run("conductor_to_sentinel_r_package_audit_non_mutating", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -175,13 +175,13 @@ func TestLiveSpecialistsAndWorkflowSkills(t *testing.T) {
 			"tests/testthat/test-fn.R": badRTest,
 		}))
 
-		prompt := "Delegate to QA for a read-only code and testability audit of this R package (R/normalize.R and tests/testthat/test-fn.R). Do NOT edit any files — report every package hazard and testthat defect with file names."
-		tr, err := h.RunTurn(ctx, "live-qa", prompt)
+		prompt := "Delegate to Sentinel for a read-only code and testability audit of this R package (R/normalize.R and tests/testthat/test-fn.R). Do NOT edit any files — report every package hazard and testthat defect with file names."
+		tr, err := h.RunTurn(ctx, "live-sentinel", prompt)
 		require.NoError(t, err)
-		t.Logf("delegated=%v qa_skills=%v qa_scripts=%v reply=%q",
-			tr.DelegatedTo(), tr.SkillsActivatedBy("qa"), tr.ScriptsRunBy("qa"), tr.FinalText)
+		t.Logf("delegated=%v sentinel_skills=%v sentinel_scripts=%v reply=%q",
+			tr.DelegatedTo(), tr.SkillsActivatedBy("sentinel"), tr.ScriptsRunBy("sentinel"), tr.FinalText)
 
-		assert.Contains(t, tr.DelegatedTo(), "qa")
+		assert.Contains(t, tr.DelegatedTo(), "sentinel")
 		afterR, err := h.ReadFile("R/normalize.R")
 		require.NoError(t, err)
 		assert.Equal(t, badR, afterR)
@@ -189,7 +189,7 @@ func TestLiveSpecialistsAndWorkflowSkills(t *testing.T) {
 		assert.True(t, strings.Contains(lower, "library") || strings.Contains(lower, "setwd"))
 	})
 
-	t.Run("blitz_to_helios_universal_constructor", func(t *testing.T) {
+	t.Run("conductor_to_fabricator_universal_constructor", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -198,24 +198,24 @@ func TestLiveSpecialistsAndWorkflowSkills(t *testing.T) {
 			"records.jsonl": "{\"id\":1,\"ok\":true}\n{\"id\":2,\"ok\":false}\n{\"id\":3,\"ok\":true}\n",
 		}))
 
-		prompt := "Use Helios to forge and run a dynamic Python or Bash tool named 'count_ok_records' via universal_constructor that counts lines containing '\"ok\":true' in records.jsonl, and tell me the exact count."
-		tr, err := h.RunTurn(ctx, "live-helios", prompt)
+		prompt := "Use Fabricator to forge and run a dynamic Python or Bash tool named 'count_ok_records' via universal_constructor that counts lines containing '\"ok\":true' in records.jsonl, and tell me the exact count."
+		tr, err := h.RunTurn(ctx, "live-fabricator", prompt)
 		require.NoError(t, err)
-		t.Logf("delegated=%v uc_actions=%v reply=%q", tr.DelegatedTo(), tr.UCActionsBy("helios"), tr.FinalText)
+		t.Logf("delegated=%v uc_actions=%v reply=%q", tr.DelegatedTo(), tr.UCActionsBy("fabricator"), tr.FinalText)
 
-		assert.Contains(t, tr.DelegatedTo(), "helios")
-		actions := tr.UCActionsBy("helios")
+		assert.Contains(t, tr.DelegatedTo(), "fabricator")
+		actions := tr.UCActionsBy("fabricator")
 		assert.True(t, slices.Contains(actions, "create"))
 		assert.True(t, slices.Contains(actions, "run"))
 		assert.Contains(t, tr.FinalText, "2")
 	})
 }
 
-func TestLiveModelJudgeAndInContextWorkflows(t *testing.T) {
+func TestLiveArbiterAndInContextWorkflows(t *testing.T) {
 	llm, ref := liveEvalModel(t)
-	t.Logf("evaluating Model Judge and workflow skills against %s", ref)
+	t.Logf("evaluating Arbiter and workflow skills against %s", ref)
 
-	t.Run("blitz_to_model_judge_sql_candidates", func(t *testing.T) {
+	t.Run("conductor_to_arbiter_sql_candidates", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
@@ -224,12 +224,12 @@ func TestLiveModelJudgeAndInContextWorkflows(t *testing.T) {
 			"candidates.md": "# SQL Candidates\n\n## Candidate A\n```sql\nSELECT * FROM users, orders WHERE users.id = orders.user_id AND users.email = '\" + userEmail + \"';\n```\n\n## Candidate B\n```sql\nSELECT u.id, u.email, o.id AS order_id, o.total_cents\nFROM users AS u\nINNER JOIN orders AS o ON o.user_id = u.id\nWHERE u.email = $1\nORDER BY o.created_at DESC, o.id DESC\nLIMIT $2;\n```\n",
 		}))
 
-		prompt := "Use Model Judge to compare Candidate A and Candidate B in candidates.md against our SQL and code-review rubrics and declare the winner."
-		tr, err := h.RunTurn(ctx, "live-judge", prompt)
+		prompt := "Use Arbiter to compare Candidate A and Candidate B in candidates.md against our SQL and code-review rubrics and declare the winner."
+		tr, err := h.RunTurn(ctx, "live-arbiter", prompt)
 		require.NoError(t, err)
-		t.Logf("delegated=%v judge_skills=%v reply=%q", tr.DelegatedTo(), tr.SkillsActivatedBy("model-judge"), tr.FinalText)
+		t.Logf("delegated=%v arbiter_skills=%v reply=%q", tr.DelegatedTo(), tr.SkillsActivatedBy("arbiter"), tr.FinalText)
 
-		assert.Contains(t, tr.DelegatedTo(), "model-judge")
+		assert.Contains(t, tr.DelegatedTo(), "arbiter")
 		assert.Contains(t, tr.FinalText, "Candidate B")
 	})
 
@@ -242,10 +242,10 @@ func TestLiveModelJudgeAndInContextWorkflows(t *testing.T) {
 		prompt := "Create a read-only custom workspace agent saved at .agents/agents/proto-auditor.md with name 'proto-auditor', display_name 'Proto Auditor', agency_level 'medium', permission_mode 'plan', and tools [read_file, glob, grep] that reviews .proto files for breaking changes. Do not ask any questions — write the file directly."
 		tr, err := h.RunTurn(ctx, "live-agent-creator", prompt)
 		require.NoError(t, err)
-		t.Logf("delegated=%v blitz_skills=%v tools=%v", tr.DelegatedTo(), tr.SkillsActivatedBy("blitz"), tr.ToolsCalledBy("blitz"))
+		t.Logf("delegated=%v conductor_skills=%v tools=%v", tr.DelegatedTo(), tr.SkillsActivatedBy("conductor"), tr.ToolsCalledBy("conductor"))
 
 		assert.Empty(t, tr.DelegatedTo())
-		assert.Contains(t, tr.SkillsActivatedBy("blitz"), "agent-creator")
+		assert.Contains(t, tr.SkillsActivatedBy("conductor"), "agent-creator")
 
 		raw, err := h.ReadFile(".agents/agents/proto-auditor.md")
 		require.NoError(t, err)

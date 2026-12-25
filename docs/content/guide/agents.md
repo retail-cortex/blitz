@@ -11,14 +11,14 @@ Spec: [agents](../about/specs/spec_014_agents.md).
 
 - **Switch:** `/agent <name>` in a session, or the agent and model button in the desktop app's status bar (**Agent for this conversation**). `/agent` alone shows the current one.
 - **List:** `/agents` lists them with their descriptions and pinned models.
-- **Start with one:** `blitz --agent qa`, `BLITZ_AGENT`, or `blitz.default_agent` in your settings (the default is `blitz`).
-- **Delegate:** you don't have to switch. The main agent passes a piece of work to another agent when its description fits ("ask `qa` to write the tests"), and gets its result back.
+- **Start with one:** `blitz --agent sentinel`, `BLITZ_AGENT`, or `blitz.default_agent` in your settings (the default is `conductor`).
+- **Delegate:** you don't have to switch. The main agent passes a piece of work to another agent when its description fits ("ask `sentinel` to write the tests"), and gets its result back.
 
 ### A model per agent
 
 An agent runs on the session's model unless something more specific says otherwise, in this order: a **pin** for that agent, the agent's own `default_model`, then the configured model.
 
-- `/pin_model qa anthropic/claude-haiku-4-5` pins `qa` to a cheaper model in this workspace; `/pin_model` alone lists the pins, and `/unpin qa` removes one.
+- `/pin_model sentinel anthropic/claude-haiku-4-5` pins `sentinel` to a cheaper model in this workspace; `/pin_model` alone lists the pins, and `/unpin sentinel` removes one.
 - In the desktop app, pins are in the workspace's **Workspace settings** (**Studio › Settings**).
 - `/model` changes every agent that isn't pinned.
 
@@ -37,7 +37,7 @@ Set it with `--agency`, `BLITZ_AGENCY`, `/set agency=medium`, `blitz.agency_leve
 
 ### Personality
 
-A **personality** changes how the agent you talk to sounds: warm, direct, a patient mentor, or one you write. It never changes what the agent may do, its rules, or the accuracy of what it says, and the agents it hands work to (the coder, workers, jobs, evals) stay neutral. It's separate from the output style (`/style`), which sets how much an answer says; the two combine.
+A **personality** changes how the agent you talk to sounds: warm, direct, a patient mentor, or one you write. It never changes what the agent may do, its rules, or the accuracy of what it says, and the agents it hands work to (the architect, workers, jobs, evals) stay neutral. It's separate from the output style (`/style`), which sets how much an answer says; the two combine.
 
 | Personality | Sounds |
 |---|---|
@@ -59,12 +59,12 @@ A **personality** changes how the agent you talk to sounds: warm, direct, a pati
 
 | Agent | For |
 |---|---|
-| `blitz` | Default workspace agent & orchestrator: owns the session, runs sequential workflow skills in-context (`planning`, `project-setup`, `spec-writer`, `agent-creator`, `harness-maintain`, `blitz-config`, `git-workflow`, `mermaid`), makes small edits itself, and delegates specialized work across orthogonal sub-agents |
-| `coder` | Production code changes: reads, designs testable seams, changes, runs and verifies workspace code, loading stack skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`) |
-| `qa` | Fresh-context independent verification: test-driven development, regression/edge-case suites, live browser + `@playwright/test` E2E verification, and empirical code/security reviews (`testing-tdd`, `code-review`, `playwright`, stack `audit` scripts) |
-| `web-retriever` | Lightweight external documentation and web research (`web_search`, `web_fetch`, `browser`), extracting version-pinned cited summaries without shell or codebase edit tools |
-| `helios` | Dynamic runtime tool forging: builds, verifies and runs persistent executable utilities via `universal_constructor` (`~/.blitz/uc_tools`) without modifying application packages |
-| `model-judge` | Frontier read-only blind evaluator: scores competing candidate answers, code solutions and models side-by-side against weighted engineering rubrics |
+| `conductor` | Default workspace agent & orchestrator: owns the session, runs sequential workflow skills in-context (`planning`, `project-setup`, `spec-writer`, `agent-creator`, `harness-maintain`, `blitz-config`, `git-workflow`, `mermaid`), makes small edits itself, and delegates specialized work across orthogonal sub-agents |
+| `architect` | Production code changes: reads, designs testable seams, changes, runs and verifies workspace code, loading stack skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`) |
+| `sentinel` | Fresh-context independent verification: test-driven development, regression/edge-case suites, live browser + `@playwright/test` E2E verification, and empirical code/security reviews (`testing-tdd`, `code-review`, `playwright`, stack `audit` scripts) |
+| `seeker` | Lightweight external documentation and web research (`web_search`, `web_fetch`, `browser`), extracting version-pinned cited summaries without shell or codebase edit tools |
+| `fabricator` | Dynamic runtime tool forging: builds, verifies and runs persistent executable utilities via `universal_constructor` (`~/.blitz/uc_tools`) without modifying application packages |
+| `arbiter` | Frontier read-only blind evaluator: scores competing candidate answers, code solutions and models side-by-side against weighted engineering rubrics |
 
 Their names are reserved: a file of your own can't replace one.
 
@@ -116,18 +116,18 @@ A key that isn't in this table (a misspelling such as `permissionMode`, or a com
 
 `{agency_instructions}` in the prompt is replaced by the agency level's instructions (the table above). Every agent is also told how Blitz shows images, and to draw diagrams as ```` ```mermaid ```` blocks.
 
-- **Changes apply at once:** adding, editing or removing a file takes effect from the next prompt, without a restart. If the active agent's file is removed, the conversation falls back to `blitz`.
+- **Changes apply at once:** adding, editing or removing a file takes effect from the next prompt, without a restart. If the active agent's file is removed, the conversation falls back to `conductor`.
 - **Two files, one name:** a project's agent wins over yours, and a plugin's over both, but nothing replaces an agent your organization locks. Two files of one name in one folder are reported.
 - **Saving from the desktop app** rewrites the file: comments and keys Blitz doesn't know are dropped.
 - **Project agents and trust:** a project's agents are offered as soon as you open it, as their prompt is text; until you trust the project's settings, one may make the permission mode stricter but never looser.
 
 ## Delegation and background tasks
 
-The main agent hands work to another with `invoke_agent`: the other agent starts in a fresh conversation (it doesn't see yours), does the work, and returns its final answer. While it works, your conversation shows what it does: its tool calls under its name, and its task list in the checklist (yours comes back when it returns). What it said and did is kept with your session, in `~/.blitz/sessions/<session>.subagents.jsonl`. Agents can delegate up to three levels deep. `blitz` delegates; the specialists don't.
+The main agent hands work to another with `invoke_agent`: the other agent starts in a fresh conversation (it doesn't see yours), does the work, and returns its final answer. While it works, your conversation shows what it does: its tool calls under its name, and its task list in the checklist (yours comes back when it returns). What it said and did is kept with your session, in `~/.blitz/sessions/<session>.subagents.jsonl`. Agents can delegate up to three levels deep. `conductor` delegates; the specialists don't.
 
 A delegated agent can also run **in the background**: `invoke_agent` with `background: true` (or an agent whose file says so) starts it as a task (`task-1`, `task-2`, …) and returns at once, so the main agent keeps working with you. When the task ends, the main agent hears about it with its next step, or before your next message, and can read the whole result with `task_output`; `list_tasks` and `stop_task` do the rest.
 
-- A task runs what your permission mode and rules allow, and keeps the limits of the turn that started it: one started from a `/plan` turn, `/btw`, `/search` or a command with `allowed-tools` can't do more than that turn could. Anything it would ask about waits for you: the terminal asks at its prompt, labelled ("qa · task-3 asks"), and the desktop app shows the request beside the conversation (**Ctrl+J** jumps to the next).
+- A task runs what your permission mode and rules allow, and keeps the limits of the turn that started it: one started from a `/plan` turn, `/btw`, `/search` or a command with `allowed-tools` can't do more than that turn could. Anything it would ask about waits for you: the terminal asks at its prompt, labelled ("sentinel · task-3 asks"), and the desktop app shows the request beside the conversation (**Ctrl+J** jumps to the next).
 - `/tasks` lists them (`/tasks show <id>`, `/tasks stop <id>`); the desktop app shows a card under the call, with **Show** and **Stop**. Exiting offers to stop or wait for them.
 - Limits: `tools.max_background_agents` (4 at once), `tools.background_agent_timeout` (30 minutes), `tools.background_agent_max_turns` (50 model calls) and `tools.background_agent_max_cost_usd` (none). Their cost counts in the session's; on a model without a price the cost cap can't stop a task, and you're told so once. A value that isn't one (0, or a timeout like `30 min` instead of `30m`) is reported when a task would start, and by the settings check, rather than replaced; a task that runs out of model calls says which setting gave it its budget.
 - `isolation: worktree` gives a task its own git worktree and branch, so its changes stay out of your checkout until you merge them (it can still delegate, and your session's approvals and `permission_request` hooks apply there); `blitz worktrees list` shows them. You can start a whole session in one too: `blitz --worktree[=name]`.

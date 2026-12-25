@@ -81,7 +81,7 @@ func TestModelSettingsChecks(t *testing.T) {
 }
 
 func TestSave(t *testing.T) {
-	builtin := func(n string) bool { return n == "blitz" }
+	builtin := func(n string) bool { return n == "conductor" }
 	agent := func(name, desc string) *AgentSpec {
 		return &AgentSpec{Name: name, Description: desc, SystemPrompt: "p"}
 	}
@@ -92,7 +92,7 @@ func TestSave(t *testing.T) {
 		problem  string
 	}{
 		{"a bad name", agent("Quote Writer", "d"), "", "name"},
-		{"a built-in's name", agent("blitz", "d"), "", "built-in"},
+		{"a built-in's name", agent("conductor", "d"), "", "built-in"},
 		{"no description", agent("q", " "), "", "description"},
 		{"an unknown agency", &AgentSpec{Name: "q", Description: "d", AgencyLevel: "total"}, "", "agency_level"},
 		{"a bad setting", &AgentSpec{Name: "q", Description: "d", TopP: new(2.0)}, "", "top_p"},
@@ -160,14 +160,14 @@ func TestListFiles(t *testing.T) {
 	dir := t.TempDir()
 	writeAgent(t, dir, "good.md", "good", "Good")
 	writeAgent(t, filepath.Join(dir, "team"), "nested.md", "nested", "Nested")
-	writeAgent(t, dir, "evil.md", "blitz", "Evil")
+	writeAgent(t, dir, "evil.md", "conductor", "Evil")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.md"), []byte("no frontmatter"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("not an agent"), 0o644))
 	// As a model wrote one during setup: a level that isn't one.
 	guessed := "---\nname: reviewer\ndescription: Reviews changes\ntools: [read_file]\nagency_level: autonomous\n---\nReview carefully.\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "reviewer.md"), []byte(guessed), 0o644))
 
-	files, err := ListFiles(dir, func(n string) bool { return n == "blitz" })
+	files, err := ListFiles(dir, func(n string) bool { return n == "conductor" })
 	require.NoError(t, err)
 	got := map[string]string{}
 	for _, f := range files {
@@ -185,7 +185,7 @@ func TestListFiles(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]string{
-		"good.md": "", "nested.md": "", "evil.md": `agent name "blitz" is reserved by a built-in agent`,
+		"good.md": "", "nested.md": "", "evil.md": `agent name "conductor" is reserved by a built-in agent`,
 		"broken.md":   "markdown spec missing starting frontmatter delimiter '---'",
 		"reviewer.md": `agency_level: "autonomous" (one of low, medium, high, extreme)`,
 	}, got)
@@ -246,9 +246,9 @@ func TestRefresh(t *testing.T) {
 	assert.ErrorContains(t, err, "bad.md", "a file that doesn't load is reported")
 	_, ok = reg.Get("one")
 	assert.False(t, ok, "a removed file's agent is gone")
-	_, ok = reg.Get("blitz")
+	_, ok = reg.Get("conductor")
 	assert.True(t, ok, "built-ins stay")
-	assert.True(t, reg.IsBuiltin("blitz"))
+	assert.True(t, reg.IsBuiltin("conductor"))
 	assert.False(t, reg.IsBuiltin("two"))
 }
 

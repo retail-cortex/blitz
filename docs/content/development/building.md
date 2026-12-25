@@ -88,7 +88,7 @@ Some tests need more than the build: the gVisor tests need `runsc` (`RUNSC_PATH`
 
 ### Validating agent execution trees and skills
 
-`//pkg/engine/treeeval:treeeval_test` validates Blitz's 6 built-in agents (`blitz`, `coder`, `qa`, `helios`, `web-retriever`, `model-judge`), progressive skill consumption (`activate_skill` -> `read_skill_file` -> `run_skill_script`), role non-overlap boundaries, and compiled `skillaudit` output checks:
+`//pkg/engine/treeeval:treeeval_test` validates Blitz's 6 built-in agents (`conductor`, `architect`, `sentinel`, `fabricator`, `seeker`, `arbiter`), progressive skill consumption (`activate_skill` -> `read_skill_file` -> `run_skill_script`), role non-overlap boundaries, and compiled `skillaudit` output checks:
 
 ```bash
 # Fast hermetic CI run (<5s, deterministic wirefake Gemini):

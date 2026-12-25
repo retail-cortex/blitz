@@ -5,7 +5,7 @@ tags: [setup, harness, onboarding, git, workspace]
 version: "1.0.0"
 author: "Blitz"
 category: workflow
-agents: [blitz]
+agents: [conductor]
 trigger_phrases:
   - set up this workspace
   - initialize agent harness

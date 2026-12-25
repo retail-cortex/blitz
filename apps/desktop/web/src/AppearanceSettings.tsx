@@ -12,6 +12,7 @@ import { message } from "./errors";
 import { DocumentSettings } from "./files/DocumentSettings";
 import { refreshTasks, useTasks, type TaskAlerts } from "./humanTasks";
 import { languages, t } from "./i18n";
+import { PaneOrderControl } from "./PaneOrderControl";
 import { useApp } from "./state";
 import { bundledFont } from "./terminal/terminals";
 import { paletteOf, type ThemePref } from "./theme";
@@ -145,6 +146,14 @@ export function AppearanceSettings() {
       </SettingGroup>
 
       <SettingGroup title={t("desktop.settings.appearance.group.layout")}>
+        {/* Implements: DESK-14 — horizontal workspace frame order, visible in both simple and advanced modes. */}
+        <div className="setting setting-stacked">
+          <div className="stack" style={{ gap: 2 }}>
+            <span className="t-title-sm">{t("desktop.settings.pane_order")}</span>
+            <span className="t-body-sm muted">{t("desktop.settings.pane_order.detail")}</span>
+          </div>
+          <PaneOrderControl value={prefs.pane_order} onChange={(pane_order) => update((p) => ({ ...p, pane_order }))} />
+        </div>
         <Setting title={t("desktop.settings.documents")} detail={t("desktop.settings.documents.detail")}>
           <Button variant="outlined" icon={mdiLanguageMarkdownOutline} onClick={() => setDocuments(true)}>
             {t("desktop.settings.documents.edit")}

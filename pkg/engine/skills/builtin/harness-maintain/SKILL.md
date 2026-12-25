@@ -5,7 +5,7 @@ tags: [harness, reflect, experience, skills, agents, rules, maintenance]
 version: "1.0.0"
 author: "Blitz"
 category: workflow
-agents: [blitz]
+agents: [conductor]
 trigger_phrases:
   - reflect on recent sessions
   - update project experience

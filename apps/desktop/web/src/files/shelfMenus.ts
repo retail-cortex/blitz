@@ -15,6 +15,10 @@ import {
   mdiContentDuplicate,
   mdiContentPaste,
   mdiDeleteOutline,
+  mdiDockBottom,
+  mdiDockLeft,
+  mdiDockRight,
+  mdiDockTop,
   mdiFilePlusOutline,
   mdiFolderOpenOutline,
   mdiFolderPlusOutline,
@@ -38,6 +42,7 @@ import { t, tn } from "../i18n";
 import { includeAll } from "../includeAll";
 import type { Prefs } from "../prefs";
 import { gitActions, gitKeys } from "./gitMenu";
+import type { SplitDirection } from "./editorGroups";
 import { fileIcon } from "./icons";
 import { isAbsPath, isMountedExternalRoot, sameRoot, type ExternalRootInfo } from "./roots";
 import { findEntry, gitIcons, type Naming } from "./shelfTypes";
@@ -69,6 +74,8 @@ export interface ShelfMenuContext {
   setDiscarding: (entry: FileEntry | null) => void;
   runGit: (entry: FileEntry, action: GitAction) => Promise<void>;
   onOpen: (path: string) => void;
+  /** Opens a file directly into a new split Content group (Implements: DESK-14). */
+  onOpenTo?: (path: string, direction: SplitDirection) => void;
   onChanged: () => void;
   onCommit?: () => void;
   onTerminal?: (folder: string) => void;
@@ -107,6 +114,7 @@ export function buildShelfMenuItems(e: FileEntry | null, ctx: ShelfMenuContext):
     setDiscarding,
     runGit,
     onOpen,
+    onOpenTo,
     onChanged,
     onCommit,
     onTerminal,
@@ -195,7 +203,17 @@ export function buildShelfMenuItems(e: FileEntry | null, ctx: ShelfMenuContext):
   const entryLocked = entryRO || Boolean(e && isPathLocked(e.path));
   const folderRO = Boolean(readOnly) || isPathReadOnly(folder);
   const items: MenuEntry[] = [];
-  if (e && !isFolder(e)) items.push({ label: t("desktop.files.open"), icon: fileIcon(e.name), onSelect: () => onOpen(e.path) });
+  if (e && !isFolder(e)) {
+    items.push({ label: t("desktop.files.open"), icon: fileIcon(e.name), onSelect: () => onOpen(e.path) });
+    if (onOpenTo) {
+      items.push(
+        { label: t("desktop.files.open_to_right"), icon: mdiDockRight, onSelect: () => onOpenTo(e.path, "right") },
+        { label: t("desktop.files.open_to_left"), icon: mdiDockLeft, onSelect: () => onOpenTo(e.path, "left") },
+        { label: t("desktop.files.open_to_bottom"), icon: mdiDockBottom, onSelect: () => onOpenTo(e.path, "bottom") },
+        { label: t("desktop.files.open_to_top"), icon: mdiDockTop, onSelect: () => onOpenTo(e.path, "top") },
+      );
+    }
+  }
   // A page also opens in a browser, where its scripts run (the preview runs none; EL-102).
   if (e && !isFolder(e) && !isExternal && /\.html?$/i.test(e.name) && canCall("ServePage")) {
     const served = (then: (url: string) => unknown) => () =>

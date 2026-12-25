@@ -15,6 +15,9 @@ describe("a code block's language", () => {
     ["jsx {title=a}", "x.jsx", ".jsx"],
     ["py", "x.py", ".py"],
     ["python", "x.py", ".py"],
+    ["starlark", "x.bzl", ""],
+    ["bazel", "x.bazel", ""],
+    ["bzl", "x.bzl", ""],
     ["rust", "x.rs", ""], // rust-analyzer needs a crate
     ["r", "x.r", ".r"],
     ["{r}", "x.r", ".r"],

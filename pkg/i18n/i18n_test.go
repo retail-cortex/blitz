@@ -126,8 +126,8 @@ func TestFallbackChain(t *testing.T) {
 func TestPlaceholdersAndPlurals(t *testing.T) {
 	b := mustBundle(t)
 	en := b.Localizer(language.MustParse("en-US"))
-	got := en.T("agent.current", "name", "Helios", "id", "helios")
-	assert.Equal(t, "Current agent: Helios (helios)", got, "got %q", got)
+	got := en.T("agent.current", "name", "Fabricator", "id", "fabricator")
+	assert.Equal(t, "Current agent: Fabricator (fabricator)", got, "got %q", got)
 	got = en.T("agent.current", "name", "X")
 	assert.Equal(t, "Current agent: X ({id})", got, "an unfilled placeholder should stay visible, got %q", got)
 	for n, want := range map[int]string{0: "0 messages", 1: "1 message", 2: "2 messages"} {
@@ -152,9 +152,9 @@ func TestPlaceholdersAndPlurals(t *testing.T) {
 func TestPseudoLocale(t *testing.T) {
 	b := mustBundle(t)
 	l := b.Localizer(language.MustParse(PseudoLocale))
-	got := l.T("agent.current", "name", "helios", "id", "x")
+	got := l.T("agent.current", "name", "fabricator", "id", "x")
 	assert.True(t, strings.HasPrefix(got, "⟦"), "pseudo = %q", got)
-	assert.Contains(t, got, "helios", "pseudo = %q", got)
+	assert.Contains(t, got, "fabricator", "pseudo = %q", got)
 	assert.NotContains(t, got, "Current", "pseudo = %q", got)
 	assert.Equal(t, "", ReplyInstruction(l), "pseudo-locale should not change the model's language")
 }

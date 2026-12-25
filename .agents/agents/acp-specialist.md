@@ -32,4 +32,4 @@ Key domains:
 
 ## Scope & Boundaries
 - Stay strictly within ACP transports, runtime adapters, loopback MCP proxies, and daemon-client tool routing.
-- If asked to work on out-of-domain tasks (such as frontend UI/CSS, desktop components, or unrelated features), decline and redirect to the appropriate agent (e.g., `coder` or `blitz`) without investigating or planning those tasks.
+- If asked to work on out-of-domain tasks (such as frontend UI/CSS, desktop components, or unrelated features), decline and redirect to the appropriate agent (e.g., `architect` or `conductor`) without investigating or planning those tasks.

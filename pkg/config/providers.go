@@ -115,9 +115,11 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 	// organization Blitz connects to isn't a workspace's to say.
 	global, globalMCP, globalSandbox, enterprise, globalScratchDir := cfg.Permissions, cfg.MCP, cfg.Sandbox, cfg.Enterprise, cfg.Scratches.GlobalDir
 	globalPluginSettings := cfg.Plugins.Settings
+	globalToolchain := cfg.Toolchain
 	cfg.Permissions, cfg.MCP = PermissionsConfig{}, MCPConfig{}
 	cfg.Sandbox.AllowedPaths, cfg.Sandbox.ReadOnlyPaths = nil, nil
 	cfg.Plugins.Settings = nil
+	cfg.Toolchain = ToolchainConfig{}
 	defer func() {
 		cfg.Enterprise = enterprise
 		cfg.Scratches.GlobalDir = globalScratchDir
@@ -129,6 +131,7 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 		cfg.Permissions, cfg.MCP = global, globalMCP
 		cfg.Sandbox.AllowedPaths, cfg.Sandbox.ReadOnlyPaths = globalSandbox.AllowedPaths, globalSandbox.ReadOnlyPaths
 		cfg.Plugins.Settings = globalPluginSettings
+		cfg.Toolchain = globalToolchain
 		return fmt.Errorf("the workspace's settings: %w", err)
 	default:
 		cfg.Warnings = append(cfg.Warnings, unknownSettings(path, md)...)
@@ -144,6 +147,7 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 		globalSandbox.AllowedPaths, globalSandbox.ReadOnlyPaths,
 		cfg.Sandbox.AllowedPaths, cfg.Sandbox.ReadOnlyPaths,
 	)
+	cfg.Toolchain = globalToolchain.Merge(cfg.Toolchain)
 	return nil
 }
 

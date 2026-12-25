@@ -152,7 +152,7 @@ Exit codes: 0 success, 1 error, 2 usage, 3 a limit stopped the run
 	f.BoolVarP(&o.version, "version", "v", false, "Print Blitz version")
 	addRunFlags(f, o)
 
-	root.AddCommand(newACPCommand(&o.global), newLoginCommand(&o.global), newExecCommand(o), newInitCommand(o), newConfigureCommand(o), newDoctorCommand(&o.global), newConfigCommand(&o.global), newServeCommand(), newWorkersCommand(&o.global), newServiceCommand(&o.global), newLicenseCommand(), newTrustCommand(&o.global), newMCPCommand(&o.global), newWorktreesCommand(&o.global), newMemoryCommand(&o.global), newSpecCommand(&o.global), newPictureCommand(&o.global), newDoCommand(&o.global), newPluginCommand(&o.global), newSkillsCommand(&o.global), newModelsCommand(&o.global), newUpdateCommand(), newSessionsCommand(&o.global), newThreadCommand(&o.global), newRunsCommand(o), agentsForNow(), movedToRuns(newAttachCommand(o)), movedToRuns(newLogsCommand()), movedToRuns(newStopCommand()), newSecurityCommand(), newSearchCommand(&o.global), newGraphCommand(&o.global), newDataCommand(&o.global), newEvalCommand(&o.global), newAuthCommand(&o.global), newEnterpriseCommand(&o.global), newHookCommand(&o.global), newPkgCommand(&o.global), newGitCredentialCommand(), newDocsCommand(&o.global), newProvidersCommand(&o.global), newScratchCommand(&o.global))
+	root.AddCommand(newACPCommand(&o.global), newLoginCommand(&o.global), newExecCommand(o), newInitCommand(o), newConfigureCommand(o), newDoctorCommand(&o.global), newEnvCommand(&o.global), newConfigCommand(&o.global), newServeCommand(), newWorkersCommand(&o.global), newServiceCommand(&o.global), newLicenseCommand(), newTrustCommand(&o.global), newMCPCommand(&o.global), newWorktreesCommand(&o.global), newMemoryCommand(&o.global), newSpecCommand(&o.global), newPictureCommand(&o.global), newDoCommand(&o.global), newPluginCommand(&o.global), newSkillsCommand(&o.global), newModelsCommand(&o.global), newUpdateCommand(), newSessionsCommand(&o.global), newThreadCommand(&o.global), newRunsCommand(o), agentsForNow(), movedToRuns(newAttachCommand(o)), movedToRuns(newLogsCommand()), movedToRuns(newStopCommand()), newSecurityCommand(), newSearchCommand(&o.global), newGraphCommand(&o.global), newDataCommand(&o.global), newEvalCommand(&o.global), newAuthCommand(&o.global), newEnterpriseCommand(&o.global), newHookCommand(&o.global), newPkgCommand(&o.global), newGitCredentialCommand(), newDocsCommand(&o.global), newProvidersCommand(&o.global), newScratchCommand(&o.global))
 	root.SetHelpCommand(newHelpCommand(root, o))
 	addShellCompletion(root, &o.global)
 	groupHelp(root)
@@ -162,7 +162,7 @@ Exit codes: 0 success, 1 error, 2 usage, 3 a limit stopped the run
 // addRunFlags adds the flags of a run, shared by the root command and exec.
 func addRunFlags(f *pflag.FlagSet, o *rootOptions) {
 	f.StringVarP(&o.prompt, "prompt", "p", "", `One-shot prompt; "-" reads it from stdin`)
-	f.StringVarP(&o.global.agent, "agent", "a", "", "Agent to activate (blitz, helios, qa, ...)")
+	f.StringVarP(&o.global.agent, "agent", "a", "", "Agent to activate (conductor, architect, sentinel, ...)")
 	_ = f.MarkShorthandDeprecated("agent", "use --agent; -a will mean --all, as it does elsewhere")
 	f.StringVarP(&o.global.model, "model", "m", "", "Model identifier to use")
 	f.StringVar(&o.global.agency, "agency", "", "Agency level (low, medium, high, extreme)")

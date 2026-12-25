@@ -19,6 +19,30 @@ func Dir() string {
 	return filepath.Join(home, ".blitz")
 }
 
+// ToolsDir returns the directory where Blitz installs managed language
+// runtimes and toolchains, expanding a leading "~" when configured or
+// defaulting to ~/.blitz/tools when unset (Implements: ENV-02).
+func ToolsDir(cfg *Config) string {
+	if cfg != nil {
+		if dir := strings.TrimSpace(cfg.Toolchain.ToolsDir); dir != "" {
+			return ExpandHome(dir)
+		}
+	}
+	return filepath.Join(Dir(), "tools")
+}
+
+// BinDir returns the directory where Blitz installs or links sandboxed
+// language servers and executables, expanding a leading "~" when configured
+// or defaulting to ~/.blitz/bin when unset (Implements: ENV-02).
+func BinDir(cfg *Config) string {
+	if cfg != nil {
+		if dir := strings.TrimSpace(cfg.Toolchain.BinDir); dir != "" {
+			return ExpandHome(dir)
+		}
+	}
+	return filepath.Join(Dir(), "bin")
+}
+
 // ADCFile is the Application Default Credentials file Google's libraries
 // read: GOOGLE_APPLICATION_CREDENTIALS, else gcloud's application-default
 // login in its configuration directory ($CLOUDSDK_CONFIG, else

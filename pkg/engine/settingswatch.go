@@ -182,7 +182,18 @@ func (w *Workspace) reloadRules() {
 	}
 	w.ReloadSearch(cfg)
 	w.ReloadPersonality(context.Background(), cfg)
-	if err := w.tools.ReloadLSP(cfg); err != nil {
+	w.setSettings(func(c *config.Config) {
+		c.LSP = maps.Clone(cfg.LSP)
+		tc := cfg.Toolchain.Merge(config.ToolchainConfig{})
+		if tc.ToolsDir == "" {
+			tc.ToolsDir = c.Toolchain.ToolsDir
+		}
+		if tc.BinDir == "" {
+			tc.BinDir = c.Toolchain.BinDir
+		}
+		c.Toolchain = tc
+	})
+	if err := w.tools.ReloadLSP(w.settings()); err != nil {
 		w.warnOnce("reloading the language servers: " + err.Error())
 	}
 }

@@ -23,6 +23,7 @@ var rootMarkers = map[string][][]string{
 	"python":     {{"pyrightconfig.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile", ".venv", "venv"}},
 	"rust":       {{"Cargo.toml"}},
 	"r":          {{"*.Rproj", "DESCRIPTION", "renv.lock", "packrat.lock", "_quarto.yml", "_quarto.yaml", ".Rprofile"}},
+	"starlark":   {{"MODULE.bazel", "WORKSPACE.bazel", "WORKSPACE", "REPO.bazel"}},
 }
 
 // hasMarker reports whether dir holds a file or folder matching marker

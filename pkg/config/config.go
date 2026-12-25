@@ -120,6 +120,10 @@ type Config struct {
 	ModelSettings map[string]ModelSettings `toml:"model_settings"`
 	// Scratches configures persistent typed scratch files (.agents/specs/020-scratch-pad.md).
 	Scratches ScratchesConfig `toml:"scratches"`
+	// Toolchain configures isolated ~/.blitz sandbox tool installation and
+	// per-workspace version pinning (.agents/specs/021-environment-toolchain.md;
+	// Implements: ENV-02, ENV-04).
+	Toolchain ToolchainConfig `toml:"toolchain"`
 
 	// Dir is the settings directory this was loaded from ("" for none).
 	Dir string `toml:"-"`
@@ -178,7 +182,7 @@ func DefaultConfig() *Config {
 
 	cfg := &Config{
 		Blitz: BlitzConfig{
-			DefaultAgent:     "blitz",
+			DefaultAgent:     "conductor",
 			DefaultModel:     "", // empty: use llm.<provider>.model
 			AgencyLevel:      string(AgencyHigh),
 			Temperature:      0.2,

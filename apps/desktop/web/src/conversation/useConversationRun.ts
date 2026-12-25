@@ -75,8 +75,8 @@ function useRunControls(
  */
 // Implements: DESK-07, DSK-111
 export function useConversationRun(opts: UseConversationRunOptions) {
-  const { session, setRunning, setWaits } = opts;
-  const { runs, activeSessionId, latestRunning, started, summary, publishSummary, isShown, mirrorToView, runForSession, reattach } =
+  const { session, setRunning, setTasks, setTaskTimes, setWaits } = opts;
+  const { runs, completedTasks, activeSessionId, latestRunning, started, summary, publishSummary, isShown, mirrorToView, runForSession, reattach } =
     useTurnStream(opts);
   const controls = useRunControls(opts, runs, activeSessionId, isShown, publishSummary);
 
@@ -98,6 +98,18 @@ export function useConversationRun(opts: UseConversationRunOptions) {
     [runs],
   );
 
+  /** Clears a session's completed task checklist and timers when dismissed by the user. */
+  const dismissTasks = useCallback(
+    (sessionId?: string) => {
+      if (sessionId) completedTasks.current.delete(sessionId);
+      if (!sessionId || activeSessionId.current === sessionId) {
+        setTasks([]);
+        setTaskTimes?.(new Map());
+      }
+    },
+    [activeSessionId, completedTasks, setTaskTimes, setTasks],
+  );
+
   /** Restores live state for sessionId if a turn is running there, re-attaching if detached. */
   const syncSession = useCallback(
     (sessionId: string): SessionRunState | undefined => {
@@ -111,9 +123,12 @@ export function useConversationRun(opts: UseConversationRunOptions) {
       latestRunning.current = false;
       setRunning(false);
       setWaits([]);
+      const saved = completedTasks.current.get(sessionId);
+      setTasks(saved?.tasks ?? []);
+      setTaskTimes?.(saved?.taskTimes ?? new Map());
       return undefined;
     },
-    [activeSessionId, latestRunning, mirrorToView, reattach, runs, setRunning, setWaits],
+    [activeSessionId, completedTasks, latestRunning, mirrorToView, reattach, runs, setRunning, setTaskTimes, setTasks, setWaits],
   );
 
   return {
@@ -122,6 +137,7 @@ export function useConversationRun(opts: UseConversationRunOptions) {
     detach,
     reattach,
     syncSession,
+    dismissTasks,
     runningSessions: summary.runningSessions,
     waitingSessions: summary.waitingSessions,
     workspaceRunning: summary.running,

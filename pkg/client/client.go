@@ -22,11 +22,12 @@ import (
 
 // Remote is one workspace in the service.
 type Remote struct {
-	dir        string
-	sessions   pb.SessionServiceClient
-	workspaces pb.WorkspaceServiceClient
-	config     pb.ConfigServiceClient
-	languages  pb.LanguageServiceClient
+	dir         string
+	sessions    pb.SessionServiceClient
+	workspaces  pb.WorkspaceServiceClient
+	config      pb.ConfigServiceClient
+	languages   pb.LanguageServiceClient
+	environment pb.EnvironmentServiceClient
 	// warn reports calls that failed where Backend has no error to return
 	// (a listing comes back empty instead).
 	warn     func(string)
@@ -57,12 +58,13 @@ func AttachHTTP(ctx context.Context, hc connect.HTTPClient, baseURL, dir string,
 		warn = func(string) {}
 	}
 	r := &Remote{
-		dir:        abs,
-		sessions:   pb.NewSessionServiceClient(hc, baseURL),
-		workspaces: pb.NewWorkspaceServiceClient(hc, baseURL),
-		config:     pb.NewConfigServiceClient(hc, baseURL),
-		languages:  pb.NewLanguageServiceClient(hc, baseURL),
-		warn:       warn,
+		dir:         abs,
+		sessions:    pb.NewSessionServiceClient(hc, baseURL),
+		workspaces:  pb.NewWorkspaceServiceClient(hc, baseURL),
+		config:      pb.NewConfigServiceClient(hc, baseURL),
+		languages:   pb.NewLanguageServiceClient(hc, baseURL),
+		environment: pb.NewEnvironmentServiceClient(hc, baseURL),
+		warn:        warn,
 	}
 	// Opens the workspace in the service, and says whether its model works.
 	m, err := r.workspaces.GetModel(ctx, connect.NewRequest(&pb.GetModelRequest{Workspace: abs}))

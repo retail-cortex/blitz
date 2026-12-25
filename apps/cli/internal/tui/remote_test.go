@@ -44,7 +44,7 @@ func TestREPLOnARemoteWorkspace(t *testing.T) {
 	ctx := context.Background()
 	run := func(cmd string) string { return captureStdout(t, func() { HandleCommand(ctx, cmd, app) }) }
 
-	assert.Contains(t, run("/pin_model qa anthropic/claude-haiku-4-5"), "qa now runs on claude-haiku-4-5", "/pin_model")
+	assert.Contains(t, run("/pin_model sentinel anthropic/claude-haiku-4-5"), "sentinel now runs on claude-haiku-4-5", "/pin_model")
 	assert.Contains(t, run("/pin_model nobody x"), "Unknown agent", "unknown agent")
 	assert.Contains(t, run("/session save early"), "No active session", "no session")
 	s1, _ := r.NewSession()

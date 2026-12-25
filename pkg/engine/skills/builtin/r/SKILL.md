@@ -5,7 +5,7 @@ tags: [r, rlang, testthat, development]
 version: "1.1.0"
 author: "Blitz"
 category: development
-agents: [blitz, coder, qa, model-judge]
+agents: [conductor, architect, sentinel, arbiter]
 trigger_phrases:
   - write this in r
   - change the r code

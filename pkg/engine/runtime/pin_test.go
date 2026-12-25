@@ -15,8 +15,8 @@ import (
 func TestPinnedSubagentRunsAndIsPricedOnItsModel(t *testing.T) {
 	haiku := NewMockLLM("claude-haiku-4-5", textContent("tests look fine"))
 	haiku.Usage = &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 1_000_000}
-	f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("qa", haiku)}},
-		toolCall("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "review"}),
+	f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("sentinel", haiku)}},
+		toolCall("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "review"}),
 		textContent("done"))
 
 	_, err := functionResponses(t, f.eng, "s", "get a review")
@@ -28,10 +28,10 @@ func TestPinnedSubagentRunsAndIsPricedOnItsModel(t *testing.T) {
 	want := config.DefaultPricing["claude-haiku-4-5"].InputPerMTok
 	u := f.eng.Usage("s")
 	require.LessOrEqual(t, abs(u.CostUSD-want), 1e-9, "cost $%v, want $%v (haiku input for 1M tokens)", u.CostUSD, want)
-	name, pinned := f.eng.AgentModel("qa")
+	name, pinned := f.eng.AgentModel("sentinel")
 	require.Equal(t, "claude-haiku-4-5", name, "AgentModel = %s %v", name, pinned)
 	require.True(t, pinned, "AgentModel = %s %v", name, pinned)
-	name, pinned = f.eng.AgentModel("blitz")
+	name, pinned = f.eng.AgentModel("conductor")
 	require.Equal(t, "gemini-3.8-flash", name, "unpinned agent: %s %v", name, pinned)
 	require.False(t, pinned, "unpinned agent: %s %v", name, pinned)
 }
@@ -41,13 +41,13 @@ func TestPinAndUnpinTheActiveAgent(t *testing.T) {
 	pinned := NewMockLLM("claude-sonnet-5", textContent("from pinned"))
 	ctx := context.Background()
 	require.Error(t, f.eng.PinModel(ctx, "nope", pinned), "pinned an unknown agent")
-	require.NoError(t, f.eng.PinModel(ctx, "blitz", pinned))
+	require.NoError(t, f.eng.PinModel(ctx, "conductor", pinned))
 	require.Equal(t, "claude-sonnet-5", f.eng.ModelName(), "ModelName = %s", f.eng.ModelName())
 	_, err := collect(t, f.eng, "s", "hi")
 	require.NoError(t, err, "pinned %d, main %d, err", pinned.Calls(), f.llm.Calls())
 	require.Equal(t, 1, pinned.Calls(), "pinned %d, main %d, err %v", pinned.Calls(), f.llm.Calls(), err)
 	require.Equal(t, 0, f.llm.Calls(), "pinned %d, main %d, err %v", pinned.Calls(), f.llm.Calls(), err)
-	require.NoError(t, f.eng.Unpin(ctx, "blitz"))
+	require.NoError(t, f.eng.Unpin(ctx, "conductor"))
 	_, err = collect(t, f.eng, "s", "hi")
 	require.NoError(t, err, "after unpin: main %d calls, model %s, err", f.llm.Calls(), f.eng.ModelName())
 	require.Equal(t, 1, f.llm.Calls(), "after unpin: main %d calls, model %s, err %v", f.llm.Calls(), f.eng.ModelName(), err)

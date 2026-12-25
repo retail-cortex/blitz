@@ -117,10 +117,10 @@ func killRequest(r *Remote, id int) *connect.Request[pb.KillProcessRequest] {
 // A client sees and stops the background tasks its own turns started in
 // the service, and no one else's; an ended task is in the transcript.
 func TestRemoteBackgroundTasks(t *testing.T) {
-	start := call("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "review the cart", "background": true})
+	start := call("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "review the cart", "background": true})
 	r := attach(t, func(c *config.Config) {
 		configtest.RunTools(c)
-		c.AgentModels = map[string]string{"qa": "gemini/qa-model"} // answers "Done." at once
+		c.AgentModels = map[string]string{"sentinel": "gemini/sentinel-model"} // answers "Done." at once
 	}, start, text("started"))
 	assert.Empty(t, r.ListTasks(), "no turn yet")
 
@@ -130,7 +130,7 @@ func TestRemoteBackgroundTasks(t *testing.T) {
 	require.NoError(t, err)
 	tasks := r.ListTasks()
 	require.Len(t, tasks, 1)
-	assert.Equal(t, "qa", tasks[0].Agent)
+	assert.Equal(t, "sentinel", tasks[0].Agent)
 
 	var got api.TaskInfo
 	require.Eventually(t, func() bool {
@@ -150,7 +150,7 @@ func TestRemoteBackgroundTasks(t *testing.T) {
 	require.NoError(t, err)
 	i := slices.IndexFunc(info.Messages, func(m api.Message) bool { return m.Kind == "task" })
 	require.GreaterOrEqual(t, i, 0, "no task in the transcript: %+v", info.Messages)
-	assert.Contains(t, info.Messages[i].Text, got.ID+" (qa) finished")
+	assert.Contains(t, info.Messages[i].Text, got.ID+" (sentinel) finished")
 }
 
 // A background task's approval request or question reaches its client
@@ -169,16 +169,16 @@ func TestRemoteTaskRequests(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("MODENV_PREFIX", "")
-			start := call("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "make a file", "background": true})
+			start := call("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "make a file", "background": true})
 			s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 				cfg := config.DefaultConfig()
 				cfg.Tools.WorkspaceDir = dir
 				cfg.Session.StorageDir = t.TempDir()
-				cfg.AgentModels = map[string]string{"qa": "gemini/qa-model"}
+				cfg.AgentModels = map[string]string{"sentinel": "gemini/sentinel-model"}
 				return engine.Open(ctx, cfg, engine.Options{
 					Model: runtime.NewMockLLM("gemini-3.8-flash", start, text("started")),
 					NewModel: func(_ context.Context, _ *config.Config, ref string) (model.LLM, error) {
-						return runtime.NewMockLLM("qa-model", tc.call, text("made it")), nil
+						return runtime.NewMockLLM("sentinel-model", tc.call, text("made it")), nil
 					},
 				})
 			})
@@ -209,7 +209,7 @@ func TestRemoteTaskRequests(t *testing.T) {
 				}
 			}
 			require.NotEmpty(t, id, "no request streamed: %v", stream.Err())
-			assert.Equal(t, "qa", agent)
+			assert.Equal(t, "sentinel", agent)
 			assert.Equal(t, "task-1", task)
 			pending := r.PendingTaskRequests()
 			require.Len(t, pending, 1)

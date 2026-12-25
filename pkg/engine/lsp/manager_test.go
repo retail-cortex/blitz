@@ -356,3 +356,60 @@ func TestRManagerExtensionsAndTrust(t *testing.T) {
 	require.Len(t, launches, 2)
 	assert.NotContains(t, launches[1], "--no-init-file")
 }
+
+// TestStarlarkManagerFiles checks Starlark extension and filename detection
+// (.bzl, .star, .bazel, BUILD, WORKSPACE), shared server reuse in a Bazel root,
+// and missing-server install hints through the public API.
+func TestStarlarkManagerFiles(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "MODULE.bazel"), []byte("module(name = \"demo\")\n"), 0o644))
+
+	var launches int
+	launch := func(ctx context.Context, root string, argv, env []string) (lsp.Process, error) {
+		launches++
+		return inProcess(ctx, root, argv, env)
+	}
+	srv := lsp.Server{
+		Language:   "starlark",
+		Command:    []string{"starpls"},
+		Extensions: []string{".bzl", ".star", ".bazel", "BUILD", "WORKSPACE"},
+	}
+	m := lsp.NewManager(dir, []lsp.Server{srv}, launch)
+	defer m.Close()
+
+	for _, rel := range []string{
+		"defs.bzl",
+		"script.star",
+		"MODULE.bazel",
+		"WORKSPACE",
+		"WORKSPACE.bazel",
+		filepath.Join("pkg", "BUILD"),
+		filepath.Join("pkg", "BUILD.bazel"),
+	} {
+		t.Run(rel, func(t *testing.T) {
+			p := filepath.Join(dir, rel)
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+			require.NoError(t, os.WriteFile(p, []byte("x = 1\n"), 0o644))
+			_, err := m.Diagnostics(context.Background(), p, 5*time.Second)
+			require.NoError(t, err)
+		})
+	}
+	assert.Equal(t, 1, launches, "one Starlark server shared across files in the same Bazel root")
+
+	lowerBuild := filepath.Join(dir, "build")
+	require.NoError(t, os.WriteFile(lowerBuild, []byte("#!/bin/sh\n"), 0o644))
+	_, err = m.Diagnostics(context.Background(), lowerBuild, time.Second)
+	assert.ErrorIs(t, err, lsp.ErrNoServer)
+
+	missing := lsp.NewManager(dir, []lsp.Server{srv}, func(context.Context, string, []string, []string) (lsp.Process, error) {
+		return nil, &lsp.NotInstalledError{Command: "starpls"}
+	})
+	defer missing.Close()
+	_, err = missing.For(context.Background(), filepath.Join(dir, "pkg", "BUILD"))
+	require.Error(t, err)
+	info := missing.OpenDocument(context.Background(), "w", filepath.Join(dir, "pkg", "BUILD"), "x = 1\n", 1)
+	assert.Equal(t, "starlark", info.Language)
+	assert.Equal(t, lsp.StateMissing, info.State)
+	assert.Equal(t, "brew install withered-magic/brew/starpls", info.Install)
+}

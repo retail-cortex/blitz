@@ -95,8 +95,8 @@ func TestTaskToolsUnavailable(t *testing.T) {
 func TestTaskTools(t *testing.T) {
 	started := time.Now().Add(-90 * time.Second)
 	runner := &fakeTasks{tasks: map[string]api.TaskInfo{
-		"task-1": {ID: "task-1", Agent: "qa", State: api.TaskDone, Prompt: "review", Started: started, Ended: started.Add(time.Minute), Result: "All good.\nDetails follow.", Usage: api.Usage{CostUSD: 0.25}},
-		"task-2": {ID: "task-2", Agent: "helios", State: api.TaskRunning, Started: started},
+		"task-1": {ID: "task-1", Agent: "sentinel", State: api.TaskDone, Prompt: "review", Started: started, Ended: started.Add(time.Minute), Result: "All good.\nDetails follow.", Usage: api.Usage{CostUSD: 0.25}},
+		"task-2": {ID: "task-2", Agent: "fabricator", State: api.TaskRunning, Started: started},
 	}}
 	for i := range 25 {
 		runner.events = append(runner.events, fmt.Sprintf("event %d", i))

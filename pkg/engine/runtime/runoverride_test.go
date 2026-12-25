@@ -38,18 +38,18 @@ func TestWithModelRunsOnlyThatRunOnTheModel(t *testing.T) {
 
 // A run with its own agent answers as that agent; the active agent stays.
 func TestWithAgentRunsAsThatAgent(t *testing.T) {
-	f := newEngineWith(t, fixtureOpts{}, textContent("qa here"))
+	f := newEngineWith(t, fixtureOpts{}, textContent("sentinel here"))
 	var authors []string
 	err := f.eng.Execute(context.Background(), "s", "check", func(ev *session.Event) error {
 		if ev.Content != nil && ev.Author != "user" {
 			authors = append(authors, ev.Author)
 		}
 		return nil
-	}, WithAgent("qa"))
+	}, WithAgent("sentinel"))
 	require.NoError(t, err)
-	require.NotEqual(t, 0, len(authors), "authors %v, want qa", authors)
-	require.Equal(t, "qa", authors[len(authors)-1], "authors %v, want qa", authors)
-	require.Equal(t, "blitz", f.eng.ActiveAgent(), "active agent changed to %s", f.eng.ActiveAgent())
+	require.NotEqual(t, 0, len(authors), "authors %v, want sentinel", authors)
+	require.Equal(t, "sentinel", authors[len(authors)-1], "authors %v, want sentinel", authors)
+	require.Equal(t, "conductor", f.eng.ActiveAgent(), "active agent changed to %s", f.eng.ActiveAgent())
 	require.Error(t, f.eng.Execute(context.Background(), "s", "x", nil, WithAgent("nobody")), "ran as an unknown agent")
 }
 
@@ -75,13 +75,13 @@ func TestTheAskedAgentAnswersAfterHistory(t *testing.T) {
 		run  func() string
 		want string
 	}{
-		{"the first turn", func() string { return last() }, "blitz"},
-		{"a command's agent, after blitz answered", func() string { return last(WithAgent("qa")) }, "qa"},
-		{"the active agent again, after qa answered", func() string { return last() }, "blitz"},
+		{"the first turn", func() string { return last() }, "conductor"},
+		{"a command's agent, after conductor answered", func() string { return last(WithAgent("sentinel")) }, "sentinel"},
+		{"the active agent again, after sentinel answered", func() string { return last() }, "conductor"},
 		{"after a switch", func() string {
-			require.NoError(t, f.eng.SetActiveAgent(context.Background(), "qa"))
+			require.NoError(t, f.eng.SetActiveAgent(context.Background(), "sentinel"))
 			return last()
-		}, "qa"},
+		}, "sentinel"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -94,8 +94,8 @@ func TestTheAskedAgentAnswersAfterHistory(t *testing.T) {
 // turn is the active agent's again.
 func TestTransferLastsTheTurn(t *testing.T) {
 	f := newEngineWith(t, fixtureOpts{},
-		toolCall("transfer_to_agent", map[string]any{"agent_name": "qa"}), textContent("qa here"),
-		textContent("blitz again"))
+		toolCall("transfer_to_agent", map[string]any{"agent_name": "sentinel"}), textContent("sentinel here"),
+		textContent("conductor again"))
 	authors := func(prompt string) []string {
 		t.Helper()
 		var out []string
@@ -109,26 +109,26 @@ func TestTransferLastsTheTurn(t *testing.T) {
 	}
 	first := authors("test this")
 	require.NotEmpty(t, first)
-	assert.Equal(t, "qa", first[len(first)-1], "qa answers after the transfer: %v", first)
-	assert.Equal(t, []string{"blitz"}, authors("thanks"), "the next turn is the active agent's")
+	assert.Equal(t, "sentinel", first[len(first)-1], "sentinel answers after the transfer: %v", first)
+	assert.Equal(t, []string{"conductor"}, authors("thanks"), "the next turn is the active agent's")
 }
 
 // The override runs the root agent even when it is pinned, and unpinned
 // sub-agents; a pinned sub-agent keeps its own model.
 func TestWithModelKeepsOtherAgentsPins(t *testing.T) {
-	haiku := NewMockLLM("claude-haiku-4-5", textContent("qa review"))
+	haiku := NewMockLLM("claude-haiku-4-5", textContent("sentinel review"))
 	pinnedRoot := NewMockLLM("pinned-root")
-	f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("qa", haiku), WithAgentModel("blitz", pinnedRoot)}})
+	f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("sentinel", haiku), WithAgentModel("conductor", pinnedRoot)}})
 	sonnet := NewMockLLM("claude-sonnet-5",
-		toolCall("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "review"}),
-		toolCall("invoke_agent", map[string]any{"agent_name": "web-retriever", "prompt": "look"}),
-		textContent("retriever answer"),
+		toolCall("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "review"}),
+		toolCall("invoke_agent", map[string]any{"agent_name": "seeker", "prompt": "look"}),
+		textContent("seeker answer"),
 		textContent("done"))
 
 	_, err := functionResponses(t, f.eng, "s", "go", WithModel(sonnet))
 	require.NoError(t, err)
 	require.Equal(t, 0, pinnedRoot.Calls(), "pinned root agent ran on its pin (%d calls), not the override", pinnedRoot.Calls())
 	require.Equal(t, 1, haiku.Calls(), "pinned sub-agent got %d calls, want 1", haiku.Calls())
-	// Root: invoke qa, invoke web-retriever, final answer; web-retriever: one answer.
+	// Root: invoke sentinel, invoke seeker, final answer; seeker: one answer.
 	require.Equal(t, 4, sonnet.Calls(), "override got %d calls, want 4", sonnet.Calls())
 }

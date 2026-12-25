@@ -46,10 +46,10 @@ func TestPythonUVReference(t *testing.T) {
 	require.True(t, ok, "the python skill is built in")
 	_, oldOK := p.Get("python-uv")
 	assert.False(t, oldOK, "python-uv was merged into python")
-	assert.True(t, s.OfferedTo("blitz"))
-	assert.True(t, s.OfferedTo("coder"))
-	assert.True(t, s.OfferedTo("qa"))
-	assert.True(t, s.OfferedTo("helios"))
+	assert.True(t, s.OfferedTo("conductor"))
+	assert.True(t, s.OfferedTo("architect"))
+	assert.True(t, s.OfferedTo("sentinel"))
+	assert.True(t, s.OfferedTo("fabricator"))
 	for _, request := range []string{"start a new Python project with uv", "uv init a CLI tool", "set up a python package for our library", "create a python library"} {
 		assert.True(t, slices.ContainsFunc(s.TriggerPhrases, func(ph string) bool { return TriggerMatches(request, ph) }), "%q finds it", request)
 	}
@@ -61,33 +61,33 @@ func TestPythonUVReference(t *testing.T) {
 	}
 }
 
-// The stack's skills are the coder's (and Blitz's, for a small change),
-// each with its checks; playwright is also offered to qa.
+// The stack's skills are architect's (and conductor's, for a small change),
+// each with its checks; playwright is also offered to sentinel.
 func TestLanguageSkills(t *testing.T) {
 	p, err := NewProvider()
 	require.NoError(t, err)
 	policy := config.DefaultConfig().Skills.Policy
 
 	tests := map[string]struct {
-		want          []string
-		kind          string
-		refs          []string
-		entryPoint    string
-		offeredHelios bool
+		want              []string
+		kind              string
+		refs              []string
+		entryPoint        string
+		offeredFabricator bool
 	}{
 		"go": {
-			want:          []string{"go.mod", "%w", "go test -race", "gofmt", "go vet", "govulncheck", "lsp", "outline"},
-			kind:          KindScripts,
-			refs:          []string{"references/architecture.md", "references/sdlc.md", "references/testing.md"},
-			entryPoint:    "go.audit",
-			offeredHelios: true,
+			want:              []string{"go.mod", "%w", "go test -race", "gofmt", "go vet", "govulncheck", "lsp", "outline"},
+			kind:              KindScripts,
+			refs:              []string{"references/architecture.md", "references/sdlc.md", "references/testing.md"},
+			entryPoint:        "go.audit",
+			offeredFabricator: true,
 		},
 		"python": {
-			want:          []string{"pyproject.toml", "references/uv-project.md", "pytest", "ruff", "lsp", "outline"},
-			kind:          KindScripts,
-			refs:          []string{"references/architecture.md", "references/testing.md", "references/uv-project.md"},
-			entryPoint:    "python.audit",
-			offeredHelios: true,
+			want:              []string{"pyproject.toml", "references/uv-project.md", "pytest", "ruff", "lsp", "outline"},
+			kind:              KindScripts,
+			refs:              []string{"references/architecture.md", "references/testing.md", "references/uv-project.md"},
+			entryPoint:        "python.audit",
+			offeredFabricator: true,
 		},
 		"typescript": {
 			want:       []string{"package.json", "tsconfig.json", "tsc --noEmit", "lsp", "outline"},
@@ -102,11 +102,11 @@ func TestLanguageSkills(t *testing.T) {
 			entryPoint: "react.audit",
 		},
 		"sql": {
-			want:          []string{"CTEs", "references/connector-query.md", "audit"},
-			kind:          KindScripts,
-			refs:          []string{"references/connector-query.md", "references/design-and-performance.md", "references/testing.md"},
-			entryPoint:    "sql.audit",
-			offeredHelios: true,
+			want:              []string{"CTEs", "references/connector-query.md", "audit"},
+			kind:              KindScripts,
+			refs:              []string{"references/connector-query.md", "references/design-and-performance.md", "references/testing.md"},
+			entryPoint:        "sql.audit",
+			offeredFabricator: true,
 		},
 		"r": {
 			want:       []string{"renv", "air", "testthat", "mirai", "devtools::check()", "audit"},
@@ -128,10 +128,10 @@ func TestLanguageSkills(t *testing.T) {
 			s, ok := p.Get(name)
 			require.True(t, ok, "built in")
 			assert.Empty(t, s.Problems, "no definition problems")
-			assert.True(t, s.OfferedTo("coder"))
-			assert.True(t, s.OfferedTo("blitz"))
-			assert.True(t, s.OfferedTo("qa"))
-			assert.Equal(t, tc.offeredHelios, s.OfferedTo("helios"))
+			assert.True(t, s.OfferedTo("architect"))
+			assert.True(t, s.OfferedTo("conductor"))
+			assert.True(t, s.OfferedTo("sentinel"))
+			assert.Equal(t, tc.offeredFabricator, s.OfferedTo("fabricator"))
 			assert.Equal(t, tc.kind, s.Kind())
 			for _, w := range tc.want {
 				assert.Contains(t, s.Content, w)
@@ -207,8 +207,8 @@ func TestLanguageSkills(t *testing.T) {
 				s, ok := p.Get(name)
 				require.True(t, ok, "workflow skill %s built in", name)
 				assert.Empty(t, s.Problems)
-				assert.True(t, s.OfferedTo("blitz"))
-				assert.False(t, s.OfferedTo("coder"))
+				assert.True(t, s.OfferedTo("conductor"))
+				assert.False(t, s.OfferedTo("architect"))
 				assert.Equal(t, tc.kind, s.Kind())
 				assert.NotContains(t, s.Content, "{agency_instructions}")
 				for _, w := range tc.want {

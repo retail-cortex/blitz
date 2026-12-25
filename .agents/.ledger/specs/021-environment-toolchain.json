@@ -1,0 +1,461 @@
+{
+  "spec": "021-environment-toolchain.md",
+  "items": {
+    "ENV-01": {
+      "text": "(Workspace Detection):** Detect which languages and runtimes are used in the active workspace (by file extensions and project manifests such as `go.mod`, `package.json`, `pnpm-lock.yaml`, `pyproject.toml`, `Cargo.toml`, `DESCRIPTION`, `BUILD`/`WORKSPACE`) and check whether their corresponding LSPs and runtimes are available.",
+      "fingerprint": "9233d7d7e29e",
+      "verified_at": "2026-12-24T20:08:47.082308-06:00",
+      "verified_fingerprint": "9233d7d7e29e",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 7,
+          "kind": "code",
+          "text": "// and runtimes (Implements: ENV-01, ENV-02, ENV-03, ENV-04)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 13,
+          "kind": "code",
+          "text": "// (Implements: ENV-01, ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 30,
+          "kind": "code",
+          "text": "// (Implements: ENV-01, ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 41,
+          "kind": "code",
+          "text": "// toolchain catalog (Implements: ENV-01, ENV-02, ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 137,
+          "kind": "code",
+          "text": "// in canonical display order (Implements: ENV-01, ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 143,
+          "kind": "code",
+          "text": "// (Implements: ENV-01, ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/detect.go",
+          "line": 70,
+          "kind": "code",
+          "text": "// IDs relevant to the workspace (Implements: ENV-01, ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/detect_test.go",
+          "line": 24,
+          "kind": "test",
+          "text": "// catalog, returned defensively, and retrievable via LookupTool (Implements: ENV-01, ENV-03)."
+        }
+      ]
+    },
+    "ENV-02": {
+      "text": "(Isolated Sandbox `~/.blitz`):** Support installing language servers and managed runtimes into `~/.blitz/bin` and `~/.blitz/tools` without requiring `sudo` or modifying user shell profiles. `pkg/engine/lsp` and tool resolution must check `~/.blitz/bin` before falling back to system `PATH`.",
+      "fingerprint": "29c2b89d9d0b",
+      "verified_at": "2026-12-24T20:08:47.082308-06:00",
+      "verified_fingerprint": "29c2b89d9d0b",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 16,
+          "kind": "code",
+          "text": "// and per-workspace version pinning ([toolchain]; Implements: ENV-02, ENV-04)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 20,
+          "kind": "code",
+          "text": "// (default: true when unset; Implements: ENV-02)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 23,
+          "kind": "code",
+          "text": "// runtimes and toolchains (default: ~/.blitz/tools; Implements: ENV-02)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 27,
+          "kind": "code",
+          "text": "// Implements: ENV-02)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 36,
+          "kind": "code",
+          "text": "// (Implements: ENV-02)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 43,
+          "kind": "code",
+          "text": "// over.Versions entries merge over c.Versions (Implements: ENV-02, ENV-04)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 73,
+          "kind": "code",
+          "text": "// in place without clobbering unrelated settings or comments (Implements: ENV-02, ENV-04)."
+        },
+        {
+          "path": "pkg/config/toolchain_test.go",
+          "line": 32,
+          "kind": "test",
+          "text": "// ToolchainConfig.PreferSandboxEnabled (Implements: ENV-02)."
+        }
+      ]
+    },
+    "ENV-03": {
+      "text": "(Supported Languages):** Provide detection, install commands, and `~/.blitz` sandboxed installation for:",
+      "fingerprint": "3d8546108e48",
+      "verified_at": "2026-12-24T20:08:47.082308-06:00",
+      "verified_fingerprint": "3d8546108e48",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 24,
+          "kind": "code",
+          "text": "/** Canonical metadata for the 8 Blitz-supported toolchains (Implements: ENV-03, ENV-07). */"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 32,
+          "kind": "code",
+          "text": "/** All 8 Blitz-supported toolchains in canonical display order (Implements: ENV-03, ENV-07). */"
+        },
+        {
+          "path": "pkg/toolchain/archive_test.go",
+          "line": 211,
+          "kind": "test",
+          "text": "// handling (Implements: ENV-02, ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 7,
+          "kind": "code",
+          "text": "// and runtimes (Implements: ENV-01, ENV-02, ENV-03, ENV-04)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 13,
+          "kind": "code",
+          "text": "// (Implements: ENV-01, ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 17,
+          "kind": "code",
+          "text": "// (Implements: ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 30,
+          "kind": "code",
+          "text": "// (Implements: ENV-01, ENV-03)."
+        },
+        {
+          "path": "pkg/toolchain/catalog.go",
+          "line": 41,
+          "kind": "code",
+          "text": "// toolchain catalog (Implements: ENV-01, ENV-02, ENV-03)."
+        }
+      ]
+    },
+    "ENV-04": {
+      "text": "(Per-Workspace Version Management):** Allow workspaces to pin or select tool/runtime versions (respecting standard version files such as `.nvmrc`, `.python-version`, `rust-toolchain.toml`, `.tool-versions`, or workspace settings) and resolve the matching binary from `~/.blitz/tools` or system `PATH`.",
+      "fingerprint": "751179e491b5",
+      "verified_at": "2026-12-24T20:08:47.082308-06:00",
+      "verified_fingerprint": "751179e491b5",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/env.go",
+          "line": 47,
+          "kind": "code",
+          "text": "// (Implements: ENV-04, ENV-08)."
+        },
+        {
+          "path": "apps/cli/env_test.go",
+          "line": 297,
+          "kind": "test",
+          "text": "// local config.SaveToolchainSettings fallback (Implements: ENV-04, ENV-08)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 16,
+          "kind": "code",
+          "text": "// and per-workspace version pinning ([toolchain]; Implements: ENV-02, ENV-04)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 30,
+          "kind": "code",
+          "text": "// go = \"1.23.4\" or node = \"22.11.0\" (Implements: ENV-04)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 43,
+          "kind": "code",
+          "text": "// over.Versions entries merge over c.Versions (Implements: ENV-02, ENV-04)."
+        },
+        {
+          "path": "pkg/config/toolchain.go",
+          "line": 73,
+          "kind": "code",
+          "text": "// in place without clobbering unrelated settings or comments (Implements: ENV-02, ENV-04)."
+        },
+        {
+          "path": "pkg/config/toolchain_test.go",
+          "line": 53,
+          "kind": "test",
+          "text": "// ToolsDir, BinDir, and Versions without mutating inputs (Implements: ENV-02, ENV-04)."
+        },
+        {
+          "path": "pkg/config/toolchain_test.go",
+          "line": 126,
+          "kind": "test",
+          "text": "// or version maps (Implements: ENV-02, ENV-04)."
+        }
+      ]
+    },
+    "ENV-05": {
+      "text": "(Initial Chat View Card):** When a workspace has missing environment dependencies, display a dismissible Environment setup card on the initial chat view listing only the missing tools relevant to that workspace, with actions to **Install to `~/.blitz`** or **Copy command**.",
+      "fingerprint": "eab7b366714b",
+      "verified_at": "2026-12-24T20:08:47.082308-06:00",
+      "verified_fingerprint": "eab7b366714b",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/EnvironmentCard.test.tsx",
+          "line": 6,
+          "kind": "test",
+          "text": "// Unit tests for EnvironmentCard (.agents/specs/021-environment-toolchain.md; Implements: ENV-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/EnvironmentCard.test.tsx",
+          "line": 123,
+          "kind": "test",
+          "text": "describe(\"EnvironmentCard (ENV-05)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/EnvironmentCard.tsx",
+          "line": 7,
+          "kind": "code",
+          "text": "// (.agents/specs/021-environment-toolchain.md; Implements: ENV-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/EnvironmentCard.tsx",
+          "line": 100,
+          "kind": "code",
+          "text": "* (Implements: ENV-05)."
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 8,
+          "kind": "code",
+          "text": "// (.agents/specs/021-environment-toolchain.md; Implements: ENV-05, ENV-06, ENV-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 88,
+          "kind": "code",
+          "text": "/** Returns workspace-detected tools that are missing or mismatched (Implements: ENV-05). */"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 95,
+          "kind": "code",
+          "text": "/** Returns whether a tool can be installed directly into ~/.blitz without missing prerequisites (Implements: ENV-05, ENV-06, ENV-07). */"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 125,
+          "kind": "code",
+          "text": "/** Formats live installation progress with localized phase and optional percent (Implements: ENV-05, ENV-06, ENV-07). */"
+        }
+      ]
+    },
+    "ENV-06": {
+      "text": "(Editor \u0026 Status Bar Feedback):** When opening a file whose language server is `MISSING`, show a clickable status-bar indicator or dismissible inline banner (`\u003cserver\u003e not found · Install`) that triggers installation or opens Settings › Language Servers.",
+      "fingerprint": "933efecbac12",
+      "verified_at": "2026-12-24T20:08:47.082308-06:00",
+      "verified_fingerprint": "933efecbac12",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 8,
+          "kind": "code",
+          "text": "// (.agents/specs/021-environment-toolchain.md; Implements: ENV-05, ENV-06, ENV-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 72,
+          "kind": "code",
+          "text": "/** Normalizes editor or LSP language labels to canonical catalog language IDs (Implements: ENV-06, ENV-07). */"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 78,
+          "kind": "code",
+          "text": "/** Finds the matching LSP (or fallback runtime) tool for a language name (Implements: ENV-06, ENV-07). */"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 95,
+          "kind": "code",
+          "text": "/** Returns whether a tool can be installed directly into ~/.blitz without missing prerequisites (Implements: ENV-05, ENV-06, ENV-07). */"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 125,
+          "kind": "code",
+          "text": "/** Formats live installation progress with localized phase and optional percent (Implements: ENV-05, ENV-06, ENV-07). */"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/useEnvironment.test.ts",
+          "line": 7,
+          "kind": "test",
+          "text": "// (.agents/specs/021-environment-toolchain.md; Implements: ENV-05, ENV-06, ENV-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/environment/useEnvironment.test.ts",
+          "line": 156,
+          "kind": "test",
+          "text": "describe(\"useEnvironment (ENV-05, ENV-06, ENV-07)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/useEnvironment.ts",
+          "line": 9,
+          "kind": "code",
+          "text": "// Implements: ENV-05, ENV-06, ENV-07)."
+        }
+      ]
+    },
+    "ENV-07": {
+      "text": "(Settings › Language Servers):** In `LanguageServers.tsx`, provide **Install to `~/.blitz`**, **Copy command**, and **Re-check** actions for each missing server, plus a toggle/preference for isolated `~/.blitz` installs vs. system `PATH`.",
+      "fingerprint": "3de160ed1073",
+      "verified_at": "2026-12-24T20:08:47.082308-06:00",
+      "verified_fingerprint": "3de160ed1073",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/desktop/web/src/LanguageServers.test.tsx",
+          "line": 7,
+          "kind": "test",
+          "text": "// (.agents/specs/021-environment-toolchain.md; Implements: ENV-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/LanguageServers.test.tsx",
+          "line": 129,
+          "kind": "test",
+          "text": "describe(\"LanguageServers (ENV-07)\", () =\u003e {"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/ToolchainList.tsx",
+          "line": 7,
+          "kind": "code",
+          "text": "// (.agents/specs/021-environment-toolchain.md; Implements: ENV-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/environment/ToolchainList.tsx",
+          "line": 31,
+          "kind": "code",
+          "text": "/** Props for ToolchainList in Settings › Language Servers (Implements: ENV-07). */"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/ToolchainList.tsx",
+          "line": 243,
+          "kind": "code",
+          "text": "* (Implements: ENV-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 8,
+          "kind": "code",
+          "text": "// (.agents/specs/021-environment-toolchain.md; Implements: ENV-05, ENV-06, ENV-07)."
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 24,
+          "kind": "code",
+          "text": "/** Canonical metadata for the 8 Blitz-supported toolchains (Implements: ENV-03, ENV-07). */"
+        },
+        {
+          "path": "apps/desktop/web/src/environment/format.ts",
+          "line": 32,
+          "kind": "code",
+          "text": "/** All 8 Blitz-supported toolchains in canonical display order (Implements: ENV-03, ENV-07). */"
+        }
+      ]
+    },
+    "ENV-08": {
+      "text": "(CLI Parity):** Expose environment status and installation via `blitz doctor` (and/or `blitz env`) so headless and CLI users have the same visibility and `~/.blitz` install capability.",
+      "fingerprint": "215886f3182d",
+      "verified_at": "2026-12-24T20:08:47.082308-06:00",
+      "verified_fingerprint": "215886f3182d",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/env.go",
+          "line": 28,
+          "kind": "code",
+          "text": "// for tests; Implements: ENV-08)."
+        },
+        {
+          "path": "apps/cli/env.go",
+          "line": 33,
+          "kind": "code",
+          "text": "// local pkg/toolchain fallback (a seam for tests; Implements: ENV-08)."
+        },
+        {
+          "path": "apps/cli/env.go",
+          "line": 47,
+          "kind": "code",
+          "text": "// (Implements: ENV-04, ENV-08)."
+        },
+        {
+          "path": "apps/cli/env.go",
+          "line": 63,
+          "kind": "code",
+          "text": "// `blitz env status --json` (Implements: ENV-08)."
+        },
+        {
+          "path": "apps/cli/env.go",
+          "line": 73,
+          "kind": "code",
+          "text": "// `blitz env status` output (Implements: ENV-08)."
+        },
+        {
+          "path": "apps/cli/env.go",
+          "line": 94,
+          "kind": "code",
+          "text": "// (.agents/specs/021-environment-toolchain.md; Implements: ENV-08)."
+        },
+        {
+          "path": "apps/cli/env_test.go",
+          "line": 66,
+          "kind": "test",
+          "text": "// streaming and error-path tests (Implements: ENV-08)."
+        },
+        {
+          "path": "apps/cli/env_test.go",
+          "line": 167,
+          "kind": "test",
+          "text": "// rendering, --dir, and --json output in local fallback mode (Implements: ENV-08)."
+        }
+      ]
+    }
+  }
+}

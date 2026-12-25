@@ -21,7 +21,7 @@ export async function* runTurn(dir: string, text: string, plan: boolean): AsyncG
   const sess = active(s);
   sess.messages.push(msg("user", plan ? `/plan ${text}` : text));
   if (!sess.title) sess.title = text.slice(0, 50);
-  const ev = (kind: unknown, author = "blitz") => ({ event: { author, kind } }) as Out;
+  const ev = (kind: unknown, author = "conductor") => ({ event: { author, kind } }) as Out;
   const before = create(UsageSchema, s.usage);
   yield ev({ case: "accepted", value: {} }, "");
   await sleep(300);
@@ -151,9 +151,9 @@ export async function* runTurn(dir: string, text: string, plan: boolean): AsyncG
   await sleep(200);
   yield result("2", "grep", { matches: 3 });
   const taskId = `task-${s.tasks.size + 1}`;
-  s.tasks.set(taskId, { agent: "qa", prompt: "Review the cart package for other rounding bugs", sessionId: sess.id, started: Date.now() });
-  yield call("2b", "invoke_agent", { agent_name: "qa", prompt: "Review the cart package for other rounding bugs", background: true });
-  yield result("2b", "invoke_agent", { agent_name: "qa", task_id: taskId, status: "running", response: `Started in the background as ${taskId}.` });
+  s.tasks.set(taskId, { agent: "sentinel", prompt: "Review the cart package for other rounding bugs", sessionId: sess.id, started: Date.now() });
+  yield call("2b", "invoke_agent", { agent_name: "sentinel", prompt: "Review the cart package for other rounding bugs", background: true });
+  yield result("2b", "invoke_agent", { agent_name: "sentinel", task_id: taskId, status: "running", response: `Started in the background as ${taskId}.` });
   yield ev(tasks(1));
 
   if (plan || s.settings.mode === "plan") {

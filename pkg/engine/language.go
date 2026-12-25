@@ -332,3 +332,14 @@ func (w *Workspace) RestartLanguageServer(language string) error {
 	}
 	return m.Restart(language)
 }
+
+// RecheckLanguageServer clears cached startup failures for language (or all
+// languages when language is empty) so newly installed binaries are detected
+// immediately (Implements: ENV-02).
+func (w *Workspace) RecheckLanguageServer(language string) {
+	m, err := w.languages()
+	if err != nil {
+		return
+	}
+	m.Recheck(language)
+}

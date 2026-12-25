@@ -11,7 +11,7 @@ import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from "@
 import { bracketMatching, foldGutter, foldKeymap, HighlightStyle, indentOnInput, indentUnit, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { gotoLine, highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import {
   crosshairCursor,
   drawSelection,
@@ -139,8 +139,25 @@ export interface EditorHooks {
   changed: (state: EditorState) => void;
 }
 
+/** Annotation marking a transaction applied to synchronize a sibling split view (Implements: DESK-14). */
+export const remoteSyncAnnotation = Annotation.define<boolean>();
+
 const wrapping = new Compartment();
 const readOnlyCompartment = new Compartment();
+
+const starlarkLanguage = LanguageDescription.of({
+  name: "Starlark",
+  alias: ["starlark", "bazel", "bzl"],
+  extensions: ["bzl", "star", "bazel"],
+  filename: /^(BUILD|WORKSPACE)$/,
+  load: async () => {
+    const py = LanguageDescription.matchLanguageName(languages, "python", false);
+    if (!py) throw new Error("Python language support unavailable");
+    return py.load();
+  },
+});
+
+const editorLanguages: readonly LanguageDescription[] = [starlarkLanguage, ...languages];
 
 const specialExtensions: Record<string, string> = {
   ".rprofile": "x.r",
@@ -148,6 +165,9 @@ const specialExtensions: Record<string, string> = {
   ".qmd": "x.md",
   ".rproj": "x.yaml",
   ".renviron": "x.sh",
+  ".bzl": "x.bzl",
+  ".star": "x.star",
+  ".bazel": "x.bazel",
 };
 
 /** The language CodeMirror knows for a file name, if any. */
@@ -156,9 +176,9 @@ export function languageOf(path: string): LanguageDescription | null {
   const dot = name.lastIndexOf(".");
   if (dot >= 0) {
     const mapped = specialExtensions[name.slice(dot).toLowerCase()];
-    if (mapped) return LanguageDescription.matchFilename(languages, mapped);
+    if (mapped) return LanguageDescription.matchFilename(editorLanguages, mapped);
   }
-  return LanguageDescription.matchFilename(languages, name);
+  return LanguageDescription.matchFilename(editorLanguages, name);
 }
 
 /** Normalizes a Markdown fence info string, including knitr/Quarto `{r ...}` chunk headers. */
@@ -173,7 +193,7 @@ export function normalizeFenceLang(info: string): string {
 export function markdownCodeLanguage(info: string): LanguageDescription | null {
   const normalized = normalizeFenceLang(info);
   if (!normalized) return null;
-  return LanguageDescription.matchLanguageName(languages, normalized, true);
+  return LanguageDescription.matchLanguageName(editorLanguages, normalized, true);
 }
 
 /** The file's language support (loaded on first use), or nothing. */
@@ -336,7 +356,7 @@ export function fileState(text: string, lang: Extension, hooks: EditorHooks, wra
     readOnlyCompartment.of(readOnly ? EditorState.readOnly.of(true) : []),
     theme,
     EditorView.updateListener.of((u) => {
-      if (u.docChanged) hooks.changed(u.state);
+      if (u.docChanged && !u.transactions.every((tr) => tr.annotation(remoteSyncAnnotation))) hooks.changed(u.state);
     }),
   ];
   return EditorState.create({ doc: text, extensions });

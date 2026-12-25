@@ -150,7 +150,7 @@ func TestWaterfallEscalationOnFailures(t *testing.T) {
 
 		st := &runState{sessionID: "s1"}
 		ctx := withActiveTier(context.WithValue(spanCtx, runStateKey{}, st), tiers.Mid)
-		ac := fakeAgentCtx{ctx: ctx, agentName: "coder", sessionID: "s1"}
+		ac := fakeAgentCtx{ctx: ctx, agentName: "architect", sessionID: "s1"}
 
 		// First nonzero exit: count=1, below threshold.
 		out1, err := eng.afterTool(ac, stubTool{"run_shell_command"}, map[string]any{"command": "go test ./..."}, map[string]any{"exit_code": 1, "output": "FAIL: undefined: fmt"}, nil)
@@ -206,7 +206,7 @@ func TestWaterfallEscalationOnFailures(t *testing.T) {
 		st := &runState{sessionID: "s1"}
 		ac := fakeAgentCtx{
 			ctx:       withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tiers.Lightweight),
-			agentName: "web-retriever",
+			agentName: "seeker",
 			sessionID: "s1",
 		}
 
@@ -258,7 +258,7 @@ func TestWaterfallEscalationOnFailures(t *testing.T) {
 				st := &runState{sessionID: "s1", tiers: tc.tiers}
 				ac := fakeAgentCtx{
 					ctx:       withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tc.tier),
-					agentName: "coder",
+					agentName: "architect",
 					sessionID: "s1",
 				}
 				_, _ = eng.afterTool(ac, stubTool{"run_shell_command"}, nil, map[string]any{"exit_code": 1}, nil)
@@ -297,7 +297,7 @@ func TestWaterfallEscalationOnFailures(t *testing.T) {
 				st := &runState{sessionID: "s1"}
 				ac := fakeAgentCtx{
 					ctx:       withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tiers.Mid),
-					agentName: "coder",
+					agentName: "architect",
 					sessionID: "s1",
 				}
 				out, err := eng.afterTool(ac, stubTool{"run_shell_command"}, nil, map[string]any{"exit_code": 1}, nil)
@@ -329,7 +329,7 @@ func TestBudgetCapEscalation(t *testing.T) {
 	st.recordFailure("Tool: run_shell_command\nError: exit code 1")
 	ac := fakeAgentCtx{
 		ctx:       withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tiers.Mid),
-		agentName: "coder",
+		agentName: "architect",
 		sessionID: "s1",
 	}
 
@@ -372,7 +372,7 @@ func TestBudgetCapEscalation(t *testing.T) {
 	stClean.turns.Store(3)
 	acClean := fakeAgentCtx{
 		ctx:       withActiveTier(context.WithValue(context.Background(), runStateKey{}, stClean), tiers.Mid),
-		agentName: "coder",
+		agentName: "architect",
 		sessionID: "s2",
 	}
 	got := eng.maybeEscalateBudget(acClean, orig)
@@ -423,7 +423,7 @@ func TestVerifyDiffAsymmetricReview(t *testing.T) {
 			}),
 		)
 
-		out, err := eng.InvokeSubagent(context.Background(), "coder", "Add Foo helper")
+		out, err := eng.InvokeSubagent(context.Background(), "architect", "Add Foo helper")
 		require.NoError(t, err)
 		assert.Contains(t, out, "Created foo.go.")
 		assert.Contains(t, out, "### Frontier Review\n- Missing unit test for Foo.")
@@ -486,7 +486,7 @@ func TestVerifyDiffAsymmetricReview(t *testing.T) {
 					}),
 				)
 
-				out, err := eng.InvokeSubagent(context.Background(), "coder", "Edit a.txt")
+				out, err := eng.InvokeSubagent(context.Background(), "architect", "Edit a.txt")
 				require.NoError(t, err)
 				assert.Equal(t, "Done.", out)
 				assert.NotContains(t, out, "Frontier Review")
@@ -549,7 +549,7 @@ func TestAfterModelRecordsTierCall(t *testing.T) {
 	st := &runState{sessionID: "s-metric"}
 	ac := fakeAgentCtx{
 		ctx:       withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tiers.Mid),
-		agentName: "coder",
+		agentName: "architect",
 		sessionID: "s-metric",
 	}
 	resp := &model.LLMResponse{
@@ -643,7 +643,7 @@ func TestEscalatingModelLiveSwap(t *testing.T) {
 			}),
 		)
 
-		out, err := eng.InvokeSubagent(context.Background(), "coder", "fix missing files")
+		out, err := eng.InvokeSubagent(context.Background(), "architect", "fix missing files")
 		require.NoError(t, err)
 		assert.Equal(t, "Recovered directly on Frontier.", out)
 		assert.Equal(t, 3, midCalls, "mid stayed active after Stage 1 advice until Stage 2 post-advisor failure")
@@ -673,7 +673,7 @@ func TestEscalatingModelLiveSwap(t *testing.T) {
 			}),
 		)
 
-		out, err := eng.InvokeSubagent(context.Background(), "coder", "fix missing file")
+		out, err := eng.InvokeSubagent(context.Background(), "architect", "fix missing file")
 		require.NoError(t, err)
 		assert.Equal(t, "Completed on primary after fail-open.", out)
 	})
@@ -752,7 +752,7 @@ func TestTaskOutcomeTelemetryAndAudit(t *testing.T) {
 				Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
 					ID:   "sub-1",
 					Name: "invoke_agent",
-					Args: map[string]any{"agent_name": "web-retriever", "prompt": "check"},
+					Args: map[string]any{"agent_name": "seeker", "prompt": "check"},
 				}}},
 			},
 			genai.NewContentFromText("All done.", genai.RoleModel),
@@ -793,7 +793,7 @@ func TestTaskOutcomeTelemetryAndAudit(t *testing.T) {
 	for _, o := range outcomes {
 		byAgent[o.Agent] = o
 	}
-	subEntry := byAgent["web-retriever"]
+	subEntry := byAgent["seeker"]
 	assert.Equal(t, "ok", subEntry.Decision)
 	assert.Equal(t, tiers.Lightweight, subEntry.Args["tier"])
 	assert.EqualValues(t, 1, subEntry.Args["calls"])
@@ -801,7 +801,7 @@ func TestTaskOutcomeTelemetryAndAudit(t *testing.T) {
 	assert.EqualValues(t, 500, subEntry.Args["output_tokens"])
 	assert.InDelta(t, 0.004, subEntry.Args["cost_usd"], 1e-6)
 
-	rootEntry := byAgent["blitz"]
+	rootEntry := byAgent["conductor"]
 	assert.Equal(t, "ok", rootEntry.Decision)
 	assert.Equal(t, tiers.Mid, rootEntry.Args["tier"])
 	assert.EqualValues(t, 3, rootEntry.Args["calls"], "parent includes child sub-agent calls")
@@ -810,8 +810,8 @@ func TestTaskOutcomeTelemetryAndAudit(t *testing.T) {
 	assert.InDelta(t, 0.044, rootEntry.Args["cost_usd"], 1e-6, "parent includes child sub-agent cost")
 
 	// Zero-call run skips emitting KindTaskOutcome.
-	eng.recordTaskOutcome(context.Background(), &runState{sessionID: "s0"}, "blitz", tiers.Mid, nil)
-	eng.recordTaskOutcome(context.Background(), nil, "blitz", tiers.Mid, nil)
+	eng.recordTaskOutcome(context.Background(), &runState{sessionID: "s0"}, "conductor", tiers.Mid, nil)
+	eng.recordTaskOutcome(context.Background(), nil, "conductor", tiers.Mid, nil)
 }
 
 // TestTwoStageEscalationAdvisorThenPromote verifies the two-stage escalation
@@ -882,7 +882,7 @@ func TestTwoStageEscalationAdvisorThenPromote(t *testing.T) {
 	)
 	eng.toolReg.Hooks().SetAudit(logger)
 
-	out, err := eng.InvokeSubagent(context.Background(), "coder", "Fix missing imports in app.go")
+	out, err := eng.InvokeSubagent(context.Background(), "architect", "Fix missing imports in app.go")
 	require.NoError(t, err)
 	assert.Equal(t, "Frontier recovered cleanly.", out)
 
@@ -920,7 +920,7 @@ func TestTwoStageEscalationAdvisorThenPromote(t *testing.T) {
 	entries := audit.Read(auditDir, "", time.Now().Add(-time.Hour))
 	var outcome *audit.Entry
 	for i := range entries {
-		if entries[i].Kind == audit.KindTaskOutcome && entries[i].Agent == "coder" {
+		if entries[i].Kind == audit.KindTaskOutcome && entries[i].Agent == "architect" {
 			outcome = &entries[i]
 		}
 	}
@@ -975,7 +975,7 @@ func TestVerifyDiffSkippedAfterPromotionAndScoped(t *testing.T) {
 			}),
 		)
 
-		out, err := eng.InvokeSubagent(context.Background(), "coder", "Fix foo.go")
+		out, err := eng.InvokeSubagent(context.Background(), "architect", "Fix foo.go")
 		require.NoError(t, err)
 		assert.Equal(t, "Fixed on Frontier.", out)
 		assert.NotContains(t, out, "Frontier Review", "verify_diff must be skipped after promotion to Frontier")
@@ -1014,7 +1014,7 @@ func TestVerifyDiffSkippedAfterPromotionAndScoped(t *testing.T) {
 			}),
 		)
 
-		out, err := eng.InvokeSubagent(context.Background(), "coder", "Create touched.go")
+		out, err := eng.InvokeSubagent(context.Background(), "architect", "Create touched.go")
 		require.NoError(t, err)
 		assert.Contains(t, out, "### Frontier Review\nNo critical issues found.")
 		assert.Equal(t, []string{"touched.go"}, gotPaths, "verify_diff must scope git diff strictly to touched files")
@@ -1270,14 +1270,14 @@ func TestEscalationStateMachineEdgeCases(t *testing.T) {
 				return nil, errors.New("no frontier")
 			}),
 		)
-		assert.Empty(t, engUnavail.verifyDiff(context.Background(), engUnavail.resolvedTiers(nil), "coder", "p", "r", []string{"x.go"}))
+		assert.Empty(t, engUnavail.verifyDiff(context.Background(), engUnavail.resolvedTiers(nil), "architect", "p", "r", []string{"x.go"}))
 
 		engEmpty := newEscalationTestEngine(t, cfg, NewMockLLM("gpt-5"),
 			WithTierBuilder(func(_ context.Context, _ string) (model.LLM, error) {
 				return &spyTierLLM{name: "gpt-5.4-pro", reply: "   \n\t  "}, nil
 			}),
 		)
-		assert.Empty(t, engEmpty.verifyDiff(context.Background(), engEmpty.resolvedTiers(nil), "coder", "p", "r", []string{"x.go"}))
+		assert.Empty(t, engEmpty.verifyDiff(context.Background(), engEmpty.resolvedTiers(nil), "architect", "p", "r", []string{"x.go"}))
 	})
 
 	t.Run("escalatingModel promote nil and delegation", func(t *testing.T) {
@@ -1349,7 +1349,7 @@ func TestAfterToolCallbackEdgeCases(t *testing.T) {
 	// Nil result + toolErr triggers repeated_failure, frontier_escalation, hook_context, and error preservation.
 	st := &runState{sessionID: "s-cb"}
 	baseCtx := withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tiers.Mid)
-	actx := fakeAgentCtx{ctx: baseCtx, agentName: "coder", sessionID: "s-cb"}
+	actx := fakeAgentCtx{ctx: baseCtx, agentName: "architect", sessionID: "s-cb"}
 	tl := stubTool{name: "read_file"}
 	args := map[string]any{"path": "secret.txt"}
 	toolErr := errors.New("permission denied")

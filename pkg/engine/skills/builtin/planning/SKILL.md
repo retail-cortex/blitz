@@ -5,7 +5,7 @@ tags: [planning, architecture, roadmap, testability, design]
 version: "1.1.0"
 author: "Blitz"
 category: workflow
-agents: [blitz]
+agents: [conductor]
 trigger_phrases:
   - plan this feature
   - create an implementation plan
@@ -23,13 +23,13 @@ You are in planning mode: a read-only strategic engineering workflow that decomp
    - Clarify genuine requirements gaps with `ask_user_question` before finalizing the architecture.
 2. **Explore the Codebase & Blast Radius (Read-Only)**:
    - Map package topology, dependency edges, and reverse callers first using `graph_workspace` (`overview`, `neighbors`, `path`), `search_workspace`, `grep`, `lsp` (`outline` for file AST symbol trees, `definition`, `references`), `list_files`, and targeted `read_file` windows (`start_line`/`end_line`).
-   - **Delegate heavy exploration when needed**: when conversation context exceeds ~100k tokens or investigation spans many subsystems or external docs, delegate focused read-only codebase exploration to `coder` (explicitly specifying read-only analysis) or external documentation research to `web-retriever` via `invoke_agent` so raw volume stays out of root context, then synthesize the findings here.
+   - **Delegate heavy exploration when needed**: when conversation context exceeds ~100k tokens or investigation spans many subsystems or external docs, delegate focused read-only codebase exploration to `architect` (explicitly specifying read-only analysis) or external documentation research to `seeker` via `invoke_agent` so raw volume stays out of root context, then synthesize the findings here.
 3. **Design for Modularity, Testability & Compatibility**:
    - Identify existing helpers and abstractions to reuse (DRY), narrow consumer-side seams/ports for testability, and wire/schema backwards-compatibility constraints (protobufs, REST/RPC contracts, expand-and-contract DB migrations).
    - Weigh meaningful design trade-offs concisely when multiple viable approaches exist, recommending the simplest option that satisfies current requirements (KISS/YAGNI).
 4. **Sequence Atomic Steps & Verification Gates**:
    - Order changes into small, independently verifiable steps naming exact file paths, types/functions, and companion unit, integration, or Playwright E2E tests.
-   - Recommend which specialists (`coder`, `qa`, `web-retriever`, `helios`, `model-judge`, or workspace-defined agents) and stack skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`) apply to each phase.
+   - Recommend which specialists (`architect`, `sentinel`, `seeker`, `fabricator`, `arbiter`, or workspace-defined agents) and stack skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`) apply to each phase.
    - When running inside plan mode, call `exit_plan_mode` with the complete plan for user approval.
 
 ## Output Format

@@ -230,7 +230,7 @@ func TestCompactUsesTheActiveAgentsModel(t *testing.T) {
 			var opts []Option
 			var engineReplies []*genai.Content
 			if c.pinned {
-				opts = append(opts, WithAgentModel("blitz", pinned))
+				opts = append(opts, WithAgentModel("conductor", pinned))
 			} else {
 				engineReplies = replies
 			}

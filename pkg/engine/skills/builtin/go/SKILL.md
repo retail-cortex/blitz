@@ -5,7 +5,7 @@ tags: [go, golang, testing, testify, development]
 version: "2.2.0"
 author: "Blitz"
 category: development
-agents: [blitz, coder, qa, helios, model-judge]
+agents: [conductor, architect, sentinel, fabricator, arbiter]
 trigger_phrases:
   - write this in go
   - change the go code

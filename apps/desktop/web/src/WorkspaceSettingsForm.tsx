@@ -27,7 +27,7 @@ import {
   mdiTune,
 } from "@mdi/js";
 import { config, sessions, workspaces } from "./api";
-import { configChanged } from "./events";
+import { configChanged, openSettingsEvent } from "./events";
 import { message, reason } from "./errors";
 import { language, t, tn } from "./i18n";
 import type { Usage } from "./gen/blitz/v1/turn_pb";
@@ -59,7 +59,8 @@ function openSections(): Set<string> {
     return new Set();
   }
 }
-function keepOpen(id: string, open: boolean) {
+/** Saves whether a workspace settings section is unfolded (Implements: ENV-07). */
+export function keepOpen(id: string, open: boolean) {
   const all = openSections();
   if (open) all.add(id);
   else all.delete(id);
@@ -94,6 +95,16 @@ function Section({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(() => openSections().has(id));
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      if ((e as CustomEvent<{ section?: string }>).detail?.section === id) {
+        keepOpen(id, true);
+        setOpen(true);
+      }
+    };
+    window.addEventListener(openSettingsEvent, onOpen);
+    return () => window.removeEventListener(openSettingsEvent, onOpen);
+  }, [id]);
   const toggle = () =>
     setOpen((o) => {
       keepOpen(id, !o);
@@ -462,6 +473,11 @@ export function WorkspaceSettingsForm({
           </Field>
         </Section>
 
+        {/* Language servers & toolchains (Implements: ENV-07): reachable in simple mode too from EnvironmentCard, editor banner, and status bar. */}
+        <Section id="language-servers" icon={mdiCodeBraces} title={t("desktop.env.settings.title")} scope={t("desktop.rs.scope.workspace")}>
+          <LanguageServers dir={dir} />
+        </Section>
+
         {/* Simple mode stops here: what follows has sensible defaults. */}
         {advanced && (
           <>
@@ -583,10 +599,6 @@ export function WorkspaceSettingsForm({
 
             <Section id="external-dirs" icon={mdiFolderOutline} title={t("desktop.settings.external_dirs")} scope={t("desktop.rs.scope.workspace")} summary={t("desktop.rs.external_dirs_summary")}>
               <ExternalDirSettings dir={dir} />
-            </Section>
-
-            <Section id="language-servers" icon={mdiCodeBraces} title={t("desktop.lsp.title")} scope={t("desktop.rs.scope.workspace")}>
-              <LanguageServers dir={dir} />
             </Section>
 
             <Section

@@ -23,7 +23,7 @@ func TestCmdStatus(t *testing.T) {
 	app := newTestApp(t, nil)
 	app.Version = "9.9.9"
 	out := captureStdout(t, func() { cmdStatus(app) })
-	for _, want := range []string{"Status", "9.9.9", "mock-a", app.Workspace.Dir(), "(local)", ".env.toml"} {
+	for _, want := range []string{"Status", "9.9.9", "Conductor", "mock-a", app.Workspace.Dir(), "(local)", ".env.toml"} {
 		assert.Contains(t, out, want)
 	}
 	app.Attached = true

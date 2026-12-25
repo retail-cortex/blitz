@@ -58,7 +58,7 @@ func TestActiveAgentTools(t *testing.T) {
 		}
 		return at.Tools[i], true
 	}
-	assert.Equal(t, "blitz", at.Agent, "agent %q, tools unsorted", at.Agent)
+	assert.Equal(t, "conductor", at.Agent, "agent %q, tools unsorted", at.Agent)
 	assert.True(t, slices.IsSortedFunc(at.Tools, func(a, b api.ToolInfo) int { return strings.Compare(a.Name, b.Name) }), "agent %q, tools unsorted", at.Agent)
 	r, ok := find("read_file")
 	assert.True(t, ok, "read_file %+v %v", r, ok)

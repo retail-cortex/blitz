@@ -38,6 +38,7 @@ import { restart, shouldDownload, updateLine } from "./updates";
 import { SandboxFixResult, sandboxDetail, useSandboxFix } from "./SandboxNotice";
 import { showLicense } from "./events";
 import { useStopGuard } from "./stopGuard";
+import blitzDroid from "./assets/blitz-droid.png";
 import { checkService, settleTimeout, type ServiceCheck, shownVersion, waitForService, withTimeout } from "./serviceVersion";
 import { t } from "./i18n";
 import { displayName } from "./prefs";
@@ -72,10 +73,10 @@ import type { Branding } from "./gen/blitz/v1/config_pb";
 
 /**
  * What Settings opens on: a section (simpleMode.ts lists them, and which a
- * newcomer sees), "file" (the settings file on the other side of them), or
- * "workspaces" (which App.tsx routes to Studio › Settings when scoped).
+ * newcomer sees), "file" (the settings file on the other side of them),
+ * "workspaces", or "language-servers" (which App.tsx routes to Studio › Settings when scoped).
  */
-export type Section = SectionId | "file" | "workspaces";
+export type Section = SectionId | "file" | "workspaces" | "language-servers";
 
 const sectionIcons: Record<SectionId, string> = {
   providers: mdiKeyChainVariant,
@@ -126,7 +127,9 @@ export function SettingsDrawer({ onClose, initial = "providers", scope: initialS
   const [restartNeeded, setRestartNeeded] = useState(false);
   const markRestartNeeded = () => setRestartNeeded(true);
   const handleClose = () => onClose(restartNeeded);
-  const [asked, setSection] = useState<SectionId>(initial === "file" || initial === "workspaces" ? "providers" : initial);
+  const [asked, setSection] = useState<SectionId>(
+    initial === "file" || initial === "workspaces" || initial === "language-servers" ? "providers" : initial,
+  );
   // Whether a section's form holds unsaved changes (Connectors): closing
   // or picking another section asks first, as Studio does.
   const [dirty, setDirty] = useState(false);
@@ -671,21 +674,28 @@ function About() {
   const org = useOrgBranding();
   const dark = useDarkTheme();
   return (
-    <div className="stack">
-      {org && <OrgAbout org={org} logo={logoFor(org, dark)} />}
-      <span className="t-title-lg">{org ? t("desktop.org.built_on") : t("desktop.brand")}</span>
-      <span className="muted">{t("desktop.about.version", { version: shownVersion(version) })}</span>
-      {canUpdate() && <Updates />}
-      <p className="muted">{t("desktop.about.body", { file: "~/.blitz/desktop.json" })}</p>
-      <div className="row wrap">
-        <span className="t-body-sm muted">{t("desktop.about.license")}</span>
-        <Button small icon={mdiScaleBalance} onClick={() => showLicense({ which: "notice" })}>
-          {t("desktop.license.show")}
-        </Button>
-        <Button small onClick={() => showLicense({ which: "third-party" })}>
-          {t("desktop.license.third_party")}
-        </Button>
+    <div className="row" style={{ alignItems: "flex-start", gap: 24 }}>
+      <div className="stack" style={{ flex: 1, minWidth: 0 }}>
+        {org && <OrgAbout org={org} logo={logoFor(org, dark)} />}
+        <span className="t-title-lg">{org ? t("desktop.org.built_on") : t("desktop.brand")}</span>
+        <span className="muted">{t("desktop.about.version", { version: shownVersion(version) })}</span>
+        {canUpdate() && <Updates />}
+        <p className="muted">{t("desktop.about.body", { file: "~/.blitz/desktop.json" })}</p>
+        <div className="row wrap">
+          <span className="t-body-sm muted">{t("desktop.about.license")}</span>
+          <Button small icon={mdiScaleBalance} onClick={() => showLicense({ which: "notice" })}>
+            {t("desktop.license.show")}
+          </Button>
+          <Button small onClick={() => showLicense({ which: "third-party" })}>
+            {t("desktop.license.third_party")}
+          </Button>
+        </div>
       </div>
+      <img
+        src={blitzDroid}
+        alt={t("desktop.brand")}
+        style={{ width: 250, minWidth: 250, maxWidth: 250, height: "auto", flexShrink: 0 }}
+      />
     </div>
   );
 }

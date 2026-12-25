@@ -126,7 +126,7 @@ func TestEnterpriseModel(t *testing.T) {
 		cfg.Tools.OrgWorkspace = "ws-plans"
 		m, err := NewModel(context.Background(), cfg, "fast")
 		require.NoError(t, err)
-		text, _, err := callAPI(inAgent(t, "sess-1", "coder"), m, helloRequest())
+		text, _, err := callAPI(inAgent(t, "sess-1", "architect"), m, helloRequest())
 		require.NoError(t, err)
 		assert.Equal(t, "One cell, c1, alive.", text)
 		got := s.g.requests()
@@ -134,7 +134,7 @@ func TestEnterpriseModel(t *testing.T) {
 		assert.Equal(t, "/api/v1/responses", got[0].Path)
 		assert.Equal(t, "Bearer at-1", got[0].Header.Get("Authorization"))
 		assert.Equal(t, "sess-1", got[0].Header.Get("Blitz-Session"))
-		assert.Equal(t, "coder", got[0].Header.Get("Blitz-Agent"))
+		assert.Equal(t, "architect", got[0].Header.Get("Blitz-Agent"))
 		assert.Equal(t, "ws-plans", got[0].Header.Get("Blitz-Workspace"))
 		assert.Equal(t, "fast", got[0].Body["model"])
 	})

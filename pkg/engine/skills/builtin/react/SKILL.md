@@ -5,7 +5,7 @@ tags: [react, typescript, frontend, testing-library, accessibility, development]
 version: "2.2.0"
 author: "Blitz"
 category: development
-agents: [blitz, coder, qa, model-judge]
+agents: [conductor, architect, sentinel, arbiter]
 trigger_phrases:
   - build a react component
   - change the react page

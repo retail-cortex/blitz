@@ -170,7 +170,7 @@ func TestMCPPrefixedTools(t *testing.T) {
 func TestMCPToolsetsForAgents(t *testing.T) {
 	m := NewMCPManagerFromToolsets([]MCPToolset{
 		{Config: config.MCPServerConfig{Name: "primary-only"}, Toolset: inMemoryMCP(t, "a")},
-		{Config: config.MCPServerConfig{Name: "kitten", Agents: []string{"qa"}}, Toolset: inMemoryMCP(t, "b")},
+		{Config: config.MCPServerConfig{Name: "kitten", Agents: []string{"sentinel"}}, Toolset: inMemoryMCP(t, "b")},
 		{Config: config.MCPServerConfig{Name: "everyone", Agents: []string{"*"}}, Toolset: inMemoryMCP(t, "c")},
 	}, nil)
 	names := func(ts []tool.Toolset) string {
@@ -185,10 +185,10 @@ func TestMCPToolsetsForAgents(t *testing.T) {
 		primary bool
 		want    string
 	}{
-		{"blitz", true, "mcp:primary-only,mcp:everyone"},
-		{"qa", false, "mcp:kitten,mcp:everyone"},
-		{"qa", true, "mcp:primary-only,mcp:kitten,mcp:everyone"},
-		{"helios", false, "mcp:everyone"},
+		{"conductor", true, "mcp:primary-only,mcp:everyone"},
+		{"sentinel", false, "mcp:kitten,mcp:everyone"},
+		{"sentinel", true, "mcp:primary-only,mcp:kitten,mcp:everyone"},
+		{"fabricator", false, "mcp:everyone"},
 	}
 	for _, c := range cases {
 		got := names(m.ToolsetsFor(c.agent, c.primary))

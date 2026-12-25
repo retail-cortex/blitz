@@ -22,7 +22,7 @@ func TestSessionOperations(t *testing.T) {
 	assert.ErrorIs(t, err, api.ErrNoActiveSession, "rename without a session: %v", err)
 	first, err := w.NewSession()
 	require.NoError(t, err, "new: %+v", first)
-	require.Equal(t, "blitz", first.Agent, "new: %+v %v", first, err)
+	require.Equal(t, "conductor", first.Agent, "new: %+v %v", first, err)
 	require.Equal(t, w.Dir(), first.Workspace, "new: %+v %v", first, err)
 	_, runErr := w.Run(context.Background(), first.ID, api.Turn{Text: "remember pineapple"}, ignore)
 	require.NoError(t, runErr)

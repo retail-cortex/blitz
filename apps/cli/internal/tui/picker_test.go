@@ -269,10 +269,10 @@ func TestAgentAndModelPickers(t *testing.T) {
 	app, _ := newCommandApp(t, "")
 	f, keys := pickTerminal(t)
 	app.Input = f.in
-	keys.in <- []byte("qa\r")
+	keys.in <- []byte("sentinel\r")
 	out := captureStdout(t, func() { HandleCommand(context.Background(), "/agent", app) })
 	got := app.Workspace.ActiveAgent().Name
-	require.Equal(t, "qa", got, "agent %q\n%s", got, out)
+	require.Equal(t, "sentinel", got, "agent %q\n%s", got, out)
 	// Choosing the active agent just shows it.
 	keys.in <- []byte("\r")
 	out = captureStdout(t, func() { HandleCommand(context.Background(), "/agent", app) })

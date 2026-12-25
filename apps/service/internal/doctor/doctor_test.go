@@ -5,6 +5,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine"
 	"github.com/retail-cortex/blitz/pkg/engine/skills"
 	"github.com/retail-cortex/blitz/pkg/plugins"
+	"github.com/retail-cortex/blitz/pkg/toolchain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -694,4 +696,143 @@ func TestDoctorEnterpriseProviderWithoutURL(t *testing.T) {
 	for _, c := range checks {
 		assert.NotContains(t, c.detail, "no API key for provider")
 	}
+}
+
+// TestDoctorToolchainChecks verifies workspace-detected language servers and
+// runtimes are reported with sandbox/system source, version, and install hints
+// (Implements: ENV-08).
+func TestDoctorToolchainChecks(t *testing.T) {
+	home, ws := doctorHome(t, "")
+	sysBin := t.TempDir()
+	t.Setenv("PATH", sysBin)
+
+	// Workspace with Go (sandbox), Node (system matching pin), pnpm (mismatch),
+	// and Python (missing).
+	require.NoError(t, os.WriteFile(filepath.Join(ws, "go.mod"), []byte("module example.com/test\n\ngo 1.24.0\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(ws, "package.json"), []byte(`{"name":"app","packageManager":"pnpm@9.15.4"}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(ws, ".nvmrc"), []byte("22.14.0\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(ws, "pyproject.toml"), []byte("[project]\nname = \"demo\"\n"), 0o644))
+
+	// Install fake gopls into ~/.blitz/tools/gopls/0.16.2/bin/gopls and link ~/.blitz/bin/gopls.
+	goplsVerBin := filepath.Join(home, ".blitz", "tools", "gopls", "0.16.2", "bin")
+	require.NoError(t, os.MkdirAll(goplsVerBin, 0o755))
+	goplsTarget := filepath.Join(goplsVerBin, "gopls")
+	require.NoError(t, os.WriteFile(goplsTarget, []byte("#!/bin/sh\necho v0.16.2\n"), 0o755))
+	blitzBin := filepath.Join(home, ".blitz", "bin")
+	require.NoError(t, os.MkdirAll(blitzBin, 0o755))
+	require.NoError(t, os.Symlink(goplsTarget, filepath.Join(blitzBin, "gopls")))
+
+	// Install fake node (matching pin) and pnpm (mismatched version) on system PATH.
+	require.NoError(t, os.WriteFile(filepath.Join(sysBin, "node"), []byte("#!/bin/sh\necho v22.14.0\n"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sysBin, "pnpm"), []byte("#!/bin/sh\necho 8.15.0\n"), 0o755))
+
+	checks := Run(context.Background(), Options{Dir: ws})
+	assertChecks(t, checks, []wantCheck{
+		{"env gopls", statusOK, "~/.blitz/bin (0.16.2)"},
+		{"env node", statusOK, "system (22.14.0, pinned 22.14.0)"},
+		{"env pnpm", statusWarn, "system (8.15.0) does not match pinned 9.15.4; run 'blitz env install pnpm@9.15.4'"},
+		{"env pyright", statusWarn, "missing; run 'blitz env install pyright'"},
+	})
+	for _, c := range checks {
+		assert.NotEqual(t, "env rust-analyzer", c.name, "undetected tools must not be reported")
+		assert.NotEqual(t, "env starpls", c.name, "undetected tools must not be reported")
+	}
+}
+
+// TestFormatToolchainCheck covers all status, source, pin, prerequisite, and
+// error branches of toolchain doctor formatting (Implements: ENV-08).
+func TestFormatToolchainCheck(t *testing.T) {
+	cases := []struct {
+		name       string
+		state      toolchain.ToolState
+		wantStatus checkStatus
+		wantDetail string
+	}{
+		{
+			name: "sandbox ready with version",
+			state: toolchain.ToolState{
+				Spec:          toolchain.ToolSpec{ID: toolchain.ToolGopls},
+				Detected:      true,
+				Status:        toolchain.StatusReady,
+				Source:        toolchain.SourceBlitzSandbox,
+				ActiveVersion: "0.16.2",
+			},
+			wantStatus: statusOK,
+			wantDetail: "~/.blitz/bin (0.16.2)",
+		},
+		{
+			name: "system ready with binary path fallback",
+			state: toolchain.ToolState{
+				Spec:       toolchain.ToolSpec{ID: toolchain.ToolNode},
+				Detected:   true,
+				Status:     toolchain.StatusReady,
+				Source:     toolchain.SourceSystemPath,
+				BinaryPath: "/usr/local/bin/node",
+			},
+			wantStatus: statusOK,
+			wantDetail: "system (/usr/local/bin/node)",
+		},
+		{
+			name: "ready without version or path",
+			state: toolchain.ToolState{
+				Spec:     toolchain.ToolSpec{ID: toolchain.ToolStarpls},
+				Detected: true,
+				Status:   toolchain.StatusReady,
+				Source:   toolchain.SourceBlitzSandbox,
+			},
+			wantStatus: statusOK,
+			wantDetail: "~/.blitz/bin",
+		},
+		{
+			name: "version mismatch with unknown active version",
+			state: toolchain.ToolState{
+				Spec:          toolchain.ToolSpec{ID: toolchain.ToolNode},
+				Detected:      true,
+				Status:        toolchain.StatusVersionMismatch,
+				Source:        toolchain.SourceSystemPath,
+				PinnedVersion: "22.14.0",
+			},
+			wantStatus: statusWarn,
+			wantDetail: "system (unknown) does not match pinned 22.14.0; run 'blitz env install node@22.14.0'",
+		},
+		{
+			name: "missing with pin and prerequisite",
+			state: toolchain.ToolState{
+				Spec:                toolchain.ToolSpec{ID: toolchain.ToolPyright},
+				Detected:            true,
+				Status:              toolchain.StatusMissing,
+				Source:              toolchain.SourceNone,
+				PinnedVersion:       "1.1.390",
+				PrerequisiteMissing: "node",
+			},
+			wantStatus: statusWarn,
+			wantDetail: "missing; run 'blitz env install pyright@1.1.390' (requires node)",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, detail := formatToolchainCheck(tc.state)
+			assert.Equal(t, tc.wantStatus, st)
+			assert.Equal(t, tc.wantDetail, detail)
+		})
+	}
+}
+
+// TestCheckToolchainError verifies checkWorkspace errors surface as warnings
+// (Implements: ENV-08).
+func TestCheckToolchainError(t *testing.T) {
+	orig := checkWorkspace
+	t.Cleanup(func() { checkWorkspace = orig })
+	checkWorkspace = func(string, *config.Config) ([]toolchain.ToolState, error) {
+		return nil, errors.New("probe failed")
+	}
+	var checks []Check
+	checkToolchain(&config.Config{}, func(name string, st checkStatus, format string, a ...any) {
+		checks = append(checks, Check{name, st, fmt.Sprintf(format, a...)})
+	})
+	require.Len(t, checks, 1)
+	assert.Equal(t, "toolchain", checks[0].name)
+	assert.Equal(t, statusWarn, checks[0].status)
+	assert.Contains(t, checks[0].detail, "probe failed")
 }

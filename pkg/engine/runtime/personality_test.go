@@ -22,7 +22,7 @@ import (
 func TestPersonalityRootOnly(t *testing.T) {
 	const mentor = "\n\nPERSONALITY: be a patient mentor"
 	f := newEngineWith(t, fixtureOpts{opts: []Option{WithInstructions("\nPROJECT RULE"), WithPersonality(mentor)}},
-		textContent("root"), textContent("qa"), textContent("worker"), textContent("direct"), textContent("plain"))
+		textContent("root"), textContent("sentinel"), textContent("worker"), textContent("direct"), textContent("plain"))
 	ctx := context.Background()
 
 	_, err := collect(t, f.eng, "s", "hi")
@@ -31,7 +31,7 @@ func TestPersonalityRootOnly(t *testing.T) {
 	require.Contains(t, sys, mentor, "the root agent has it")
 	assert.Greater(t, strings.Index(sys, mentor), strings.Index(sys, "PROJECT RULE"), "after the other instructions")
 
-	_, err = f.eng.InvokeSubagent(ctx, "qa", "run the tests")
+	_, err = f.eng.InvokeSubagent(ctx, "sentinel", "run the tests")
 	require.NoError(t, err)
 	assert.NotContains(t, systemText(f.llm), "PERSONALITY", "a sub-agent hasn't")
 

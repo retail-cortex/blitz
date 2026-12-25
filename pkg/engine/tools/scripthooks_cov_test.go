@@ -69,14 +69,14 @@ func TestHookEventsCarrySessionContext(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "event.json")
 	h, _ := newHooks(t, config.HooksConfig{SessionStart: []config.HookConfig{{Command: "cat > " + out}}})
 	h.Info = func(_ context.Context, session string) HookInfo {
-		return HookInfo{PromptID: "from-info", TranscriptPath: "/t/" + session, PermissionMode: "plan", Agent: "qa"}
+		return HookInfo{PromptID: "from-info", TranscriptPath: "/t/" + session, PermissionMode: "plan", Agent: "sentinel"}
 	}
 	h.Run(context.Background(), "session_start", "", HookEvent{SessionID: "s1"})
 	evs := readHookEvents(t, out)
 	require.Len(t, evs, 1)
 	assert.Equal(t, "from-info", evs[0].PromptID)
 	assert.Equal(t, "/t/s1", evs[0].TranscriptPath)
-	assert.Equal(t, "qa", evs[0].Agent)
+	assert.Equal(t, "sentinel", evs[0].Agent)
 
 	h.Run(WithPromptID(context.Background(), "p-7"), "session_start", "", HookEvent{SessionID: "s1"})
 	evs = readHookEvents(t, out)

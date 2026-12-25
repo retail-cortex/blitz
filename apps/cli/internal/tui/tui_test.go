@@ -333,14 +333,14 @@ func TestHandleCommandSetAndSession(t *testing.T) {
 	assert.Contains(t, out, "owner_name", "owner_name should be unknown now:\n%s", out)
 
 	// /session new records the active agent and becomes active.
-	HandleCommand(ctx, "/agent helios", app)
+	HandleCommand(ctx, "/agent fabricator", app)
 	HandleCommand(ctx, "/session new", app)
 	a := local(app).Storage().Active()
 	assert.NotNil(t, a, "new session should use active agent, got %+v", a)
-	assert.Equal(t, "helios", a.Agent, "new session should use active agent, got %+v", a)
+	assert.Equal(t, "fabricator", a.Agent, "new session should use active agent, got %+v", a)
 	// Negative: unknown agent keeps current one.
 	HandleCommand(ctx, "/agent ghost", app)
-	assert.Equal(t, "helios", local(app).Engine().ActiveAgent(), "unknown agent changed active agent")
+	assert.Equal(t, "fabricator", local(app).Engine().ActiveAgent(), "unknown agent changed active agent")
 }
 
 func TestHandleCommandRouting(t *testing.T) {

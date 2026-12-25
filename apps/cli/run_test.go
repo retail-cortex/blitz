@@ -216,9 +216,9 @@ func TestVersionFlag(t *testing.T) {
 func TestNewCompleter(t *testing.T) {
 	e := testEnv(t)
 	t.Setenv("GEMINI_API_KEY", "AIza-test") // builds the pinned model; never called
-	_, err := e.PinModel(context.Background(), "qa", "gemini/gemini-3.8-pro")
+	_, err := e.PinModel(context.Background(), "sentinel", "gemini/gemini-3.8-pro")
 	require.NoError(t, err)
-	sess, err := e.Storage().CreateSession("", "first", "blitz")
+	sess, err := e.Storage().CreateSession("", "first", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, e.Storage().AddMessage("user", "hello"))
 	_, err = e.Storage().Snapshot(sess.ID, "before", false)
@@ -233,9 +233,9 @@ func TestNewCompleter(t *testing.T) {
 		return out
 	}
 	assert.Contains(t, complete("/he"), "/help")
-	assert.Contains(t, complete("/agent "), "qa")
-	assert.Contains(t, complete("/pin_model "), "blitz")
-	assert.Equal(t, []string{"qa"}, complete("/unpin "))
+	assert.Contains(t, complete("/agent "), "sentinel")
+	assert.Contains(t, complete("/pin_model "), "conductor")
+	assert.Equal(t, []string{"sentinel"}, complete("/unpin "))
 	assert.Contains(t, complete("/model_settings "), "gemini-3.8-pro")
 	assert.Contains(t, complete("/locale "), "fr-CA")
 	assert.Contains(t, complete("/resume "), sess.ID)

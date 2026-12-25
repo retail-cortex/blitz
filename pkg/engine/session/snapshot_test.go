@@ -26,7 +26,7 @@ func conversation(t *testing.T) (*Storage, *PersistentService, *SessionRecord, s
 	st.SetWorkspace("/work")
 	svc, err := NewPersistentService(dir)
 	require.NoError(t, err)
-	rec, err := st.CreateSession("", "refactor", "blitz")
+	rec, err := st.CreateSession("", "refactor", "conductor")
 	require.NoError(t, err)
 	st.AddMessage("user", "remember pineapple")
 	st.AddMessage("model", "noted")

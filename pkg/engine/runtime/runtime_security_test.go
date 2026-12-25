@@ -183,7 +183,7 @@ func TestEngineSetModel(t *testing.T) {
 func TestEngineSetActiveAgentUnknownKeepsPrevious(t *testing.T) {
 	f := newEngine(t)
 	assert.Error(t, f.eng.SetActiveAgent(context.Background(), "ghost"), "expected error for unknown agent")
-	assert.Equal(t, "blitz", f.eng.ActiveAgent(), "active agent changed to %q", f.eng.ActiveAgent())
+	assert.Equal(t, "conductor", f.eng.ActiveAgent(), "active agent changed to %q", f.eng.ActiveAgent())
 }
 
 // A name that isn't an agent is an UnknownAgentError wherever one is
@@ -219,7 +219,7 @@ func TestEngineKeepsHistoryAcrossAgentSwitch(t *testing.T) {
 	f := newEngine(t)
 	_, err := collect(t, f.eng, "s1", "remember the word pineapple")
 	require.NoError(t, err)
-	require.NoError(t, f.eng.SetActiveAgent(context.Background(), "helios"))
+	require.NoError(t, f.eng.SetActiveAgent(context.Background(), "fabricator"))
 	_, err = collect(t, f.eng, "s1", "what was the word?")
 	require.NoError(t, err)
 	last := f.llm.Requests[len(f.llm.Requests)-1]
@@ -233,16 +233,16 @@ func TestEngineKeepsHistoryAcrossAgentSwitch(t *testing.T) {
 }
 
 func TestInvokeSubagentDirect(t *testing.T) {
-	f := newEngine(t, textContent("helios reporting"))
-	out, err := f.eng.InvokeSubagent(context.Background(), "helios", "build a tool")
+	f := newEngine(t, textContent("fabricator reporting"))
+	out, err := f.eng.InvokeSubagent(context.Background(), "fabricator", "build a tool")
 	assert.NoError(t, err, "InvokeSubagent = %q,", out)
-	assert.Equal(t, "helios reporting", out, "InvokeSubagent = %q, %v", out, err)
+	assert.Equal(t, "fabricator reporting", out, "InvokeSubagent = %q, %v", out, err)
 
 	// Negative: unknown agent; depth limit.
 	_, err = f.eng.InvokeSubagent(context.Background(), "ghost", "x")
 	assert.Error(t, err, "expected unknown agent error")
 	deep := context.WithValue(context.Background(), subagentDepthKey{}, MaxSubagentDepth)
-	_, err = f.eng.InvokeSubagent(deep, "helios", "x")
+	_, err = f.eng.InvokeSubagent(deep, "fabricator", "x")
 	assert.ErrorIs(t, err, ErrSubagentDepth, "expected depth error, got %v", err)
 	assert.ErrorContains(t, err, "can't delegate; do the work itself", "the error says what to do")
 }
@@ -251,7 +251,7 @@ func TestInvokeAgentToolWiredEndToEnd(t *testing.T) {
 	// Root model calls invoke_agent; the sub-agent's reply must come back
 	// through the tool instead of the old fabricated "completed task" string.
 	call := &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
-		Name: "invoke_agent", Args: map[string]any{"agent_name": "qa", "prompt": "test it"},
+		Name: "invoke_agent", Args: map[string]any{"agent_name": "sentinel", "prompt": "test it"},
 	}}}}
 	f := newEngine(t, call, textContent("kitten says all green"), textContent("root done"))
 
@@ -276,7 +276,7 @@ func TestInvokeAgentToolWiredEndToEnd(t *testing.T) {
 func TestEngineConcurrentUse(t *testing.T) {
 	f := newEngine(t)
 	var wg sync.WaitGroup
-	names := []string{"helios", "blitz", "qa"}
+	names := []string{"fabricator", "conductor", "sentinel"}
 	for i := 0; i < 6; i++ {
 		wg.Add(3)
 		go func(i int) {
@@ -300,7 +300,7 @@ func TestSubagentDepthLimitPropagatesThroughTools(t *testing.T) {
 	// If the depth value were lost, the chain would go one level deeper.
 	invoke := func() *genai.Content {
 		return &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
-			Name: "invoke_agent", Args: map[string]any{"agent_name": "blitz", "prompt": "again"},
+			Name: "invoke_agent", Args: map[string]any{"agent_name": "conductor", "prompt": "again"},
 		}}}}
 	}
 	f := newEngine(t, invoke(), invoke(), invoke(), invoke())

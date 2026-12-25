@@ -272,12 +272,13 @@ var BrowserShows = []string{"ask", "watch", "silent"}
 var BrowserOpens = []string{"ask", "embedded", "system"}
 
 // LSPServerConfig is a language server: the command that runs it (over
-// stdio), and the file extensions it's for.
+// stdio), and the file extensions or filenames it's for.
 type LSPServerConfig struct {
 	// Command and its arguments, e.g. ["gopls"] or
 	// ["typescript-language-server", "--stdio"].
 	Command []string `toml:"command"`
-	// Extensions are the files it serves, with the dot: [".go"].
+	// Extensions are the files it serves, with the dot ([".go"]) or exact
+	// base filenames without a leading dot (["BUILD", "WORKSPACE"]).
 	Extensions []string `toml:"extensions"`
 	// Disabled turns a built-in server off.
 	Disabled bool `toml:"disabled"`
@@ -290,6 +291,7 @@ var DefaultLSPServers = map[string]LSPServerConfig{
 	"python":     {Command: []string{"pyright-langserver", "--stdio"}, Extensions: []string{".py"}},
 	"rust":       {Command: []string{"rust-analyzer"}, Extensions: []string{".rs"}},
 	"r":          {Command: []string{"R", "--slave", "--no-save", "--no-restore", "-e", "languageserver::run()"}, Extensions: []string{".r", ".rmd", ".qmd", ".rprofile"}},
+	"starlark":   {Command: []string{"starpls"}, Extensions: []string{".bzl", ".star", ".bazel", "BUILD", "WORKSPACE"}},
 }
 
 // LSPServers are the language servers in force: the built-in ones with

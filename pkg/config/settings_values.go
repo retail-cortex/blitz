@@ -69,6 +69,9 @@ var settableValues = map[string]bool{
 	// Workspace search, from its panel in the desktop app.
 	"search.embedding_model": true,
 	"search.enrich_model":    true,
+	// Isolated ~/.blitz toolchain paths (Implements: ENV-02).
+	"toolchain.tools_dir": true,
+	"toolchain.bin_dir":   true,
 }
 
 // typedValues are settings the form sets that aren't strings: by key,
@@ -128,6 +131,8 @@ var typedValues = map[string]string{
 	"voice.language":      "voicelocale",
 	"voice.hear_model":    "hearname",
 	"voice.hear_location": "hearname",
+	// Isolated ~/.blitz sandbox toolchain preference (Implements: ENV-02).
+	"toolchain.prefer_sandbox": "bool",
 }
 
 // WorkerPermissionKinds are the permission kinds a worker may be given

@@ -4,16 +4,19 @@
 package tools
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/lsp"
 	"github.com/retail-cortex/blitz/pkg/engine/lsp/lsptest"
+	"github.com/retail-cortex/blitz/pkg/toolchain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -97,7 +100,7 @@ func TestLSPServersConfig(t *testing.T) {
 	for _, s := range lspServers(cfg) {
 		got = append(got, s.Language+":"+s.Command[0])
 	}
-	assert.Equal(t, []string{"go:/opt/gopls", "r:R", "rust:rust-analyzer", "typescript:typescript-language-server", "zig:zls"}, got)
+	assert.Equal(t, []string{"go:/opt/gopls", "r:R", "rust:rust-analyzer", "starlark:starpls", "typescript:typescript-language-server", "zig:zls"}, got)
 	_, err := lspLauncher(&ExecEnv{})(context.Background(), "", []string{"no-such-language-server"}, nil)
 	assert.ErrorContains(t, err, "isn't installed")
 }
@@ -227,4 +230,224 @@ func TestReloadLSP(t *testing.T) {
 		langs = append(langs, s.Language)
 	}
 	assert.Contains(t, langs, "argot")
+}
+
+func makeExecutableScript(t *testing.T, path, body string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o755))
+}
+
+func lspBoolPtr(v bool) *bool { return &v }
+
+// TestLSPLauncherToolchainResolution verifies ~/.blitz/bin precedence when
+// PreferSandbox is enabled, per-workspace version pin selection, R_LIBS_USER
+// inclusion of ~/.blitz/tools/r-libs, and backwards compatibility when cfg is
+// nil or wsDir is empty (Implements: ENV-02, ENV-04).
+func TestLSPLauncherToolchainResolution(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test binaries use POSIX sh")
+	}
+
+	wsDir := t.TempDir()
+	sandboxRoot := t.TempDir()
+	toolsDir := filepath.Join(sandboxRoot, "tools")
+	binDir := filepath.Join(sandboxRoot, "bin")
+	sysDir := t.TempDir()
+
+	// Preserve standard /bin:/usr/bin after sysDir so #!/bin/sh works.
+	t.Setenv("PATH", sysDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("R_LIBS_USER", "/host/r-libs")
+
+	// System gopls and non-catalog zls.
+	makeExecutableScript(t, filepath.Join(sysDir, "gopls"), "#!/bin/sh\necho \"sys:$PATH\"\n")
+	makeExecutableScript(t, filepath.Join(sysDir, "zls"), "#!/bin/sh\necho \"sys-zls:$PATH\"\n")
+
+	// Sandbox gopls 0.15.0 (default symlink in ~/.blitz/bin) and 0.16.2 (pinned).
+	gopls15 := filepath.Join(toolsDir, "gopls", "0.15.0", "bin", "gopls")
+	gopls16 := filepath.Join(toolsDir, "gopls", "0.16.2", "bin", "gopls")
+	makeExecutableScript(t, gopls15, "#!/bin/sh\necho \"sandbox-0.15:$PATH\"\n")
+	makeExecutableScript(t, gopls16, "#!/bin/sh\necho \"sandbox-0.16:$PATH\"\n")
+	require.NoError(t, os.MkdirAll(binDir, 0o755))
+	require.NoError(t, os.Symlink(gopls15, filepath.Join(binDir, "gopls")))
+
+	// Non-catalog zls in ~/.blitz/bin.
+	makeExecutableScript(t, filepath.Join(binDir, "zls"), "#!/bin/sh\necho \"sandbox-zls:$PATH\"\n")
+
+	// System R binary + sandbox r-libs/languageserver.
+	makeExecutableScript(t, filepath.Join(sysDir, "R"), "#!/bin/sh\necho \"r-libs:$R_LIBS_USER\"\n")
+	rDesc := filepath.Join(toolsDir, "r-libs", "languageserver", "DESCRIPTION")
+	require.NoError(t, os.MkdirAll(filepath.Dir(rDesc), 0o755))
+	require.NoError(t, os.WriteFile(rDesc, []byte("Package: languageserver\nVersion: 0.3.16\n"), 0o644))
+
+	runAndReadLine := func(t *testing.T, launcher lsp.Launcher, dir string, argv, extra []string) string {
+		t.Helper()
+		p, err := launcher(context.Background(), dir, argv, extra)
+		require.NoError(t, err)
+		defer p.Stop()
+		line, err := bufio.NewReader(p.Stdout()).ReadString('\n')
+		require.NoError(t, err)
+		return strings.TrimRight(line, "\r\n")
+	}
+
+	t.Run("sandbox precedes system PATH when PreferSandbox is true", func(t *testing.T) {
+		cfg := &config.Config{
+			Toolchain: config.ToolchainConfig{
+				PreferSandbox: lspBoolPtr(true),
+				ToolsDir:      toolsDir,
+				BinDir:        binDir,
+			},
+		}
+		launcher := lspLauncherWithConfig(&ExecEnv{Dir: wsDir}, wsDir, func() *config.Config { return cfg })
+
+		goOut := runAndReadLine(t, launcher, wsDir, []string{"gopls"}, nil)
+		assert.True(t, strings.HasPrefix(goOut, "sandbox-0.15:"+binDir+string(os.PathListSeparator)), "got %q", goOut)
+
+		zlsOut := runAndReadLine(t, launcher, wsDir, []string{"zls"}, nil)
+		assert.True(t, strings.HasPrefix(zlsOut, "sandbox-zls:"+binDir+string(os.PathListSeparator)), "got %q", zlsOut)
+	})
+
+	t.Run("system PATH precedes sandbox when PreferSandbox is false", func(t *testing.T) {
+		cfg := &config.Config{
+			Toolchain: config.ToolchainConfig{
+				PreferSandbox: lspBoolPtr(false),
+				ToolsDir:      toolsDir,
+				BinDir:        binDir,
+			},
+		}
+		launcher := lspLauncherWithConfig(&ExecEnv{Dir: wsDir}, wsDir, func() *config.Config { return cfg })
+
+		goOut := runAndReadLine(t, launcher, wsDir, []string{"gopls"}, nil)
+		assert.True(t, strings.HasPrefix(goOut, "sys:"), "got %q", goOut)
+		assert.NotContains(t, goOut, binDir)
+
+		zlsOut := runAndReadLine(t, launcher, wsDir, []string{"zls"}, nil)
+		assert.True(t, strings.HasPrefix(zlsOut, "sys-zls:"), "got %q", zlsOut)
+	})
+
+	t.Run("per-workspace version pin selects pinned binary and prepends its bin dir", func(t *testing.T) {
+		cfg := &config.Config{
+			Toolchain: config.ToolchainConfig{
+				PreferSandbox: lspBoolPtr(true),
+				ToolsDir:      toolsDir,
+				BinDir:        binDir,
+				Versions:      map[string]string{"gopls": "0.16.2"},
+			},
+		}
+		launcher := lspLauncherWithConfig(&ExecEnv{Dir: wsDir}, wsDir, func() *config.Config { return cfg })
+
+		goOut := runAndReadLine(t, launcher, wsDir, []string{"gopls"}, nil)
+		wantPrefix := "sandbox-0.16:" + filepath.Dir(gopls16) + string(os.PathListSeparator) + binDir
+		assert.True(t, strings.HasPrefix(goOut, wantPrefix), "got %q, want prefix %q", goOut, wantPrefix)
+	})
+
+	t.Run("R_LIBS_USER includes sandbox r-libs and preserves project renv path", func(t *testing.T) {
+		cfg := &config.Config{
+			Toolchain: config.ToolchainConfig{
+				PreferSandbox: lspBoolPtr(true),
+				ToolsDir:      toolsDir,
+				BinDir:        binDir,
+			},
+		}
+		launcher := lspLauncherWithConfig(&ExecEnv{Dir: wsDir}, wsDir, func() *config.Config { return cfg })
+
+		rOut := runAndReadLine(t, launcher, wsDir, []string{"R"}, []string{"R_LIBS_USER=/project/renv:/host/r-libs"})
+		wantRLibs := "r-libs:" + strings.Join([]string{
+			filepath.Join(toolsDir, "r-libs"),
+			"/project/renv",
+			"/host/r-libs",
+		}, string(os.PathListSeparator))
+		assert.Equal(t, wantRLibs, rOut)
+	})
+
+	t.Run("backwards compatibility when cfg is nil or wsDir is empty", func(t *testing.T) {
+		_, err := lspLauncher(nil)(context.Background(), "", nil, nil)
+		assert.ErrorContains(t, err, "isn't installed")
+
+		out := runAndReadLine(t, lspLauncher(&ExecEnv{}), "", []string{"sh", "-c", "echo ok"}, nil)
+		assert.Equal(t, "ok", out)
+	})
+}
+
+// TestResolveLSPCommandAndResolver verifies catalog mapping, explicit paths,
+// missing R package reporting, and lspResolver outputs (Implements: ENV-02, ENV-04).
+func TestResolveLSPCommandAndResolver(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable permission bits test")
+	}
+
+	wsDir := t.TempDir()
+	root := t.TempDir()
+	toolsDir := filepath.Join(root, "tools")
+	binDir := filepath.Join(root, "bin")
+	sysDir := t.TempDir()
+	t.Setenv("PATH", sysDir)
+
+	cfg := &config.Config{
+		Toolchain: config.ToolchainConfig{
+			PreferSandbox: lspBoolPtr(true),
+			ToolsDir:      toolsDir,
+			BinDir:        binDir,
+		},
+	}
+
+	// pyright-langserver maps to toolchain.ToolPyright.
+	pyrightBin := filepath.Join(toolsDir, "pyright", "1.1.0", "bin", "pyright-langserver")
+	makeExecutableScript(t, pyrightBin, "#!/bin/sh\nexit 0\n")
+	require.NoError(t, os.MkdirAll(binDir, 0o755))
+	require.NoError(t, os.Symlink(pyrightBin, filepath.Join(binDir, "pyright-langserver")))
+
+	resolver := lspResolver(wsDir, func() *config.Config { return cfg })
+	gotPath, gotSrc, err := resolver("python", []string{"pyright-langserver", "--stdio"})
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(binDir, "pyright-langserver"), gotPath)
+	assert.Equal(t, string(toolchain.SourceBlitzSandbox), gotSrc)
+
+	// Explicit path inside sandbox vs outside sandbox vs missing.
+	gotPath, gotSrc, err = resolver("python", []string{pyrightBin})
+	require.NoError(t, err)
+	assert.Equal(t, pyrightBin, gotPath)
+	assert.Equal(t, string(toolchain.SourceBlitzSandbox), gotSrc)
+
+	extBin := filepath.Join(sysDir, "custom-lsp")
+	makeExecutableScript(t, extBin, "#!/bin/sh\nexit 0\n")
+	gotPath, gotSrc, err = resolver("custom", []string{extBin})
+	require.NoError(t, err)
+	assert.Equal(t, extBin, gotPath)
+	assert.Equal(t, string(toolchain.SourceSystemPath), gotSrc)
+
+	_, gotSrc, err = resolver("custom", []string{"/no/such/binary"})
+	assert.ErrorContains(t, err, "isn't installed")
+	assert.Equal(t, string(toolchain.SourceNone), gotSrc)
+
+	// R on PATH without languageserver reports missing R package languageserver.
+	makeExecutableScript(t, filepath.Join(sysDir, "R"), "#!/bin/sh\nexit 0\n")
+	_, gotSrc, err = resolver("r", []string{"R"})
+	var missing *lsp.NotInstalledError
+	require.ErrorAs(t, err, &missing)
+	assert.Equal(t, "R package languageserver", missing.Command)
+	assert.Equal(t, string(toolchain.SourceNone), gotSrc)
+
+	// Non-executable file in binDir is ignored; PreferSandbox=false falls back to sandbox when missing on PATH.
+	nonExec := filepath.Join(binDir, "not-exec")
+	require.NoError(t, os.WriteFile(nonExec, []byte("plain"), 0o644))
+	assert.Empty(t, findSandboxBin(binDir, "not-exec"))
+
+	onlySandbox := filepath.Join(binDir, "only-sandbox")
+	makeExecutableScript(t, onlySandbox, "#!/bin/sh\nexit 0\n")
+	cfgOff := &config.Config{
+		Toolchain: config.ToolchainConfig{
+			PreferSandbox: lspBoolPtr(false),
+			ToolsDir:      toolsDir,
+			BinDir:        binDir,
+		},
+	}
+	p, src, err := resolveLSPCommand(wsDir, cfgOff, "only-sandbox")
+	require.NoError(t, err)
+	assert.Equal(t, onlySandbox, p)
+	assert.Equal(t, toolchain.SourceBlitzSandbox, src)
+
+	// Empty command returns NotInstalledError.
+	_, _, err = resolver("go", nil)
+	assert.Error(t, err)
 }

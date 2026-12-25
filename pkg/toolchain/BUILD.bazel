@@ -1,0 +1,42 @@
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "toolchain",
+    srcs = [
+        "archive.go",
+        "catalog.go",
+        "detect.go",
+        "downloads.go",
+        "install.go",
+        "resolve.go",
+        "versions.go",
+    ],
+    importpath = "github.com/retail-cortex/blitz/pkg/toolchain",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/atomicfile",
+        "//pkg/config",
+        "//pkg/netutil",
+        "@com_github_burntsushi_toml//:toml",
+    ],
+)
+
+go_test(
+    name = "toolchain_test",
+    srcs = [
+        "archive_test.go",
+        "detect_test.go",
+        "install_test.go",
+        "resolve_test.go",
+        "versions_test.go",
+    ],
+    embed = [":toolchain"],
+    deps = [
+        "//pkg/config",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

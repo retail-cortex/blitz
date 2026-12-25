@@ -261,7 +261,7 @@ func nodeLine(n api.ReasoningNode) string {
 
 func callLine(n api.ReasoningNode) string {
 	model := n.Model
-	if n.Author != "" && n.Author != "blitz" {
+	if n.Author != "" && n.Author != "conductor" && n.Author != "blitz" {
 		model = n.Author + " · " + model
 	}
 	facts := []string{}

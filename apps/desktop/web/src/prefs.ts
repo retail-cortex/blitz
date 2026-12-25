@@ -8,6 +8,7 @@
 // rules for opening, closing and editing workspaces are tested alone.
 import type { ThemePref } from "./theme";
 import { darkThemes, lightThemes, type DarkThemeId, type LightThemeId } from "@blitz/webui";
+import { DEFAULT_PANE_ORDER, normalizePaneOrder, type PaneOrder } from "./paneLayout";
 
 /**
  * A workspace as the window knows it: its folder, the name, description
@@ -82,6 +83,8 @@ export interface Prefs {
   terminal_font_size: number;
   /** The microphone voice uses, by device ID ("": the system's), spec_063 VOX-04. */
   voice_mic: string;
+  /** Left-to-right horizontal order of the three top-level workspace frames (Implements: DESK-14). */
+  pane_order: PaneOrder;
 }
 
 /** The most Markdown CSS kept for a theme, in UTF-16 units (the Go side caps bytes). */
@@ -121,6 +124,7 @@ export const defaultPrefs: Prefs = {
   terminal_font: "",
   terminal_font_size: 13,
   voice_mic: "",
+  pane_order: DEFAULT_PANE_ORDER,
 };
 
 // Saved CSS: a string, no longer than the cap.
@@ -183,6 +187,7 @@ export function normalizePrefs(raw: unknown): Prefs {
     terminal_font: typeof r.terminal_font === "string" && r.terminal_font.trim().length <= 200 ? r.terminal_font.trim() : "",
     terminal_font_size: typeof r.terminal_font_size === "number" && r.terminal_font_size >= 8 && r.terminal_font_size <= 32 ? Math.round(r.terminal_font_size) : 13,
     voice_mic: typeof r.voice_mic === "string" && r.voice_mic.length <= 200 ? r.voice_mic : "",
+    pane_order: normalizePaneOrder(r.pane_order),
   };
 }
 

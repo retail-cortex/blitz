@@ -130,7 +130,7 @@ func TestMetaSkillsAgentsAndReferences(t *testing.T) {
 	assert.Empty(t, plain.Instructions)
 	assert.NotNil(t, rules.ToolDenied("read_skill_file", map[string]any{"skill_name": "plain"}))
 
-	assert.Contains(t, activate(prov, policy, nil, "staff", "blitz", map[string]bool{}).Error, "offered to reviewer")
+	assert.Contains(t, activate(prov, policy, nil, "staff", "conductor", map[string]bool{}).Error, "offered to reviewer")
 	assert.Empty(t, activate(prov, policy, nil, "staff", "reviewer", map[string]bool{}).Error)
 	assert.Empty(t, activate(prov, policy, nil, "staff", "", map[string]bool{}).Error, "an agent that can't be told")
 

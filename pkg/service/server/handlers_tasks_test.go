@@ -304,17 +304,17 @@ func waitForTaskResolvedDoneAndSettings(t *testing.T, stream *connect.ServerStre
 func TestWatchingBackgroundTasks(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("MODENV_PREFIX", "")
-	start := call("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "make a file", "background": true})
+	start := call("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "make a file", "background": true})
 	create := call("create_file", map[string]any{"path": "made.txt", "content": "hi\n"})
 	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()
 		cfg.Tools.WorkspaceDir = dir
 		cfg.Session.StorageDir = t.TempDir()
-		cfg.AgentModels = map[string]string{"qa": "gemini/qa-model"}
+		cfg.AgentModels = map[string]string{"sentinel": "gemini/sentinel-model"}
 		return engine.Open(ctx, cfg, engine.Options{
 			Model: runtime.NewMockLLM("gemini-3.8-flash", start, text("started")),
 			NewModel: func(context.Context, *config.Config, string) (model.LLM, error) {
-				return runtime.NewMockLLM("qa-model", create, text("made it")), nil
+				return runtime.NewMockLLM("sentinel-model", create, text("made it")), nil
 			},
 		})
 	})

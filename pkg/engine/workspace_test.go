@@ -302,11 +302,11 @@ func TestSelectSession(t *testing.T) {
 
 func TestModelErrorSummary(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.LLM.Gemini.APIKey = "AIzaSySECRETSECRETSECRETSECRETSECRET123"
-	err := errors.New(`api key is required. ClientConfig: &genai.ClientConfig{APIKey:"AIzaSySECRETSECRETSECRETSECRETSECRET123"}` + "\nmore")
+	cfg.LLM.Gemini.APIKey = "AIzaSySECRETSECRETSECRETSECRETSECRET123" // blitz:allow-secret
+	err := errors.New(`api key is required. ClientConfig: &genai.ClientConfig{APIKey:"AIzaSySECRETSECRETSECRETSECRETSECRET123"}` + "\nmore") // blitz:allow-secret
 	got := ModelErrorSummary(err, cfg)
 	assert.Equal(t, "api key is required", got, "summary = %q", got)
-	leak := ModelErrorSummary(errors.New("bad key AIzaSySECRETSECRETSECRETSECRETSECRET123"), cfg)
+	leak := ModelErrorSummary(errors.New("bad key AIzaSySECRETSECRETSECRETSECRETSECRET123"), cfg) // blitz:allow-secret
 	assert.NotContains(t, leak, "SECRET", "key leaked: %q", leak)
 	// Every credential the settings hold, as the log's redactor masks them:
 	// Azure's key, the web search key, an MCP server's token.
@@ -555,9 +555,9 @@ func TestOpenWarnings(t *testing.T) {
 			c.Hooks.PreTool = []config.HookConfig{{Type: config.HookPrompt, Prompt: "ok?", Model: "gemini-3.8-pro"}}
 		}, want: "prompt hooks' model broken"},
 		{name: "a pin for an unknown agent", mutate: func(_ *testing.T, c *config.Config) {
-			c.AgentModels = map[string]string{"ghost": "gemini-3.8-pro", "qa": ""}
+			c.AgentModels = map[string]string{"ghost": "gemini-3.8-pro", "sentinel": ""}
 		}, want: "Unknown agent: ghost"},
-		{name: "a broken pin", mutate: func(_ *testing.T, c *config.Config) { c.AgentModels = map[string]string{"qa": "broken"} }, want: "broken"},
+		{name: "a broken pin", mutate: func(_ *testing.T, c *config.Config) { c.AgentModels = map[string]string{"sentinel": "broken"} }, want: "broken"},
 		{name: "a skills policy problem", mutate: func(_ *testing.T, c *config.Config) { c.Skills.Policy.Sandbox = "chroot" }, want: "skills.policy.sandbox"},
 		{name: "an audit log that can't be opened", mutate: func(t *testing.T, c *config.Config) {
 			file := filepath.Join(t.TempDir(), "file")
@@ -731,15 +731,15 @@ func TestWorkspaceBrowserProfiles(t *testing.T) {
 func TestBuiltinsOff(t *testing.T) {
 	w, _ := openTestWith(t, func(cfg *config.Config) {
 		cfg.Org = config.OrgLayer{Defaults: t.TempDir(), Locked: t.TempDir()}
-		cfg.Org.Policy.Builtins.Off = []string{"coder", "go", gates.BuiltinSecrets, "blitz", "not-one"}
+		cfg.Org.Policy.Builtins.Off = []string{"architect", "go", gates.BuiltinSecrets, "conductor", "not-one"}
 	})
 	names := map[string]bool{}
 	for _, a := range w.ListAgents() {
 		names[a.Name] = true
 	}
-	assert.False(t, names["coder"], "switched off")
-	assert.True(t, names["blitz"], "sessions start with it: kept")
-	assert.True(t, w.Agents().IsBuiltin("coder"), "its name stays reserved")
+	assert.False(t, names["architect"], "switched off")
+	assert.True(t, names["conductor"], "sessions start with it: kept")
+	assert.True(t, w.Agents().IsBuiltin("architect"), "its name stays reserved")
 	_, ok := w.Skills().Get("go")
 	assert.False(t, ok, "switched off")
 	_, ok = w.Skills().Get("python")

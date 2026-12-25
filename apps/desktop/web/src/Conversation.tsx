@@ -10,6 +10,7 @@ import { mdiAlertCircleOutline, mdiClose, mdiImagePlusOutline, mdiProgressClock 
 import { Button, Icon, IconButton, useSnackbar } from "@blitz/webui";
 import { serviceLost, sessions, workspaces } from "./api";
 import { isActive as isBackgroundRunActive, useRuns } from "./backgroundRuns";
+import { EnvironmentCard } from "./EnvironmentCard";
 import { RepoCodeNotice } from "./RepoCodeNotice";
 import { acceptAttribute, webBlocks, type Attachment, type WebBlock } from "./attachments";
 import { allCommands, listedCommands, parseCommand, type CommandSpec } from "./commands";
@@ -49,6 +50,7 @@ import { ShellRunContext, shellLine } from "./shellRun";
 import type { CommandContext } from "./slashCommands";
 import { useAdvanced, useApp } from "./state";
 import { publishStatus, tiersOf } from "./status";
+import type { TaskTime } from "./taskTimes";
 import { fromMessages, latestTurn, turnAnswers, withTools, type Entry } from "./turns";
 import { VoiceBar, VoiceButton } from "./voice/VoiceControls";
 import type { Pending } from "./waits";
@@ -100,6 +102,7 @@ export function Conversation({
   const entriesRef = useRef<Entry[]>(entries);
   entriesRef.current = entries;
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskTimes, setTaskTimes] = useState<ReadonlyMap<string, TaskTime>>(() => new Map());
   const [running, setRunning] = useState(false);
   // The turn's requests waiting for an answer, oldest first, shown one at
   // a time (waits.ts).
@@ -222,7 +225,6 @@ export function Conversation({
             (r) => shownId.current === s.id && r.tools.length && setEntries((cur) => withTools(cur, r.tools)),
             () => {},
           );
-        setTasks([]);
         setTurnUsage("");
         setError("");
       }
@@ -292,6 +294,7 @@ export function Conversation({
     run,
     stop,
     syncSession,
+    dismissTasks,
     dropSessionWait,
     recordSteer,
     firstWaitingSession,
@@ -310,6 +313,7 @@ export function Conversation({
     setRunning,
     setEntries,
     setTasks,
+    setTaskTimes,
     setWaits,
     setTurnUsage,
     setTotal,
@@ -638,7 +642,7 @@ export function Conversation({
   // pinned bar (composerDock.ts) while this workspace is shown.
   const dock = (
     <div className="chat-column dock" ref={dockRef}>
-      {tasks.length > 0 && <TaskList tasks={tasks} onDismiss={running ? undefined : () => setTasks([])} />}
+      {tasks.length > 0 && <TaskList tasks={tasks} times={taskTimes} onDismiss={running ? undefined : () => dismissTasks(session?.id)} />}
       {myVoice && <VoiceBar conv={myVoice} onMute={voice.mute} onEnd={voice.end} />}
       <Composer
         commands={commands}
@@ -811,6 +815,8 @@ export function Conversation({
                     </Button>
                   </div>
                 )}
+                {/* Implements: ENV-05 */}
+                {empty && <EnvironmentCard dir={sessionDir} />}
                 {empty && <EmptyState dir={sessionDir} name={name} onDraft={setDraft} onSend={(text) => void submit(text)} onOpen={(id) => void load(id)} />}
                 <ConversationStream
                   shown={shown}

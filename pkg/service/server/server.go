@@ -151,6 +151,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(pb.NewConfigServiceHandler(configService{s}, limit))
 	mux.Handle(pb.NewFileServiceHandler(fileService{s}, limit))
 	mux.Handle(pb.NewLanguageServiceHandler(languageService{s}, limit))
+	mux.Handle(pb.NewEnvironmentServiceHandler(environmentService{s}, limit))
 	mux.Handle(pb.NewTerminalServiceHandler(terminalService{s}, limit))
 	mux.Handle(pb.NewVoiceServiceHandler(voiceService{s}, limit))
 	mux.Handle(pb.NewScratchServiceHandler(scratchService{s}, limit))

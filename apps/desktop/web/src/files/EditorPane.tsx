@@ -3,14 +3,17 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent } from "react";
 import { openSearchPanel } from "@codemirror/search";
-import { mdiAlertCircleOutline, mdiArrowExpandHorizontal, mdiAt, mdiChevronRight, mdiClose, mdiCodeTags, mdiCommentPlusOutline, mdiContentSave, mdiExport, mdiFileExcelBoxOutline, mdiFileMoveOutline, mdiFilePdfBox, mdiFileTreeOutline, mdiFileWordBoxOutline, mdiHistory, mdiLockOutline, mdiMagnify, mdiMessagePlusOutline, mdiWeb, mdiWebPlus, mdiWrap, mdiArrowCollapse, mdiArrowExpand } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiArrowCollapse, mdiArrowExpand, mdiArrowExpandHorizontal, mdiAt, mdiChevronRight, mdiClose, mdiCodeTags, mdiCogOutline, mdiCommentPlusOutline, mdiContentCopy, mdiContentSave, mdiDockBottom, mdiDockLeft, mdiDockRight, mdiDockTop, mdiDownloadOutline, mdiExport, mdiFileExcelBoxOutline, mdiFileMoveOutline, mdiFilePdfBox, mdiFileTreeOutline, mdiFileWordBoxOutline, mdiHistory, mdiLoading, mdiLockOutline, mdiMagnify, mdiMessagePlusOutline, mdiViewSplitVertical, mdiWeb, mdiWebPlus, mdiWrap } from "@mdi/js";
 import { files } from "../api";
 import { formatLineRange, scratchBlock } from "../attachments";
 import { canCall, canPreview, printPDF } from "../desktop";
+import { canSandboxInstall, findToolForLanguage, phaseLabel } from "../environment/format";
+import { useEnvironment } from "../environment/useEnvironment";
 import { message } from "../errors";
-import { addReviewComment, addToContext, addWeb, changeScratchType, findInFileEvent, openFile, openWeb, showHistory } from "../events";
+import { addReviewComment, addToContext, addWeb, changeScratchType, findInFileEvent, openFile, openSettings, openWeb, showHistory } from "../events";
+import { ToolStatus } from "../gen/blitz/v1/environment_pb";
 import { FindBar } from "./FindBar";
 import { EditorView } from "@codemirror/view";
 import { formatBytes } from "../bytes";
@@ -29,7 +32,8 @@ import { defaultView, previewKind, previewOnly, type View } from "./previewKind"
 import type { Cursor } from "../status";
 import { ServerState } from "../gen/blitz/v1/language_pb";
 import { languageSession, type LanguageStatus } from "./language";
-import { goToLine, languageOf, setReadOnly, setWrap } from "./codemirror";
+import { goToLine, languageOf, remoteSyncAnnotation, setReadOnly, setWrap } from "./codemirror";
+import { countGroupsWithPath, EDITOR_TAB_DRAG_TYPE, parseTabDrag, serializeTabDrag, type SplitDirection } from "./editorGroups";
 import { insertMarkdown, insertsIn, readDocDrop, spaced } from "./docDrop";
 import { isAbsPath, tabBreadcrumbs, type ExternalRootInfo } from "./roots";
 import { dragType } from "./tree";
@@ -58,6 +62,17 @@ export function EditorPane({
   onChangeScratchType,
   onPromoteScratch,
   readOnlyWorkspace = false,
+  groupId,
+  groupTabs,
+  groupActive,
+  groupFocused = true,
+  isSplit = false,
+  onFocusGroup,
+  onActivateTab,
+  onCloseTab,
+  onCloseManyTabs,
+  onSplitTab,
+  onMoveTab,
 }: {
   model: EditorModel;
   /** Active mounted external roots for breadcrumbs, links, and drops. */
@@ -72,7 +87,35 @@ export function EditorPane({
   onPromoteScratch?: (tab: Tab) => void;
   /** True when the active workspace is read-only (disables Promote to Workspace). */
   readOnlyWorkspace?: boolean;
+  /** Split editor group identity and scoped tab handlers (Implements: DESK-14). */
+  groupId?: string;
+  groupTabs?: readonly Tab[];
+  groupActive?: string | null;
+  groupFocused?: boolean;
+  isSplit?: boolean;
+  onFocusGroup?: () => void;
+  onActivateTab?: (path: string) => void;
+  onCloseTab?: (path: string) => void;
+  onCloseManyTabs?: (paths: readonly string[]) => void;
+  onSplitTab?: (path: string, direction: SplitDirection) => void;
+  onMoveTab?: (fromGroupId: string, path: string, toIndex?: number) => void;
 }) {
+  const paneTabs = groupTabs ?? model.tabs;
+  const paneActive = groupActive !== undefined ? groupActive : model.active;
+  const sourceId = groupId ?? "default";
+  const sourceIdRef = useRef(sourceId);
+  sourceIdRef.current = sourceId;
+  const focusedRef = useRef(groupFocused);
+  focusedRef.current = groupFocused;
+  const activateTab = (path: string) => (onActivateTab ? onActivateTab(path) : model.activate(path));
+  const closeManyTabs = (paths: readonly string[]) => {
+    if (paths.length === 1 && onCloseTab) onCloseTab(paths[0]);
+    else if (onCloseManyTabs) onCloseManyTabs(paths);
+    else model.closeMany(paths);
+  };
+  const splitAction = (path: string, direction: SplitDirection) =>
+    onSplitTab ? onSplitTab(path, direction) : model.splitTab(groupId ?? model.layout.focusedGroupId, path, direction);
+
   const externalRootsRef = useRef(externalRoots);
   externalRootsRef.current = externalRoots;
   const advanced = useAdvanced(); // the wrap toggle is advanced
@@ -85,7 +128,7 @@ export function EditorPane({
   // Scratch attach state: per-tab read-only sandbox toggle (SCR-13) and >5 MB soft warning dialog (SCR-12).
   const [sandboxROByTab, setSandboxROByTab] = useState<Readonly<Record<string, boolean>>>({});
   const [largeAttach, setLargeAttach] = useState<{ scope: "workspace" | "global"; name: string; text: string; sizeBytes: number; sandboxReadOnly: boolean } | null>(null);
-  const tab = model.tabs.find((x) => x.path === model.active);
+  const tab = paneTabs.find((x) => x.path === paneActive);
   // A web page's tab (EL-100) shows its page, not a file.
   const web = tab?.web ? (tab as Tab & { web: NonNullable<Tab["web"]> }) : undefined;
   const parsedScratch = tab && !web ? parseScratchPath(tab.path) : null;
@@ -96,7 +139,7 @@ export function EditorPane({
   // does when it opens (FIL-54). Scratch files always edit in CodeMirror (SCR-06).
   const kind = tab && !web && !isScratch ? previewKind(tab.path) : null;
   const [views, setViews] = useState<ReadonlyMap<string, View>>(new Map());
-  const atLine = !!tab && model.target?.path === tab.path && !!model.target.line;
+  const atLine = groupFocused && !!tab && model.target?.path === tab.path && !!model.target.line;
   // A search hit in Markdown shows in the preview, its words marked.
   const found = useMemo(
     () => (atLine && kind === "markdown" && model.target?.find?.length ? { line: model.target.line ?? 0, terms: model.target.find } : undefined),
@@ -114,16 +157,16 @@ export function EditorPane({
     if (tab && ready && kind && !previewOnly(kind, tab.path) && shownAs && views.get(tab.path) !== shownAs) setView(tab.path, shownAs);
   }, [tab, ready, kind, shownAs, views]);
   useEffect(() => {
-    if ([...views.keys()].some((p) => !model.tabs.some((x) => x.path === p))) setViews((m) => new Map([...m].filter(([p]) => model.tabs.some((x) => x.path === p))));
-  }, [model.tabs, views]);
+    if ([...views.keys()].some((p) => !paneTabs.some((x) => x.path === p))) setViews((m) => new Map([...m].filter(([p]) => paneTabs.some((x) => x.path === p))));
+  }, [paneTabs, views]);
   // Each Markdown tab's place in Visual: its cursor and scroll (VE-06b).
   const spots = useRef(new Map<string, VisualSpot>());
   // Each tab's scroll position in the source editor (CodeMirror).
   const sourceScrolls = useRef(new Map<string, { top: number; left: number }>());
   useEffect(() => {
-    for (const p of spots.current.keys()) if (!model.tabs.some((x) => x.path === p)) spots.current.delete(p);
-    for (const p of sourceScrolls.current.keys()) if (!model.tabs.some((x) => x.path === p)) sourceScrolls.current.delete(p);
-  }, [model.tabs]);
+    for (const p of spots.current.keys()) if (!paneTabs.some((x) => x.path === p)) spots.current.delete(p);
+    for (const p of sourceScrolls.current.keys()) if (!paneTabs.some((x) => x.path === p)) sourceScrolls.current.delete(p);
+  }, [paneTabs]);
 
   // ⌘⇧V / Ctrl+Shift+V: switch between the source and the preview, while
   // the pane is shown and has the focus (or nothing has: a click in the
@@ -250,10 +293,13 @@ export function EditorPane({
   }, [findsPreview, findsSource]);
   const findBox = useCallback(() => pane.current?.querySelector<HTMLElement>(".preview-markdown .markdown") ?? null, []);
   useEffect(() => {
-    const onFind = (e: Event) => (e as CustomEvent<{ dir: string }>).detail.dir === model.dir && startFind();
+    const onFind = (e: Event) => {
+      if (!focusedRef.current) return;
+      if ((e as CustomEvent<{ dir: string }>).detail.dir === model.dir) startFind();
+    };
     const key = (e: KeyboardEvent) => {
       const p = pane.current;
-      const focused = !!p && (p.contains(document.activeElement) || document.activeElement === document.body);
+      const focused = !!p && (p.contains(document.activeElement) || (focusedRef.current && document.activeElement === document.body));
       const inSource = !!document.activeElement?.closest(".cm-editor"); // CodeMirror's own keys
       if (focused && !inSource && p.offsetParent !== null && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && (findsPreview || findsSource)) {
         e.preventDefault();
@@ -272,7 +318,7 @@ export function EditorPane({
     if (!canToggle || !tab) return;
     const key = (e: KeyboardEvent) => {
       const p = pane.current;
-      const focused = !!p && (p.contains(document.activeElement) || document.activeElement === document.body);
+      const focused = !!p && (p.contains(document.activeElement) || (focusedRef.current && document.activeElement === document.body));
       if (focused && p.offsetParent !== null && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "v") {
         e.preventDefault();
         setView(tab.path, shownAs === "preview" ? "source" : "preview");
@@ -306,7 +352,8 @@ export function EditorPane({
     const path = shown.current;
     if (!path) {
       setSelectionRange(null);
-      return cursorTo.current?.(undefined);
+      if (focusedRef.current) cursorTo.current?.(undefined);
+      return;
     }
     const sel = v.state.selection.main;
     const line = v.state.doc.lineAt(sel.head);
@@ -325,6 +372,7 @@ export function EditorPane({
     } else {
       setSelectionRange((cur) => (cur === null ? null : null));
     }
+    if (!focusedRef.current) return;
     cursorTo.current?.({
       line: line.number,
       column: sel.head - line.from + 1,
@@ -333,6 +381,7 @@ export function EditorPane({
       errors: ls?.errors,
       warnings: ls?.warnings,
       server: serverNote(ls),
+      serverState: ls?.state,
     });
   };
 
@@ -342,14 +391,15 @@ export function EditorPane({
       parent: host.current!,
       dispatchTransactions: (trs, v) => {
         v.update(trs);
-        if (shown.current) model.keepState(shown.current, v.state);
+        const isRemoteSync = trs.length > 0 && trs.every((tr) => tr.annotation(remoteSyncAnnotation));
+        if (shown.current && !isRemoteSync) model.keepState(shown.current, v.state, sourceIdRef.current);
         if (trs.some((tr) => tr.selection || tr.docChanged)) report(v);
       },
     });
     view.current = v;
     return () => {
       v.destroy();
-      cursorTo.current?.(undefined);
+      if (focusedRef.current) cursorTo.current?.(undefined);
     };
     // The model's functions read refs; the view lives as long as the pane.
   }, []);
@@ -416,7 +466,9 @@ export function EditorPane({
     if (!v || !state || !tab) return;
     if (v.state === state) return;
     const switched = shown.current !== tab.path;
-    if (switched && shown.current && model.tabs.some((x) => x.path === shown.current)) {
+    // When the same file is already mounted here and doc text matches, keep local cursor/scroll/history (DESK-14).
+    if (!switched && v.state.doc.toString() === state.doc.toString()) return;
+    if (switched && shown.current && paneTabs.some((x) => x.path === shown.current)) {
       sourceScrolls.current.set(shown.current, { top: v.scrollDOM.scrollTop, left: v.scrollDOM.scrollLeft });
     }
     v.setState(state);
@@ -427,9 +479,33 @@ export function EditorPane({
       const saved = sourceScrolls.current.get(tab.path);
       v.scrollDOM.scrollTop = saved?.top ?? 0;
       v.scrollDOM.scrollLeft = saved?.left ?? 0;
-      v.focus();
+      if (focusedRef.current) v.focus();
     }
-  }, [state, tab, model.wrap]);
+  }, [state, tab, model.wrap, paneTabs]);
+
+  // Live-sync edits made to the same file in another split group without feedback loops (Implements: DESK-14).
+  useEffect(() => {
+    if (!tab || !ready) return;
+    return model.subscribeDoc(tab.path, (nextDoc, fromSource) => {
+      if (fromSource && fromSource === sourceIdRef.current) return;
+      const v = view.current;
+      if (!v || shown.current !== tab.path) return;
+      const cur = v.state.doc.toString();
+      if (cur === nextDoc) return;
+      let start = 0;
+      let curEnd = cur.length;
+      let nextEnd = nextDoc.length;
+      while (start < curEnd && start < nextEnd && cur.charCodeAt(start) === nextDoc.charCodeAt(start)) start++;
+      while (curEnd > start && nextEnd > start && cur.charCodeAt(curEnd - 1) === nextDoc.charCodeAt(nextEnd - 1)) {
+        curEnd--;
+        nextEnd--;
+      }
+      v.dispatch({
+        changes: { from: start, to: curEnd, insert: nextDoc.slice(start, nextEnd) },
+        annotations: remoteSyncAnnotation.of(true),
+      });
+    });
+  }, [model, tab?.path, ready]);
 
   useEffect(() => {
     const v = view.current;
@@ -438,16 +514,19 @@ export function EditorPane({
   }, [tab?.path, tab?.readOnly]);
 
   useEffect(() => {
+    if (!groupFocused) return;
     const v = view.current;
     if (v && ready && !showPreview && shown.current === tab?.path) report(v);
     else cursorTo.current?.(undefined);
     // report reads refs.
-  }, [state, ready, showPreview, tab?.path]);
+  }, [state, ready, showPreview, tab?.path, groupFocused]);
 
   // The file's problems and its server's state, as they change.
+  const [langTick, setLangTick] = useState(0);
   useEffect(() => {
     if (!tab || showPreview || isScratchPath(tab.path)) return;
     return languageSession(model.dir).subscribe(tab.path, () => {
+      setLangTick((n) => n + 1);
       const v = view.current;
       if (v && shown.current === tab.path) report(v);
     });
@@ -456,11 +535,12 @@ export function EditorPane({
 
   // Go to a line when asked (a link, Go to file).
   useEffect(() => {
+    if (!groupFocused) return;
     const v = view.current;
     if (!v || !state || model.target?.path !== tab?.path || !model.target?.line || found) return;
     goToLine(v, model.target.line, model.target.column);
     model.clearTarget();
-  }, [state, tab?.path, model, found]);
+  }, [state, tab?.path, model, found, groupFocused]);
 
   useEffect(() => {
     if (view.current && state) setWrap(view.current, model.wrap);
@@ -472,18 +552,32 @@ export function EditorPane({
 
   // Closing tabs with unsaved changes asks first, for all of them at once.
   // Scratch tabs auto-save on debounce/close (SCR-05, SCR-08), so never prompt UnsavedDialog.
+  // Tabs still open in another split group do not discard unsaved work when closed here (DESK-14).
   const closeTabs = (ts: Tab[]) => {
     if (!ts.length) return;
-    if (ts.some((x) => x.dirty && !x.scratch && !isScratchPath(x.path))) setClosing(ts);
-    else model.closeMany(ts.map((x) => x.path));
+    const needsPrompt = ts.some(
+      (x) =>
+        x.dirty &&
+        !x.scratch &&
+        !isScratchPath(x.path) &&
+        countGroupsWithPath(model.layout.root, x.path) <= 1,
+    );
+    if (needsPrompt) setClosing(ts);
+    else closeManyTabs(ts.map((x) => x.path));
   };
   const closeTab = (x: Tab) => closeTabs([x]);
+  const splitEntries = (path: string): MenuEntry[] => [
+    { label: t("desktop.files.split_right"), icon: mdiDockRight, onSelect: () => splitAction(path, "right") },
+    { label: t("desktop.files.split_left"), icon: mdiDockLeft, onSelect: () => splitAction(path, "left") },
+    { label: t("desktop.files.split_bottom"), icon: mdiDockBottom, onSelect: () => splitAction(path, "bottom") },
+    { label: t("desktop.files.split_top"), icon: mdiDockTop, onSelect: () => splitAction(path, "top") },
+  ];
   const tabMenuItems = (path: string): MenuEntry[] => {
     const item = (which: CloseWhich, key: string): MenuEntry => {
-      const ts = tabsToClose(model.tabs, path, which);
+      const ts = tabsToClose(paneTabs, path, which);
       return { label: t(key), disabled: !ts.length, onSelect: () => closeTabs(ts) };
     };
-    const menuTab = model.tabs.find((x) => x.path === path);
+    const menuTab = paneTabs.find((x) => x.path === path);
     return [
       item("this", "desktop.files.tab.close"),
       item("others", "desktop.files.tab.close_others"),
@@ -491,6 +585,8 @@ export function EditorPane({
       "divider",
       item("saved", "desktop.files.tab.close_saved"),
       item("all", "desktop.files.tab.close_all"),
+      "divider",
+      ...splitEntries(path),
       // A web page or scratch has no git revisions, and isn't in the workspace file tree.
       ...(isWebPath(path)
         ? []
@@ -532,20 +628,53 @@ export function EditorPane({
     dispatchAttachScratch({ scope, name: tab.name, text, sandboxReadOnly });
   };
 
+  const handleTabBarDragOver = (e: ReactDragEvent) => {
+    if (!onMoveTab || !e.dataTransfer?.types.includes(EDITOR_TAB_DRAG_TYPE)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "move";
+  };
+
+  const handleTabBarDrop = (e: ReactDragEvent, toIndex?: number) => {
+    if (!onMoveTab) return;
+    const payload = parseTabDrag(e.dataTransfer?.getData(EDITOR_TAB_DRAG_TYPE) ?? "");
+    if (!payload) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onMoveTab(payload.groupId, payload.path, toIndex);
+  };
+
   return (
-    <section className="editor-pane" ref={pane} aria-label={t("desktop.files.editor")} style={{ "--zoom": zoom / 100 } as CSSProperties} data-doc-width={prefs.doc_width}>
-      <div className="editor-tabs" role="tablist">
-        {model.tabs.map((x) => {
+    <section
+      className={`editor-pane${isSplit && groupFocused ? " focused" : ""}`}
+      data-group-id={groupId}
+      ref={pane}
+      aria-label={t("desktop.files.editor")}
+      style={{ "--zoom": zoom / 100 } as CSSProperties}
+      data-doc-width={prefs.doc_width}
+      onMouseDownCapture={() => onFocusGroup?.()}
+      onFocusCapture={() => onFocusGroup?.()}
+    >
+      <div className="editor-tabs" role="tablist" onDragOver={handleTabBarDragOver} onDrop={(e) => handleTabBarDrop(e)}>
+        {paneTabs.map((x, idx) => {
           const tabScratch = x.scratch ?? parseScratchPath(x.path);
           const tabGlobal = x.scratch ? x.scratch.scope === ScratchScope.GLOBAL : parseScratchPath(x.path)?.kind === "global";
           return (
             <div
               key={x.path}
               role="tab"
-              aria-selected={x.path === model.active}
-              className={`editor-tab ${x.path === model.active ? "active" : ""} ${tabScratch ? "scratch-tab" : ""}`}
+              aria-selected={x.path === paneActive}
+              className={`editor-tab ${x.path === paneActive ? "active" : ""} ${tabScratch ? "scratch-tab" : ""}`}
               title={x.path}
-              onClick={() => model.activate(x.path)}
+              draggable={Boolean(groupId)}
+              onDragStart={(e) => {
+                if (!groupId || !e.dataTransfer) return;
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData(EDITOR_TAB_DRAG_TYPE, serializeTabDrag({ groupId, path: x.path }));
+              }}
+              onDragOver={handleTabBarDragOver}
+              onDrop={(e) => handleTabBarDrop(e, idx)}
+              onClick={() => activateTab(x.path)}
               onAuxClick={(e) => e.button === 1 && closeTab(x)}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -570,6 +699,13 @@ export function EditorPane({
           );
         })}
         <span className="spacer" />
+        {tab && (
+          <Menu
+            trigger={(props) => <IconButton {...props} icon={mdiViewSplitVertical} label={t("desktop.files.split")} small />}
+            placement="down end"
+            items={splitEntries(tab.path)}
+          />
+        )}
         {canPreview() && <IconButton icon={mdiWebPlus} label={t("desktop.web.open")} small onClick={() => openWeb({ dir: model.dir, url: "" })} />}
         {expand && (
           <IconButton
@@ -731,7 +867,7 @@ export function EditorPane({
           )}
         </div>
       )}
-      {tab && !web && <Bars tab={tab} model={model} />}
+      {tab && !web && <Bars tab={tab} model={model} langTick={langTick} />}
       {tab && !web && commenting && commenting.path === tab.path && (
         <div className="diff-comment-box editor-comment-box">
           <div className="diff-comment-head">
@@ -812,11 +948,11 @@ export function EditorPane({
             // Saves each unsaved tab, then closes the ones that saved and
             // those that had nothing to save; a failed save stays open.
             const ok = await Promise.all(closing.map((x) => (x.dirty ? model.save(x.path) : true)));
-            model.closeMany(closing.filter((_, i) => ok[i]).map((x) => x.path));
+            closeManyTabs(closing.filter((_, i) => ok[i]).map((x) => x.path));
             setClosing(null);
           }}
           onDiscard={() => {
-            model.closeMany(closing.map((x) => x.path));
+            closeManyTabs(closing.map((x) => x.path));
             setClosing(null);
           }}
           onCancel={() => setClosing(null)}
@@ -883,10 +1019,10 @@ async function renderedPreview(pane: HTMLElement | null): Promise<HTMLElement> {
   return el;
 }
 
-// Notes about the file: a refused save, changes on disk.
-function Bars({ tab, model }: { tab: Tab; model: EditorModel }) {
-  if (tab.conflict !== undefined) {
-    return (
+// Notes about the file: a refused save, changes on disk, and missing language server banner (Implements: ENV-06).
+function Bars({ tab, model, langTick }: { tab: Tab; model: EditorModel; langTick: number }) {
+  const fileBar =
+    tab.conflict !== undefined ? (
       <div className="editor-bar warn" role="alert">
         <Icon path={mdiAlertCircleOutline} size="sm" />
         <span className="spacer">{tab.conflict ? t("desktop.files.conflict") : t("desktop.files.conflict_deleted")}</span>
@@ -899,10 +1035,7 @@ function Bars({ tab, model }: { tab: Tab; model: EditorModel }) {
           {t("desktop.files.reload")}
         </Button>
       </div>
-    );
-  }
-  if (tab.disk) {
-    return (
+    ) : tab.disk ? (
       <div className="editor-bar warn" role="status">
         <Icon path={mdiAlertCircleOutline} size="sm" />
         <span className="spacer">{t(tab.disk === "deleted" ? "desktop.files.deleted_on_disk" : "desktop.files.changed_on_disk")}</span>
@@ -912,9 +1045,114 @@ function Bars({ tab, model }: { tab: Tab; model: EditorModel }) {
           </Button>
         )}
       </div>
-    );
-  }
-  return null;
+    ) : null;
+
+  return (
+    <>
+      {fileBar}
+      <EditorLspBar tab={tab} dir={model.dir} langTick={langTick} />
+    </>
+  );
+}
+
+/**
+ * Dismissible inline banner shown in EditorPane when the active file's language
+ * server (or matching workspace tool) is missing, offering one-click ~/.blitz
+ * installation, command copy, and Settings access; auto-hides when READY
+ * (Implements: ENV-06).
+ */
+function EditorLspBar({ tab, dir, langTick }: { tab: Tab; dir: string; langTick: number }) {
+  const snack = useSnackbar();
+  const env = useEnvironment(dir);
+  const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+  if (!dir || isScratchPath(tab.path)) return null;
+
+  // Read current LSP state on every langTick update.
+  void langTick;
+  const ls = languageSession(dir).status(tab.path);
+  const fileLang = ls?.language || languageOf(tab.path)?.name || "";
+  const tool = findToolForLanguage(env.tools, fileLang);
+  const progress = tool ? env.installing[tool.id] : undefined;
+
+  if (ls?.state === ServerState.READY && !progress) return null;
+
+  const isMissingLsp = ls?.state === ServerState.MISSING;
+  const isMissingTool =
+    ls?.state !== ServerState.READY &&
+    ls?.state !== ServerState.STARTING &&
+    ls?.state !== ServerState.UNTRUSTED &&
+    tool?.status === ToolStatus.MISSING;
+
+  if (!progress && !isMissingLsp && !isMissingTool) return null;
+
+  const dismissKey = `${dir}\0${tool?.id || ls?.language || fileLang}`;
+  if (!progress && dismissedKeys.has(dismissKey)) return null;
+
+  const serverName = tool?.displayName || tool?.id || ls?.language || fileLang;
+  const langName = ls?.language || tool?.language || fileLang;
+  const installCmd = tool?.installCommand || ls?.install || "";
+  const showInstall = !!tool && canSandboxInstall(tool) && !env.unsupported;
+
+  const handleInstall = async () => {
+    if (!tool) return;
+    try {
+      const res = await env.installTool(tool.id, tool.pinnedVersion || undefined);
+      if (res) snack(t("desktop.env.installed_toast", { tool: serverName }));
+    } catch (e) {
+      snack(t("desktop.env.install_failed", { tool: serverName, error: message(e) }), { error: true });
+    }
+  };
+
+  const handleCopy = async () => {
+    const ok = await env.copyCommand(installCmd);
+    if (ok) snack(t("desktop.env.copied_command"));
+  };
+
+  const handleDismiss = () => {
+    setDismissedKeys((cur) => new Set(cur).add(dismissKey));
+  };
+
+  const summary = progress
+    ? `${serverName} · ${phaseLabel(progress)}`
+    : [
+        t("desktop.env.banner.missing", { tool: serverName, language: langName }),
+        tool?.missingPrerequisite ? t("desktop.env.missing_prerequisite", { tool: tool.missingPrerequisite }) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+  return (
+    <div className="editor-bar editor-lsp-bar warn" role="status" aria-live="polite">
+      <Icon path={progress ? mdiLoading : mdiAlertCircleOutline} size="sm" spin={!!progress} />
+      <span className="spacer ellipsis" title={summary}>
+        {summary}
+      </span>
+      <span className="editor-lsp-actions">
+        {showInstall && (
+          <Button
+            small
+            variant="tonal"
+            icon={progress ? mdiLoading : mdiDownloadOutline}
+            iconSpin={!!progress}
+            disabled={!!progress}
+            onClick={() => void handleInstall()}
+          >
+            {progress ? phaseLabel(progress) : t("desktop.env.banner.install")}
+          </Button>
+        )}
+        {installCmd && (
+          <Button small icon={mdiContentCopy} title={installCmd} onClick={() => void handleCopy()}>
+            {t("desktop.env.copy_command")}
+          </Button>
+        )}
+        <Button small icon={mdiCogOutline} onClick={() => openSettings({ section: "language-servers", scope: dir })}>
+          {t("desktop.env.banner.settings")}
+        </Button>
+        <IconButton small icon={mdiClose} label={t("desktop.env.dismiss")} onClick={handleDismiss} />
+      </span>
+    </div>
+  );
 }
 
 /** Asks what to do with unsaved changes. */

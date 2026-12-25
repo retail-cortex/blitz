@@ -46,6 +46,7 @@ go_library(
         "settings_values.go",
         "settingsstamp.go",
         "tiers.go",
+        "toolchain.go",
         "trust.go",
         "types.go",
         "types_llm.go",
@@ -58,6 +59,7 @@ go_library(
         "apiprovider.go",
         "selfimprove.go",
         "tiers.go",
+        "toolchain.go",
         "features_integrations.go",
         "features_media.go",
         "features_pricing.go",
@@ -148,6 +150,7 @@ go_test(
         "settings_values_test.go",
         "settingsstamp_test.go",
         "tiers_test.go",
+        "toolchain_test.go",
     ],
     embed = [":config"],
     deps = [

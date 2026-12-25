@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/lsp"
+	"github.com/retail-cortex/blitz/pkg/toolchain"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
@@ -40,23 +44,202 @@ func lspServers(cfg *config.Config) []lsp.Server {
 	return out
 }
 
+// lspToolID maps an LSP executable name (such as "gopls", "pyright-langserver",
+// or "R") to its catalog toolchain.ToolID when managed by pkg/toolchain
+// (Implements: ENV-02, ENV-04).
+func lspToolID(cmd string) (toolchain.ToolID, bool) {
+	if cmd == "" || strings.ContainsAny(cmd, `/\`) {
+		return "", false
+	}
+	base := strings.TrimSuffix(cmd, ".exe")
+	if spec, ok := toolchain.LookupTool(base); ok {
+		return spec.ID, true
+	}
+	for _, spec := range toolchain.Catalog() {
+		if strings.EqualFold(spec.BinaryName, base) {
+			return spec.ID, true
+		}
+	}
+	return "", false
+}
+
+// resolveLSPCommand locates the executable for cmd in wsDir according to
+// workspace version pins, ~/.blitz/bin, and cfg.Toolchain.PreferSandboxEnabled()
+// (Implements: ENV-02, ENV-04).
+func resolveLSPCommand(wsDir string, cfg *config.Config, cmd string) (string, toolchain.ToolSource, error) {
+	if cmd == "" {
+		return "", toolchain.SourceNone, &lsp.NotInstalledError{Command: cmd}
+	}
+	if strings.ContainsAny(cmd, `/\`) {
+		p, err := exec.LookPath(cmd)
+		if err != nil {
+			return "", toolchain.SourceNone, &lsp.NotInstalledError{Command: cmd}
+		}
+		return p, sourceForPath(p, cfg), nil
+	}
+	if toolID, ok := lspToolID(cmd); ok {
+		if p, src := toolchain.LookPath(string(toolID), wsDir, cfg); p != "" && src != toolchain.SourceNone {
+			return p, src, nil
+		}
+		if toolID == toolchain.ToolRLanguageServer {
+			if _, err := exec.LookPath(cmd); err == nil {
+				return "", toolchain.SourceNone, &lsp.NotInstalledError{Command: "R package languageserver"}
+			}
+		}
+		return "", toolchain.SourceNone, &lsp.NotInstalledError{Command: cmd}
+	}
+	return resolveNonCatalogCommand(cfg, cmd)
+}
+
+func resolveNonCatalogCommand(cfg *config.Config, cmd string) (string, toolchain.ToolSource, error) {
+	preferSandbox := cfg == nil || cfg.Toolchain.PreferSandboxEnabled()
+	binCandidate := findSandboxBin(config.BinDir(cfg), cmd)
+	sysPath, sysErr := exec.LookPath(cmd)
+	hasSys := sysErr == nil && sysPath != ""
+
+	if preferSandbox {
+		if binCandidate != "" {
+			return binCandidate, toolchain.SourceBlitzSandbox, nil
+		}
+		if hasSys {
+			return sysPath, toolchain.SourceSystemPath, nil
+		}
+		return "", toolchain.SourceNone, &lsp.NotInstalledError{Command: cmd}
+	}
+	if hasSys {
+		return sysPath, toolchain.SourceSystemPath, nil
+	}
+	if binCandidate != "" {
+		return binCandidate, toolchain.SourceBlitzSandbox, nil
+	}
+	return "", toolchain.SourceNone, &lsp.NotInstalledError{Command: cmd}
+}
+
+func findSandboxBin(binDir, name string) string {
+	if binDir == "" || name == "" {
+		return ""
+	}
+	binName := name
+	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(binName), ".exe") {
+		binName += ".exe"
+	}
+	candidate := filepath.Join(binDir, binName)
+	info, err := os.Stat(candidate)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+		return ""
+	}
+	return candidate
+}
+
+func sourceForPath(p string, cfg *config.Config) toolchain.ToolSource {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return toolchain.SourceSystemPath
+	}
+	for _, root := range []string{config.BinDir(cfg), config.ToolsDir(cfg)} {
+		if root == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(root, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return toolchain.SourceBlitzSandbox
+		}
+	}
+	return toolchain.SourceSystemPath
+}
+
+func mergeEnvVars(base, extra []string) []string {
+	out := slices.Clone(base)
+	caseInsensitive := runtime.GOOS == "windows"
+	for _, kv := range extra {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		replaced := false
+		for i, existing := range out {
+			ek, _, eok := strings.Cut(existing, "=")
+			if eok && (ek == k || (caseInsensitive && strings.EqualFold(ek, k))) {
+				out[i] = kv
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// lspResolver returns a proactive lsp.BinaryResolver backed by
+// resolveLSPCommand and the live workspace toolchain configuration
+// (Implements: ENV-02, ENV-04).
+func lspResolver(wsDir string, getCfg func() *config.Config) lsp.BinaryResolver {
+	return func(_ string, command []string) (string, string, error) {
+		if len(command) == 0 {
+			return "", string(toolchain.SourceNone), &lsp.NotInstalledError{}
+		}
+		var cfg *config.Config
+		if getCfg != nil {
+			cfg = getCfg()
+		}
+		resolved, src, err := resolveLSPCommand(wsDir, cfg, command[0])
+		return resolved, string(src), err
+	}
+}
+
 // lspLauncher starts language servers as shell commands run: guarded, in
 // the OS sandbox, with the scrubbed environment plus extra (a Bazel
 // workspace's package driver), in dir (the server's project root in the
-// workspace).
+// workspace). Backwards-compatible wrapper with default toolchain resolution
+// (Implements: ENV-02, ENV-04).
 func lspLauncher(env *ExecEnv) lsp.Launcher {
+	wsDir := ""
+	if env != nil {
+		wsDir = env.Dir
+	}
+	return lspLauncherWithConfig(env, wsDir, nil)
+}
+
+// lspLauncherWithConfig starts language servers resolving argv[0] through
+// toolchain.LookPath (honoring workspace version pins, ~/.blitz/bin, and
+// PreferSandboxEnabled) and preparing child PATH and R_LIBS_USER via
+// toolchain.BuildEnv (Implements: ENV-02, ENV-04).
+func lspLauncherWithConfig(env *ExecEnv, wsDir string, getCfg func() *config.Config) lsp.Launcher {
 	return func(ctx context.Context, dir string, argv, extra []string) (lsp.Process, error) {
-		if _, err := exec.LookPath(argv[0]); err != nil {
-			return nil, &lsp.NotInstalledError{Command: argv[0]}
+		if len(argv) == 0 {
+			return nil, &lsp.NotInstalledError{}
 		}
-		cmd, err := env.command(ctx, argv)
+		var cfg *config.Config
+		if getCfg != nil {
+			cfg = getCfg()
+		}
+		effectiveDir := wsDir
+		if effectiveDir == "" {
+			effectiveDir = dir
+		}
+		resolved, _, err := resolveLSPCommand(effectiveDir, cfg, argv[0])
+		if err != nil {
+			return nil, err
+		}
+		launchArgv := slices.Clone(argv)
+		launchArgv[0] = resolved
+		cmd, err := env.command(ctx, launchArgv)
 		if err != nil {
 			return nil, err
 		}
 		if dir != "" {
 			cmd.Dir = dir
 		}
-		cmd.Env = append(cmd.Env, extra...) // ExecEnv set the rest
+		baseEnv := cmd.Env
+		if baseEnv == nil {
+			baseEnv = os.Environ()
+		}
+		mergedEnv := mergeEnvVars(baseEnv, extra)
+		cmd.Env = toolchain.BuildEnv(effectiveDir, cfg, mergedEnv)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			cmd.abandon()
@@ -158,7 +341,7 @@ func NewLSPTool(ws *Workspace, m *lsp.Manager) (tool.Tool, error) {
 	return functiontool.New(
 		functiontool.Config{
 			Name:        "lsp",
-			Description: "Code intelligence from the language's server (gopls, typescript-language-server, pyright, rust-analyzer, R languageserver…): a symbol's definition, its references, hover documentation, workspace symbols by name, a file's outline (AST/symbol tree of types, interfaces, functions, methods and line ranges), or a file's diagnostics. Positions are 1-based lines and columns, as read_file shows them.",
+			Description: "Code intelligence from the language's server (gopls, typescript-language-server, pyright, rust-analyzer, R languageserver, starpls…): a symbol's definition, its references, hover documentation, workspace symbols by name, a file's outline (AST/symbol tree of types, interfaces, functions, methods and line ranges), or a file's diagnostics. Positions are 1-based lines and columns, as read_file shows them.",
 		},
 		func(ctx agent.Context, in LSPInput) (LSPOutput, error) {
 			return runLSP(ctx, ws, m, in), nil

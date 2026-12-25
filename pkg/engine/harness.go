@@ -482,7 +482,7 @@ func (w *Workspace) ScheduledReflect(ctx context.Context) error {
 		w.updateHarnessState(func(st *harnessState) { st.LastScheduled, st.Skipped = start, skip })
 		return nil
 	}
-	_, usage, _, err := w.unattended(ctx, "reflect "+start.Format("2006-01-02 15:04"), "blitz", api.Turn{
+	_, usage, _, err := w.unattended(ctx, "reflect "+start.Format("2006-01-02 15:04"), "conductor", api.Turn{
 		Text: "Scheduled reflection", Prompt: w.scheduledReflectPromptText(), ReadOnly: "a scheduled reflection",
 		MaxTurns: reflectMaxTurns, MaxCostUSD: w.cfg.Harness.MaxCostUSD, Timeout: reflectTimeout,
 	}, nil, nil, runtime.WithAllowedTools(scheduledReflectTools))

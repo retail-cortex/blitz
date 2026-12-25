@@ -159,7 +159,7 @@ function ModelAnswer({
   const cite = () => {
     const quote = selectedText.trim();
     if (!quote) return;
-    const title = turnTitle || (entry.author && entry.author !== "blitz" ? entry.author : undefined);
+    const title = turnTitle || (entry.author && entry.author !== "conductor" && entry.author !== "blitz" ? entry.author : undefined);
     if (onCite) onCite(quote, title);
     else if (dir) addCitation({ dir, text: quote, title });
     window.getSelection?.()?.removeAllRanges();
@@ -176,7 +176,7 @@ function ModelAnswer({
   const showCite = !!selectedText && (!!onCite || !!dir);
   return (
     <div className="turn-model">
-      {entry.author && entry.author !== "blitz" && (
+      {entry.author && entry.author !== "conductor" && entry.author !== "blitz" && (
         <span className="author">
           <Icon path={mdiRobotOutline} size="sm" /> {entry.author}
         </span>

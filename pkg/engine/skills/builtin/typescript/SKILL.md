@@ -5,7 +5,7 @@ tags: [typescript, javascript, node, vitest, testing, development]
 version: "2.2.0"
 author: "Blitz"
 category: development
-agents: [blitz, coder, qa, model-judge]
+agents: [conductor, architect, sentinel, arbiter]
 trigger_phrases:
   - write this in typescript
   - change the typescript code

@@ -148,12 +148,12 @@ func TestPlanInjectsPlanningSkill(t *testing.T) {
 // unknown agent or a model that can't be built is an error naming it.
 func TestCommandAgentAndModel(t *testing.T) {
 	w := openTest(t)
-	writeCommand(t, w.Dir(), ".blitz/commands/qa.md", "---\nagent: qa\nmodel: gemini-3.8-pro\n---\nTest $1.")
+	writeCommand(t, w.Dir(), ".blitz/commands/sentinel.md", "---\nagent: sentinel\nmodel: gemini-3.8-pro\n---\nTest $1.")
 	writeCommand(t, w.Dir(), ".blitz/commands/ghost.md", "---\nagent: ghost\n---\nBoo.")
 	writeCommand(t, w.Dir(), ".blitz/commands/broken.md", "---\nmodel: broken\n---\nx")
 	ctx := context.Background()
 
-	turn := &api.Turn{Text: "/qa cart"}
+	turn := &api.Turn{Text: "/sentinel cart"}
 	opts, err := w.expandCommand(ctx, turn)
 	require.NoError(t, err)
 	assert.Equal(t, "Test cart.", turn.Prompt)

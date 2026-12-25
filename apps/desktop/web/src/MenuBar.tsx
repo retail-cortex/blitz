@@ -63,12 +63,12 @@ export function Brand() {
 /**
  * The top bar's menus, from the left edge of the center panel: the active
  * workspace's name (or Workspaces on the welcome screen, to open, switch,
- * edit settings, or close), a workspace settings icon button that opens
- * Studio, and Changes (the session's or git's); then the search (the
- * command palette), filling the room up to the icons at the right: a web
- * page, Help (a menu) and Settings (every workspace's). What they open
- * shows over the editor, in a dialog. Without a workspace (the welcome
- * screen) only Workspaces, the search, Help and Settings remain.
+ * edit settings, or close), and Changes (the session's or git's); then the
+ * search (the command palette), filling the room up to the icons at the
+ * right: a web page, Help (a menu), the workspace settings icon button that
+ * opens Studio, and Settings (every workspace's). What they open shows over
+ * the editor, in a dialog. Without a workspace (the welcome screen) only
+ * Workspaces, the search, Help and Settings remain.
  */
 export function MenuBar({
   dir = "",
@@ -250,15 +250,6 @@ export function MenuBar({
       />
       {dir && (
         <>
-          <span className="menubar-ws-settings">
-            <IconButton
-              icon={mdiTuneVariant}
-              label={t("desktop.menu.workspaces.edit", { name: activeLabel })}
-              selected={studioOpen}
-              onClick={() => (studioOpen ? onCloseStudio?.() : onSettings("workspaces", dir))}
-            />
-            {failed > 0 && <span className="dot menubar-dot" aria-label={tn("desktop.switcher.failed_runs", failed)} />}
-          </span>
           {/* Simple mode: Changes is this session's, a button; Git is advanced. */}
           {advanced || (synced && onHistory) ? (
             <Menu className="menubar-menu" trigger={(p) => <MenuButton label={t("desktop.view.changes")} {...p} />} items={changes} />
@@ -275,6 +266,17 @@ export function MenuBar({
       {dir && canPreview() && <IconButton icon={mdiWebPlus} label={t("desktop.web.open")} onClick={() => openWeb({ dir, url: "" })} />}
       {/* Help: the guide, its sections, setup and About, behind an icon between the browser's and Settings'. */}
       <Menu className="menubar-menu menubar-help" trigger={(p) => <IconButton icon={mdiHelpCircleOutline} label={t("desktop.menu.help")} {...p} />} items={help} />
+      {dir && (
+        <span className="menubar-ws-settings">
+          <IconButton
+            icon={mdiTuneVariant}
+            label={t("desktop.menu.workspaces.edit", { name: activeLabel })}
+            selected={studioOpen}
+            onClick={() => (studioOpen ? onCloseStudio?.() : onSettings("workspaces", dir))}
+          />
+          {failed > 0 && <span className="dot menubar-dot" aria-label={tn("desktop.switcher.failed_runs", failed)} />}
+        </span>
+      )}
       <IconButton icon={mdiCogOutline} label={t("desktop.menu.settings_hint")} onClick={() => onSettings("providers")} />
     </nav>
   );

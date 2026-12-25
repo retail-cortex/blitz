@@ -540,7 +540,7 @@ export function fakeWorkspaceStudioHandlers(): StudioMethods {
       const words = prompt.toLowerCase().split(/\W+/);
       const near = (x?.triggers ?? []).some((p) => p.toLowerCase().split(/\W+/).filter((w) => w.length > 3).filter((w) => words.some((v) => v.startsWith(w.slice(0, 5)))).length >= 2);
       const triggered = force || near;
-      return { agent: agent || x?.agents[0] || "blitz", output: triggered ? "## What's new in v2.4\n- Wishlists you can share with a link.\n- Checkout is a step shorter." : "I can help with that: what would you like to know?", skillsUsed: triggered ? [skill] : [], triggered, forced: force, refusals: [], costUsd: 0.0024, duration: { seconds: 3n, nanos: 0 } };
+      return { agent: agent || x?.agents[0] || "conductor", output: triggered ? "## What's new in v2.4\n- Wishlists you can share with a link.\n- Checkout is a step shorter." : "I can help with that: what would you like to know?", skillsUsed: triggered ? [skill] : [], triggered, forced: force, refusals: [], costUsd: 0.0024, duration: { seconds: 3n, nanos: 0 } };
     },
     deleteSkill: ({ name }) => {
       const i = fakeProjectSkills.findIndex((k) => k.name === name);
@@ -570,9 +570,9 @@ export function fakeWorkspaceStudioHandlers(): StudioMethods {
     runSkillScript: async ({ script, args }) => (await new Promise((r) => setTimeout(r, 900)), { exitCode: 0, stdout: `${script}: ${args.length ? args.join(" ") : "no arguments"}\n3 entries since v0.7.0\n`, stderr: "", sandbox: "seatbelt" }),
     listAgents: ({ workspace }) => ({
       agents: [
-        { name: "blitz", displayName: "Blitz", description: "General agent: does the work and hands code changes to the coder", active: state(workspace).settings.agent === "blitz" },
-        { name: "coder", displayName: "Coder", description: "Coding specialist", active: state(workspace).settings.agent === "coder" },
-        { name: "qa", displayName: "QA", description: "Testing specialist", active: state(workspace).settings.agent === "qa", pinnedModel: "anthropic/claude-sonnet-5" },
+        { name: "conductor", displayName: "Conductor", description: "Default workspace agent and orchestrator: runs workflows, setup, and delegates specialist work", active: state(workspace).settings.agent === "conductor" },
+        { name: "architect", displayName: "Architect", description: "Coding specialist", active: state(workspace).settings.agent === "architect" },
+        { name: "sentinel", displayName: "Sentinel", description: "Testing specialist", active: state(workspace).settings.agent === "sentinel", pinnedModel: "anthropic/claude-sonnet-5" },
       ],
     }),
     setAgent: ({ workspace, name }) => {

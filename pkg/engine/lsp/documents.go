@@ -48,6 +48,7 @@ var installHints = map[string]string{
 	"python":     "npm install -g pyright",
 	"rust":       "rustup component add rust-analyzer",
 	"r":          `R -e 'install.packages("languageserver")'`,
+	"starlark":   "brew install withered-magic/brew/starpls",
 }
 
 // InstallHint is what to run to install language's default server ("" when
@@ -129,23 +130,49 @@ type watcher struct {
 // config is the server for path's kind of file (nil: none).
 func (m *Manager) config(path string) *Server {
 	ext := strings.ToLower(filepath.Ext(path))
+	base := filepath.Base(path)
 	servers := m.configs()
 	for i := range servers {
-		for _, e := range servers[i].Extensions {
-			if strings.EqualFold(e, ext) {
-				return &servers[i]
-			}
+		if matchesServer(servers[i].Extensions, base, ext) {
+			return &servers[i]
 		}
 	}
 	return nil
 }
 
-// stateOf is how language's servers are now, and why one failed: ready
-// when one runs in any project root, else starting when one starts, else
-// the latest failure.
-func (m *Manager) stateOf(language string) (State, error) {
+// matchesServer reports whether base (filename) or ext (lowercased extension)
+// matches any entry in patterns: dot-prefixed entries match extensions
+// case-insensitively, and entries without a leading dot match exact filenames
+// (such as "BUILD" or "WORKSPACE").
+func matchesServer(patterns []string, base, ext string) bool {
+	for _, p := range patterns {
+		if p == "" {
+			continue
+		}
+		if strings.HasPrefix(p, ".") {
+			if ext != "" && strings.EqualFold(p, ext) {
+				return true
+			}
+			continue
+		}
+		if base == p {
+			return true
+		}
+	}
+	return false
+}
+
+// runtimeStateOf inspects in-memory running, starting, and failure state for
+// language without performing filesystem lookups.
+func (m *Manager) runtimeStateOf(language string) (State, time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var since time.Time
+	for k, t := range m.since {
+		if k.lang == language && t.After(since) {
+			since = t
+		}
+	}
 	for k, s := range m.running {
 		if k.lang != language {
 			continue
@@ -153,12 +180,12 @@ func (m *Manager) stateOf(language string) (State, error) {
 		select {
 		case <-s.c.done:
 		default:
-			return StateReady, nil
+			return StateReady, since, nil
 		}
 	}
 	for k := range m.start {
 		if k.lang == language {
-			return StateStarting, nil
+			return StateStarting, since, nil
 		}
 	}
 	var last *failure
@@ -170,11 +197,52 @@ func (m *Manager) stateOf(language string) (State, error) {
 	if last != nil {
 		var missing *NotInstalledError
 		if errors.As(last.err, &missing) {
-			return StateMissing, last.err
+			return StateMissing, since, last.err
 		}
-		return StateFailed, last.err
+		return StateFailed, since, last.err
+	}
+	return StateIdle, since, nil
+}
+
+// missingStateFromResolve translates a proactive BinaryResolver result for an
+// idle server into StateMissing, StateFailed, or StateIdle (Implements: ENV-02).
+func missingStateFromResolve(cfg Server, resolvedPath, source string, resolveErr error) (State, error) {
+	if resolveErr != nil {
+		var missing *NotInstalledError
+		if errors.As(resolveErr, &missing) {
+			return StateMissing, resolveErr
+		}
+		return StateFailed, resolveErr
+	}
+	if resolvedPath == "" || source == "none" {
+		cmd := ""
+		if len(cfg.Command) > 0 {
+			cmd = cfg.Command[0]
+		}
+		return StateMissing, &NotInstalledError{Command: cmd}
 	}
 	return StateIdle, nil
+}
+
+// stateOf is how language's servers are now, and why one failed: ready
+// when one runs in any project root, else starting when one starts, else
+// the latest failure, else proactively resolved when a BinaryResolver is set
+// (Implements: ENV-02, ENV-04).
+func (m *Manager) stateOf(language string) (State, error) {
+	state, _, err := m.runtimeStateOf(language)
+	if state != StateIdle {
+		return state, err
+	}
+	resolver := m.resolverFunc()
+	if resolver == nil {
+		return StateIdle, nil
+	}
+	cfg := m.configFor(language)
+	if cfg == nil || len(cfg.Command) == 0 {
+		return StateIdle, nil
+	}
+	resolvedPath, source, resolveErr := resolver(cfg.Language, cfg.Command)
+	return missingStateFromResolve(*cfg, resolvedPath, source, resolveErr)
 }
 
 // OpenDocument opens path (absolute) for client's editor with its text,
@@ -854,32 +922,76 @@ type ServerStatus struct {
 	Since      time.Time
 	Err        string
 	Install    string
+	// ResolvedPath is the active executable path located for the server, when
+	// available (Implements: ENV-02, ENV-04).
+	ResolvedPath string
+	// Source identifies where ResolvedPath originated (such as "blitz_sandbox",
+	// "system_path", or "none") (Implements: ENV-02).
+	Source string
 }
 
-// Status lists the configured servers and how each is.
+// Status lists the configured servers and how each is, proactively resolving
+// binaries when a BinaryResolver is installed (Implements: ENV-02, ENV-04).
 func (m *Manager) Status() []ServerStatus {
 	servers := m.configs()
+	resolver := m.resolverFunc()
 	out := make([]ServerStatus, 0, len(servers))
 	for _, cfg := range servers {
 		st := ServerStatus{Language: cfg.Language, Command: cfg.Command, Extensions: cfg.Extensions}
-		state, err := m.stateOf(cfg.Language)
+		state, since, err := m.runtimeStateOf(cfg.Language)
+		st.Since = since
+		if resolver != nil && len(cfg.Command) > 0 {
+			resolvedPath, source, resolveErr := resolver(cfg.Language, cfg.Command)
+			st.ResolvedPath = resolvedPath
+			st.Source = source
+			if state == StateIdle {
+				state, err = missingStateFromResolve(cfg, resolvedPath, source, resolveErr)
+			}
+		}
 		st.State = state
 		if err != nil {
 			st.Err = err.Error()
 		}
-		m.mu.Lock()
-		for k, t := range m.since {
-			if k.lang == cfg.Language && t.After(st.Since) {
-				st.Since = t
-			}
-		}
-		m.mu.Unlock()
 		if state == StateMissing {
 			st.Install = InstallHint(cfg.Language)
 		}
 		out = append(out, st)
 	}
 	return out
+}
+
+// Recheck clears cached startup failures for language (or for all languages
+// when language is empty) so a newly installed server binary is picked up
+// immediately without waiting for failedRetry (Implements: ENV-02).
+func (m *Manager) Recheck(language string) {
+	if language == "" {
+		m.RecheckAll()
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k := range m.failed {
+		if k.lang == language {
+			delete(m.failed, k)
+			if m.running[k] == nil {
+				delete(m.since, k)
+			}
+		}
+	}
+}
+
+// RecheckAll clears all cached startup failures across every language so newly
+// installed binaries or updated toolchain settings take effect immediately
+// (Implements: ENV-02, ENV-04).
+func (m *Manager) RecheckAll() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k := range m.failed {
+		delete(m.failed, k)
+		if m.running[k] == nil {
+			delete(m.since, k)
+		}
+	}
 }
 
 // Restart stops language's servers, in every project root; the next

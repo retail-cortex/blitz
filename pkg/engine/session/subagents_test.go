@@ -18,11 +18,11 @@ import (
 // with the session when it's deleted.
 func TestSubagentLog(t *testing.T) {
 	s, dir := newStorage(t)
-	rec, err := s.CreateSession("", "t", "blitz")
+	rec, err := s.CreateSession("", "t", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "check the build"))
-	require.NoError(t, s.AppendSubagentEvent(rec.ID, map[string]any{"author": "qa", "n": 1}))
-	require.NoError(t, s.AppendSubagentEvent(rec.ID, map[string]any{"author": "qa", "n": 2}))
+	require.NoError(t, s.AppendSubagentEvent(rec.ID, map[string]any{"author": "sentinel", "n": 1}))
+	require.NoError(t, s.AppendSubagentEvent(rec.ID, map[string]any{"author": "sentinel", "n": 2}))
 	path := filepath.Join(dir, rec.ID+subagentsSuffix)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -34,7 +34,7 @@ func TestSubagentLog(t *testing.T) {
 	assert.ErrorIs(t, s.AppendSubagentEvent("../x", nil), ErrInvalidID, "no path outside the folder")
 	assert.Error(t, s.AppendSubagentEvent(rec.ID, func() {}), "an event that can't be encoded")
 
-	_, err = s.CreateSession("", "next", "blitz")
+	_, err = s.CreateSession("", "next", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.Delete(rec.ID))
 	_, err = os.Stat(path)

@@ -17,9 +17,9 @@ When enabled, Blitz implements a **Router-Worker-Verifier** workflow that preser
 flowchart TD
     U["User Request"] --> P{"Plan or Execute?"}
     P -- "/plan (read-only)" --> F1["Frontier Tier (Plan & Architecture)"]
-    P -- "Standard turn" --> M1["Mid-Tier Hub (blitz)"]
-    F1 -- "Plan approved" --> M2["Mid-Tier Carry-Out & Workers (coder, qa, helios)"]
-    M1 -- "Research / extraction" --> L1["Lightweight Tier (web-retriever, summaries)"]
+    P -- "Standard turn" --> M1["Mid-Tier Hub (conductor)"]
+    F1 -- "Plan approved" --> M2["Mid-Tier Carry-Out & Workers (architect, sentinel, fabricator)"]
+    M1 -- "Research / extraction" --> L1["Lightweight Tier (seeker, summaries)"]
     M1 -- "Substantial code" --> M2
     M2 -- "Large raw tool output (optional)" --> L2["Lightweight Edge Compression"]
     L2 --> M2
@@ -68,9 +68,9 @@ All 6 built-in agents declare a default `tier` in frontmatter (inert until tieri
 
 | Tier | Built-in Agents | Commands & Auxiliary Calls | Primary Purpose |
 |---|---|---|---|
-| **Lightweight** | `web-retriever` | Welcome suggestions, session summaries, query drafts, auto-mode approval/hook/goal reviews (when `[permissions.auto] model` is unset), optional `edge_compress` | Burn high raw token volume cheaply; extract clean facts and structured files |
-| **Mid-Tier** | `blitz`, `coder`, `qa`, `helios` | `/setup`, `/reflect`, `/{skills,agents,rules} update`, approved plan carry-out (`CarryOutPrompt`) | Handle ~80% of coding, testing, and multi-step orchestration |
-| **Frontier** | `model-judge` | `/plan` (with `planning` skill), `/spec` (`tier: frontier` + `spec-writer` skill), failure/budget escalation, optional `verify_diff` | High-leverage architecture, root-cause recovery, and short asymmetric critique |
+| **Lightweight** | `seeker` | Welcome suggestions, session summaries, query drafts, auto-mode approval/hook/goal reviews (when `[permissions.auto] model` is unset), optional `edge_compress` | Burn high raw token volume cheaply; extract clean facts and structured files |
+| **Mid-Tier** | `conductor`, `architect`, `sentinel`, `fabricator` | `/setup`, `/reflect`, `/{skills,agents,rules} update`, approved plan carry-out (`CarryOutPrompt`) | Handle ~80% of coding, testing, and multi-step orchestration |
+| **Frontier** | `arbiter` | `/plan` (with `planning` skill), `/spec` (`tier: frontier` + `spec-writer` skill), failure/budget escalation, optional `verify_diff` | High-leverage architecture, root-cause recovery, and short asymmetric critique |
 
 ### Model Selection Decision Tree
 
@@ -83,15 +83,15 @@ flowchart TD
     MODE -- "Yes" --> KIND{"What kind of work is it?"}
 
     KIND -- "Approval review, summary, suggestions, edge_compress >16KB" --> LIGHT["Lightweight Tier (low on Gemini/Anthropic, minimal on OpenAI)"]
-    KIND -- "Multi-page research, docs/release sync" --> LIGHT_SUB["Delegate to Isolated Sub-Agent (web-retriever, docs-engineer)"]
+    KIND -- "Multi-page research, docs/release sync" --> LIGHT_SUB["Delegate to Isolated Sub-Agent (seeker, docs-engineer)"]
 
     KIND -- "Root orchestration, coding, tests, coverage, ACP, CarryOutPrompt" --> MID["Mid-Tier (low -> medium -> high)"]
     KIND -- "Planning or Spec" --> SCOPE{"Cross-cutting across >=3 packages or /plan / /spec?"}
 
-    SCOPE -- "No (1–2 known files)" --> MID_PLAN["Mid-Tier Plan (blitz with planning skill)"]
+    SCOPE -- "No (1–2 known files)" --> MID_PLAN["Mid-Tier Plan (conductor with planning skill)"]
     SCOPE -- "Yes (cross-subsystem / /plan / /spec)" --> CTX{"Heavy multi-file research with root context > 100k tokens?"}
 
-    CTX -- "Yes" --> FRONT_SUB["Delegate read-only research to coder / web-retriever, then synthesize on Frontier"]
+    CTX -- "Yes" --> FRONT_SUB["Delegate read-only research to architect / seeker, then synthesize on Frontier"]
     CTX -- "No" --> FRONT["Frontier Tier (high -> xhigh)"]
 ```
 
@@ -133,7 +133,7 @@ Assumes a 30k-token workspace context (~85% prompt cache hit rate after turn 1),
 | Configuration | Anthropic (Claude 5 / Haiku 4.5) | Gemini (Neon / Hydrogen / 3.8 Flash) | Savings vs. Frontier-Only |
 |---|---|---|---|
 | **Frontier-only baseline** (Opus 5 or Neon everywhere) | ~$0.88 | ~$0.53 | — |
-| **Tiered routing only** (`/plan` Frontier, `coder` Mid-Tier, summary Lightweight) | ~$0.49 | ~$0.29 | **44% – 45%** |
+| **Tiered routing only** (`/plan` Frontier, `architect` Mid-Tier, summary Lightweight) | ~$0.49 | ~$0.29 | **44% – 45%** |
 | **Tiered + Dynamic Effort** (`low` effort on clean Mid-Tier tool steps) | ~$0.36 | ~$0.21 | **59% – 60%** |
 
 ### Scenario 2: Docs Research + Multi-File Refactor with Noisy Shell Logs

@@ -5,7 +5,7 @@ tags: [blitz, connectors, databases, settings, studio, mcp, workflows]
 version: "1.1.0"
 author: "Blitz"
 category: configuration
-agents: [blitz]
+agents: [conductor]
 trigger_phrases:
   - connect a database
   - add an mcp server

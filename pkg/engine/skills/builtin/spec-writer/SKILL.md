@@ -5,7 +5,7 @@ tags: [spec, specification, requirements, design]
 version: "1.0.0"
 author: "Blitz"
 category: workflow
-agents: [blitz]
+agents: [conductor]
 trigger_phrases:
   - write a project specification
   - create project specs

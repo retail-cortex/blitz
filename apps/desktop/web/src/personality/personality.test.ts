@@ -62,8 +62,8 @@ describe("personalities", () => {
   });
 
   it("puts the personality beside the agent, but not Blitz's own", () => {
-    expect(agentWithPersonality("blitz", mentor)).toBe("blitz · Mentor");
-    expect(agentWithPersonality("blitz", { ...mentor, name: "default" })).toBe("blitz");
-    expect(agentWithPersonality("blitz", undefined)).toBe("blitz");
+    expect(agentWithPersonality("Conductor", mentor)).toBe("Conductor · Mentor");
+    expect(agentWithPersonality("Conductor", { ...mentor, name: "default" })).toBe("Conductor");
+    expect(agentWithPersonality("Conductor", undefined)).toBe("Conductor");
   });
 });

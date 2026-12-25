@@ -29,7 +29,7 @@ func readOnly(t *testing.T, dir string) {
 // savedSession creates a session in s with one message, so it is on disk.
 func savedSession(t *testing.T, s *Storage) *SessionRecord {
 	t.Helper()
-	rec, err := s.CreateSession("", "", "blitz")
+	rec, err := s.CreateSession("", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "hello"))
 	return rec
@@ -225,7 +225,7 @@ func TestSnapshotLookupsFailWithoutDirectory(t *testing.T) {
 // engine-sub-2#16).
 func TestCorruptMetadataWithATranscript(t *testing.T) {
 	s, dir := newStorage(t)
-	rec, err := s.CreateSession("", "", "blitz")
+	rec, err := s.CreateSession("", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "plan the release"))
 	require.NoError(t, s.AddMessage("model", "here's a plan"))

@@ -66,7 +66,7 @@ func TestSetColorBlanksEveryCode(t *testing.T) {
 }
 
 func TestRenderBanner(t *testing.T) {
-	info := BannerInfo{Version: "1.3.0", Workspace: "/work/shop", Branch: "cli-parity", Agent: "blitz", Model: "gemini-flash", Mode: "default", Sandbox: "seatbelt", Width: 100}
+	info := BannerInfo{Version: "1.3.0", Workspace: "/work/shop", Branch: "cli-parity", Agent: "Conductor", Model: "gemini-flash", Mode: "default", Sandbox: "seatbelt", Width: 100}
 	cases := map[string]struct {
 		form    string
 		width   int
@@ -79,7 +79,7 @@ func TestRenderBanner(t *testing.T) {
 		absent  []string
 	}{
 		"full": {form: BannerFull, color: true, art: true,
-			want: []string{"powered by Retail Cortex", "v1.3.0", "/work/shop", "⎇ cli-parity", "blitz", "gemini-flash", "default", "seatbelt", "/help", "Tab completes", "Ctrl+C"}},
+			want: []string{"powered by Retail Cortex", "v1.3.0", "/work/shop", "⎇ cli-parity", "Conductor", "gemini-flash", "default", "seatbelt", "/help", "Tab completes", "Ctrl+C"}},
 		"empty form is full":     {form: "", color: true, art: true, want: []string{"powered by Retail Cortex"}},
 		"compact":                {form: BannerCompact, color: true, want: []string{"⚡", "Blitz", "v1.3.0", "powered by Retail Cortex", "gemini-flash"}},
 		"narrow terminal":        {form: BannerFull, width: 40, color: true, want: []string{"⚡", "Blitz", "powered by Retail Cortex"}},
@@ -203,6 +203,7 @@ func TestBannerAndHintsInTheREPL(t *testing.T) {
 	app.AfterBanner = func() { recapped = true }
 	first := captureStdout(t, func() { require.NoError(t, RunREPL(t.Context(), app)) })
 	assert.Contains(t, first, "powered by Retail Cortex")
+	assert.Contains(t, first, "Conductor")
 	assert.Contains(t, first, "seatbelt")
 	assert.Contains(t, first, "just start typing", "the hints show the first time")
 	assert.True(t, recapped, "what follows the banner is printed")

@@ -8,12 +8,12 @@ go_library(
     name = "builtin",
     srcs = ["embed.go"],
     embedsrcs = [
-        "blitz.md",
-        "coder.md",
-        "helios.md",
-        "model-judge.md",
-        "qa.md",
-        "web-retriever.md",
+        "arbiter.md",
+        "architect.md",
+        "conductor.md",
+        "fabricator.md",
+        "seeker.md",
+        "sentinel.md",
     ],
     importpath = "github.com/retail-cortex/blitz/pkg/engine/agents/builtin",
     visibility = [

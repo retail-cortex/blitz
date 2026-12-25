@@ -18,8 +18,8 @@ func TestSubagentQuestionsReachThePerson(t *testing.T) {
 	sub := NewMockLLM("gemini-3.8-flash",
 		toolCall("ask_user_question", map[string]any{"question": "Which target should I verify?"}),
 		textContent("Verified the target."))
-	f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("qa", sub)}},
-		toolCall("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "Verify the release target."}),
+	f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("sentinel", sub)}},
+		toolCall("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "Verify the release target."}),
 		textContent("Verification complete."))
 	var asked []string
 	f.tools.Hooks().SetUserPrompter(func(_ context.Context, q string, _ []string) (string, error) {
@@ -27,7 +27,7 @@ func TestSubagentQuestionsReachThePerson(t *testing.T) {
 		return "Software", nil
 	})
 
-	got, err := functionResponses(t, f.eng, "s", "check it", WithAgent("blitz"))
+	got, err := functionResponses(t, f.eng, "s", "check it", WithAgent("conductor"))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Which target should I verify?"}, asked, "the sub-agent's question reached the person")
 	require.NotNil(t, got["invoke_agent"], "no invoke_agent response")

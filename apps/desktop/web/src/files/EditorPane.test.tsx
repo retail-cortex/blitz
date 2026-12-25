@@ -14,6 +14,10 @@ const stubs = vi.hoisted(() => ({
   openDocument: vi.fn(async (_path: string) => {}),
   uploads: 0,
   saves: [] as string[],
+  langStatus: undefined as import("./language").LanguageStatus | undefined,
+  langListeners: new Set<() => void>(),
+  checkEnvironment: undefined as (() => Promise<unknown>) | undefined,
+  installTool: undefined as ((req: unknown) => AsyncIterable<unknown>) | undefined,
 }));
 
 vi.mock("../api", () => ({
@@ -26,6 +30,14 @@ vi.mock("../api", () => ({
     writeFile: async () => ({ version: "v2" }),
     statFiles: async () => ({ versions: {} }),
   },
+  environment: {
+    get checkEnvironment() {
+      return stubs.checkEnvironment;
+    },
+    get installTool() {
+      return stubs.installTool;
+    },
+  },
 }));
 vi.mock("../desktop", async (orig) => ({
   ...(await orig<typeof import("../desktop")>()),
@@ -35,7 +47,14 @@ vi.mock("../desktop", async (orig) => ({
 }));
 vi.mock("./language", async (orig) => ({
   ...(await orig<typeof import("./language")>()),
-  languageSession: () => ({ status: () => undefined, subscribe: () => () => {} }),
+  languageSession: () => ({
+    status: () => stubs.langStatus,
+    subscribe: (_path: string, f: () => void) => {
+      stubs.langListeners.add(f);
+      return () => stubs.langListeners.delete(f);
+    },
+  }),
+  reopenLanguage: vi.fn(async () => {}),
 }));
 vi.mock("../state", async (orig) => {
   const { defaultPrefs } = await import("../prefs");
@@ -50,6 +69,7 @@ let Preview: typeof import("./Preview").Preview;
 let SnackbarProvider: typeof import("@blitz/webui").SnackbarProvider;
 let createRoot: typeof import("react-dom/client").createRoot;
 let t: typeof import("../i18n").t;
+let resetEnvironmentStoreForTest: typeof import("../environment/useEnvironment").resetEnvironmentStoreForTest;
 type EditorModel = import("./useEditor").EditorModel;
 type Tab = import("./useEditor").Tab;
 
@@ -67,6 +87,7 @@ beforeAll(async () => {
   ({ SnackbarProvider } = await import("@blitz/webui"));
   ({ createRoot } = await import("react-dom/client"));
   ({ t } = await import("../i18n"));
+  ({ resetEnvironmentStoreForTest } = await import("../environment/useEnvironment"));
 }, 60_000);
 
 afterAll(async () => {
@@ -85,6 +106,11 @@ afterEach(() => {
   stubs.openDocument.mockClear();
   stubs.uploads = 0;
   stubs.saves.length = 0;
+  stubs.langStatus = undefined;
+  stubs.langListeners.clear();
+  stubs.checkEnvironment = undefined;
+  stubs.installTool = undefined;
+  resetEnvironmentStoreForTest();
 });
 
 function fakeModel(tabs: Tab[], active: string, states: Map<string, EditorState>): EditorModel {
@@ -92,16 +118,29 @@ function fakeModel(tabs: Tab[], active: string, states: Map<string, EditorState>
     dir: path.posix.join("/ws", "app"),
     tabs,
     active,
+    layout: {
+      root: { kind: "group", id: "g1", tabs: tabs.map((x) => x.path), active },
+      focusedGroupId: "g1",
+    },
     target: null,
     wrap: false,
     setWrap: () => {},
     state: (p) => states.get(p),
     keepState: (p, s) => void states.set(p, s),
+    subscribeDoc: () => () => {},
     clearTarget: () => {},
     open: () => {},
+    openTo: () => {},
     activate: () => {},
+    focusGroup: () => {},
+    activateInGroup: () => {},
+    splitTab: () => {},
     close: () => {},
     closeMany: () => {},
+    closeInGroup: () => {},
+    closeManyInGroup: () => {},
+    moveTab: () => {},
+    setSplitRatio: () => {},
     save: async (p) => {
       stubs.saves.push(p);
       return false;
@@ -484,5 +523,173 @@ describe("EditorPane and Preview multi-root support", () => {
     );
     expect(scroller!.scrollTop).toBe(0);
     expect(scroller!.scrollLeft).toBe(0);
+  });
+
+  // Implements: ENV-06
+  it("renders dismissible inline LSP bar when server is MISSING, streams install progress, and auto-hides on READY", async () => {
+    const { create } = await import("@bufbuild/protobuf");
+    const { ServerState } = await import("../gen/blitz/v1/language_pb");
+    const { EnvironmentToolSchema, InstallPhase, InstallToolEventSchema, ToolKind, ToolSource, ToolStatus } = await import(
+      "../gen/blitz/v1/environment_pb"
+    );
+    const { openSettingsEvent } = await import("../events");
+
+    let installed = false;
+    let releaseInstall!: () => void;
+    const installGate = new Promise<void>((resolve) => {
+      releaseInstall = resolve;
+    });
+    const goplsMissing = create(EnvironmentToolSchema, {
+      id: "gopls",
+      displayName: "gopls (Go)",
+      kind: ToolKind.LSP,
+      language: "go",
+      detectedInWorkspace: true,
+      status: ToolStatus.MISSING,
+      source: ToolSource.NONE,
+      sandboxInstallable: true,
+      installCommand: "go install golang.org/x/tools/gopls@latest",
+    });
+    const goplsReady = create(EnvironmentToolSchema, {
+      ...goplsMissing,
+      status: ToolStatus.READY,
+      source: ToolSource.BLITZ_SANDBOX,
+      installedVersion: "0.18.1",
+    });
+
+    stubs.langStatus = {
+      language: "go",
+      state: ServerState.MISSING,
+      detail: "",
+      install: "go install golang.org/x/tools/gopls@latest",
+      errors: 0,
+      warnings: 0,
+    };
+    stubs.checkEnvironment = async () => ({
+      tools: [installed ? goplsReady : goplsMissing],
+      preferSandbox: true,
+      toolsDir: "/home/dev/.blitz/tools",
+      binDir: "/home/dev/.blitz/bin",
+    });
+    stubs.installTool = async function* () {
+      yield create(InstallToolEventSchema, { phase: InstallPhase.DOWNLOADING, message: "Downloading", progressPercent: 50 });
+      await installGate;
+      installed = true;
+      yield create(InstallToolEventSchema, { phase: InstallPhase.DONE, message: "Installed", progressPercent: 100, tool: goplsReady });
+    };
+
+    const goTab: Tab = {
+      path: "main.go",
+      name: "main.go",
+      loading: false,
+      version: "1",
+      size: 13,
+      binary: false,
+      tooLarge: false,
+      agentRule: "",
+      readOnly: false,
+      dirty: false,
+    };
+    const states = new Map([["main.go", EditorState.create({ doc: "package main\n" })]]);
+    const cursors: Array<import("../status").Cursor | undefined> = [];
+    const openedSettings: Array<{ section: string; scope?: string }> = [];
+    const onSettings = (e: Event) => openedSettings.push((e as CustomEvent<{ section: string; scope?: string }>).detail);
+    window.addEventListener(openSettingsEvent, onSettings);
+
+    try {
+      host = document.body.appendChild(document.createElement("div"));
+      root = createRoot(host);
+      await act(async () => {
+        root!.render(
+          <SnackbarProvider>
+            <EditorPane model={fakeModel([goTab], goTab.path, states)} onReveal={() => {}} onCursor={(c) => cursors.push(c)} />
+          </SnackbarProvider>,
+        );
+        await new Promise((r) => setTimeout(r, 0));
+      });
+
+      const bar = host.querySelector<HTMLElement>(".editor-lsp-bar");
+      expect(bar).not.toBeNull();
+      expect(bar!.textContent).toContain("gopls (Go)");
+      expect(cursors.at(-1)?.serverState).toBe(ServerState.MISSING);
+
+      // Clicking Settings opens language-servers section for the workspace.
+      const settingsBtn = [...bar!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes(t("desktop.env.banner.settings")),
+      )!;
+      act(() => settingsBtn.click());
+      expect(openedSettings).toEqual([{ section: "language-servers", scope: path.posix.join("/ws", "app") }]);
+
+      // Clicking Install streams live progress.
+      const installBtn = [...bar!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes(t("desktop.env.banner.install")),
+      )!;
+      await act(async () => {
+        installBtn.click();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(host.querySelector(".editor-lsp-bar")?.textContent).toContain("50%");
+
+      // Completing install and transitioning LSP to READY auto-hides the banner.
+      await act(async () => {
+        releaseInstall();
+        await new Promise((r) => setTimeout(r, 0));
+        stubs.langStatus = {
+          language: "go",
+          state: ServerState.READY,
+          detail: "",
+          install: "",
+          errors: 0,
+          warnings: 0,
+        };
+        for (const fn of stubs.langListeners) fn();
+      });
+      expect(host.querySelector(".editor-lsp-bar")).toBeNull();
+    } finally {
+      window.removeEventListener(openSettingsEvent, onSettings);
+    }
+  });
+
+  // Implements: ENV-06
+  it("allows dismissing the inline LSP bar", async () => {
+    const { ServerState } = await import("../gen/blitz/v1/language_pb");
+    stubs.langStatus = {
+      language: "rust",
+      state: ServerState.MISSING,
+      detail: "",
+      install: "rustup component add rust-analyzer",
+      errors: 0,
+      warnings: 0,
+    };
+    const rsTab: Tab = {
+      path: "src/main.rs",
+      name: "main.rs",
+      loading: false,
+      version: "1",
+      size: 10,
+      binary: false,
+      tooLarge: false,
+      agentRule: "",
+      readOnly: false,
+      dirty: false,
+    };
+    const states = new Map([["src/main.rs", EditorState.create({ doc: "fn main() {}\n" })]]);
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <SnackbarProvider>
+          <EditorPane model={fakeModel([rsTab], rsTab.path, states)} onReveal={() => {}} />
+        </SnackbarProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    const bar = host.querySelector<HTMLElement>(".editor-lsp-bar");
+    expect(bar).not.toBeNull();
+    const dismissBtn = bar!.querySelector<HTMLButtonElement>(`button[aria-label="${t("desktop.env.dismiss")}"]`)!;
+    act(() => dismissBtn.click());
+    expect(host.querySelector(".editor-lsp-bar")).toBeNull();
   });
 });

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
+import { syntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { languageOf, languageSupport, markdownCodeLanguage, normalizeFenceLang } from "./codemirror";
@@ -21,8 +22,28 @@ describe("languageOf", () => {
     ["project.rproj", "YAML"],
     [".Renviron", "Shell"],
     ["project/.renviron", "Shell"],
+    ["defs.bzl", "Starlark"],
+    ["build/rules.bzl", "Starlark"],
+    ["DEFS.BZL", "Starlark"],
+    ["script.star", "Starlark"],
+    ["dir/script.STAR", "Starlark"],
+    ["rules.bazel", "Starlark"],
+    ["RULES.BAZEL", "Starlark"],
+    ["BUILD", "Starlark"],
+    ["pkg/engine/BUILD", "Starlark"],
+    ["BUILD.bazel", "Starlark"],
+    ["apps/desktop/web/BUILD.bazel", "Starlark"],
+    ["WORKSPACE", "Starlark"],
+    ["repo/WORKSPACE", "Starlark"],
+    ["WORKSPACE.bazel", "Starlark"],
+    ["MODULE.bazel", "Starlark"],
+    ["REPO.bazel", "Starlark"],
+    ["main.py", "Python"],
     ["README.md", "Markdown"],
     ["main.go", "Go"],
+    ["MODULE.bazel.lock", null],
+    ["build", null],
+    ["workspace", null],
     ["unknown.noextmatch", null],
   ])("%s resolves to %s", (path, expected) => {
     expect(languageOf(path)?.name ?? null).toBe(expected);
@@ -40,6 +61,9 @@ describe("normalizeFenceLang and markdownCodeLanguage", () => {
     ["{r", "r", "R"],
     ["{r setup, include=FALSE}", "r", "R"],
     ["{python}", "python", "Python"],
+    ["starlark", "starlark", "Starlark"],
+    ["bazel", "bazel", "Starlark"],
+    ["bzl", "bzl", "Starlark"],
     ["ts", "ts", "TypeScript"],
     ["go", "go", "Go"],
     ["", "", null],
@@ -69,5 +93,33 @@ describe("languageSupport", () => {
       expect(ext).not.toEqual([]);
     }
     expect(await languageSupport("unknown.noextmatch")).toEqual([]);
+  });
+
+  it.each([
+    "defs.bzl",
+    "script.star",
+    "rules.bazel",
+    "BUILD",
+    "BUILD.bazel",
+    "WORKSPACE",
+    "WORKSPACE.bazel",
+    "MODULE.bazel",
+    "REPO.bazel",
+  ])("loads syntax highlighting support for Starlark file %s", async (file) => {
+    const ext = await languageSupport(file);
+    expect(ext).not.toEqual([]);
+    const state = EditorState.create({
+      doc: '# bazel rule\nload("@rules_go//go:def.bzl", "go_library")\n\ndef macro(name):\n    return name\n',
+      extensions: [ext],
+    });
+    const nodes: string[] = [];
+    syntaxTree(state).iterate({
+      enter: (n) => {
+        nodes.push(n.name);
+      },
+    });
+    expect(nodes).toContain("Comment");
+    expect(nodes).toContain("String");
+    expect(nodes).toContain("FunctionDefinition");
   });
 });

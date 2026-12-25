@@ -492,7 +492,7 @@ func (b *builder) scratchUse(t *turnState, e audit.Entry) {
 
 // agent is a session's agent, what corrections and stops are about.
 func (b *builder) agent(session string) string {
-	return cmp.Or(b.in.Sessions[session].Agent, "blitz")
+	return cmp.Or(b.in.Sessions[session].Agent, "conductor")
 }
 
 // addTaskOutcome folds a KindTaskOutcome audit entry into per-(agent, tier)

@@ -44,6 +44,7 @@ import { DrawerProvider, DrawerSlot } from "@blitz/webui";
 import { restart, useAutoUpdate } from "./updates";
 import { ScratchThreadList, ScratchWorkspaceView } from "./ScratchThreads";
 import { Workspace } from "./Workspace";
+import { keepOpen } from "./WorkspaceSettingsForm";
 
 /**
  * The window: its preferences and service check, then the workspaces (or
@@ -209,8 +210,9 @@ function Shell() {
   // older link), the workspace is shown with Studio open on them.
   const showSettings = useCallback(
     (at: { section: Section; scope?: string; connect?: string }) => {
-      if (at.section === "workspaces" && at.scope) {
+      if ((at.section === "workspaces" || at.section === "language-servers") && at.scope) {
         const dir = at.scope;
+        if (at.section === "language-servers") keepOpen("language-servers", true);
         setSettingsAt(null);
         update((p) => openWorkspace(p, dir));
         showView({ dir, view: "studio", studio: "settings" });

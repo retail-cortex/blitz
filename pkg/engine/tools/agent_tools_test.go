@@ -29,13 +29,13 @@ func TestInvokeAgentBackground(t *testing.T) {
 		wantText  string
 		wantStart []string
 	}{
-		{"started", map[string]any{"background": true}, context.Background(), false, nil, "", "Started in the background as task-9.", []string{"helios", "build", ""}},
-		{"in a worktree", map[string]any{"background": true, "isolation": "worktree"}, context.Background(), false, nil, "", "on the branch blitz/task-9", []string{"helios", "build", "worktree"}},
+		{"started", map[string]any{"background": true}, context.Background(), false, nil, "", "Started in the background as task-9.", []string{"fabricator", "build", ""}},
+		{"in a worktree", map[string]any{"background": true, "isolation": "worktree"}, context.Background(), false, nil, "", "on the branch blitz/task-9", []string{"fabricator", "build", "worktree"}},
 		{"unknown isolation", map[string]any{"background": true, "isolation": "container"}, context.Background(), false, nil, `isolation "container": only worktree`, "", nil},
 		{"isolation in the foreground", map[string]any{"isolation": "worktree"}, context.Background(), false, nil, "isolation needs background: true", "", nil},
 		{"no runner", map[string]any{"background": true}, context.Background(), true, nil, "background tasks are not available", "", nil},
 		{"from a background task", map[string]any{"background": true}, Background(context.Background()), false, nil, "can't be started from a background task", "", nil},
-		{"start fails", map[string]any{"background": true}, context.Background(), false, errors.New("too many tasks"), "too many tasks", "", []string{"helios", "build", ""}},
+		{"start fails", map[string]any{"background": true}, context.Background(), false, errors.New("too many tasks"), "too many tasks", "", []string{"fabricator", "build", ""}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -45,7 +45,7 @@ func TestInvokeAgentBackground(t *testing.T) {
 				hooks.SetTaskRunner(runner)
 			}
 			rt := toolOf(t)(NewInvokeAgentTool(reg, hooks))
-			args := map[string]any{"agent_name": "helios", "prompt": "build"}
+			args := map[string]any{"agent_name": "fabricator", "prompt": "build"}
 			for k, v := range tt.args {
 				args[k] = v
 			}
@@ -92,7 +92,7 @@ func TestInvokeAgentTierHint(t *testing.T) {
 				return "ok", nil
 			})
 			rt := toolOf(t)(NewInvokeAgentTool(reg, hooks))
-			args := map[string]any{"agent_name": "coder", "prompt": "implement feature"}
+			args := map[string]any{"agent_name": "architect", "prompt": "implement feature"}
 			if tc.tier != "" {
 				args["tier"] = tc.tier
 			}

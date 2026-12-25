@@ -94,7 +94,7 @@ describe("MessageEntries cite & inline rewind picker (DESK-08, DSK-116, DSK-117)
       root!.render(
         <SnackbarProvider>
           <EntryView
-            entry={{ kind: "model", author: "blitz", text: "Split the parser into a pure lexer and AST builder.", open: false }}
+            entry={{ kind: "model", author: "conductor", text: "Split the parser into a pure lexer and AST builder.", open: false }}
             dir="/repo"
             turnTitle={sampleTitle}
             running={false}
