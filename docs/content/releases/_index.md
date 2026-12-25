@@ -5,6 +5,7 @@ weight: 55
 
 What each release of Blitz brings, beyond the change list on [GitHub's releases page](https://github.com/retail-cortex/blitz/releases).
 
+- [Blitz 1.8.1](blitz-1.8.1.md): Built-in `scribe` documentation & media specialist, pruned `conductor` tool declarations with transition to `tier: "lightweight"`, bidirectional `spec-writer` skill authorization, and model tiering cost optimization.
 - [Blitz 1.8.0](blitz-1.8.0.md): Workspace-wide `pkg/` modularity & static audit across 39+ packages (including `@blitz/webui` and `pkg/service/server`), additive breaker/backoff telemetry hooks, `pkg/terminal` `-race` fix, graph/rdeps-verified `code-review` skill, and 94.9% Linux race-enabled test coverage.
 - [Blitz 1.7.1](blitz-1.7.1.md): Skill application measurement & Type `1`/`2`/`3` badges (`RSN-16`), Global multi-turn & spine-preserving filter views in Reasoning across Desktop and CLI/TUI (`RSN-17`), call-stack model routing telemetry (`RSN-18`), and Session Manager skill pills & search.
 - [Blitz 1.7.0](blitz-1.7.0.md): Scratch Pad & typed workspace/global scratch files (`SCR-01`–`SCR-13`), full R language support (LSP, Knowledge Graph, Desktop IDE, `r` skill & `r.audit`), Go skill v2.1.0, dynamic sub-agent routing, MITNC-1.0 relicensing, and per-tab source editor scroll isolation.

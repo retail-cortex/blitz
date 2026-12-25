@@ -745,27 +745,27 @@ func TestTaskOutcomeTelemetryAndAudit(t *testing.T) {
 	}
 
 	rootLLM := &pricedMockLLM{
-		name: "gpt-5",
+		name: "gpt-5-mini",
 		replies: []*genai.Content{
 			{
 				Role: genai.RoleModel,
 				Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
 					ID:   "sub-1",
 					Name: "invoke_agent",
-					Args: map[string]any{"agent_name": "seeker", "prompt": "check"},
+					Args: map[string]any{"agent_name": "architect", "prompt": "check"},
 				}}},
 			},
 			genai.NewContentFromText("All done.", genai.RoleModel),
 		},
 	}
 	subLLM := &pricedMockLLM{
-		name:    "gpt-5-mini",
+		name:    "gpt-5",
 		replies: []*genai.Content{genai.NewContentFromText("Checked.", genai.RoleModel)},
 	}
 
 	eng := newEscalationTestEngine(t, cfg, rootLLM,
 		WithTierBuilder(func(_ context.Context, ref string) (model.LLM, error) {
-			if ref == "gpt-5-mini" {
+			if ref == "gpt-5" {
 				return subLLM, nil
 			}
 			return rootLLM, nil
@@ -778,8 +778,8 @@ func TestTaskOutcomeTelemetryAndAudit(t *testing.T) {
 	// Session usage must reflect 3 total calls (2 root + 1 sub-agent) with no double billing.
 	u := eng.Usage("sess-econ")
 	assert.Equal(t, 3, u.Calls)
-	// Root: 2 * (1000*10 + 500*20)/1e6 = 0.04; Sub: (1000*2 + 500*4)/1e6 = 0.004; Total = 0.044.
-	assert.InDelta(t, 0.044, u.CostUSD, 1e-6)
+	// Root: 2 * (1000*2 + 500*4)/1e6 = 0.008; Sub: (1000*10 + 500*20)/1e6 = 0.020; Total = 0.028.
+	assert.InDelta(t, 0.028, u.CostUSD, 1e-6)
 
 	entries := audit.Read(auditDir, "", time.Now().Add(-time.Hour))
 	var outcomes []audit.Entry
@@ -793,25 +793,25 @@ func TestTaskOutcomeTelemetryAndAudit(t *testing.T) {
 	for _, o := range outcomes {
 		byAgent[o.Agent] = o
 	}
-	subEntry := byAgent["seeker"]
+	subEntry := byAgent["architect"]
 	assert.Equal(t, "ok", subEntry.Decision)
-	assert.Equal(t, tiers.Lightweight, subEntry.Args["tier"])
+	assert.Equal(t, tiers.Mid, subEntry.Args["tier"])
 	assert.EqualValues(t, 1, subEntry.Args["calls"])
 	assert.EqualValues(t, 1000, subEntry.Args["input_tokens"])
 	assert.EqualValues(t, 500, subEntry.Args["output_tokens"])
-	assert.InDelta(t, 0.004, subEntry.Args["cost_usd"], 1e-6)
+	assert.InDelta(t, 0.020, subEntry.Args["cost_usd"], 1e-6)
 
 	rootEntry := byAgent["conductor"]
 	assert.Equal(t, "ok", rootEntry.Decision)
-	assert.Equal(t, tiers.Mid, rootEntry.Args["tier"])
+	assert.Equal(t, tiers.Lightweight, rootEntry.Args["tier"])
 	assert.EqualValues(t, 3, rootEntry.Args["calls"], "parent includes child sub-agent calls")
 	assert.EqualValues(t, 3000, rootEntry.Args["input_tokens"], "parent includes child sub-agent input tokens")
 	assert.EqualValues(t, 1500, rootEntry.Args["output_tokens"], "parent includes child sub-agent output tokens")
-	assert.InDelta(t, 0.044, rootEntry.Args["cost_usd"], 1e-6, "parent includes child sub-agent cost")
+	assert.InDelta(t, 0.028, rootEntry.Args["cost_usd"], 1e-6, "parent includes child sub-agent cost")
 
 	// Zero-call run skips emitting KindTaskOutcome.
-	eng.recordTaskOutcome(context.Background(), &runState{sessionID: "s0"}, "conductor", tiers.Mid, nil)
-	eng.recordTaskOutcome(context.Background(), nil, "conductor", tiers.Mid, nil)
+	eng.recordTaskOutcome(context.Background(), &runState{sessionID: "s0"}, "conductor", tiers.Lightweight, nil)
+	eng.recordTaskOutcome(context.Background(), nil, "conductor", tiers.Lightweight, nil)
 }
 
 // TestTwoStageEscalationAdvisorThenPromote verifies the two-stage escalation

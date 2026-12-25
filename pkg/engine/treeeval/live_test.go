@@ -209,6 +209,26 @@ func TestLiveSpecialistsAndWorkflowSkills(t *testing.T) {
 		assert.True(t, slices.Contains(actions, "run"))
 		assert.Contains(t, tr.FinalText, "2")
 	})
+
+	t.Run("conductor_to_scribe_markdown_specification", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		h := newLiveHarness(t, llm, Options{MaxTurns: 14})
+		require.NoError(t, h.SeedFiles(map[string]string{
+			"docs/content/overview.md": "# Overview\n\nWelcome to system docs.\n",
+		}))
+
+		prompt := "Delegate to Scribe to author a new specification file at .agents/specs/025-telemetry.md with title '025. OpenTelemetry Export', an overview section, and requirement 'TEL-01: Expose counter metrics'."
+		tr, err := h.RunTurn(ctx, "live-scribe", prompt)
+		require.NoError(t, err)
+		t.Logf("delegated=%v scribe_skills=%v tools=%v", tr.DelegatedTo(), tr.SkillsActivatedBy("scribe"), tr.ToolsCalledBy("scribe"))
+
+		assert.Contains(t, tr.DelegatedTo(), "scribe")
+		specContent, err := h.ReadFile(".agents/specs/025-telemetry.md")
+		require.NoError(t, err)
+		assert.Contains(t, specContent, "TEL-01")
+	})
 }
 
 func TestLiveArbiterAndInContextWorkflows(t *testing.T) {

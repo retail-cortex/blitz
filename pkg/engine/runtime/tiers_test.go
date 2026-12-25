@@ -542,7 +542,7 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 				seenTier: &lastTier,
 			}
 		}
-		base := makeRec("gemini-3.8-flash")
+		base := makeRec("gemini-4-hydrogen")
 		eng := newEng(t, cfg, base,
 			WithTierBuilder(func(_ context.Context, ref string) (model.LLM, error) {
 				lastModel = ref
@@ -558,9 +558,9 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
-		assert.Equal(t, "gemini-4-hydrogen", lastModel)
-		assert.Equal(t, tiers.Mid, lastTier)
-		assert.Contains(t, replies, "from:gemini-4-hydrogen")
+		assert.Equal(t, "gemini-3.8-flash", lastModel)
+		assert.Equal(t, tiers.Lightweight, lastTier)
+		assert.Contains(t, replies, "from:gemini-3.8-flash")
 	})
 
 	t.Run("WithTierOverride fails open when tier model builder errors", func(t *testing.T) {

@@ -41,13 +41,25 @@ func TestEmbeddedRegistry(t *testing.T) {
 	require.NoError(t, err, "failed to create registry")
 
 	list := reg.List()
-	assert.Len(t, list, 6, "expected 6 orthogonal embedded agents, got %d", len(list))
+	assert.Len(t, list, 7, "expected 7 orthogonal embedded agents, got %d", len(list))
 
 	conductor, ok := reg.Get("conductor")
 	require.True(t, ok, "expected to find 'conductor' agent")
 	require.NotNil(t, conductor, "expected to find 'conductor' agent")
 
 	assert.Equal(t, "Conductor", conductor.DisplayName, "expected 'Conductor', got '%s'", conductor.DisplayName)
+
+	scribe, ok := reg.Get("scribe")
+	require.True(t, ok, "expected to find 'scribe' agent")
+	require.NotNil(t, scribe, "expected to find 'scribe' agent")
+	assert.Equal(t, "Scribe", scribe.DisplayName, "expected 'Scribe', got '%s'", scribe.DisplayName)
+	assert.Equal(t, TierLightweight, scribe.Tier)
+	for _, tool := range []string{"export_pdf", "export_docx", "export_xlsx", "generate_image", "generate_audio", "read_file", "create_file", "replace_in_file"} {
+		assert.Contains(t, scribe.Tools, tool)
+	}
+	for _, forbidden := range []string{"invoke_agent", "run_shell_command", "edit", "apply_patch", "lsp"} {
+		assert.NotContains(t, scribe.Tools, forbidden)
+	}
 
 	fabricator, ok := reg.Get("fabricator")
 	require.True(t, ok, "expected to find 'fabricator' agent")
@@ -128,8 +140,8 @@ func TestEmbeddedRegistry(t *testing.T) {
 	// Not every task is code: a picture isn't a reason to explore the files.
 	assert.Contains(t, conductor.SystemPrompt, "Not every task is code")
 	assert.Contains(t, conductor.SystemPrompt, "Don't explore for a task that doesn't need the workspace's files")
-	assert.Contains(t, conductor.Tools, "generate_image")
-	assert.Contains(t, conductor.SystemPrompt, "draw it with `generate_image`")
+	assert.Contains(t, scribe.Tools, "generate_image")
+	assert.Contains(t, conductor.SystemPrompt, "delegate to `scribe`")
 	assert.NotContains(t, conductor.SystemPrompt, "Explore directories with `list_files`", "exploring isn't a rule for every task")
 	for _, tool := range []string{"activate_skill", "list_or_search_skills", "read_skill_file", "run_skill_script", "run_shell_command", "edit", "lsp", "graph_workspace"} {
 		assert.Contains(t, architect.Tools, tool)
@@ -286,7 +298,7 @@ func TestAgentSkills(t *testing.T) {
 }
 
 // TestAgentTierFrontmatter verifies valid, empty, and invalid tier frontmatter
-// values and confirms all 6 built-in agents declare their role-aligned tier
+// values and confirms all 7 built-in agents declare their role-aligned tier
 // (Implements: TIER-02).
 func TestAgentTierFrontmatter(t *testing.T) {
 	cases := []struct {
@@ -330,7 +342,8 @@ func TestAgentTierFrontmatter(t *testing.T) {
 	require.NoError(t, err)
 	wantBuiltin := map[string]string{
 		"seeker":     TierLightweight,
-		"conductor":  TierMid,
+		"conductor":  TierLightweight,
+		"scribe":     TierLightweight,
 		"architect":  TierMid,
 		"sentinel":   TierMid,
 		"fabricator": TierMid,
