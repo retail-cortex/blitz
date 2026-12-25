@@ -59,11 +59,19 @@ author: "Blitz Architecture"
 - Low-latency modular sub-agents
 - Comprehensive TDD coverage
 - Native Office export capabilities
+
+---
+<!-- layout: timeline -->
+
+# Project Roadmap
+
+1. **Phase 1**: Core Engine
+2. **Phase 2**: Production UI
 `
 
 	deck, err := ParseMarkdown([]byte(md))
 	require.NoError(t, err)
-	require.Len(t, deck.Slides, 4)
+	require.Len(t, deck.Slides, 5)
 
 	pptxBytes, err := Render(deck)
 	require.NoError(t, err)
@@ -89,6 +97,7 @@ author: "Blitz Architecture"
 	assert.True(t, filesFound["ppt/slides/slide2.xml"])
 	assert.True(t, filesFound["ppt/slides/slide3.xml"])
 	assert.True(t, filesFound["ppt/slides/slide4.xml"])
+	assert.True(t, filesFound["ppt/slides/slide5.xml"])
 	assert.True(t, filesFound["ppt/notesSlides/notesSlide1.xml"], "slide 1 notes slide should be created")
 
 	// Read and verify core.xml title

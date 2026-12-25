@@ -57,8 +57,16 @@ func RenderHTML(deck *SlideDeck) ([]byte, error) {
   --brand-muted: %s;
   --brand-font-h: %s, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --brand-font-b: %s, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --slide-width: 1280px;
-  --slide-height: 720px;
+  --slide-width: 1920px;
+  --slide-height: 1080px;
+}
+
+body.theme-alt {
+  --brand-bg: #0F172A;
+  --brand-surface: #1E293B;
+  --brand-text: #F8FAFC;
+  --brand-muted: #94A3B8;
+  --brand-primary: #818CF8;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -83,6 +91,7 @@ body {
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
   overflow: hidden;
   border-radius: 8px;
+  transform-origin: center center;
 }
 
 .slide {
@@ -91,50 +100,81 @@ body {
   left: 0;
   width: 100%%;
   height: 100%%;
-  padding: 60px 80px;
-  display: none;
+  padding: 80px 120px;
+  display: flex;
   flex-direction: column;
   justify-content: flex-start;
   background: var(--brand-bg);
+  visibility: hidden;
   opacity: 0;
-  transition: opacity 0.25s ease-in-out;
+  pointer-events: none;
+  transition: opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1), transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  transform: translateY(8px);
 }
 
 .slide.active {
-  display: flex;
+  visibility: visible;
   opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+/* Staggered micro-motion reveals */
+.slide.active h1 { animation: slideReveal 0.4s ease forwards; }
+.slide.active li:nth-child(1) { animation: slideReveal 0.4s 0.08s ease forwards; }
+.slide.active li:nth-child(2) { animation: slideReveal 0.4s 0.16s ease forwards; }
+.slide.active li:nth-child(3) { animation: slideReveal 0.4s 0.24s ease forwards; }
+.slide.active li:nth-child(4) { animation: slideReveal 0.4s 0.32s ease forwards; }
+.slide.active .split-card:nth-child(1) { animation: slideReveal 0.4s 0.1s ease forwards; }
+.slide.active .split-card:nth-child(2) { animation: slideReveal 0.4s 0.2s ease forwards; }
+.slide.active .metric-card { animation: slideReveal 0.4s 0.1s ease forwards; }
+.slide.active .timeline-step { animation: slideReveal 0.4s 0.1s ease forwards; }
+
+@keyframes slideReveal {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide, .slide * { animation: none !important; transition: none !important; }
 }
 
 /* Typography */
 h1 {
   font-family: var(--brand-font-h);
-  font-size: 2.8rem;
+  font-size: 3.4rem;
   font-weight: 700;
   color: var(--brand-primary);
   line-height: 1.15;
-  margin-bottom: 24px;
+  margin-bottom: 32px;
+  letter-spacing: -0.02em;
 }
 
 h2 {
   font-family: var(--brand-font-h);
-  font-size: 1.6rem;
+  font-size: 2.0rem;
   font-weight: 500;
   color: var(--brand-muted);
   line-height: 1.3;
 }
 
 p, li {
-  font-size: 1.25rem;
+  font-size: 1.6rem;
   line-height: 1.6;
   color: var(--brand-text);
 }
 
+li strong {
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
 ul {
-  margin-left: 32px;
-  margin-top: 16px;
+  margin-left: 48px;
+  margin-top: 24px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
 }
 
 /* Layout: Title */
@@ -142,19 +182,19 @@ ul {
   justify-content: center;
   align-items: center;
   text-align: center;
-  padding: 80px 100px;
+  padding: 100px 160px;
 }
 .slide.layout-title h1 {
-  font-size: 3.6rem;
-  margin-bottom: 16px;
+  font-size: 4.8rem;
+  margin-bottom: 24px;
 }
 .slide.layout-title .subtitle {
-  font-size: 1.8rem;
+  font-size: 2.4rem;
   color: var(--brand-secondary);
-  margin-bottom: 40px;
+  margin-bottom: 60px;
 }
 .slide.layout-title .meta {
-  font-size: 1.1rem;
+  font-size: 1.4rem;
   color: var(--brand-muted);
 }
 
@@ -167,113 +207,172 @@ ul {
 }
 .slide.layout-section h1 {
   color: #FFF;
-  font-size: 3.4rem;
+  font-size: 4.4rem;
 }
 .slide.layout-section h2 {
   color: rgba(255, 255, 255, 0.85);
-  margin-top: 12px;
+  margin-top: 16px;
+  font-size: 2.2rem;
 }
 
 /* Layout: Split */
 .split-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 40px;
-  margin-top: 24px;
+  gap: 56px;
+  margin-top: 32px;
   flex: 1;
 }
 .split-card {
   background: var(--brand-surface);
-  border-radius: 8px;
-  padding: 32px;
+  border-radius: 12px;
+  padding: 48px;
   border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.04);
 }
 .split-card h3 {
   font-family: var(--brand-font-h);
-  font-size: 1.4rem;
+  font-size: 1.8rem;
   color: var(--brand-primary);
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 
 /* Layout: Metrics */
 .metrics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 28px;
-  margin-top: 40px;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 36px;
+  margin-top: 50px;
   flex: 1;
   align-items: center;
 }
 .metric-card {
   background: var(--brand-surface);
-  border-radius: 12px;
-  padding: 36px 24px;
+  border-radius: 16px;
+  padding: 48px 32px;
   text-align: center;
   border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05);
 }
 .metric-val {
   font-family: var(--brand-font-h);
-  font-size: 3.2rem;
+  font-size: 4.5rem;
   font-weight: 800;
   color: var(--brand-primary);
   line-height: 1;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 .metric-lbl {
-  font-size: 1.15rem;
+  font-size: 1.4rem;
   color: var(--brand-muted);
   font-weight: 500;
 }
 .metric-delta {
-  font-size: 1rem;
+  font-size: 1.2rem;
   font-weight: 600;
-  margin-top: 10px;
+  margin-top: 14px;
   display: inline-block;
-  padding: 4px 10px;
-  border-radius: 16px;
+  padding: 6px 14px;
+  border-radius: 20px;
 }
-.metric-delta.pos { color: #10B981; background: rgba(16, 185, 129, 0.1); }
-.metric-delta.neg { color: #EF4444; background: rgba(239, 68, 68, 0.1); }
+.metric-delta.pos { color: #10B981; background: rgba(16, 185, 129, 0.12); }
+.metric-delta.neg { color: #EF4444; background: rgba(239, 68, 68, 0.12); }
 
 /* Layout: Quote */
 .quote-box {
-  margin-top: 40px;
-  padding-left: 32px;
-  border-left: 6px solid var(--brand-accent);
+  margin-top: 60px;
+  padding-left: 48px;
+  border-left: 8px solid var(--brand-accent);
 }
 .quote-text {
-  font-size: 2.2rem;
+  font-size: 2.8rem;
   font-style: italic;
   line-height: 1.35;
   color: var(--brand-primary);
-  margin-bottom: 24px;
+  margin-bottom: 32px;
 }
 .quote-author {
-  font-size: 1.3rem;
+  font-size: 1.8rem;
   font-weight: 600;
+  color: var(--brand-muted);
+}
+
+/* Layout: Timeline */
+.timeline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 32px;
+  margin-top: 60px;
+  flex: 1;
+  position: relative;
+}
+.timeline-step {
+  background: var(--brand-surface);
+  border-radius: 12px;
+  padding: 40px 28px;
+  text-align: center;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  position: relative;
+}
+.step-num-badge {
+  width: 52px;
+  height: 52px;
+  background: var(--brand-primary);
+  color: #FFF;
+  border-radius: 50%%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 1.4rem;
+  margin: -66px auto 20px auto;
+  border: 4px solid var(--brand-bg);
+}
+.timeline-step h3 {
+  font-size: 1.6rem;
+  color: var(--brand-primary);
+  margin-bottom: 12px;
+}
+.timeline-step p {
+  font-size: 1.25rem;
   color: var(--brand-muted);
 }
 
 /* Controls & HUD */
 #hud {
   position: absolute;
-  bottom: 16px;
-  right: 24px;
-  font-size: 0.9rem;
+  bottom: 24px;
+  right: 36px;
+  font-size: 1.1rem;
   color: var(--brand-muted);
-  opacity: 0.6;
+  opacity: 0.7;
   z-index: 100;
 }
 #progress {
   position: absolute;
   bottom: 0;
   left: 0;
-  height: 4px;
+  height: 6px;
   background: var(--brand-accent);
   transition: width 0.3s ease;
   z-index: 100;
 }
+
+#edit-badge {
+  display: none;
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  background: #F59E0B;
+  color: #000;
+  font-weight: 700;
+  padding: 8px 16px;
+  border-radius: 20px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+  z-index: 10000;
+}
+body.edit-mode #edit-badge { display: block; }
+body.edit-mode [contenteditable="true"] { outline: 2px dashed #F59E0B; }
 
 /* Presenter Mode Modal */
 #presenter-modal {
@@ -323,18 +422,20 @@ ul {
 
 @media print {
   body { background: transparent; overflow: visible; }
-  #deck-container { box-shadow: none; width: 100%%%%; height: auto; border-radius: 0; }
-  .slide { position: relative; display: flex !important; opacity: 1 !important; page-break-after: always; height: 100vh; }
-  #hud, #progress, #presenter-modal, #grid-modal { display: none !important; }
+  #deck-container { box-shadow: none; width: 100%%%%; height: auto; border-radius: 0; transform: none !important; }
+  .slide { position: relative; display: flex !important; visibility: visible !important; opacity: 1 !important; page-break-after: always; height: 100vh; transform: none !important; }
+  #hud, #progress, #presenter-modal, #grid-modal, #edit-badge { display: none !important; }
 }
 </style>
 </head>
 <body>
 
+<div id="edit-badge">✏️ Edit Mode Active (Press E to exit)</div>
+
 <div id="deck-container">
 %s
   <div id="progress"></div>
-  <div id="hud"><span id="hud-index">1</span> / <span id="hud-total">%d</span> | [P] Notes [O] Grid [F] Fullscreen</div>
+  <div id="hud"><span id="hud-index">1</span> / <span id="hud-total">%d</span> | [P] Notes [O] Grid [E] Edit [T] Theme [F] Fullscreen</div>
 </div>
 
 <!-- Presenter Window -->
@@ -345,7 +446,7 @@ ul {
     <div>Slide <span id="pres-cur">1</span> / %d</div>
   </div>
   <div style="background:#000; border-radius:8px; display:flex; align-items:center; justify-content:center; overflow:hidden;" id="pres-preview">
-    <!-- clone of active slide -->
+    <!-- preview -->
   </div>
   <div class="pres-notes" id="pres-notes-text">
     <em>No speaker notes for this slide.</em>
@@ -388,6 +489,10 @@ ul {
 
   // Keyboard navigation
   window.addEventListener('keydown', (e) => {
+    if (document.body.classList.contains('edit-mode') && e.key !== 'Escape' && e.key !== 'e' && e.key !== 'E') {
+      return; // allow free text typing in edit mode
+    }
+
     switch (e.key) {
       case 'ArrowRight':
       case 'ArrowDown':
@@ -428,17 +533,33 @@ ul {
       case 'Escape':
         toggleGrid();
         break;
+      case 'e':
+      case 'E':
+        toggleEditMode();
+        break;
+      case 't':
+      case 'T':
+        document.body.classList.toggle('theme-alt');
+        break;
     }
   });
 
   // Click to advance
   document.getElementById('deck-container').addEventListener('click', (e) => {
+    if (document.body.classList.contains('edit-mode')) return;
     if (e.clientX > window.innerWidth / 2) {
       updateSlide(current + 1);
     } else {
       updateSlide(current - 1);
     }
   });
+
+  function toggleEditMode() {
+    const isEdit = document.body.classList.toggle('edit-mode');
+    document.querySelectorAll('.slide h1, .slide h2, .slide h3, .slide p, .slide li, .slide .metric-val, .slide .metric-lbl, .slide .subtitle').forEach(el => {
+      el.contentEditable = isEdit ? 'true' : 'false';
+    });
+  }
 
   function togglePresenter() {
     const p = document.getElementById('presenter-modal');
@@ -476,11 +597,11 @@ ul {
     }
   }
 
-  // Responsive scale fit
+  // Uniform 1920x1080 stage matrix scale
   function resizeFit() {
     const el = document.getElementById('deck-container');
-    const sx = (window.innerWidth - 40) / 1280;
-    const sy = (window.innerHeight - 40) / 720;
+    const sx = (window.innerWidth - 40) / 1920;
+    const sy = (window.innerHeight - 40) / 1080;
     const scale = Math.min(sx, sy, 1);
     el.style.transform = 'scale(' + scale + ')';
   }
@@ -550,7 +671,12 @@ func renderSingleSlideHTML(s Slide, deck *SlideDeck, isFirst bool) string {
 			if len(col.Items) > 0 {
 				b.WriteString("        <ul>\n")
 				for _, it := range col.Items {
-					fmt.Fprintf(&b, `          <li>%s</li>`+"\n", html.EscapeString(it))
+					lead, rest := parseLeadIn(it)
+					if lead != "" {
+						fmt.Fprintf(&b, `          <li><strong>%s:</strong> %s</li>`+"\n", html.EscapeString(lead), html.EscapeString(rest))
+					} else {
+						fmt.Fprintf(&b, `          <li>%s</li>`+"\n", html.EscapeString(it))
+					}
 				}
 				b.WriteString("        </ul>\n")
 			}
@@ -587,13 +713,32 @@ func renderSingleSlideHTML(s Slide, deck *SlideDeck, isFirst bool) string {
 		}
 		b.WriteString("    </div>\n")
 
+	case LayoutTimeline:
+		fmt.Fprintf(&b, `    <h1>%s</h1>`+"\n", html.EscapeString(s.Title))
+		b.WriteString(`    <div class="timeline-grid">` + "\n")
+		for _, st := range s.Steps {
+			b.WriteString(`      <div class="timeline-step">` + "\n")
+			fmt.Fprintf(&b, `        <div class="step-num-badge">%d</div>`+"\n", st.Number)
+			fmt.Fprintf(&b, `        <h3>%s</h3>`+"\n", html.EscapeString(st.Title))
+			if st.Detail != "" {
+				fmt.Fprintf(&b, `        <p>%s</p>`+"\n", html.EscapeString(st.Detail))
+			}
+			b.WriteString("      </div>\n")
+		}
+		b.WriteString("    </div>\n")
+
 	default:
 		// LayoutContent / Default
 		fmt.Fprintf(&b, `    <h1>%s</h1>`+"\n", html.EscapeString(s.Title))
 		if len(s.Bullets) > 0 {
 			b.WriteString("    <ul>\n")
 			for _, it := range s.Bullets {
-				fmt.Fprintf(&b, `      <li>%s</li>`+"\n", html.EscapeString(it))
+				lead, rest := parseLeadIn(it)
+				if lead != "" {
+					fmt.Fprintf(&b, `      <li><strong>%s:</strong> %s</li>`+"\n", html.EscapeString(lead), html.EscapeString(rest))
+				} else {
+					fmt.Fprintf(&b, `      <li>%s</li>`+"\n", html.EscapeString(it))
+				}
 			}
 			b.WriteString("    </ul>\n")
 		}

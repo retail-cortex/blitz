@@ -119,3 +119,34 @@ aspect_ratio: "16:9"
 	assert.Contains(t, deck.Slides[4].QuoteText, "transformed our engineering workflow")
 	assert.Contains(t, deck.Slides[4].QuoteAuthor, "VP of Engineering")
 }
+
+func TestParseTimelineAndDensity(t *testing.T) {
+	md := `---
+title: "Product Roadmap"
+density: "speaker"
+theme: "swiss"
+---
+
+<!-- layout: timeline -->
+
+# 2027 Delivery Roadmap
+
+1. **Q1 Migration**: Consolidate core engine to hermetic Bazel
+2. **Q2 Automation**: Implement universal constructor tool forging
+3. **Q3 Enterprise**: Deploy air-gapped security guardrails
+`
+
+	deck, err := ParseMarkdown([]byte(md))
+	require.NoError(t, err)
+	assert.Equal(t, DensitySpeaker, deck.Density)
+	assert.Equal(t, "Swiss Editorial", deck.Theme.Name)
+	require.Len(t, deck.Slides, 1)
+
+	slide := deck.Slides[0]
+	assert.Equal(t, LayoutTimeline, slide.Layout)
+	assert.Equal(t, "2027 Delivery Roadmap", slide.Title)
+	require.Len(t, slide.Steps, 3)
+	assert.Equal(t, "Q1 Migration", slide.Steps[0].Title)
+	assert.Equal(t, "Consolidate core engine to hermetic Bazel", slide.Steps[0].Detail)
+	assert.Equal(t, "Q2 Automation", slide.Steps[1].Title)
+}

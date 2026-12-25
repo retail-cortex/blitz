@@ -69,4 +69,31 @@ dark_mode: true
 	assert.Contains(t, s, "Developer Experience")
 	assert.Contains(t, s, "Presenter View")
 	assert.Contains(t, s, "Introduce the product launch context")
+	assert.Contains(t, s, "1920px")
+	assert.Contains(t, s, "edit-badge")
+}
+
+func TestRenderHTMLTimelineLayout(t *testing.T) {
+	md := `---
+title: "Quarterly Roadmap"
+---
+
+<!-- layout: timeline -->
+
+# Strategic Execution
+
+1. **Sprint 1**: Backend API Migration
+2. **Sprint 2**: Frontend Canvas Integration
+`
+
+	deck, err := ParseMarkdown([]byte(md))
+	require.NoError(t, err)
+	htmlBytes, err := RenderHTML(deck)
+	require.NoError(t, err)
+
+	s := string(htmlBytes)
+	assert.Contains(t, s, `class="slide layout-timeline active"`)
+	assert.Contains(t, s, `class="timeline-step"`)
+	assert.Contains(t, s, `Backend API Migration`)
+	assert.Contains(t, s, `class="step-num-badge">1</div>`)
 }

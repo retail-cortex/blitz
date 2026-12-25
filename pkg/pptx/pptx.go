@@ -230,6 +230,40 @@ func buildSlideXML(slide Slide, deck *SlideDeck, totalW, totalH int64) string {
 			b.WriteString(formatTextBox(shapeID, "QuoteAuthor", 1600000, 4600000, 9000000, 600000, "— "+slide.QuoteAuthor, fontB, mut, 1800, true, "l"))
 		}
 
+	case LayoutTimeline:
+		// Slide Header
+		b.WriteString(formatTextBox(shapeID, "Header", 914400, 548640, 10363200, 800000, slide.Title, fontH, pri, 3600, true, "l"))
+		shapeID++
+
+		n := max(len(slide.Steps), 1)
+		stepW := (int64(10363200) - int64(n-1)*300000) / int64(n)
+		stepY := int64(2200000)
+		stepH := int64(3600000)
+
+		// Horizontal connecting milestone track
+		b.WriteString(formatCardShape(shapeID, "Track", 914400, stepY+400000, 10363200, 40000, acc, 0))
+		shapeID++
+
+		for i, st := range slide.Steps {
+			stepX := int64(914400) + int64(i)*(stepW+300000)
+			// Step card surface
+			b.WriteString(formatCardShape(shapeID, fmt.Sprintf("StepCard%d", i), stepX, stepY, stepW, stepH, hexVal(theme.SurfaceColor), 12000))
+			shapeID++
+			// Step Number badge
+			b.WriteString(formatCardShape(shapeID, fmt.Sprintf("StepBadge%d", i), stepX+stepW/2-250000, stepY-250000, 500000, 500000, pri, 250000))
+			shapeID++
+			b.WriteString(formatTextBox(shapeID, fmt.Sprintf("StepNum%d", i), stepX+stepW/2-250000, stepY-250000, 500000, 500000, fmt.Sprintf("%d", st.Number), fontH, "FFFFFF", 1600, true, "ctr"))
+			shapeID++
+			// Step Title
+			b.WriteString(formatTextBox(shapeID, fmt.Sprintf("StepTitle%d", i), stepX+200000, stepY+400000, stepW-400000, 800000, st.Title, fontH, pri, 2000, true, "ctr"))
+			shapeID++
+			// Step Detail
+			if st.Detail != "" {
+				b.WriteString(formatTextBox(shapeID, fmt.Sprintf("StepDetail%d", i), stepX+200000, stepY+1200000, stepW-400000, stepH-1400000, st.Detail, fontB, mut, 1600, false, "ctr"))
+				shapeID++
+			}
+		}
+
 	default:
 		// Standard Content Slide: Title + Bullets
 		b.WriteString(formatTextBox(shapeID, "Header", 914400, 548640, 10363200, 800000, slide.Title, fontH, pri, 3600, true, "l"))
@@ -287,11 +321,22 @@ func formatCardShape(id int, name string, x, y, cx, cy int64, fillHex string, ra
 func formatBulletsBox(id int, name string, x, y, cx, cy int64, bullets []string, font, color string, sz int) string {
 	var pb strings.Builder
 	for _, it := range bullets {
-		fmt.Fprintf(&pb, `<a:p><a:pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="•"/><a:spcBef><a:spcPts val="1200"/></a:spcBef></a:pPr>`+
-			`<a:r><a:rPr sz="%d"><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:latin typeface="%s"/></a:rPr><a:t>%s</a:t></a:r>`+
-			`</a:p>`,
-			sz, color, font, escapeXML(it),
-		)
+		lead, rest := parseLeadIn(it)
+		if lead != "" {
+			fmt.Fprintf(&pb, `<a:p><a:pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="•"/><a:spcBef><a:spcPts val="1200"/></a:spcBef></a:pPr>`+
+				`<a:r><a:rPr sz="%d" b="1"><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:latin typeface="%s"/></a:rPr><a:t>%s: </a:t></a:r>`+
+				`<a:r><a:rPr sz="%d"><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:latin typeface="%s"/></a:rPr><a:t>%s</a:t></a:r>`+
+				`</a:p>`,
+				sz, color, font, escapeXML(lead),
+				sz, color, font, escapeXML(rest),
+			)
+		} else {
+			fmt.Fprintf(&pb, `<a:p><a:pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="•"/><a:spcBef><a:spcPts val="1200"/></a:spcBef></a:pPr>`+
+				`<a:r><a:rPr sz="%d"><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:latin typeface="%s"/></a:rPr><a:t>%s</a:t></a:r>`+
+				`</a:p>`,
+				sz, color, font, escapeXML(it),
+			)
+		}
 	}
 
 	return fmt.Sprintf(`<p:sp>`+

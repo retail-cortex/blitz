@@ -6,6 +6,7 @@ package pptx
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -33,6 +34,7 @@ type deckFrontmatter struct {
 	Date        string `yaml:"date"`
 	Ratio       string `yaml:"ratio"`
 	AspectRatio string `yaml:"aspect_ratio"`
+	Density     string `yaml:"density"`
 	Theme       string `yaml:"theme"`
 	DarkMode    *bool  `yaml:"dark_mode"`
 	Dark        *bool  `yaml:"dark"`
@@ -76,8 +78,25 @@ func ParseMarkdown(src []byte, opts ...ParseOption) (*SlideDeck, error) {
 				if ratio == "4:3" || ratio == "16:9" {
 					deck.AspectRatio = ratio
 				}
-				if (fm.DarkMode != nil && *fm.DarkMode) || (fm.Dark != nil && *fm.Dark) {
+				if fm.Density != "" {
+					d := strings.ToLower(fm.Density)
+					if d == "speaker" || d == "reading" {
+						deck.Density = DensityMode(d)
+					}
+				}
+				switch strings.ToLower(fm.Theme) {
+				case "dark", "slate":
 					deck.Theme = DarkBrandTheme()
+				case "swiss", "editorial":
+					deck.Theme = SwissEditorialTheme()
+				case "electric", "studio":
+					deck.Theme = ElectricStudioTheme()
+				case "navy", "corporate":
+					deck.Theme = DefaultBrandTheme()
+				default:
+					if (fm.DarkMode != nil && *fm.DarkMode) || (fm.Dark != nil && *fm.Dark) {
+						deck.Theme = DarkBrandTheme()
+					}
 				}
 			}
 			s = trimmed[idx+4:]
@@ -201,6 +220,8 @@ func parseSingleSlide(raw string, index int, isFirst bool) Slide {
 			slide.Layout = LayoutQuote
 		} else if isMetricsContent(raw) {
 			slide.Layout = LayoutMetrics
+		} else if isTimelineContent(raw) {
+			slide.Layout = LayoutTimeline
 		} else if len(h1Matches) > 1 && len(h2Matches) <= 1 && len(bulletRegex.FindAllString(raw, -1)) == 0 && len(strings.Split(strings.TrimSpace(raw), "\n")) <= 3 {
 			slide.Layout = LayoutSection
 		} else {
@@ -224,6 +245,9 @@ func parseSingleSlide(raw string, index int, isFirst bool) Slide {
 
 	case LayoutQuote:
 		slide.QuoteText, slide.QuoteAuthor = parseQuote(raw)
+
+	case LayoutTimeline:
+		slide.Steps = parseTimelineSteps(raw)
 
 	default:
 		// LayoutContent / LayoutSection
@@ -276,6 +300,56 @@ func parseSplitColumns(raw string) []Column {
 func isMetricsContent(raw string) bool {
 	h3s := h3Regex.FindAllString(raw, -1)
 	return len(h3s) >= 2 && (strings.Contains(raw, "%") || strings.Contains(raw, "$") || strings.Contains(raw, "k") || strings.Contains(raw, "M") || strings.Contains(raw, "B"))
+}
+
+func isTimelineContent(raw string) bool {
+	return (strings.Contains(strings.ToLower(raw), "timeline") || strings.Contains(strings.ToLower(raw), "roadmap") || strings.Contains(strings.ToLower(raw), "phase")) && len(numListRegex.FindAllString(raw, -1)) >= 2
+}
+
+func parseTimelineSteps(raw string) []TimelineStep {
+	var steps []TimelineStep
+	lines := strings.Split(raw, "\n")
+	stepNum := 1
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if m := numListRegex.FindStringSubmatch(t); len(m) > 1 {
+			lead, detail := parseLeadIn(m[1])
+			steps = append(steps, TimelineStep{
+				Number: stepNum,
+				Title:  cmp.Or(lead, fmt.Sprintf("Phase %d", stepNum)),
+				Detail: detail,
+			})
+			stepNum++
+		} else if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
+			lead, detail := parseLeadIn(t[2:])
+			if lead != "" {
+				steps = append(steps, TimelineStep{
+					Number: stepNum,
+					Title:  lead,
+					Detail: detail,
+				})
+				stepNum++
+			}
+		}
+	}
+	return steps
+}
+
+// parseLeadIn splits "**Lead-in**: Rest of text" or "**Lead-in** - Rest of text"
+func parseLeadIn(s string) (leadIn, text string) {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "**") {
+		rest := strings.TrimPrefix(s, "**")
+		if idx := strings.Index(rest, "**"); idx >= 0 {
+			lead := strings.TrimSpace(rest[:idx])
+			after := strings.TrimSpace(rest[idx+2:])
+			after = strings.TrimPrefix(after, ":")
+			after = strings.TrimPrefix(after, "-")
+			after = strings.TrimPrefix(after, "—")
+			return lead, strings.TrimSpace(after)
+		}
+	}
+	return "", s
 }
 
 func parseMetricCards(raw string) []MetricCard {

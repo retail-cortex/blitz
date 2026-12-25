@@ -23,8 +23,20 @@ const (
 	LayoutMetrics LayoutType = "metrics"
 	// LayoutQuote is an emphasized quote callout with attribution.
 	LayoutQuote LayoutType = "quote"
+	// LayoutTimeline is a process / milestone timeline sequence slide.
+	LayoutTimeline LayoutType = "timeline"
 	// LayoutTable is a slide dominated by a structured data table.
 	LayoutTable LayoutType = "table"
+)
+
+// DensityMode determines the information density and typographic scale of the deck.
+type DensityMode string
+
+const (
+	// DensitySpeaker is designed for live presenting: 1 core idea per slide, large type, generous whitespace.
+	DensitySpeaker DensityMode = "speaker"
+	// DensityReading is designed for async reading / document decks: structured cards, tables, annotations.
+	DensityReading DensityMode = "reading"
 )
 
 // MetricCard represents a prominent KPI number callout on a metrics slide.
@@ -42,6 +54,20 @@ type Column struct {
 	Items   []string
 }
 
+// TimelineStep represents a sequential step in a process or roadmap slide.
+type TimelineStep struct {
+	Number int
+	Title  string
+	Detail string
+	Badge  string
+}
+
+// BulletItem represents a structured bullet point with optional bold lead-in emphasis.
+type BulletItem struct {
+	LeadIn string // e.g. "Core Engine:"
+	Text   string // e.g. "sub-5ms orchestration"
+}
+
 // Slide represents a single presentation slide.
 type Slide struct {
 	Index   int
@@ -53,6 +79,7 @@ type Slide struct {
 	Bullets []string
 	Columns []Column
 	Metrics []MetricCard
+	Steps   []TimelineStep
 
 	// Quote layout specific
 	QuoteText   string
@@ -92,7 +119,9 @@ type BrandTheme struct {
 	LogoExt  string `json:"-"`
 }
 
-// DefaultBrandTheme returns an accessible, high-contrast default presentation theme.
+// Curated Anti-AI Slop Aesthetic Presets
+
+// DefaultBrandTheme returns an accessible, modern corporate presentation theme.
 func DefaultBrandTheme() BrandTheme {
 	return BrandTheme{
 		Name:            "Modern Navy",
@@ -100,19 +129,19 @@ func DefaultBrandTheme() BrandTheme {
 		SecondaryColor:  "#203A43",
 		AccentColor:     "#2C5364",
 		BackgroundColor: "#FFFFFF",
-		SurfaceColor:    "#F4F6F9",
-		TextColor:       "#1A202C",
-		TextMutedColor:  "#718096",
+		SurfaceColor:    "#F8FAFC",
+		TextColor:       "#0F172A",
+		TextMutedColor:  "#64748B",
 		FontHeading:     "Calibri",
 		FontBody:        "Calibri",
 		DarkMode:        false,
 	}
 }
 
-// DarkBrandTheme returns a high-impact dark mode presentation theme.
+// DarkBrandTheme returns a high-impact slate dark mode presentation theme.
 func DarkBrandTheme() BrandTheme {
 	return BrandTheme{
-		Name:            "Dark Modern",
+		Name:            "Dark Slate",
 		PrimaryColor:    "#6366F1",
 		SecondaryColor:  "#818CF8",
 		AccentColor:     "#38BDF8",
@@ -126,6 +155,40 @@ func DarkBrandTheme() BrandTheme {
 	}
 }
 
+// SwissEditorialTheme returns a minimalist, typography-led editorial theme.
+func SwissEditorialTheme() BrandTheme {
+	return BrandTheme{
+		Name:            "Swiss Editorial",
+		PrimaryColor:    "#18181B",
+		SecondaryColor:  "#3F3F46",
+		AccentColor:     "#E11D48",
+		BackgroundColor: "#FAFAFA",
+		SurfaceColor:    "#F4F4F5",
+		TextColor:       "#18181B",
+		TextMutedColor:  "#71717A",
+		FontHeading:     "Georgia",
+		FontBody:        "Arial",
+		DarkMode:        false,
+	}
+}
+
+// ElectricStudioTheme returns an energetic creative studio theme with vibrant neon accents.
+func ElectricStudioTheme() BrandTheme {
+	return BrandTheme{
+		Name:            "Electric Studio",
+		PrimaryColor:    "#10B981",
+		SecondaryColor:  "#8B5CF6",
+		AccentColor:     "#F59E0B",
+		BackgroundColor: "#0A0A0C",
+		SurfaceColor:    "#18181B",
+		TextColor:       "#F4F4F5",
+		TextMutedColor:  "#A1A1AA",
+		FontHeading:     "Calibri",
+		FontBody:        "Calibri",
+		DarkMode:        true,
+	}
+}
+
 // SlideDeck represents an entire parsed presentation.
 type SlideDeck struct {
 	Title        string
@@ -133,6 +196,7 @@ type SlideDeck struct {
 	Author       string
 	Date         string
 	AspectRatio  string // "16:9" (default) or "4:3"
+	Density      DensityMode
 	Theme        BrandTheme
 	Slides       []Slide
 	CreationTime time.Time
