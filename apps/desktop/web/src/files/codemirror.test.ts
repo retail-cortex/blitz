@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-import { syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { languageOf, languageSupport, markdownCodeLanguage, normalizeFenceLang } from "./codemirror";
@@ -113,7 +113,8 @@ describe("languageSupport", () => {
       extensions: [ext],
     });
     const nodes: string[] = [];
-    syntaxTree(state).iterate({
+    const tree = ensureSyntaxTree(state, state.doc.length, 5000) ?? syntaxTree(state);
+    tree.iterate({
       enter: (n) => {
         nodes.push(n.name);
       },

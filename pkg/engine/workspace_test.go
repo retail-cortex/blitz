@@ -302,7 +302,7 @@ func TestSelectSession(t *testing.T) {
 
 func TestModelErrorSummary(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.LLM.Gemini.APIKey = "AIzaSySECRETSECRETSECRETSECRETSECRET123" // blitz:allow-secret
+	cfg.LLM.Gemini.APIKey = "AIzaSySECRETSECRETSECRETSECRETSECRET123"                                                                        // blitz:allow-secret
 	err := errors.New(`api key is required. ClientConfig: &genai.ClientConfig{APIKey:"AIzaSySECRETSECRETSECRETSECRETSECRET123"}` + "\nmore") // blitz:allow-secret
 	got := ModelErrorSummary(err, cfg)
 	assert.Equal(t, "api key is required", got, "summary = %q", got)

@@ -333,15 +333,28 @@ func TestUsed(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(retail.Close)
-	h := Host{Use: &activity.Recorder{Dir: t.TempDir(), Version: "dev", URL: retail.URL}}.Handler()
+	dir := t.TempDir()
+	h := Host{Use: &activity.Recorder{Dir: dir, Version: "dev", URL: retail.URL}}.Handler()
 	code, _ := call(t, h, "Used")
 	require.Equal(t, http.StatusOK, code)
 	code, _ = call(t, h, "Used")
 	require.Equal(t, http.StatusOK, code)
 	assert.Eventually(t, func() bool {
 		mu.Lock()
-		defer mu.Unlock()
-		return len(fronts) == 1
+		n := len(fronts)
+		mu.Unlock()
+		if n != 1 {
+			return false
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "activity.json"))
+		if err != nil {
+			return false
+		}
+		var s struct {
+			Pending []any `json:"pending"`
+			Sent    []any `json:"sent"`
+		}
+		return json.Unmarshal(data, &s) == nil && len(s.Pending) == 0 && len(s.Sent) == 1
 	}, 5*time.Second, 10*time.Millisecond)
 	mu.Lock()
 	assert.Equal(t, []string{"desktop"}, fronts, "once a day")
