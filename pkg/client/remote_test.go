@@ -9,6 +9,7 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -109,8 +110,26 @@ func TestRemoteRunGitHook(t *testing.T) {
 	assert.ErrorIs(t, err, api.ErrUnknownHook)
 }
 
-func remoteErrorCalls(ctx context.Context, r *Remote) map[string]func() error {
+func remoteSpecErrorCalls(ctx context.Context, r *Remote) map[string]func() error {
+	const specPath = ".agents/specs/001-a.md"
 	return map[string]func() error{
+		"ListSpecs":          func() error { _, err := r.ListSpecs(); return err },
+		"ReviewSpec":         func() error { _, err := r.ReviewSpec(ctx, specPath, "", false); return err },
+		"TraceSpecs":         func() error { _, err := r.TraceSpecs(""); return err },
+		"ApproveSpec":        func() error { _, err := r.ApproveSpec(ctx, specPath, false); return err },
+		"VerifySpec":         func() error { _, err := r.VerifySpec(ctx, specPath, false, false); return err },
+		"RecordSpecChange":   func() error { _, err := r.RecordSpecChange(ctx, specPath); return err },
+		"ImpactSpec":         func() error { _, err := r.ImpactSpec(ctx, specPath, false, false); return err },
+		"PlanSpec":           func() error { _, err := r.PlanSpec(specPath); return err },
+		"ListSpecComments":   func() error { _, err := r.ListSpecComments(specPath, true); return err },
+		"AddSpecComment":     func() error { _, err := r.AddSpecComment(ctx, specPath, api.SpecCommentInput{Body: "x"}); return err },
+		"ResolveSpecComment": func() error { _, err := r.ResolveSpecComment(ctx, specPath, "rev-1", true, ""); return err },
+		"StewardSpecs":       func() error { _, err := r.StewardSpecs(ctx, api.SpecStewardOptions{Base: "main"}); return err },
+	}
+}
+
+func remoteErrorCalls(ctx context.Context, r *Remote) map[string]func() error {
+	calls := map[string]func() error{
 		"Run": func() error {
 			_, err := r.Run(ctx, "s", api.Turn{Text: "hi", Timeout: time.Minute}, func(api.Event) {})
 			return err
@@ -162,40 +181,21 @@ func remoteErrorCalls(ctx context.Context, r *Remote) map[string]func() error {
 		"SearchWeb":            func() error { _, err := r.SearchWeb(ctx, "x"); return err },
 		"TrustProject":         func() error { return r.TrustProject("h", true) },
 		"ListNotes":            func() error { _, err := r.ListNotes(); return err },
-		"ListSpecs":            func() error { _, err := r.ListSpecs(); return err },
-		"ReviewSpec":           func() error { _, err := r.ReviewSpec(ctx, ".agents/specs/001-a.md", "", false); return err },
-		"TraceSpecs":           func() error { _, err := r.TraceSpecs(""); return err },
-		"ApproveSpec":          func() error { _, err := r.ApproveSpec(ctx, ".agents/specs/001-a.md", false); return err },
-		"VerifySpec":           func() error { _, err := r.VerifySpec(ctx, ".agents/specs/001-a.md", false, false); return err },
-		"RecordSpecChange":     func() error { _, err := r.RecordSpecChange(ctx, ".agents/specs/001-a.md"); return err },
-		"ImpactSpec":           func() error { _, err := r.ImpactSpec(ctx, ".agents/specs/001-a.md", false, false); return err },
-		"PlanSpec":             func() error { _, err := r.PlanSpec(".agents/specs/001-a.md"); return err },
-		"ListSpecComments":     func() error { _, err := r.ListSpecComments(".agents/specs/001-a.md", true); return err },
-		"AddSpecComment": func() error {
-			_, err := r.AddSpecComment(ctx, ".agents/specs/001-a.md", api.SpecCommentInput{Body: "x"})
-			return err
-		},
-		"ResolveSpecComment": func() error {
-			_, err := r.ResolveSpecComment(ctx, ".agents/specs/001-a.md", "rev-1", true, "")
-			return err
-		},
-		"StewardSpecs": func() error {
-			_, err := r.StewardSpecs(ctx, api.SpecStewardOptions{Base: "main"})
-			return err
-		},
-		"ForgetNote":        func() error { return r.ForgetNote("x") },
-		"Task":              func() error { _, _, err := r.Task("task-1"); return err },
-		"StopTask":          func() error { _, err := r.StopTask("task-1"); return err },
-		"AnswerTaskRequest": func() error { return r.AnswerTaskRequest("r", api.DecisionOnce, "") },
-		"WaitAll":           func() error { return r.Processes().WaitAll(ctx) },
-		"StartBackground":   func() error { _, err := r.StartBackground(ctx, api.Turn{Text: "x", Timeout: time.Minute}); return err },
-		"FollowBackground":  func() error { _, err := r.FollowBackground(ctx, "bg-1", func(api.Event) {}); return err },
-		"RevokeApprovals":   func() error { _, err := r.RevokeApprovals("k"); return err },
-		"Search":            func() error { _, err := r.Search(ctx, api.SearchQuery{Text: "x"}); return err },
-		"QueryGraph":        func() error { _, err := r.QueryGraph(ctx, api.GraphQuery{Operation: "overview"}); return err },
-		"Reindex":           r.Reindex,
-		"ClearApprovals":    func() error { _, err := r.ClearApprovals(); return err },
+		"ForgetNote":           func() error { return r.ForgetNote("x") },
+		"Task":                 func() error { _, _, err := r.Task("task-1"); return err },
+		"StopTask":             func() error { _, err := r.StopTask("task-1"); return err },
+		"AnswerTaskRequest":    func() error { return r.AnswerTaskRequest("r", api.DecisionOnce, "") },
+		"WaitAll":              func() error { return r.Processes().WaitAll(ctx) },
+		"StartBackground":      func() error { _, err := r.StartBackground(ctx, api.Turn{Text: "x", Timeout: time.Minute}); return err },
+		"FollowBackground":     func() error { _, err := r.FollowBackground(ctx, "bg-1", func(api.Event) {}); return err },
+		"RevokeApprovals":      func() error { _, err := r.RevokeApprovals("k"); return err },
+		"Search":               func() error { _, err := r.Search(ctx, api.SearchQuery{Text: "x"}); return err },
+		"QueryGraph":           func() error { _, err := r.QueryGraph(ctx, api.GraphQuery{Operation: "overview"}); return err },
+		"Reindex":              r.Reindex,
+		"ClearApprovals":       func() error { _, err := r.ClearApprovals(); return err },
 	}
+	maps.Copy(calls, remoteSpecErrorCalls(ctx, r))
+	return calls
 }
 
 // With the service gone, the calls that return an error return one.
@@ -357,19 +357,19 @@ func TestRemoteBackendAgentsAndModels(t *testing.T) {
 	r := newTestRemoteBackend(t)
 	ctx := context.Background()
 
-	a, err := r.SetAgent(ctx, "qa")
+	a, err := r.SetAgent(ctx, "sentinel")
 	require.NoError(t, err)
-	assert.Equal(t, "qa", a.Name)
-	assert.Equal(t, "qa", r.ActiveAgent().Name)
+	assert.Equal(t, "sentinel", a.Name)
+	assert.Equal(t, "sentinel", r.ActiveAgent().Name)
 	pin, err := r.SetModel(ctx, "gemini/gemini-2.5-pro")
 	require.NoError(t, err)
 	assert.Empty(t, pin)
 	assert.Equal(t, "gemini-2.5-pro", r.Model().Name)
-	_, err = r.PinModel(ctx, "qa", "anthropic/claude-haiku-4-5")
+	_, err = r.PinModel(ctx, "sentinel", "anthropic/claude-haiku-4-5")
 	require.NoError(t, err)
-	un, err := r.Unpin(ctx, "qa")
+	un, err := r.Unpin(ctx, "sentinel")
 	require.NoError(t, err)
-	assert.Equal(t, "qa", un.Agent)
+	assert.Equal(t, "sentinel", un.Agent)
 	_, err = r.UpdateModelSettings("gpt-5", false, []api.Setting{{Key: "max_tokens", Value: "100"}, {Key: "seed", Value: "7"}})
 	require.NoError(t, err)
 	ms, err := r.ModelSettings("openai/gpt-5")
@@ -380,7 +380,7 @@ func TestRemoteBackendAgentsAndModels(t *testing.T) {
 	assert.Equal(t, 7, *ms.Settings.Seed)
 	_, err = r.ModelSettings("a=b")
 	assert.ErrorIs(t, err, api.ErrBadModelRef)
-	assert.Equal(t, "qa", r.Settings().Agent)
+	assert.Equal(t, "sentinel", r.Settings().Agent)
 }
 
 // Skills, envs, MCP servers, tools, styles, personalities, and hooks over a live service.

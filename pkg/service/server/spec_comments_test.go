@@ -15,6 +15,66 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func assertSpecCommentValidationErrors(t *testing.T, ctx context.Context, w pb.WorkspaceServiceClient, dir, specPath string) {
+	t.Helper()
+	// Invalid workspace & validation errors (REV-03).
+	for name, call := range map[string]func() error{
+		"ListSpecComments/bad-ws": func() error {
+			_, err := w.ListSpecComments(ctx, connect.NewRequest(&pb.ListSpecCommentsRequest{Workspace: "relative"}))
+			return err
+		},
+		"AddSpecComment/bad-ws": func() error {
+			_, err := w.AddSpecComment(ctx, connect.NewRequest(&pb.AddSpecCommentRequest{Workspace: "relative"}))
+			return err
+		},
+		"ResolveSpecComment/bad-ws": func() error {
+			_, err := w.ResolveSpecComment(ctx, connect.NewRequest(&pb.ResolveSpecCommentRequest{Workspace: "relative"}))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(call()))
+		})
+	}
+
+	_, err := w.AddSpecComment(ctx, connect.NewRequest(&pb.AddSpecCommentRequest{Workspace: dir, Path: specPath, Body: "  "}))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+
+	_, err = w.ListSpecComments(ctx, connect.NewRequest(&pb.ListSpecCommentsRequest{Workspace: dir, Path: "not-a-spec.md"}))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+
+	_, err = w.ResolveSpecComment(ctx, connect.NewRequest(&pb.ResolveSpecCommentRequest{Workspace: dir, Path: specPath, Id: "missing", Resolved: true}))
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+}
+
+func assertSpecCommentResolved(t *testing.T, ctx context.Context, w pb.WorkspaceServiceClient, dir, specPath, commentID string) {
+	t.Helper()
+	// Resolve comment -> hidden from unresolved list and clears VerifySpec blocking list (REV-03, REV-04).
+	resolved, err := w.ResolveSpecComment(ctx, connect.NewRequest(&pb.ResolveSpecCommentRequest{
+		Workspace:  dir,
+		Path:       specPath,
+		Id:         commentID,
+		Resolved:   true,
+		Resolution: "Reused review_comment attachment",
+	}))
+	require.NoError(t, err)
+	assert.True(t, resolved.Msg.Comment.Resolved)
+	assert.Equal(t, "Reused review_comment attachment", resolved.Msg.Comment.Resolution)
+	assert.NotNil(t, resolved.Msg.Comment.ResolvedAt)
+
+	openRes, err := w.ListSpecComments(ctx, connect.NewRequest(&pb.ListSpecCommentsRequest{Workspace: dir, Path: specPath, IncludeResolved: false}))
+	require.NoError(t, err)
+	assert.Empty(t, openRes.Msg.Comments)
+
+	allRes, err := w.ListSpecComments(ctx, connect.NewRequest(&pb.ListSpecCommentsRequest{Workspace: dir, Path: specPath, IncludeResolved: true}))
+	require.NoError(t, err)
+	require.Len(t, allRes.Msg.Comments, 1)
+
+	ver, err := w.VerifySpec(ctx, connect.NewRequest(&pb.VerifySpecRequest{Workspace: dir, Path: specPath}))
+	require.NoError(t, err)
+	assert.Empty(t, ver.Msg.BlockingComments)
+}
+
 // Proves REV-03 and REV-04: WorkspaceService RPCs list, add, and resolve
 // persisted spec review comments in .agents/.ledger/, and VerifySpec surfaces
 // unresolved blocking comments.
@@ -28,35 +88,7 @@ func TestSpecReviewCommentRPCs(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main // REV-01\n"), 0o644))
 
 	ctx := context.Background()
-
-	// Invalid workspace & validation errors (REV-03).
-	for name, call := range map[string]func() error{
-		"ListSpecComments/bad-ws": func() error {
-			_, err := c.workspaces.ListSpecComments(ctx, connect.NewRequest(&pb.ListSpecCommentsRequest{Workspace: "relative"}))
-			return err
-		},
-		"AddSpecComment/bad-ws": func() error {
-			_, err := c.workspaces.AddSpecComment(ctx, connect.NewRequest(&pb.AddSpecCommentRequest{Workspace: "relative"}))
-			return err
-		},
-		"ResolveSpecComment/bad-ws": func() error {
-			_, err := c.workspaces.ResolveSpecComment(ctx, connect.NewRequest(&pb.ResolveSpecCommentRequest{Workspace: "relative"}))
-			return err
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(call()))
-		})
-	}
-
-	_, err := c.workspaces.AddSpecComment(ctx, connect.NewRequest(&pb.AddSpecCommentRequest{Workspace: dir, Path: specPath, Body: "  "}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-
-	_, err = c.workspaces.ListSpecComments(ctx, connect.NewRequest(&pb.ListSpecCommentsRequest{Workspace: dir, Path: "not-a-spec.md"}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-
-	_, err = c.workspaces.ResolveSpecComment(ctx, connect.NewRequest(&pb.ResolveSpecCommentRequest{Workspace: dir, Path: specPath, Id: "missing", Resolved: true}))
-	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+	assertSpecCommentValidationErrors(t, ctx, c.workspaces, dir, specPath)
 
 	// Add blocking comment (REV-03).
 	added, err := c.workspaces.AddSpecComment(ctx, connect.NewRequest(&pb.AddSpecCommentRequest{
@@ -98,28 +130,5 @@ func TestSpecReviewCommentRPCs(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, listed.Msg.Comments, 1)
 
-	// Resolve comment -> hidden from unresolved list and clears VerifySpec blocking list (REV-03, REV-04).
-	resolved, err := c.workspaces.ResolveSpecComment(ctx, connect.NewRequest(&pb.ResolveSpecCommentRequest{
-		Workspace:  dir,
-		Path:       specPath,
-		Id:         cm.Id,
-		Resolved:   true,
-		Resolution: "Reused review_comment attachment",
-	}))
-	require.NoError(t, err)
-	assert.True(t, resolved.Msg.Comment.Resolved)
-	assert.Equal(t, "Reused review_comment attachment", resolved.Msg.Comment.Resolution)
-	assert.NotNil(t, resolved.Msg.Comment.ResolvedAt)
-
-	openRes, err := c.workspaces.ListSpecComments(ctx, connect.NewRequest(&pb.ListSpecCommentsRequest{Workspace: dir, Path: specPath, IncludeResolved: false}))
-	require.NoError(t, err)
-	assert.Empty(t, openRes.Msg.Comments)
-
-	allRes, err := c.workspaces.ListSpecComments(ctx, connect.NewRequest(&pb.ListSpecCommentsRequest{Workspace: dir, Path: specPath, IncludeResolved: true}))
-	require.NoError(t, err)
-	require.Len(t, allRes.Msg.Comments, 1)
-
-	ver, err = c.workspaces.VerifySpec(ctx, connect.NewRequest(&pb.VerifySpecRequest{Workspace: dir, Path: specPath}))
-	require.NoError(t, err)
-	assert.Empty(t, ver.Msg.BlockingComments)
+	assertSpecCommentResolved(t, ctx, c.workspaces, dir, specPath, cm.Id)
 }

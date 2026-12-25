@@ -160,7 +160,7 @@ export const fakeReceipts: WorkflowRun[] = [
     models: ["gemini-4-argon"],
     steps: [
       { id: "notes", title: "Read the notes", type: "read_file", status: "done", started: ago(60 * 20), ended: ago(60 * 20), attempts: 1, usage: fakeUsage(0, 0, 0, 0) },
-      { id: "look-up", title: "Look it up", type: "browser", status: "failed", started: ago(60 * 20), ended: ago(60 * 20 - 2), attempts: 3, agent: "blitz", models: ["gemini-4-argon"], usage: fakeUsage(1, 1800, 120, 0.0021), error: "the page didn't load (timeout after 30s)" },
+      { id: "look-up", title: "Look it up", type: "browser", status: "failed", started: ago(60 * 20), ended: ago(60 * 20 - 2), attempts: 3, agent: "conductor", models: ["gemini-4-argon"], usage: fakeUsage(1, 1800, 120, 0.0021), error: "the page didn't load (timeout after 30s)" },
     ],
   }),
   create(WorkflowRunSchema, {
@@ -176,7 +176,7 @@ export const fakeReceipts: WorkflowRun[] = [
     models: ["gemini-4-argon", "gemini-4-flash"],
     steps: [
       { id: "notes", title: "Read the notes", type: "read_file", status: "done", started: ago(60 * 26), ended: ago(60 * 26), attempts: 1, usage: fakeUsage(0, 0, 0, 0) },
-      { id: "look-up", title: "Look it up", type: "browser", status: "done", started: ago(60 * 26), ended: ago(60 * 26 - 1), attempts: 1, agent: "blitz", models: ["gemini-4-argon"], usage: fakeUsage(1, 3100, 410, 0.0052) },
+      { id: "look-up", title: "Look it up", type: "browser", status: "done", started: ago(60 * 26), ended: ago(60 * 26 - 1), attempts: 1, agent: "conductor", models: ["gemini-4-argon"], usage: fakeUsage(1, 3100, 410, 0.0052) },
       { id: "gather", title: "Gather", type: "accumulate", status: "done", started: ago(60 * 26 - 1), ended: ago(60 * 26 - 1), attempts: 1, usage: fakeUsage(0, 0, 0, 0) },
       { id: "draft", title: "Draft the brief", type: "agent", status: "done", started: ago(60 * 26 - 1), ended: ago(60 * 26 - 3), attempts: 1, agent: "reviewer", models: ["gemini-4-argon", "gemini-4-flash"], usage: fakeUsage(2, 6300, 800, 0.0112) },
       { id: "save", title: "Save the brief", type: "save_file", status: "done", started: ago(60 * 26 - 3), ended: ago(60 * 26 - 3), attempts: 1, usage: fakeUsage(0, 0, 0, 0) },
@@ -222,7 +222,7 @@ export function backgroundRuns(): BackgroundRun[] {
 export async function driveFlow(r: BackgroundRun, f: FakeFlow, s: ReturnType<typeof state>) {
   const log = { events: [] as MessageInitShape<typeof WatchBackgroundResponseSchema>[], done: false };
   flowLogs.set(r.id, log);
-  const ev = (kind: unknown) => log.events.push({ event: { author: "blitz", kind } } as MessageInitShape<typeof WatchBackgroundResponseSchema>);
+  const ev = (kind: unknown) => log.events.push({ event: { author: "conductor", kind } } as MessageInitShape<typeof WatchBackgroundResponseSchema>);
   const rank: Record<string, number> = { plan: 0, "dont-ask": 1, default: 2, "accept-edits": 3, auto: 3, bypass: 4 };
   const want = f.mode || "auto";
   const mode = (rank[want] ?? 2) > (rank[s.settings.mode] ?? 2) ? s.settings.mode : want;
@@ -262,7 +262,7 @@ export async function driveFlow(r: BackgroundRun, f: FakeFlow, s: ReturnType<typ
     const step = { workflow: f.name, id, title: n.title, type: n.type, index: i + 1, count: order.length, run: rec.id };
     ev({ case: "flowStep", value: { ...step, status: "running" } });
     const spend = fakeSpend[id];
-    const row = create(WorkflowRunStepSchema, { id, title: n.title, type: n.type, status: "running", started: now(), attempts: 1, agent: spend ? n.agent || "blitz" : "", models: spend?.[3] ?? [], usage: fakeUsage(0, 0, 0, 0) });
+    const row = create(WorkflowRunStepSchema, { id, title: n.title, type: n.type, status: "running", started: now(), attempts: 1, agent: spend ? n.agent || "conductor" : "", models: spend?.[3] ?? [], usage: fakeUsage(0, 0, 0, 0) });
     rec.steps.push(row);
     note(id, "step", "running");
     bump();
@@ -369,7 +369,7 @@ export async function* watchRun(id: string): AsyncGenerator<MessageInitShape<typ
   const r = backgroundRuns().find((x) => x.id === id);
   if (!r) throw new ConnectError(`no background run ${id}`, Code.NotFound);
   const s = state(r.workspace);
-  const ev = (kind: unknown) => ({ event: { author: "blitz", kind } }) as MessageInitShape<typeof WatchBackgroundResponseSchema>;
+  const ev = (kind: unknown) => ({ event: { author: "conductor", kind } }) as MessageInitShape<typeof WatchBackgroundResponseSchema>;
   const log = flowLogs.get(id);
   if (log) {
     for (let sent = 0; ; ) {

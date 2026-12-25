@@ -86,6 +86,25 @@ bazel run //tools:check_deps            # the dependency rules between apps and 
 
 Some tests need more than the build: the gVisor tests need `runsc` (`RUNSC_PATH`), and the sandbox tests on Linux need bubblewrap and user namespaces. They skip without them locally; CI fails if they're skipped. Everything else passes without a working sandbox (the tests run with `BLITZ_SANDBOX_SHELL=auto`, set in `.bazelrc`, since settings default to `required` on Linux): tests that need the agent's tools to run without asking use `configtest.RunTools` (`pkg/config/configtest`), allow rules that work where bypass mode, which needs the sandbox, falls back to asking.
 
+### Validating agent execution trees and skills
+
+`//pkg/engine/treeeval:treeeval_test` validates Blitz's 6 built-in agents (`conductor`, `architect`, `sentinel`, `fabricator`, `seeker`, `arbiter`), progressive skill consumption (`activate_skill` -> `read_skill_file` -> `run_skill_script`), role non-overlap boundaries, and compiled `skillaudit` output checks:
+
+```bash
+# Fast hermetic CI run (<5s, deterministic wirefake Gemini):
+bazel test --config=race //pkg/engine/treeeval:treeeval_test
+
+# Live canary run against gemini/gemini-3.8-flash (uses GEMINI_API_KEY or OS keychain):
+bazel test //pkg/engine/treeeval:treeeval_test --test_filter=TestLive \
+  --test_env=BLITZ_EVAL_LIVE=1 --test_env=HOME --test_env=GEMINI_API_KEY \
+  --nocache_test_results
+
+# Override the target model to benchmark a local Ollama or alternate cloud model:
+bazel test //pkg/engine/treeeval:treeeval_test --test_filter=TestLive \
+  --test_env=BLITZ_EVAL_LIVE=1 --test_env=BLITZ_EVAL_MODEL=ollama/qwen3:8b \
+  --nocache_test_results
+```
+
 ## Release builds
 
 `--config=release` stamps the version from `git describe`:

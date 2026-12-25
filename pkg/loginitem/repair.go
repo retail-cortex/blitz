@@ -7,7 +7,6 @@ import (
 	"errors"
 	"html"
 	"os"
-	goruntime "runtime"
 	"strings"
 )
 
@@ -62,7 +61,7 @@ func unquoteExec(v string) string {
 // TrayProgram is the program the tray's start-at-login entry runs (""
 // when there's no entry, or it can't be read).
 func TrayProgram() string {
-	if goruntime.GOOS == "windows" {
+	if currentGOOS == "windows" {
 		return runProgram()
 	}
 	p, err := TrayPath()

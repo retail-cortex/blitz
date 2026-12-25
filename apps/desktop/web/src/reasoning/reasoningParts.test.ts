@@ -152,14 +152,14 @@ describe("the detail panel", () => {
       refsRead: 2,
       scriptsAvailable: 2,
       scriptsRun: 0,
-      author: "coder",
+      author: "architect",
       turnIndex: 1,
       status: "ok",
       durationMs: 18n,
     });
     const rows = Object.fromEntries(facts(skill));
     expect(Object.values(rows)).toEqual(
-      expect.arrayContaining(["testing-tdd", "Type 3 — Skill + Scripts (meta skill)", "Type 2 of 3", "Activated", "Yes", "2 / 4", "0 / 2", "coder", "Turn 2", "Done", "18 ms"]),
+      expect.arrayContaining(["testing-tdd", "Type 3 — Skill + Scripts (meta skill)", "Type 2 of 3", "Activated", "Yes", "2 / 4", "0 / 2", "architect", "Turn 2", "Done", "18 ms"]),
     );
   });
 
@@ -216,7 +216,7 @@ describe("view persistence and facet extraction", () => {
     expect(resp.turn).toBe(-1);
     const facets = extractFacets(resp);
     expect(facets.skills).toEqual(["code-review", "go", "testing-tdd"]);
-    expect(facets.agents).toEqual(["blitz", "reviewer"]);
+    expect(facets.agents).toEqual(["conductor", "reviewer"]);
     expect(facets.tiers).toEqual(["lightweight", "mid", "frontier"]);
     expect(facets.hasEscalations).toBe(true);
   });

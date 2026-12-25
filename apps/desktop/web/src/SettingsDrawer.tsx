@@ -6,14 +6,10 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   mdiBookshelf,
-  mdiBookOpenPageVariantOutline,
   mdiFlaskOutline,
-  mdiFolderLockOutline,
-  mdiBrain,
   mdiCheckCircleOutline,
   mdiXml,
   mdiCogOutline,
-  mdiFolderMultipleOutline,
   mdiDomain,
   mdiOpenInNew,
   mdiKeyChainVariant,
@@ -24,8 +20,6 @@ import {
   mdiRobotOutline,
   mdiShieldCheckOutline,
   mdiInformationOutline,
-  mdiLanguageMarkdownOutline,
-  mdiMonitor,
   mdiPaletteOutline,
   mdiPowerPlugOutline,
   mdiConnection,
@@ -34,31 +28,27 @@ import {
   mdiServerNetwork,
   mdiTextBoxSearchOutline,
   mdiAlertCircleOutline,
-  mdiWeatherNight,
-  mdiWhiteBalanceSunny,
   mdiCalendarClock,
   mdiEmoticonOutline,
   mdiMicrophoneOutline,
 } from "@mdi/js";
 import { formatBytes } from "./bytes";
-import { appVersion, canUpdate, checkUpdate, cliStatus, downloadUpdate, pruneUpdateDownloads, updateDownloads, type UpdateDownloads, installCLI, isLinuxApp, installService, openURL, reinstallCLI, restartService, serviceStatus, setTray, stopService, type CLIStatus, type ServiceStatus, type UpdateStatus } from "./desktop";
+import { appVersion, canUpdate, checkUpdate, cliStatus, downloadUpdate, pruneUpdateDownloads, updateDownloads, type UpdateDownloads, installCLI, installService, openURL, reinstallCLI, restartService, serviceStatus, setTray, stopService, type CLIStatus, type ServiceStatus, type UpdateStatus } from "./desktop";
 import { restart, shouldDownload, updateLine } from "./updates";
-import { config } from "./api";
-import { message } from "./errors";
 import { SandboxFixResult, sandboxDetail, useSandboxFix } from "./SandboxNotice";
-import { showLicense, showView } from "./events";
+import { showLicense } from "./events";
 import { useStopGuard } from "./stopGuard";
+import blitzDroid from "./assets/blitz-droid.png";
 import { checkService, settleTimeout, type ServiceCheck, shownVersion, waitForService, withTimeout } from "./serviceVersion";
-import { languages, t } from "./i18n";
-import { workspaceColor } from "./palette";
-import { displayName, forgetWorkspace, openWorkspace } from "./prefs";
+import { t } from "./i18n";
+import { displayName } from "./prefs";
+import { AppearanceSettings, Setting } from "./AppearanceSettings";
 import { PermissionSettings } from "./PermissionSettings";
 import { AgentEditor } from "./AgentEditor";
 import { AgentScope } from "./gen/blitz/v1/workspace_pb";
 import { LogViewer } from "./LogViewer";
 import { ProviderSettings } from "./ProviderSettings";
 import { SettingsFile } from "./settingsfile/SettingsFile";
-import { DocumentSettings } from "./files/DocumentSettings";
 import { BrowserSettings } from "./BrowserSettings";
 import { PersonalitySettings } from "./personality/PersonalitySettings";
 import { VoiceSettings } from "./voice/VoiceSettings";
@@ -70,26 +60,23 @@ import { SecretsEditor } from "./SecretsEditor";
 import { SkillSettings } from "./SkillSettings";
 import { PluginSettings } from "./PluginSettings";
 import { WorkersSettings } from "./WorkersSettings";
-import { refreshTasks, useTasks, type TaskAlerts } from "./humanTasks";
 import { useAdvanced, useApp } from "./state";
 import { entryOf, sectionShown, shownEntries, shownTabs, tabOf, type EntryId, type SectionId } from "./simpleMode";
 import { EvalsPane } from "./studio/EvalsPane";
 import { OrgItems } from "./studio/OrgItems";
 import { useHomeWorkspace } from "./homeWorkspace";
-import { paletteOf, type ThemePref } from "./theme";
-import { darkThemes, lightThemes, type DarkThemeId, type LightThemeId } from "@blitz/webui";
-import { Button, Chip, Dialog, Icon, IconButton, Segmented, Switch, Tabs, useSnackbar } from "@blitz/webui";
+import { Button, Chip, Icon, IconButton, Switch, Tabs, useSnackbar } from "@blitz/webui";
 import { Drawer } from "@blitz/webui";
 import { OrganizationSettings } from "./OrganizationSettings";
 import { logoFor, showOrgDocument, useDarkTheme, useOrgBranding } from "./orgBranding";
 import type { Branding } from "./gen/blitz/v1/config_pb";
-import { bundledFont } from "./terminal/terminals";
 
 /**
  * What Settings opens on: a section (simpleMode.ts lists them, and which a
- * newcomer sees), or "file", the settings file on the other side of them.
+ * newcomer sees), "file" (the settings file on the other side of them),
+ * "workspaces", or "language-servers" (which App.tsx routes to Studio › Settings when scoped).
  */
-export type Section = SectionId | "file";
+export type Section = SectionId | "file" | "workspaces" | "language-servers";
 
 const sectionIcons: Record<SectionId, string> = {
   providers: mdiKeyChainVariant,
@@ -106,7 +93,6 @@ const sectionIcons: Record<SectionId, string> = {
   mcp: mdiPowerPlugOutline,
   secrets: mdiKeyVariant,
   browser: mdiWeb,
-  workspaces: mdiFolderMultipleOutline,
   permissions: mdiShieldCheckOutline,
   service: mdiServerNetwork,
   logs: mdiTextBoxSearchOutline,
@@ -119,15 +105,18 @@ const entryIcons: Record<EntryId, string> = {
   personality: mdiEmoticonOutline,
   appearance: mdiPaletteOutline,
   resources: mdiBookshelf,
+  plugins: mdiPackageVariantClosed,
+  browser: mdiWeb,
   jobs: mdiCalendarClock,
-  access: mdiFolderLockOutline,
+  permissions: mdiShieldCheckOutline,
   system: mdiServerNetwork,
+  about: mdiInformationOutline,
 };
 
 /**
  * The window's settings, every workspace's (a workspace's own are in its
  * Studio › Settings), opening on a section (initial) and, for the
- * settings file, on a workspace (scope). Six entries at the left, each
+ * settings file, on a workspace (scope). Ten entries at the left, each
  * holding its sections as tabs (settingsEntries). The title bar holds
  * Show advanced settings and, with them, the settings file (</>):
  * Settings turns over to show it, as a page's source, and back.
@@ -138,7 +127,9 @@ export function SettingsDrawer({ onClose, initial = "providers", scope: initialS
   const [restartNeeded, setRestartNeeded] = useState(false);
   const markRestartNeeded = () => setRestartNeeded(true);
   const handleClose = () => onClose(restartNeeded);
-  const [asked, setSection] = useState<SectionId>(initial === "file" ? "providers" : initial);
+  const [asked, setSection] = useState<SectionId>(
+    initial === "file" || initial === "workspaces" || initial === "language-servers" ? "providers" : initial,
+  );
   // Whether a section's form holds unsaved changes (Connectors): closing
   // or picking another section asks first, as Studio does.
   const [dirty, setDirty] = useState(false);
@@ -206,22 +197,7 @@ export function SettingsDrawer({ onClose, initial = "providers", scope: initialS
             {section === "providers" && <ProviderSettings workspace="" />}
             {section === "organization" && <OrganizationSettings />}
             {section === "secrets" && <SecretsEditor />}
-            {section === "appearance" && <Appearance />}
-            {/* Agents' two tabs: your agents, and the evals that prove them. */}
-            {tabOf(section) === "agents" && (
-              <div className="row agents-switch">
-                <Segmented
-                  small
-                  label={t("desktop.settings.agents")}
-                  value={section === "evals" ? "evals" : "agents"}
-                  options={[
-                    { value: "agents", label: t("desktop.settings.agents"), icon: sectionIcons.agents },
-                    { value: "evals", label: t("desktop.settings.evals"), icon: sectionIcons.evals },
-                  ]}
-                  onChange={(id) => pick(id)}
-                />
-              </div>
-            )}
+            {section === "appearance" && <AppearanceSettings />}
             {section === "agents" && (
               <>
                 <UserAgents
@@ -266,7 +242,6 @@ export function SettingsDrawer({ onClose, initial = "providers", scope: initialS
                 <ConnectorsPane onDirty={setDirty} connect={connect} onRestartNeeded={markRestartNeeded} extra={advanced && <McpSettings embedded onRestartNeeded={markRestartNeeded} />} />
               </div>
             )}
-            {section === "workspaces" && <Workspaces onLeave={handleClose} />}
             {section === "permissions" && <PermissionSettings workspace="" />}
             {section === "service" && <Service />}
             {section === "logs" && <LogViewer />}
@@ -344,262 +319,10 @@ function GlobalEvals({ onDirty, forAgent, forSkill, onHandled }: { onDirty: (dir
   );
 }
 
-function Setting({ title, detail, children }: { title: string; detail?: string; children: React.ReactNode }) {
-  return (
-    <div className="setting">
-      <div className="stack" style={{ gap: 2 }}>
-        <span className="t-title-sm">{title}</span>
-        {detail && <span className="t-body-sm muted">{detail}</span>}
-      </div>
-      <div className="setting-control">{children}</div>
-    </div>
-  );
-}
-
-/**
- * How workflows' human tasks reach the user ([ui] task_alerts, in the
- * user's settings file, which the tray reads too): a notification, the
- * tasks at once, or nothing.
- */
-function TaskAlertsSetting() {
-  const { alerts, loaded } = useTasks();
-  const snack = useSnackbar();
-  const set = async (value: TaskAlerts) => {
-    try {
-      await config.setConfigValue({ workspace: "", key: "ui.task_alerts", value });
-      await refreshTasks();
-    } catch (e) {
-      snack(message(e), { error: true });
-    }
-  };
-  return (
-    <Setting title={t("desktop.settings.task_alerts")} detail={t("desktop.settings.task_alerts.detail")}>
-      <select className="select language-select" aria-label={t("desktop.settings.task_alerts")} value={alerts} disabled={!loaded} onChange={(e) => void set(e.target.value as TaskAlerts)}>
-        {(["notify", "open", "off"] as const).map((v) => (
-          <option key={v} value={v}>
-            {t(`desktop.settings.task_alerts.${v}`)}
-          </option>
-        ))}
-      </select>
-    </Setting>
-  );
-}
-
-// The window's look and behaviour. Simple mode shows the switch for
-// advanced settings, theme, language and notifications; the rest have
-// sensible defaults and show with advanced settings.
-function Appearance() {
-  const { prefs, update, theme } = useApp();
-  const palette = paletteOf(theme, prefs.light_theme, prefs.dark_theme);
-  const [documents, setDocuments] = useState(false);
-  return (
-    <div className="stack" style={{ gap: 0 }}>
-      {documents && (
-        <Dialog title={t("desktop.settings.documents")} icon={mdiLanguageMarkdownOutline} onClose={() => setDocuments(false)} large closeButton>
-          <DocumentSettings />
-        </Dialog>
-      )}
-      <Setting title={t("desktop.settings.theme")} detail={t("desktop.settings.theme.detail")}>
-        <Segmented<ThemePref>
-          equal
-          label={t("desktop.settings.theme")}
-          value={prefs.theme}
-          onChange={(theme) => update((p) => ({ ...p, theme }))}
-          options={[
-            { value: "system", label: t("desktop.settings.theme.system"), icon: mdiMonitor },
-            { value: "light", label: t("desktop.settings.theme.light"), icon: mdiWhiteBalanceSunny },
-            { value: "dark", label: t("desktop.settings.theme.dark"), icon: mdiWeatherNight },
-          ]}
-        />
-      </Setting>
-      {/* The colour theme for each, as VS Code's preferred light and dark themes. */}
-      <Setting title={t("desktop.settings.light_theme")} detail={t("desktop.settings.light_theme.detail")}>
-        <select className="select language-select" aria-label={t("desktop.settings.light_theme")} value={prefs.light_theme} onChange={(e) => update((p) => ({ ...p, light_theme: e.target.value as LightThemeId }))}>
-          {lightThemes.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name}
-            </option>
-          ))}
-        </select>
-      </Setting>
-      <Setting title={t("desktop.settings.dark_theme")} detail={t("desktop.settings.dark_theme.detail")}>
-        <select className="select language-select" aria-label={t("desktop.settings.dark_theme")} value={prefs.dark_theme} onChange={(e) => update((p) => ({ ...p, dark_theme: e.target.value as DarkThemeId }))}>
-          {darkThemes.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name}
-            </option>
-          ))}
-        </select>
-      </Setting>
-      <Setting title={t("desktop.settings.language")} detail={t("desktop.settings.language.detail")}>
-        <select className="select language-select" aria-label={t("desktop.settings.language")} value={prefs.language} onChange={(e) => update((p) => ({ ...p, language: e.target.value }))}>
-          <option value="system">{t("desktop.settings.language.system")}</option>
-          {languages.map((l) => (
-            <option key={l.tag} value={l.tag}>
-              {l.name}
-            </option>
-          ))}
-        </select>
-      </Setting>
-      <Setting title={t("desktop.settings.notifications")} detail={t("desktop.settings.notifications.detail")}>
-        <Switch label={t("desktop.settings.notifications")} checked={prefs.notifications === "on"} onChange={(on) => update((p) => ({ ...p, notifications: on ? "on" : "off" }))} />
-      </Setting>
-      <TaskAlertsSetting />
-      {/* The terminal's font and size (spec_062_terminal TRM-25). */}
-      <Setting title={t("desktop.settings.terminal_font")} detail={t("desktop.settings.terminal_font.detail")}>
-        <input
-          className="input"
-          aria-label={t("desktop.settings.terminal_font")}
-          placeholder={bundledFont}
-          defaultValue={prefs.terminal_font}
-          spellCheck={false}
-          onBlur={(e) => {
-            const v = e.target.value.trim();
-            if (v !== prefs.terminal_font) update((p) => ({ ...p, terminal_font: v }));
-          }}
-        />
-      </Setting>
-      <Setting title={t("desktop.settings.terminal_font_size")} detail={t("desktop.settings.terminal_font_size.detail")}>
-        <input
-          className="input slider-value"
-          type="number"
-          min={8}
-          max={32}
-          aria-label={t("desktop.settings.terminal_font_size")}
-          value={prefs.terminal_font_size}
-          onChange={(e) => {
-            const n = Math.round(Number(e.target.value));
-            if (n >= 8 && n <= 32) update((p) => ({ ...p, terminal_font_size: n }));
-          }}
-        />
-      </Setting>
-      {/* The Markdown previews' styles, in a dialog of their own. */}
-      <Setting title={t("desktop.settings.documents")} detail={t("desktop.settings.documents.detail")}>
-        <Button variant="outlined" icon={mdiLanguageMarkdownOutline} onClick={() => setDocuments(true)}>
-          {t("desktop.settings.documents.edit")}
-        </Button>
-      </Setting>
-      <Setting title={t("desktop.settings.expand_tools")} detail={t("desktop.settings.expand_tools.detail")}>
-        <Switch label={t("desktop.settings.expand_tools")} checked={prefs.expand_tools} onChange={(expand_tools) => update((p) => ({ ...p, expand_tools }))} />
-      </Setting>
-      {prefs.advanced && (
-        <>
-        <Setting title={t("desktop.settings.composer")} detail={t("desktop.settings.composer.detail")}>
-          <Segmented
-            equal
-            label={t("desktop.settings.composer")}
-            value={prefs.composer}
-            onChange={(composer) => update((p) => ({ ...p, composer }))}
-            options={[
-              { value: "pinned", label: t("desktop.settings.composer.pinned") },
-              { value: "panel", label: t("desktop.settings.composer.panel") },
-            ]}
-          />
-        </Setting>
-        <Setting title={t("desktop.settings.density")} detail={t("desktop.settings.density.detail")}>
-          <Segmented
-            equal
-            label={t("desktop.settings.density")}
-            value={prefs.density}
-            onChange={(density) => update((p) => ({ ...p, density }))}
-            options={[
-              { value: "comfortable", label: t("desktop.settings.density.comfortable") },
-              { value: "compact", label: t("desktop.settings.density.compact") },
-            ]}
-          />
-        </Setting>
-        <Setting title={t("desktop.settings.transparency")} detail={palette === "blitz" ? t("desktop.settings.transparency.detail") : t("desktop.settings.transparency.blitz_only")}>
-          <Switch label={t("desktop.settings.transparency")} disabled={palette !== "blitz"} checked={prefs.transparency === "on" && palette === "blitz"} onChange={(on) => update((p) => ({ ...p, transparency: on ? "on" : "off" }))} />
-        </Setting>
-        {isLinuxApp() && (
-          <Setting title={t("desktop.settings.gpu")} detail={t("desktop.settings.gpu.detail")}>
-            <Switch label={t("desktop.settings.gpu")} checked={prefs.gpu === "on"} onChange={(on) => update((p) => ({ ...p, gpu: on ? "on" : "off" }))} />
-          </Setting>
-        )}
-        <Setting title={t("desktop.settings.width")} detail={t("desktop.settings.width.detail")}>
-          <Segmented
-            equal
-            label={t("desktop.settings.width")}
-            value={prefs.width}
-            onChange={(width) => update((p) => ({ ...p, width }))}
-            options={[
-              { value: "full", label: t("desktop.settings.width.full") },
-              { value: "readable", label: t("desktop.settings.width.readable") },
-            ]}
-          />
-        </Setting>
-        <Setting title={t("desktop.settings.doc_width")} detail={t("desktop.settings.doc_width.detail")}>
-          <Segmented
-            equal
-            label={t("desktop.settings.doc_width")}
-            value={prefs.doc_width}
-            onChange={(doc_width) => update((p) => ({ ...p, doc_width }))}
-            options={[
-              { value: "full", label: t("desktop.settings.width.full") },
-              { value: "readable", label: t("desktop.settings.width.readable") },
-            ]}
-          />
-        </Setting>
-        <Setting title={t("desktop.settings.thinking")} detail={t("desktop.settings.thinking.detail")}>
-          <Switch label={t("desktop.settings.thinking")} checked={prefs.show_thoughts} onChange={(show_thoughts) => update((p) => ({ ...p, show_thoughts }))} />
-        </Setting>
-        <Setting title={t("desktop.settings.task_continue")} detail={t("desktop.settings.task_continue.detail")}>
-          <Switch label={t("desktop.settings.task_continue")} checked={prefs.task_continue} onChange={(task_continue) => update((p) => ({ ...p, task_continue }))} />
-        </Setting>
-        <p className="t-body-sm muted" style={{ marginTop: 16 }}>
-          <Icon path={mdiBrain} size="sm" /> {t("desktop.settings.per_workspace")}
-        </p>
-        </>
-      )}
-    </div>
-  );
-}
-
 // The settings file of the global scope or of an open or known workspace.
 function FileSection({ scope, onRestartNeeded }: { scope: string; onRestartNeeded?: () => void }) {
   const { prefs } = useApp();
   return <SettingsFile scopes={prefs.workspaces.map((w) => ({ dir: w.dir, name: displayName(w) }))} initial={scope} onRestartNeeded={onRestartNeeded} />;
-}
-
-// The workspaces the window knows. An open one's settings are in its
-// Studio › Settings (Open in Studio); a closed one can be opened, or
-// forgotten.
-function Workspaces({ onLeave }: { onLeave: () => void }) {
-  const { prefs, update, theme } = useApp();
-  if (prefs.workspaces.length === 0) return <p className="muted">{t("desktop.settings.no_workspaces")}</p>;
-  const studio = (dir: string) => {
-    update((p) => openWorkspace(p, dir));
-    showView({ dir, view: "studio", studio: "settings" });
-    onLeave();
-  };
-  return (
-    <div className="stack" style={{ gap: 12 }}>
-      <p className="t-body-sm muted">{t("desktop.settings.workspaces_intro")}</p>
-      <div className="list">
-        {prefs.workspaces.map((w) => (
-          <div key={w.dir} className="list-item static-item">
-            <span className="avatar" style={{ background: workspaceColor(w.color, theme) }}>
-              {displayName(w).slice(0, 1).toUpperCase()}
-            </span>
-            <span className="lines">
-              <span className="ellipsis">{displayName(w)}</span>
-              <small className="ellipsis mono">{w.dir}</small>
-            </span>
-            <span className="trailing">
-              {!w.open && (
-                <Button small onClick={() => update((p) => forgetWorkspace(p, w.dir))}>
-                  {t("desktop.forget")}
-                </Button>
-              )}
-              <Button small variant="tonal" icon={mdiBookOpenPageVariantOutline} onClick={() => studio(w.dir)}>
-                {t("desktop.settings.open_in_studio")}
-              </Button>
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function Service() {
@@ -951,21 +674,28 @@ function About() {
   const org = useOrgBranding();
   const dark = useDarkTheme();
   return (
-    <div className="stack">
-      {org && <OrgAbout org={org} logo={logoFor(org, dark)} />}
-      <span className="t-title-lg">{org ? t("desktop.org.built_on") : t("desktop.brand")}</span>
-      <span className="muted">{t("desktop.about.version", { version: shownVersion(version) })}</span>
-      {canUpdate() && <Updates />}
-      <p className="muted">{t("desktop.about.body", { file: "~/.blitz/desktop.json" })}</p>
-      <div className="row wrap">
-        <span className="t-body-sm muted">{t("desktop.about.license")}</span>
-        <Button small icon={mdiScaleBalance} onClick={() => showLicense({ which: "notice" })}>
-          {t("desktop.license.show")}
-        </Button>
-        <Button small onClick={() => showLicense({ which: "third-party" })}>
-          {t("desktop.license.third_party")}
-        </Button>
+    <div className="row" style={{ alignItems: "flex-start", gap: 24 }}>
+      <div className="stack" style={{ flex: 1, minWidth: 0 }}>
+        {org && <OrgAbout org={org} logo={logoFor(org, dark)} />}
+        <span className="t-title-lg">{org ? t("desktop.org.built_on") : t("desktop.brand")}</span>
+        <span className="muted">{t("desktop.about.version", { version: shownVersion(version) })}</span>
+        {canUpdate() && <Updates />}
+        <p className="muted">{t("desktop.about.body", { file: "~/.blitz/desktop.json" })}</p>
+        <div className="row wrap">
+          <span className="t-body-sm muted">{t("desktop.about.license")}</span>
+          <Button small icon={mdiScaleBalance} onClick={() => showLicense({ which: "notice" })}>
+            {t("desktop.license.show")}
+          </Button>
+          <Button small onClick={() => showLicense({ which: "third-party" })}>
+            {t("desktop.license.third_party")}
+          </Button>
+        </div>
       </div>
+      <img
+        src={blitzDroid}
+        alt={t("desktop.brand")}
+        style={{ width: 250, minWidth: 250, maxWidth: 250, height: "auto", flexShrink: 0 }}
+      />
     </div>
   );
 }

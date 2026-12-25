@@ -5,14 +5,20 @@ package sift
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/atomicfile"
 )
+
+// ErrInvalidRunID is returned when a SIFT run ID (or store segment) is empty
+// or contains unsafe path traversal components.
+var ErrInvalidRunID = errors.New("sift: invalid run id")
 
 // RunStatus describes the lifecycle state of a SIFT run.
 type RunStatus string
@@ -134,4 +140,57 @@ func ListCheckpoints(dir string) ([]Checkpoint, error) {
 		return 0
 	})
 	return out, nil
+}
+
+// ValidateRunID verifies that runID is a single safe path segment without
+// empty values, whitespace padding, directory separators, or traversal tokens.
+func ValidateRunID(runID string) error {
+	if !isSafePathSegment(runID) {
+		return fmt.Errorf("%w %q", ErrInvalidRunID, runID)
+	}
+	return nil
+}
+
+func isSafePathSegment(s string) bool {
+	return s != "" &&
+		strings.TrimSpace(s) == s &&
+		s != "." &&
+		s != ".." &&
+		!strings.ContainsAny(s, `/\`+"\x00") &&
+		!filepath.IsAbs(s) &&
+		filepath.Base(s) == s &&
+		filepath.Clean(s) == s
+}
+
+// DeleteCheckpoint removes the checkpoint directory at
+// <storageDir>/sift/<storeID>/runs/<runID>. It strictly validates storeID and
+// runID against empty values and path traversal, and returns os.ErrNotExist
+// when the run directory does not exist.
+func DeleteCheckpoint(storageDir, storeID, runID string) error {
+	if strings.TrimSpace(storageDir) == "" {
+		return fmt.Errorf("%w: storage directory is required", ErrInvalidRunID)
+	}
+	if !isSafePathSegment(storeID) {
+		return fmt.Errorf("%w: invalid store id %q", ErrInvalidRunID, storeID)
+	}
+	if err := ValidateRunID(runID); err != nil {
+		return err
+	}
+	runsDir := filepath.Join(filepath.Clean(storageDir), "sift", storeID, "runs")
+	target := filepath.Join(runsDir, runID)
+	rel, err := filepath.Rel(runsDir, target)
+	if err != nil || rel != runID || !isSafePathSegment(rel) {
+		return fmt.Errorf("%w %q", ErrInvalidRunID, runID)
+	}
+	info, err := os.Lstat(target)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("%w %q: not a checkpoint directory", ErrInvalidRunID, runID)
+	}
+	if err := os.RemoveAll(target); err != nil {
+		return fmt.Errorf("remove sift checkpoint %q: %w", runID, err)
+	}
+	return nil
 }

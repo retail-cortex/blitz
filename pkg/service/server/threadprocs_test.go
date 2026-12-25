@@ -101,70 +101,124 @@ func TestShortThreadName(t *testing.T) {
 	}
 }
 
+func assertLiveTurnProcessTable(t *testing.T, ctx context.Context) {
+	t.Helper()
+	c, _, dir, sid := askFirst(t)
+	_, err := c.sessions.RenameSession(ctx, connect.NewRequest(&pb.RenameSessionRequest{Workspace: dir, Title: "Fix auth login"}))
+	require.NoError(t, err)
+
+	stream, err := c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
+		Workspace: dir,
+		SessionId: sid,
+		TurnId:    "live-proc-1",
+		Turn:      &pb.Turn{Text: "make a file"},
+	}))
+	require.NoError(t, err)
+	untilApproval(t, stream)
+
+	all, err := c.workspaces.ListRunningProcesses(ctx, connect.NewRequest(&pb.ListRunningProcessesRequest{}))
+	require.NoError(t, err)
+	require.Len(t, all.Msg.Processes, 1)
+	tp := all.Msg.Processes[0].Process
+	assert.Greater(t, tp.Id, int32(threadProcIDBase))
+	assert.True(t, tp.Running)
+	assert.Equal(t, sid, tp.SessionId)
+	assert.Equal(t, "thread: Fix auth login", tp.Command)
+
+	listed, err := c.workspaces.ListProcesses(ctx, connect.NewRequest(&pb.ListProcessesRequest{Workspace: dir, SessionIds: []string{sid}}))
+	require.NoError(t, err)
+	require.Len(t, listed.Msg.Processes, 1)
+	assert.Equal(t, tp.Id, listed.Msg.Processes[0].Id)
+
+	otherListed, err := c.workspaces.ListProcesses(ctx, connect.NewRequest(&pb.ListProcessesRequest{Workspace: dir, SessionIds: []string{"other-session"}}))
+	require.NoError(t, err)
+	assert.Empty(t, otherListed.Msg.Processes)
+
+	out, err := c.workspaces.GetProcessOutput(ctx, connect.NewRequest(&pb.GetProcessOutputRequest{Workspace: dir, Id: tp.Id, SessionIds: []string{sid}}))
+	require.NoError(t, err)
+	assert.Contains(t, out.Msg.Output, "Status: running")
+	assert.Contains(t, out.Msg.Output, "Session: "+sid)
+	assert.Contains(t, out.Msg.Output, "Prompt: make a file")
+	assert.Contains(t, out.Msg.Output, "[approval]")
+
+	assert.Equal(t, "UNKNOWN_PROCESS", reason(t, unary(c.workspaces.GetProcessOutput, &pb.GetProcessOutputRequest{
+		Workspace: dir, Id: tp.Id, SessionIds: []string{"other-session"},
+	})))
+	anyOut, err := c.workspaces.GetProcessOutput(ctx, connect.NewRequest(&pb.GetProcessOutputRequest{
+		Workspace: dir, Id: tp.Id, AnySession: true,
+	}))
+	require.NoError(t, err)
+	assert.Contains(t, anyOut.Msg.Output, "Prompt: make a file")
+
+	killed, err := c.workspaces.KillProcess(ctx, connect.NewRequest(&pb.KillProcessRequest{Workspace: dir, Id: tp.Id, AnySession: true}))
+	require.NoError(t, err)
+	assert.Equal(t, tp.Id, killed.Msg.Process.Id)
+	assert.False(t, killed.Msg.Process.Running)
+
+	for stream.Receive() {
+	}
+	require.NoError(t, stream.Err())
+
+	after, err := c.workspaces.ListRunningProcesses(ctx, connect.NewRequest(&pb.ListRunningProcessesRequest{}))
+	require.NoError(t, err)
+	assert.Empty(t, after.Msg.Processes)
+}
+
+func assertBackgroundRunProcessTable(t *testing.T, ctx context.Context) {
+	t.Helper()
+	create := call("create_file", map[string]any{"path": "bg.txt", "content": "hi\n"})
+	c, _ := serve(t, func(cfg *config.Config) { cfg.Blitz.AutoApprove, cfg.Blitz.PermissionMode = false, "default" }, create, text("done"))
+	dir := t.TempDir()
+	sess, err := c.sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
+	require.NoError(t, err)
+	sid := sess.Msg.Session.Id
+
+	started, err := c.sessions.StartBackground(ctx, connect.NewRequest(&pb.StartBackgroundRequest{
+		Workspace: dir,
+		SessionId: sid,
+		Turn:      &pb.Turn{Text: "Generate release notes"},
+	}))
+	require.NoError(t, err)
+	require.Equal(t, sid, started.Msg.Run.SessionId)
+
+	var tp *pb.Process
+	require.Eventually(t, func() bool {
+		all, err := c.workspaces.ListRunningProcesses(ctx, connect.NewRequest(&pb.ListRunningProcessesRequest{}))
+		if err != nil || len(all.Msg.Processes) != 1 {
+			return false
+		}
+		tp = all.Msg.Processes[0].Process
+		return tp.Id > int32(threadProcIDBase)
+	}, 5*time.Second, 10*time.Millisecond)
+
+	assert.Equal(t, "thread (bg): Generate release notes", tp.Command)
+	assert.Equal(t, sid, tp.SessionId)
+
+	// Verify no duplicate entry when bgRun calls w.Run on an existing session.
+	listed, err := c.workspaces.ListProcesses(ctx, connect.NewRequest(&pb.ListProcessesRequest{Workspace: dir, SessionIds: []string{sid}}))
+	require.NoError(t, err)
+	require.Len(t, listed.Msg.Processes, 1)
+
+	out, err := c.workspaces.GetProcessOutput(ctx, connect.NewRequest(&pb.GetProcessOutputRequest{Workspace: dir, Id: tp.Id, AnySession: true}))
+	require.NoError(t, err)
+	assert.Contains(t, out.Msg.Output, "Status: running")
+	assert.Contains(t, out.Msg.Output, "Prompt: Generate release notes")
+
+	killed, err := c.workspaces.KillProcess(ctx, connect.NewRequest(&pb.KillProcessRequest{Workspace: dir, Id: tp.Id, AnySession: true}))
+	require.NoError(t, err)
+	assert.False(t, killed.Msg.Process.Running)
+
+	after, err := c.workspaces.ListRunningProcesses(ctx, connect.NewRequest(&pb.ListRunningProcessesRequest{}))
+	require.NoError(t, err)
+	assert.Empty(t, after.Msg.Processes)
+}
+
 // Implements: PR-02
 func TestThreadProcessesInProcessTable(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("liveTurn appears in process table, serves output, and kills cleanly", func(t *testing.T) {
-		c, _, dir, sid := askFirst(t)
-		_, err := c.sessions.RenameSession(ctx, connect.NewRequest(&pb.RenameSessionRequest{Workspace: dir, Title: "Fix auth login"}))
-		require.NoError(t, err)
-
-		stream, err := c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
-			Workspace: dir,
-			SessionId: sid,
-			TurnId:    "live-proc-1",
-			Turn:      &pb.Turn{Text: "make a file"},
-		}))
-		require.NoError(t, err)
-		untilApproval(t, stream)
-
-		all, err := c.workspaces.ListRunningProcesses(ctx, connect.NewRequest(&pb.ListRunningProcessesRequest{}))
-		require.NoError(t, err)
-		require.Len(t, all.Msg.Processes, 1)
-		tp := all.Msg.Processes[0].Process
-		assert.Greater(t, tp.Id, int32(threadProcIDBase))
-		assert.True(t, tp.Running)
-		assert.Equal(t, sid, tp.SessionId)
-		assert.Equal(t, "thread: Fix auth login", tp.Command)
-
-		listed, err := c.workspaces.ListProcesses(ctx, connect.NewRequest(&pb.ListProcessesRequest{Workspace: dir, SessionIds: []string{sid}}))
-		require.NoError(t, err)
-		require.Len(t, listed.Msg.Processes, 1)
-		assert.Equal(t, tp.Id, listed.Msg.Processes[0].Id)
-
-		otherListed, err := c.workspaces.ListProcesses(ctx, connect.NewRequest(&pb.ListProcessesRequest{Workspace: dir, SessionIds: []string{"other-session"}}))
-		require.NoError(t, err)
-		assert.Empty(t, otherListed.Msg.Processes)
-
-		out, err := c.workspaces.GetProcessOutput(ctx, connect.NewRequest(&pb.GetProcessOutputRequest{Workspace: dir, Id: tp.Id, SessionIds: []string{sid}}))
-		require.NoError(t, err)
-		assert.Contains(t, out.Msg.Output, "Status: running")
-		assert.Contains(t, out.Msg.Output, "Session: "+sid)
-		assert.Contains(t, out.Msg.Output, "Prompt: make a file")
-		assert.Contains(t, out.Msg.Output, "[approval]")
-
-		assert.Equal(t, "UNKNOWN_PROCESS", reason(t, unary(c.workspaces.GetProcessOutput, &pb.GetProcessOutputRequest{
-			Workspace: dir, Id: tp.Id, SessionIds: []string{"other-session"},
-		})))
-		anyOut, err := c.workspaces.GetProcessOutput(ctx, connect.NewRequest(&pb.GetProcessOutputRequest{
-			Workspace: dir, Id: tp.Id, AnySession: true,
-		}))
-		require.NoError(t, err)
-		assert.Contains(t, anyOut.Msg.Output, "Prompt: make a file")
-
-		killed, err := c.workspaces.KillProcess(ctx, connect.NewRequest(&pb.KillProcessRequest{Workspace: dir, Id: tp.Id, AnySession: true}))
-		require.NoError(t, err)
-		assert.Equal(t, tp.Id, killed.Msg.Process.Id)
-		assert.False(t, killed.Msg.Process.Running)
-
-		for stream.Receive() {
-		}
-		require.NoError(t, stream.Err())
-
-		after, err := c.workspaces.ListRunningProcesses(ctx, connect.NewRequest(&pb.ListRunningProcessesRequest{}))
-		require.NoError(t, err)
-		assert.Empty(t, after.Msg.Processes)
+		assertLiveTurnProcessTable(t, ctx)
 	})
 
 	t.Run("prwatch liveTurn uses PR prefix", func(t *testing.T) {
@@ -225,51 +279,7 @@ func TestThreadProcessesInProcessTable(t *testing.T) {
 	})
 
 	t.Run("background bgRun registers once without duplicates and kills cleanly", func(t *testing.T) {
-		create := call("create_file", map[string]any{"path": "bg.txt", "content": "hi\n"})
-		c, _ := serve(t, func(cfg *config.Config) { cfg.Blitz.AutoApprove, cfg.Blitz.PermissionMode = false, "default" }, create, text("done"))
-		dir := t.TempDir()
-		sess, err := c.sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
-		require.NoError(t, err)
-		sid := sess.Msg.Session.Id
-
-		started, err := c.sessions.StartBackground(ctx, connect.NewRequest(&pb.StartBackgroundRequest{
-			Workspace: dir,
-			SessionId: sid,
-			Turn:      &pb.Turn{Text: "Generate release notes"},
-		}))
-		require.NoError(t, err)
-		require.Equal(t, sid, started.Msg.Run.SessionId)
-
-		var tp *pb.Process
-		require.Eventually(t, func() bool {
-			all, err := c.workspaces.ListRunningProcesses(ctx, connect.NewRequest(&pb.ListRunningProcessesRequest{}))
-			if err != nil || len(all.Msg.Processes) != 1 {
-				return false
-			}
-			tp = all.Msg.Processes[0].Process
-			return tp.Id > int32(threadProcIDBase)
-		}, 5*time.Second, 10*time.Millisecond)
-
-		assert.Equal(t, "thread (bg): Generate release notes", tp.Command)
-		assert.Equal(t, sid, tp.SessionId)
-
-		// Verify no duplicate entry when bgRun calls w.Run on an existing session.
-		listed, err := c.workspaces.ListProcesses(ctx, connect.NewRequest(&pb.ListProcessesRequest{Workspace: dir, SessionIds: []string{sid}}))
-		require.NoError(t, err)
-		require.Len(t, listed.Msg.Processes, 1)
-
-		out, err := c.workspaces.GetProcessOutput(ctx, connect.NewRequest(&pb.GetProcessOutputRequest{Workspace: dir, Id: tp.Id, AnySession: true}))
-		require.NoError(t, err)
-		assert.Contains(t, out.Msg.Output, "Status: running")
-		assert.Contains(t, out.Msg.Output, "Prompt: Generate release notes")
-
-		killed, err := c.workspaces.KillProcess(ctx, connect.NewRequest(&pb.KillProcessRequest{Workspace: dir, Id: tp.Id, AnySession: true}))
-		require.NoError(t, err)
-		assert.False(t, killed.Msg.Process.Running)
-
-		after, err := c.workspaces.ListRunningProcesses(ctx, connect.NewRequest(&pb.ListRunningProcessesRequest{}))
-		require.NoError(t, err)
-		assert.Empty(t, after.Msg.Processes)
+		assertBackgroundRunProcessTable(t, ctx)
 	})
 }
 
@@ -307,6 +317,73 @@ func TestWorkGroupPanicRecovery(t *testing.T) {
 	assert.Contains(t, logged, "stack=")
 }
 
+func recordSampleThreadEvents(tp *threadProc) {
+	tp.recordEvent(nil)
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "hidden", Thought: true}}})
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "part1 ", Partial: true}}})
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "part2\n", Partial: true}}})
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "full line\n\n"}}})
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_ToolCall{ToolCall: &pb.ToolCall{Name: "ignored", Partial: true}}})
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_ToolCall{ToolCall: &pb.ToolCall{Name: "read_file"}}})
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Question{Question: &pb.Question{Question: "Continue?"}}})
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Notice{Notice: &pb.Notice{Text: "heads up"}}})
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_FlowStep{FlowStep: &pb.FlowStep{Title: "Deploy", Status: "running"}}})
+	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "streaming...", Partial: true}}})
+}
+
+func assertThreadProcFinishAndPrune(t *testing.T, procs *threadProcs, tp, tpA, tpB2 *threadProc) {
+	t.Helper()
+	// Finish with empty status (inferred from err vs nil) and idempotent second call.
+	assert.True(t, procs.finish(tp, "", errors.New("failed run")))
+	assert.False(t, procs.finish(tp, "done", nil))
+	outAfter, infoAfter, err := procs.output("/ws/b", tp.id, nil, true)
+	require.NoError(t, err)
+	assert.False(t, infoAfter.Running)
+	assert.Equal(t, 1, infoAfter.ExitCode)
+	assert.Contains(t, outAfter, "Error: failed run")
+
+	assert.True(t, procs.finish(tpA, "", nil))
+	assert.Equal(t, 0, tpA.info().ExitCode)
+	assert.True(t, procs.finish(tpB2, "stopped", nil))
+	assert.Equal(t, -1, tpB2.info().ExitCode)
+
+	// Prune finished beyond maxFinishedThreadProcs.
+	var firstID int
+	for i := range maxFinishedThreadProcs + 3 {
+		x := procs.start(threadProcSpec{workspace: "/ws/prune", sessionID: "sp", prompt: fmt.Sprintf("p-%d", i)})
+		if i == 0 {
+			firstID = x.id
+		}
+		assert.True(t, procs.finish(x, "done", nil))
+	}
+	_, _, err = procs.output("/ws/prune", firstID, nil, true)
+	assert.Error(t, err)
+}
+
+func assertPersistedSessionMetaLookup(t *testing.T) {
+	t.Helper()
+	// Non-active session metadata lookup via ListSessions (sessions are persisted
+	// once they have at least one message).
+	c, s := serve(t, nil, text("ok"))
+	dir := t.TempDir()
+	s1, err := c.sessions.NewSession(context.Background(), connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
+	require.NoError(t, err)
+	require.NoError(t, streamErr(c.sessions.RunTurn(context.Background(), connect.NewRequest(&pb.RunTurnRequest{
+		Workspace: dir, SessionId: s1.Msg.Session.Id, Turn: &pb.Turn{Text: "hello"},
+	}))))
+	_, err = c.sessions.RenameSession(context.Background(), connect.NewRequest(&pb.RenameSessionRequest{Workspace: dir, Title: "First Session"}))
+	require.NoError(t, err)
+	_, err = c.sessions.NewSession(context.Background(), connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
+	require.NoError(t, err)
+	w, err := s.workspace(context.Background(), dir)
+	require.NoError(t, err)
+	rid, title, _, _ := sessionMeta(w, s1.Msg.Session.Id)
+	assert.Equal(t, s1.Msg.Session.Id, rid)
+	assert.Equal(t, "First Session", title)
+	rid2, _, _, _ := sessionMeta(w, "unknown-session-id")
+	assert.Equal(t, "unknown-session-id", rid2)
+}
+
 // Implements: PR-02
 func TestThreadProcsLifecycleAndOutput(t *testing.T) {
 	var procs threadProcs
@@ -326,17 +403,7 @@ func TestThreadProcsLifecycleAndOutput(t *testing.T) {
 	assert.Equal(t, "thread (wt: feat-x): My Title", tp.info().Command)
 
 	// Record every TurnEvent variant plus line ring cap and pending partial text.
-	tp.recordEvent(nil)
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "hidden", Thought: true}}})
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "part1 ", Partial: true}}})
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "part2\n", Partial: true}}})
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "full line\n\n"}}})
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_ToolCall{ToolCall: &pb.ToolCall{Name: "ignored", Partial: true}}})
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_ToolCall{ToolCall: &pb.ToolCall{Name: "read_file"}}})
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Question{Question: &pb.Question{Question: "Continue?"}}})
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Notice{Notice: &pb.Notice{Text: "heads up"}}})
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_FlowStep{FlowStep: &pb.FlowStep{Title: "Deploy", Status: "running"}}})
-	tp.recordEvent(&pb.TurnEvent{Kind: &pb.TurnEvent_Text{Text: &pb.Text{Text: "streaming...", Partial: true}}})
+	recordSampleThreadEvents(tp)
 
 	outText, info, err := procs.output("/ws/b", tp.id, []string{"sess-1"}, false)
 	require.NoError(t, err)
@@ -376,57 +443,14 @@ func TestThreadProcsLifecycleAndOutput(t *testing.T) {
 	_, err = procs.kill(cctx, "/ws/b", tpB2.id, nil, true)
 	assert.ErrorIs(t, err, context.Canceled)
 
-	// Finish with empty status (inferred from err vs nil) and idempotent second call.
-	assert.True(t, procs.finish(tp, "", errors.New("failed run")))
-	assert.False(t, procs.finish(tp, "done", nil))
-	outAfter, infoAfter, err := procs.output("/ws/b", tp.id, nil, true)
-	require.NoError(t, err)
-	assert.False(t, infoAfter.Running)
-	assert.Equal(t, 1, infoAfter.ExitCode)
-	assert.Contains(t, outAfter, "Error: failed run")
-
-	assert.True(t, procs.finish(tpA, "", nil))
-	assert.Equal(t, 0, tpA.info().ExitCode)
-	assert.True(t, procs.finish(tpB2, "stopped", nil))
-	assert.Equal(t, -1, tpB2.info().ExitCode)
-
-	// Prune finished beyond maxFinishedThreadProcs.
-	var firstID int
-	for i := range maxFinishedThreadProcs + 3 {
-		x := procs.start(threadProcSpec{workspace: "/ws/prune", sessionID: "sp", prompt: fmt.Sprintf("p-%d", i)})
-		if i == 0 {
-			firstID = x.id
-		}
-		assert.True(t, procs.finish(x, "done", nil))
-	}
-	_, _, err = procs.output("/ws/prune", firstID, nil, true)
-	assert.Error(t, err)
+	assertThreadProcFinishAndPrune(t, &procs, tp, tpA, tpB2)
 
 	// Helper edge cases.
 	assert.Equal(t, 0, parsePRNumber("no pr number here"))
 	assert.Equal(t, "", truncateRunes("abc", 0))
 	assert.Equal(t, "…", truncateRunes("abc", 1))
 
-	// Non-active session metadata lookup via ListSessions (sessions are persisted
-	// once they have at least one message).
-	c, s := serve(t, nil, text("ok"))
-	dir := t.TempDir()
-	s1, err := c.sessions.NewSession(context.Background(), connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
-	require.NoError(t, err)
-	require.NoError(t, streamErr(c.sessions.RunTurn(context.Background(), connect.NewRequest(&pb.RunTurnRequest{
-		Workspace: dir, SessionId: s1.Msg.Session.Id, Turn: &pb.Turn{Text: "hello"},
-	}))))
-	_, err = c.sessions.RenameSession(context.Background(), connect.NewRequest(&pb.RenameSessionRequest{Workspace: dir, Title: "First Session"}))
-	require.NoError(t, err)
-	_, err = c.sessions.NewSession(context.Background(), connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
-	require.NoError(t, err)
-	w, err := s.workspace(context.Background(), dir)
-	require.NoError(t, err)
-	rid, title, _, _ := sessionMeta(w, s1.Msg.Session.Id)
-	assert.Equal(t, s1.Msg.Session.Id, rid)
-	assert.Equal(t, "First Session", title)
-	rid2, _, _, _ := sessionMeta(w, "unknown-session-id")
-	assert.Equal(t, "unknown-session-id", rid2)
+	assertPersistedSessionMetaLookup(t)
 }
 
 // Implements: PR-02

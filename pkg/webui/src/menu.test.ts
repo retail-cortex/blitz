@@ -5,7 +5,7 @@
 
 
 import { describe, expect, it } from "vitest";
-import { filterMenu, menuPosition, nudge, type MenuEntry } from "./controls";
+import { filterMenu, keyedMenuEntries, menuPosition, nudge, type MenuEntry } from "./controls";
 
 describe("menuPosition", () => {
   const anchor = { top: 800, bottom: 826, left: 1200, right: 1300 };
@@ -57,5 +57,22 @@ describe("filterMenu", () => {
     expect(labels(filterMenu(items, "qwen"))).toEqual(["# Ollama", "qwen2.5-coder:7b"]);
     expect(labels(filterMenu(items, "refresh"))).toEqual(["Refresh"]);
     expect(filterMenu(items, "nothing")).toEqual([]);
+  });
+});
+
+describe("keyedMenuEntries", () => {
+  it("produces unique stable keys for repeated labels, headings and dividers", () => {
+    const noop = () => {};
+    const entries: MenuEntry[] = [
+      { heading: "Group" },
+      { label: "Run", onSelect: noop },
+      "divider",
+      { heading: "Group" },
+      { label: "Run", onSelect: noop },
+      "divider",
+    ];
+    const keys = keyedMenuEntries(entries).map((k) => k.key);
+    expect(new Set(keys).size).toBe(entries.length);
+    expect(keys).toEqual(["heading:Group", "item:Run:", "divider", "heading:Group#1", "item:Run:#1", "divider#1"]);
   });
 });

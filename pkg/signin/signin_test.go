@@ -158,7 +158,7 @@ func TestSignInTimesOut(t *testing.T) {
 }
 
 // Each provider's status, from what its sign-in leaves behind.
-func TestStatus(t *testing.T) {
+func TestStatusGoogleAndAnthropic(t *testing.T) {
 	fakeTools(t, map[string]string{"gcloud": "true"})
 	old := statusTimeout
 	statusTimeout = 2 * time.Second
@@ -207,10 +207,24 @@ func TestStatus(t *testing.T) {
 		s, _ = StatusOf(ctx, cfg, Anthropic, "work")
 		assert.True(t, s.SignedIn)
 		assert.Equal(t, "profile work (user:inference)", s.Detail)
+
+		// Empty profile falls back to configured default profile.
+		s, _ = StatusOf(ctx, cfg, Anthropic, "")
+		assert.False(t, s.SignedIn)
 	})
+}
+
+func TestStatusAWSAndAzure(t *testing.T) {
+	old := statusTimeout
+	statusTimeout = 2 * time.Second
+	t.Cleanup(func() { statusTimeout = old })
+	t.Setenv("HOME", t.TempDir())
+	ctx := context.Background()
+	cfg := config.DefaultConfig()
 
 	t.Run("aws", func(t *testing.T) {
-		t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
+		cfgPath := filepath.Join(t.TempDir(), "config")
+		t.Setenv("AWS_CONFIG_FILE", "")
 		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
 		t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 		t.Setenv("AWS_PROFILE", "")
@@ -221,6 +235,11 @@ func TestStatus(t *testing.T) {
 		assert.False(t, s.SignedIn)
 		assert.Contains(t, s.Detail, "no AWS profile")
 		assert.Less(t, time.Since(start), 500*time.Millisecond, "nothing set up: no probing")
+
+		require.NoError(t, os.WriteFile(cfgPath, []byte("[default]\nregion = us-east-1\n"), 0o600))
+		t.Setenv("AWS_CONFIG_FILE", cfgPath)
+		assert.True(t, awsSetUp())
+
 		t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
 		t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
 		s, _ = StatusOf(ctx, cfg, AWS, "")
@@ -234,6 +253,7 @@ func TestStatus(t *testing.T) {
 		for _, k := range []string{"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_CLIENT_SECRET", "AZURE_FEDERATED_TOKEN_FILE", "IDENTITY_ENDPOINT", "MSI_ENDPOINT"} {
 			t.Setenv(k, "")
 		}
+		fakeTools(t, nil)             // no az, no azd (even via login shell PATH)
 		t.Setenv("PATH", t.TempDir()) // no az, no azd
 		start := time.Now()
 		s, _ := StatusOf(ctx, cfg, Azure, "")
@@ -246,6 +266,7 @@ func TestStatus(t *testing.T) {
 	_, err := StatusOf(ctx, cfg, "nope", "")
 	assert.ErrorIs(t, err, ErrUnknownProvider)
 	assert.Equal(t, "a", firstLine("a\nb"))
+	assert.Equal(t, "single", firstLine("single"))
 	assert.True(t, strings.HasPrefix(Providers[0], "g"))
 }
 

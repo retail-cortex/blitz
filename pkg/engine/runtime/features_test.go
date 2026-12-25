@@ -345,8 +345,8 @@ func TestEngineSaysWhenAFailureRepeats(t *testing.T) {
 func TestInvokeSubagentDistillsFinalReplyAndCapsLength(t *testing.T) {
 	longFinal := strings.Repeat("A", 5000) + strings.Repeat("B", 5000)
 	f := newEngineWith(t, fixtureOpts{},
-		// Root calls invoke_agent("qa")
-		toolCall("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "check tests"}),
+		// Root calls invoke_agent("sentinel")
+		toolCall("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "check tests"}),
 		// Sub-agent first turn emits intermediate prose + a tool call
 		&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{
 			{Text: "INTERMEDIATE NARRATION THAT SHOULD BE DROPPED"},

@@ -172,11 +172,28 @@ var pathPlaceholderRE = regexp.MustCompile(`\{[^}]*\}`)
 // checkRoutes reports what's wrong with apis, paths and models_path
 // (MDL-114–114).
 func (a APIConfig) checkRoutes() error {
+	if err := a.checkAPIs(); err != nil {
+		return err
+	}
+	if err := a.checkPaths(); err != nil {
+		return err
+	}
+	if err := a.checkModelsPath(); err != nil {
+		return err
+	}
+	return a.checkModelsMappings()
+}
+
+func (a APIConfig) checkAPIs() error {
 	for _, model := range sortedKeys(a.APIs) {
 		if !slices.Contains(GatewayAPIs, a.APIs[model]) {
 			return fmt.Errorf("[llm.api] apis: %q's API %q isn't one of %s", model, a.APIs[model], strings.Join(GatewayAPIs, ", "))
 		}
 	}
+	return nil
+}
+
+func (a APIConfig) checkPaths() error {
 	for _, api := range sortedKeys(a.Paths) {
 		path := a.Paths[api]
 		if !slices.Contains(GatewayAPIs, api) {
@@ -185,28 +202,43 @@ func (a APIConfig) checkRoutes() error {
 		if err := checkPath("paths."+api, path); err != nil {
 			return err
 		}
-		google := api == GatewayGemini || api == GatewayVertex
-		for _, ph := range pathPlaceholderRE.FindAllString(path, -1) {
-			if ph != "{model}" && (ph != "{method}" || !google) {
-				return fmt.Errorf("[llm.api] paths.%s: %s isn't something Blitz fills in (%s)", api, ph, map[bool]string{true: "{model}, {method}", false: "{model}"}[google])
-			}
+		if err := checkPathPlaceholders(api, path); err != nil {
+			return err
 		}
 		// {model} and {method} are offered, never required: a gateway
 		// may route Google's calls by a fixed path (MDL-113).
 	}
+	return nil
+}
+
+func checkPathPlaceholders(api, path string) error {
+	google := api == GatewayGemini || api == GatewayVertex
+	for _, ph := range pathPlaceholderRE.FindAllString(path, -1) {
+		if ph != "{model}" && (ph != "{method}" || !google) {
+			allowed := "{model}"
+			if google {
+				allowed = "{model}, {method}"
+			}
+			return fmt.Errorf("[llm.api] paths.%s: %s isn't something Blitz fills in (%s)", api, ph, allowed)
+		}
+	}
+	return nil
+}
+
+func (a APIConfig) checkModelsPath() error {
 	switch {
 	case a.ModelsPath == "" || a.ModelsPath == NoModelsList:
+		return nil
 	case isURL(a.ModelsPath):
-		if err := checkModelsURL(a.ModelsPath); err != nil {
-			return err
-		}
+		return checkModelsURL(a.ModelsPath)
 	case !strings.HasPrefix(a.ModelsPath, "/"):
 		return fmt.Errorf("[llm.api] models_path %q must start with / (a path under base_url) or be an http or https URL", a.ModelsPath)
 	default:
-		if err := checkPath("models_path", a.ModelsPath); err != nil {
-			return err
-		}
+		return checkPath("models_path", a.ModelsPath)
 	}
+}
+
+func (a APIConfig) checkModelsMappings() error {
 	for _, p := range []struct {
 		key, val string
 	}{

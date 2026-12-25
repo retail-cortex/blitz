@@ -193,6 +193,13 @@ func (r *Remote) ApplySelfImproveNode(ctx context.Context, runID string, nodeID 
 	return siftDiffFromPB(res.Msg), nil
 }
 
+// DeleteSelfImproveRun deletes a SIFT run's checkpoint and cleans up its git
+// worktrees and candidate branches (WorkspaceService.DeleteSelfImproveRun).
+func (r *Remote) DeleteSelfImproveRun(ctx context.Context, runID string) error {
+	_, err := r.workspaces.DeleteSelfImproveRun(ctx, connect.NewRequest(&pb.DeleteSelfImproveRunRequest{Workspace: r.dir, RunId: runID}))
+	return fromAPI(err)
+}
+
 type pbSelfImproveDiff interface {
 	GetRunId() string
 	GetNodeId() int32

@@ -126,7 +126,7 @@ func TestAgentRemove(t *testing.T) {
 	assert.Contains(t, (*asked)[len(*asked)-1].Diff, "Review the diff.")
 	assert.False(t, slices.ContainsFunc(w.ListAgents(), func(a api.AgentInfo) bool { return a.Name == "reviewer" }), "gone")
 	before := len(*asked)
-	_, err = runCmd(t, w, "agent remove", map[string]any{"name": "blitz"})
+	_, err = runCmd(t, w, "agent remove", map[string]any{"name": "conductor"})
 	assert.ErrorContains(t, err, "built-in")
 	_, err = runCmd(t, w, "agent remove", map[string]any{"name": "reviewer"})
 	assert.ErrorContains(t, err, "no agent")

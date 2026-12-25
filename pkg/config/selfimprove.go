@@ -4,6 +4,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -142,53 +143,32 @@ func (c SelfImproveConfig) UseSkillRubricsEnabled() bool {
 	return c.UseSkillRubrics == nil || *c.UseSkillRubrics
 }
 
+func defaultPositive[T ~int | ~float64](v, def T) T {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
 // Resolve returns c with defaults filled in and strings trimmed (Implements: SIFT-09).
 func (c SelfImproveConfig) Resolve() SelfImproveConfig {
 	c.CodingModel = strings.TrimSpace(c.CodingModel)
 	c.ExpandModel = strings.TrimSpace(c.ExpandModel)
 	c.JudgeModel = strings.TrimSpace(c.JudgeModel)
 	c.FrontierJudgeModel = strings.TrimSpace(c.FrontierJudgeModel)
-	c.MaxWallTime = strings.TrimSpace(c.MaxWallTime)
+	c.MaxWallTime = cmp.Or(strings.TrimSpace(c.MaxWallTime), DefaultSelfImproveMaxWallTime)
 	c.Schedule = strings.TrimSpace(c.Schedule)
-	if c.MaxCostUSD <= 0 {
-		c.MaxCostUSD = DefaultSelfImproveMaxCostUSD
-	}
-	if c.MaxNodes <= 0 {
-		c.MaxNodes = DefaultSelfImproveMaxNodes
-	}
-	if c.MaxComparisons <= 0 {
-		c.MaxComparisons = DefaultSelfImproveMaxComparisons
-	}
-	if c.MaxComparisons > MaxSelfImproveComparisons {
-		c.MaxComparisons = MaxSelfImproveComparisons
-	}
-	if c.ConsistencyTrials <= 0 {
-		c.ConsistencyTrials = DefaultSelfImproveConsistencyTrials
-	}
-	if c.MaxWallTime == "" {
-		c.MaxWallTime = DefaultSelfImproveMaxWallTime
-	}
-	if c.ExpandConcurrency <= 0 {
-		c.ExpandConcurrency = DefaultSelfImproveExpandConcurrency
-	}
-	if c.EvalConcurrency <= 0 {
-		c.EvalConcurrency = DefaultSelfImproveEvalConcurrency
-	}
-	if c.EasyGateCases <= 0 {
-		c.EasyGateCases = DefaultSelfImproveEasyGateCases
-	}
-	if c.BTAlpha <= 0 {
-		c.BTAlpha = DefaultSelfImproveBTAlpha
-	}
-	if c.BTBeta <= 0 {
-		c.BTBeta = DefaultSelfImproveBTBeta
-	}
-	if c.BTEta <= 0 {
-		c.BTEta = DefaultSelfImproveBTEta
-	}
-	if c.BTLambda <= 0 {
-		c.BTLambda = DefaultSelfImproveBTLambda
-	}
+	c.MaxCostUSD = defaultPositive(c.MaxCostUSD, DefaultSelfImproveMaxCostUSD)
+	c.MaxNodes = defaultPositive(c.MaxNodes, DefaultSelfImproveMaxNodes)
+	c.MaxComparisons = min(defaultPositive(c.MaxComparisons, DefaultSelfImproveMaxComparisons), MaxSelfImproveComparisons)
+	c.ConsistencyTrials = defaultPositive(c.ConsistencyTrials, DefaultSelfImproveConsistencyTrials)
+	c.ExpandConcurrency = defaultPositive(c.ExpandConcurrency, DefaultSelfImproveExpandConcurrency)
+	c.EvalConcurrency = defaultPositive(c.EvalConcurrency, DefaultSelfImproveEvalConcurrency)
+	c.EasyGateCases = defaultPositive(c.EasyGateCases, DefaultSelfImproveEasyGateCases)
+	c.BTAlpha = defaultPositive(c.BTAlpha, DefaultSelfImproveBTAlpha)
+	c.BTBeta = defaultPositive(c.BTBeta, DefaultSelfImproveBTBeta)
+	c.BTEta = defaultPositive(c.BTEta, DefaultSelfImproveBTEta)
+	c.BTLambda = defaultPositive(c.BTLambda, DefaultSelfImproveBTLambda)
 	if len(c.AllowPaths) == 0 {
 		c.AllowPaths = slices.Clone(DefaultSelfImproveAllowPaths)
 	}
@@ -201,49 +181,69 @@ func (c SelfImproveConfig) Problems() []string {
 	if c.MaxCostUSD < 0 {
 		probs = append(probs, fmt.Sprintf("self_improve.max_cost_usd must not be negative (got %.2f)", c.MaxCostUSD))
 	}
-	if c.MaxNodes < 0 {
-		probs = append(probs, fmt.Sprintf("self_improve.max_nodes must not be negative (got %d)", c.MaxNodes))
-	}
+	probs = append(probs, c.nonNegativeIntProblems()...)
 	if c.MaxComparisons < 0 || c.MaxComparisons > MaxSelfImproveComparisons {
 		probs = append(probs, fmt.Sprintf("self_improve.max_comparisons must be between 0 and %d (got %d)", MaxSelfImproveComparisons, c.MaxComparisons))
 	}
-	if c.ConsistencyTrials < 0 {
-		probs = append(probs, fmt.Sprintf("self_improve.consistency_trials must not be negative (got %d)", c.ConsistencyTrials))
+	if !validPositiveDuration(c.MaxWallTime) {
+		probs = append(probs, fmt.Sprintf("self_improve.max_wall_time = %q isn't a positive duration such as 30m or 1h", c.MaxWallTime))
 	}
-	if c.MaxWallTime != "" {
-		if d, err := time.ParseDuration(c.MaxWallTime); err != nil || d <= 0 {
-			probs = append(probs, fmt.Sprintf("self_improve.max_wall_time = %q isn't a positive duration such as 30m or 1h", c.MaxWallTime))
-		}
-	}
-	if c.ExpandConcurrency < 0 {
-		probs = append(probs, fmt.Sprintf("self_improve.expand_concurrency must not be negative (got %d)", c.ExpandConcurrency))
-	}
-	if c.EvalConcurrency < 0 {
-		probs = append(probs, fmt.Sprintf("self_improve.eval_concurrency must not be negative (got %d)", c.EvalConcurrency))
-	}
-	if c.EasyGateCases < 0 {
-		probs = append(probs, fmt.Sprintf("self_improve.easy_gate_cases must not be negative (got %d)", c.EasyGateCases))
-	}
-	if c.BTAlpha < 0 || c.BTBeta < 0 || c.BTEta < 0 || c.BTLambda < 0 {
+	if c.hasNegativeBTWeight() {
 		probs = append(probs, "self_improve Bradley-Terry weights (bt_alpha, bt_beta, bt_eta, bt_lambda) must not be negative")
 	}
 	for name, tgt := range c.Targets {
-		if tgt.CmdTimeout != "" {
-			if d, err := time.ParseDuration(tgt.CmdTimeout); err != nil || d <= 0 {
-				probs = append(probs, fmt.Sprintf("self_improve.targets.%s.cmd_timeout = %q isn't a positive duration", name, tgt.CmdTimeout))
-			}
-		}
-		switch strings.ToLower(strings.TrimSpace(tgt.Mode)) {
-		case "", "harness", "code":
-		default:
-			probs = append(probs, fmt.Sprintf("self_improve.targets.%s.mode = %q; use harness or code", name, tgt.Mode))
-		}
-		switch strings.ToLower(strings.TrimSpace(tgt.ScoreFormat)) {
-		case "", "auto", "json", "ratio", "exit":
-		default:
-			probs = append(probs, fmt.Sprintf("self_improve.targets.%s.score_format = %q; use auto, json, ratio, or exit", name, tgt.ScoreFormat))
-		}
+		probs = append(probs, targetProblems(name, tgt)...)
 	}
 	slices.Sort(probs)
+	return probs
+}
+
+func (c SelfImproveConfig) nonNegativeIntProblems() []string {
+	checks := []struct {
+		key string
+		val int
+	}{
+		{"self_improve.max_nodes", c.MaxNodes},
+		{"self_improve.consistency_trials", c.ConsistencyTrials},
+		{"self_improve.expand_concurrency", c.ExpandConcurrency},
+		{"self_improve.eval_concurrency", c.EvalConcurrency},
+		{"self_improve.easy_gate_cases", c.EasyGateCases},
+	}
+	var probs []string
+	for _, ch := range checks {
+		if ch.val < 0 {
+			probs = append(probs, fmt.Sprintf("%s must not be negative (got %d)", ch.key, ch.val))
+		}
+	}
+	return probs
+}
+
+func (c SelfImproveConfig) hasNegativeBTWeight() bool {
+	return c.BTAlpha < 0 || c.BTBeta < 0 || c.BTEta < 0 || c.BTLambda < 0
+}
+
+func validPositiveDuration(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	d, err := time.ParseDuration(raw)
+	return err == nil && d > 0
+}
+
+func targetProblems(name string, tgt SelfImproveTarget) []string {
+	var probs []string
+	if !validPositiveDuration(tgt.CmdTimeout) {
+		probs = append(probs, fmt.Sprintf("self_improve.targets.%s.cmd_timeout = %q isn't a positive duration", name, tgt.CmdTimeout))
+	}
+	switch strings.ToLower(strings.TrimSpace(tgt.Mode)) {
+	case "", "harness", "code":
+	default:
+		probs = append(probs, fmt.Sprintf("self_improve.targets.%s.mode = %q; use harness or code", name, tgt.Mode))
+	}
+	switch strings.ToLower(strings.TrimSpace(tgt.ScoreFormat)) {
+	case "", "auto", "json", "ratio", "exit":
+	default:
+		probs = append(probs, fmt.Sprintf("self_improve.targets.%s.score_format = %q; use auto, json, ratio, or exit", name, tgt.ScoreFormat))
+	}
 	return probs
 }

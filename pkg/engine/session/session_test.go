@@ -31,7 +31,7 @@ func newStorage(t *testing.T) (*Storage, string) {
 
 func TestStoragePermissions(t *testing.T) {
 	s, dir := newStorage(t)
-	rec, err := s.CreateSession("", "t", "blitz")
+	rec, err := s.CreateSession("", "t", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "my password is hunter2"))
 
@@ -99,7 +99,7 @@ func TestAddMessageAppendsAndLoadRoundTrip(t *testing.T) {
 	// Negative: no active session.
 	assert.Error(t, s.AddMessage("user", "hi"), "expected error without active session")
 
-	rec, _ := s.CreateSession("", "Chat", "helios")
+	rec, _ := s.CreateSession("", "Chat", "fabricator")
 	for i := 0; i < 3; i++ {
 		require.NoError(t, s.AddMessage("user", "msg"))
 	}
@@ -116,7 +116,7 @@ func TestAddMessageAppendsAndLoadRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, loaded.Messages, 3, "unexpected loaded session %+v", loaded)
 	assert.Equal(t, 3, loaded.MessageCount, "unexpected loaded session %+v", loaded)
-	assert.Equal(t, "helios", loaded.Agent, "unexpected loaded session %+v", loaded)
+	assert.Equal(t, "fabricator", loaded.Agent, "unexpected loaded session %+v", loaded)
 	assert.Equal(t, rec.ID, s2.Active().ID, "Load should make the session active")
 
 	// Negative: unknown session.
@@ -251,9 +251,9 @@ func TestLastTurnPersistsForActiveAndOtherSessions(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewStorage(dir)
 	require.NoError(t, err)
-	a, _ := s.CreateSession("a", "A", "blitz")
+	a, _ := s.CreateSession("a", "A", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi")) // saved with its first message
-	b, _ := s.CreateSession("b", "B", "blitz")     // b is now active
+	b, _ := s.CreateSession("b", "B", "conductor") // b is now active
 
 	tp, n := s.LastTurn(a.ID)
 	require.Equal(t, "", tp, "new session has a last turn: %q %d", tp, n)
@@ -279,7 +279,7 @@ func TestLastTurnPersistsForActiveAndOtherSessions(t *testing.T) {
 
 func TestMessageKindsAndTruncate(t *testing.T) {
 	s, _ := newStorage(t)
-	rec, err := s.CreateSession("", "", "blitz")
+	rec, err := s.CreateSession("", "", "conductor")
 	require.NoError(t, err)
 	three := 3
 	for _, m := range []Message{
@@ -326,10 +326,10 @@ func TestModelPersists(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewStorage(dir)
 	require.NoError(t, err)
-	a, _ := s.CreateSession("a", "A", "blitz")
+	a, _ := s.CreateSession("a", "A", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi"))
 	require.NoError(t, s.SetModel(a.ID, "anthropic/claude-x")) // while active
-	b, _ := s.CreateSession("b", "B", "blitz")
+	b, _ := s.CreateSession("b", "B", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi"))
 	assert.Equal(t, "anthropic/claude-x", s.Model(a.ID), "read from its metadata")
 	require.NoError(t, s.SetModel(a.ID, "gemini/gemini-3-pro")) // no longer active
@@ -360,11 +360,11 @@ func TestOptimizerPersists(t *testing.T) {
 		require.NoError(t, err)
 		return o
 	}
-	a, _ := s.CreateSession("a", "A", "blitz")
+	a, _ := s.CreateSession("a", "A", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi"))
 	assert.Equal(t, optimizer.Settings{}, get(s, a.ID), "off until set")
 	require.NoError(t, s.SetOptimizer(a.ID, optimizer.Settings{Enabled: true, Mode: optimizer.ModeCoding})) // while active
-	b, _ := s.CreateSession("b", "B", "blitz")
+	b, _ := s.CreateSession("b", "B", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi"))
 	assert.Equal(t, optimizer.ModeCoding, get(s, a.ID).Mode, "read from its metadata")
 	require.NoError(t, s.SetOptimizer(a.ID, optimizer.Settings{Enabled: true, MaxToolTokens: 500})) // no longer active
@@ -397,12 +397,12 @@ func TestTiersPersists(t *testing.T) {
 		return ts
 	}
 	on, off := true, false
-	a, _ := s.CreateSession("a", "A", "blitz")
+	a, _ := s.CreateSession("a", "A", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi"))
 	assert.Equal(t, tiers.Settings{}, get(s, a.ID), "unset until configured")
 	require.NoError(t, s.SetTiers(a.ID, tiers.Settings{Enabled: &on, Lightweight: "gpt-5-mini"})) // while active
 
-	b, _ := s.CreateSession("b", "B", "blitz")
+	b, _ := s.CreateSession("b", "B", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi"))
 	assert.Equal(t, "gpt-5-mini", get(s, a.ID).Lightweight, "read from metadata")
 	require.NoError(t, s.SetTiers(a.ID, tiers.Settings{Enabled: &on, Frontier: "gpt-5.4-pro", VerifyDiff: &off})) // inactive
@@ -438,12 +438,12 @@ func TestSelfImprovePersists(t *testing.T) {
 		return si
 	}
 	on, off := true, false
-	a, _ := s.CreateSession("a", "A", "blitz")
+	a, _ := s.CreateSession("a", "A", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi"))
 	assert.Equal(t, sift.Settings{}, get(s, a.ID))
 	require.NoError(t, s.SetSelfImprove(a.ID, sift.Settings{Enabled: &on, CodingModel: "gpt-5-mini", MaxCostUSD: 3.5}))
 
-	b, _ := s.CreateSession("b", "B", "blitz")
+	b, _ := s.CreateSession("b", "B", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi"))
 	assert.Equal(t, "gpt-5-mini", get(s, a.ID).CodingModel)
 	require.NoError(t, s.SetSelfImprove(a.ID, sift.Settings{Enabled: &on, JudgeModel: "gpt-5.4", Nudge: &off, MaxCostUSD: 4.0}))
@@ -468,9 +468,9 @@ func TestUsagePersists(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewStorage(dir)
 	require.NoError(t, err)
-	a, _ := s.CreateSession("a", "A", "blitz")
+	a, _ := s.CreateSession("a", "A", "conductor")
 	require.NoError(t, s.AddMessage("user", "hi")) // saved with its first message
-	b, _ := s.CreateSession("b", "B", "blitz")     // b is now active
+	b, _ := s.CreateSession("b", "B", "conductor") // b is now active
 	_, ok := s.Usage(a.ID)
 	assert.False(t, ok, "a new session has usage")
 
@@ -506,9 +506,9 @@ func TestUsagePersists(t *testing.T) {
 func TestAppendToAnySession(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := NewStorage(dir)
-	a, _ := s.CreateSession("", "", "blitz")
+	a, _ := s.CreateSession("", "", "conductor")
 	require.NoError(t, s.AppendTo(a.ID, Message{Role: "user", Content: "first question for a"})) // saves a
-	b, _ := s.CreateSession("", "", "blitz")                                                     // b is active
+	b, _ := s.CreateSession("", "", "conductor")                                                 // b is active
 	require.NoError(t, s.AppendTo(a.ID, Message{Role: "model", Content: "an answer"}))
 	require.NoError(t, s.AppendTo(b.ID, Message{Role: "user", Content: "for b"}))
 	assert.Len(t, s.Active().Messages, 1, "the active session's messages in memory")
@@ -543,8 +543,8 @@ func TestAppendToAnySession(t *testing.T) {
 func TestNewSessionsAreSavedWithTheirFirstMessage(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := NewStorage(dir)
-	unused, _ := s.CreateSession("", "", "blitz")
-	used, _ := s.CreateSession("", "", "blitz") // the unused one is dropped
+	unused, _ := s.CreateSession("", "", "conductor")
+	used, _ := s.CreateSession("", "", "conductor") // the unused one is dropped
 	assert.Equal(t, used.ID, s.Active().ID)
 	list, _ := s.List()
 	assert.Empty(t, list, "an empty chat listed")
@@ -560,13 +560,13 @@ func TestNewSessionsAreSavedWithTheirFirstMessage(t *testing.T) {
 	assert.True(t, os.IsNotExist(err), "the unused chat was written")
 
 	// An empty chat from an earlier version: on disk, not listed.
-	old := `{"id":"session-20260101-000000-0000beef","title":"","agent":"blitz","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","message_count":0}`
+	old := `{"id":"session-20260101-000000-0000beef","title":"","agent":"conductor","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","message_count":0}`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "session-20260101-000000-0000beef.meta.json"), []byte(old), 0o600))
 	list, _ = s.List()
 	assert.Len(t, list, 1, "an old empty chat listed")
 
 	// Renaming a new chat saves it (the user named it).
-	s.CreateSession("", "", "blitz")
+	s.CreateSession("", "", "conductor")
 	require.NoError(t, s.Rename("plans"))
 	list, _ = s.List()
 	assert.Len(t, list, 1, "a renamed chat with no messages is still empty: not listed")
@@ -574,7 +574,7 @@ func TestNewSessionsAreSavedWithTheirFirstMessage(t *testing.T) {
 
 func TestRemoveEmpty(t *testing.T) {
 	meta := func(id, title string, count int) string {
-		return fmt.Sprintf(`{"id":%q,"title":%q,"agent":"blitz","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","message_count":%d}`, id, title, count)
+		return fmt.Sprintf(`{"id":%q,"title":%q,"agent":"conductor","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","message_count":%d}`, id, title, count)
 	}
 	tests := []struct {
 		name     string
@@ -622,7 +622,7 @@ func TestRemoveEmptyKeepsTheActiveSession(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewStorage(dir)
 	require.NoError(t, err)
-	rec, err := s.CreateSession("", "", "blitz")
+	rec, err := s.CreateSession("", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.SetUsage(rec.ID, api.Usage{Input: 1})) // saves its metadata, still empty
 	n, err := s.RemoveEmpty()
@@ -638,7 +638,7 @@ func TestMoveSession(t *testing.T) {
 	dir := t.TempDir()
 	a, _ := NewStorage(dir)
 	a.SetWorkspace("/work/a")
-	rec, err := a.CreateSession("", "", "blitz")
+	rec, err := a.CreateSession("", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, a.AddMessage("user", "first"))
 	require.NoError(t, a.AddMessage("model", "ok"))
@@ -674,11 +674,11 @@ func TestDelete(t *testing.T) {
 		{
 			name: "a past session",
 			setup: func(t *testing.T, s *Storage) string {
-				old, err := s.CreateSession("", "old", "blitz")
+				old, err := s.CreateSession("", "old", "conductor")
 				require.NoError(t, err)
 				require.NoError(t, s.AddMessage("user", "hi"))
 				require.NoError(t, os.WriteFile(s.path(old.ID, eventsSuffix), []byte("{}\n"), 0o600))
-				_, err = s.CreateSession("", "", "blitz")
+				_, err = s.CreateSession("", "", "conductor")
 				require.NoError(t, err)
 				return old.ID
 			},
@@ -686,7 +686,7 @@ func TestDelete(t *testing.T) {
 		{
 			name: "a snapshot",
 			setup: func(t *testing.T, s *Storage) string {
-				_, err := s.CreateSession("", "", "blitz")
+				_, err := s.CreateSession("", "", "conductor")
 				require.NoError(t, err)
 				require.NoError(t, s.AddMessage("user", "hi"))
 				snap, err := s.Snapshot(s.Active().ID, "keep", false)
@@ -705,7 +705,7 @@ func TestDelete(t *testing.T) {
 		{
 			name: "the active session",
 			setup: func(t *testing.T, s *Storage) string {
-				rec, err := s.CreateSession("", "", "blitz")
+				rec, err := s.CreateSession("", "", "conductor")
 				require.NoError(t, err)
 				require.NoError(t, s.AddMessage("user", "hi"))
 				return rec.ID
@@ -717,7 +717,7 @@ func TestDelete(t *testing.T) {
 			setup: func(t *testing.T, s *Storage) string {
 				other, err := NewStorage(s.dir)
 				require.NoError(t, err)
-				rec, err := other.CreateSession("", "", "blitz")
+				rec, err := other.CreateSession("", "", "conductor")
 				require.NoError(t, err)
 				require.NoError(t, other.AddMessage("user", "hi"))
 				t.Cleanup(func() { other.setActiveLocked(nil) })
@@ -772,34 +772,34 @@ func TestListWorkspaceAggregatesWorktrees(t *testing.T) {
 
 	// 1. Main checkout session.
 	s.SetWorkspace(repo)
-	mainRec, err := s.CreateSession("session-main", "", "blitz")
+	mainRec, err := s.CreateSession("session-main", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "main prompt"))
 
 	// 2. Worktree session whose Workspace and WorktreePath are under <repo>/.blitz/worktrees/wt-1.
 	s.SetWorkspace(wt1)
-	wt1Rec, err := s.CreateSession("session-wt1", "", "blitz")
+	wt1Rec, err := s.CreateSession("session-wt1", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.SetWorktree(wt1Rec.ID, "wt-1", wt1, "blitz/wt-1"))
 	require.NoError(t, s.AddMessage("user", "wt1 prompt"))
 
 	// 3. Session with only WorktreePath under <repo>/.blitz/worktrees/wt-2.
 	s.SetWorkspace(filepath.Join(dir, "elsewhere"))
-	wt2Rec, err := s.CreateSession("session-wt2", "", "blitz")
+	wt2Rec, err := s.CreateSession("session-wt2", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "wt2 prompt"))
 	require.NoError(t, s.SetWorktree(wt2Rec.ID, "wt-2", wt2, "blitz/wt-2"))
 
 	// 4. Sibling repository worktree session (must NOT appear under repo).
 	s.SetWorkspace(otherWT)
-	otherRec, err := s.CreateSession("session-other", "", "blitz")
+	otherRec, err := s.CreateSession("session-other", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.SetWorktree(otherRec.ID, "wt-other", otherWT, "blitz/wt-other"))
 	require.NoError(t, s.AddMessage("user", "other repo prompt"))
 
 	// 5. Legacy unscoped session.
 	s.SetWorkspace("")
-	legacyRec, err := s.CreateSession("session-legacy", "", "blitz")
+	legacyRec, err := s.CreateSession("session-legacy", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "legacy prompt"))
 
@@ -850,7 +850,7 @@ func TestSetWorktree(t *testing.T) {
 	assert.Error(t, s.SetWorktree("session-missing", "wt", "/p", "blitz/wt"))
 
 	// Saved session modified from another storage instance while not active.
-	rec, err := s.CreateSession("session-saved", "", "blitz")
+	rec, err := s.CreateSession("session-saved", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "hello"))
 	s.Release()
@@ -892,7 +892,7 @@ func TestSetLifecycleAndSnoozeAutoWake(t *testing.T) {
 	assert.ErrorIs(t, err, api.ErrSessionNotFound)
 
 	// Create and save a session.
-	rec, err := s.CreateSession("session-life", "", "blitz")
+	rec, err := s.CreateSession("session-life", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "track lifecycle"))
 
@@ -996,7 +996,7 @@ func TestStorageUncoveredBranches(t *testing.T) {
 		s, err := NewStorage(t.TempDir())
 		require.NoError(t, err)
 		t.Cleanup(func() { s.Release() })
-		rec, err := s.CreateSession("snooze-wake", "", "blitz")
+		rec, err := s.CreateSession("snooze-wake", "", "conductor")
 		require.NoError(t, err)
 		require.NoError(t, s.AddMessage("user", "hello"))
 
@@ -1020,7 +1020,7 @@ func TestStorageUncoveredBranches(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { s.Release() })
 
-		rec1, err := s.CreateSession("pr-1", "", "blitz")
+		rec1, err := s.CreateSession("pr-1", "", "conductor")
 		require.NoError(t, err)
 		require.NoError(t, s.AddMessage("user", "first"))
 
@@ -1035,7 +1035,7 @@ func TestStorageUncoveredBranches(t *testing.T) {
 		assert.True(t, watch)
 
 		// Create a second session so rec1 is no longer active.
-		_, err = s.CreateSession("pr-2", "", "blitz")
+		_, err = s.CreateSession("pr-2", "", "conductor")
 		require.NoError(t, err)
 		require.NoError(t, s.AddMessage("user", "second"))
 
@@ -1066,10 +1066,10 @@ func TestStorageUncoveredBranches(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { s.Release() })
 
-		rec1, err := s.CreateSession("s-1", "", "blitz")
+		rec1, err := s.CreateSession("s-1", "", "conductor")
 		require.NoError(t, err)
 		require.NoError(t, s.AddMessage("user", "one"))
-		_, err = s.CreateSession("s-2", "", "blitz")
+		_, err = s.CreateSession("s-2", "", "conductor")
 		require.NoError(t, err)
 		require.NoError(t, s.AddMessage("user", "two"))
 
@@ -1108,7 +1108,7 @@ func TestUnsavedWorktreeSessionPersistedAndListed(t *testing.T) {
 	wt1 := filepath.Join(repo, ".blitz", "worktrees", "wt-empty")
 	s.SetWorkspace(wt1)
 
-	rec, err := s.CreateSession("session-wt-empty", "", "blitz")
+	rec, err := s.CreateSession("session-wt-empty", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.SetWorktree(rec.ID, "wt-empty", wt1, "blitz/wt-empty"))
 
@@ -1126,7 +1126,7 @@ func TestUnsavedWorktreeSessionPersistedAndListed(t *testing.T) {
 	assert.Equal(t, "wt-empty", activeLoaded.Worktree)
 
 	// RemoveEmpty preserves active worktree sessions even when another session is active.
-	_, err = s.CreateSession("session-other", "", "blitz")
+	_, err = s.CreateSession("session-other", "", "conductor")
 	require.NoError(t, err)
 	removed, err := s.RemoveEmpty()
 	require.NoError(t, err)
@@ -1153,7 +1153,7 @@ func TestStorageHasReadOnly(t *testing.T) {
 	t.Cleanup(func() { s.Release() })
 
 	// 1. Saved session on disk.
-	saved, err := s.CreateSession("session-saved", "", "blitz")
+	saved, err := s.CreateSession("session-saved", "", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "hello"))
 
@@ -1162,14 +1162,14 @@ func TestStorageHasReadOnly(t *testing.T) {
 	require.NoError(t, os.WriteFile(s.path(legacyID, legacySuffix), []byte(`{"id":"session-legacy-has","messages":[]}`), filePerm))
 
 	// 3. Brand-new unsaved active session.
-	unsaved, err := s.CreateSession("session-unsaved", "", "blitz")
+	unsaved, err := s.CreateSession("session-unsaved", "", "conductor")
 	require.NoError(t, err)
 
 	// 4. Session active in another storage instance sharing the same directory.
 	other, err := NewStorage(dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { other.Release() })
-	otherUnsaved, err := other.CreateSession("session-other-unsaved", "", "blitz")
+	otherUnsaved, err := other.CreateSession("session-other-unsaved", "", "conductor")
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -1200,7 +1200,7 @@ func TestRecordSkillUsage(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { s.Release() })
 
-	a, err := s.CreateSession("skill-a", "Skills test", "blitz")
+	a, err := s.CreateSession("skill-a", "Skills test", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "hello"))
 
@@ -1221,7 +1221,7 @@ func TestRecordSkillUsage(t *testing.T) {
 	assert.Equal(t, 1, s.Active().Skills[0].Activations)
 
 	// Switch active session so a is now inactive, then update a on disk.
-	_, err = s.CreateSession("skill-b", "Other", "blitz")
+	_, err = s.CreateSession("skill-b", "Other", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "other"))
 	require.NoError(t, s.RecordSkillUsage(a.ID, SkillUsageDelta{Name: "go", Type: 2, AppliedType: 2, RefsRead: 1}))

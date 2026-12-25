@@ -99,6 +99,12 @@ func TestImportGemini(t *testing.T) {
 	}
 	_, err = ImportGemini(t.TempDir(), filepath.Join(t.TempDir(), "x"))
 	assert.ErrorContains(t, err, "not a Gemini CLI extension")
+
+	bareSrc := files(t, t.TempDir(), map[string]string{"gemini-extension.json": `{"name": "bare-gemini"}`})
+	bareOut := filepath.Join(t.TempDir(), "bare-gemini")
+	_, err = ImportGemini(bareSrc, bareOut)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(bareOut, MCPFile))
 }
 
 func TestToolMatches(t *testing.T) {
@@ -205,6 +211,7 @@ func TestImportClaudeUnreadable(t *testing.T) {
 func TestRootVarsMap(t *testing.T) {
 	assert.Nil(t, rootVarsMap(nil))
 	assert.Equal(t, map[string]string{"A": RootVar + "/x"}, rootVarsMap(map[string]string{"A": "${CLAUDE_PLUGIN_ROOT}/x"}))
+	assert.Nil(t, extractAgentTools(42))
 }
 
 // A scoped tool isn't widened to the whole tool.

@@ -65,6 +65,25 @@ export interface Column {
   title: string;
 }
 
+function StackedColumn({ column, index, step, scale, height }: { column: Column; index: number; step: number; scale: number; height: number }) {
+  let y = height;
+  const segments = column.parts.flatMap((part, idx) => {
+    const h = part.value * scale;
+    y -= h;
+    return h > 0 ? [{ key: `${part.tone}-${idx}`, tone: part.tone, y, h }] : [];
+  });
+  const x = index * step + step * 0.15;
+  const width = step * 0.7;
+  return (
+    <g>
+      <title>{column.title}</title>
+      {segments.map((s) => (
+        <rect key={s.key} className={`chart-part ${s.tone}`} x={x} y={s.y} width={width} height={s.h} rx="1.5" />
+      ))}
+    </g>
+  );
+}
+
 /** Stacked columns (one per day) with a line over them on its own scale. */
 export function Columns({ columns, label, height = 120 }: { columns: Column[]; label: string; height?: number }) {
   const width = 600;
@@ -77,19 +96,9 @@ export function Columns({ columns, label, height = 120 }: { columns: Column[]; l
   return (
     <svg className="chart-columns" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={label}>
       <line className="chart-axis" x1="0" y1={height - 0.5} x2={width} y2={height - 0.5} />
-      {columns.map((c, i) => {
-        let y = height;
-        return (
-          <g key={c.key}>
-            <title>{c.title}</title>
-            {c.parts.map((p, j) => {
-              const h = p.value * g.columnScale;
-              y -= h;
-              return h > 0 ? <rect key={j} className={`chart-part ${p.tone}`} x={i * g.step + g.step * 0.15} y={y} width={g.step * 0.7} height={h} rx="1.5" /> : null;
-            })}
-          </g>
-        );
-      })}
+      {columns.map((c, i) => (
+        <StackedColumn key={c.key} column={c} index={i} step={g.step} scale={g.columnScale} height={height} />
+      ))}
       {g.line && <polyline className="chart-line" points={g.line} vectorEffect="non-scaling-stroke" />}
     </svg>
   );

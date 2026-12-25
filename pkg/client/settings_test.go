@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/retail-cortex/blitz/pkg/engine"
 	"github.com/retail-cortex/blitz/pkg/service/servicetest"
 	"github.com/retail-cortex/blitz/pkg/socket"
+	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -138,4 +140,65 @@ esac
 	assert.Error(t, err)
 	_, err = c.SignOut(ctx, "", "aws", "bad profile!")
 	assert.Error(t, err)
+}
+
+type fakeConfigModelsHandler struct {
+	pb.UnimplementedConfigServiceHandler
+}
+
+func (fakeConfigModelsHandler) ListModels(_ context.Context, _ *connect.Request[pb.ListModelsRequest]) (*connect.Response[pb.ListModelsResponse], error) {
+	return connect.NewResponse(&pb.ListModelsResponse{
+		DefaultProvider: "openai",
+		Providers: []*pb.ProviderModels{{
+			Provider: "openai",
+			Models: []*pb.ListedModel{
+				{
+					Id:               "gpt-4o",
+					HasPrice:         true,
+					InputPerMtok:     2.5,
+					OutputPerMtok:    10.0,
+					DeprecationDate:  "2027-01-14",
+					ReplacementModel: "gpt-6-luna",
+				},
+				{
+					Id: "gpt-5.4",
+				},
+			},
+		}},
+	}), nil
+}
+
+func TestListModelsPropagatesDeprecations(t *testing.T) {
+	mux := http.NewServeMux()
+	cPath, cHandler := pb.NewConfigServiceHandler(fakeConfigModelsHandler{})
+	mux.Handle(cPath, cHandler)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+
+	settings := AttachSettingsHTTP(http.DefaultClient, srv.URL)
+	pms, err := settings.ListChatModels(ctx, "", "openai")
+	require.NoError(t, err)
+	require.Len(t, pms, 1)
+	byID := map[string]ListedModel{}
+	for _, m := range pms[0].Models {
+		byID[m.ID] = m
+	}
+	assert.Equal(t, "2027-01-14", byID["gpt-4o"].DeprecationDate)
+	assert.Equal(t, "gpt-6-luna", byID["gpt-4o"].ReplacementModel)
+	assert.Empty(t, byID["gpt-5.4"].DeprecationDate)
+
+	remote := &Remote{dir: t.TempDir(), config: pb.NewConfigServiceClient(http.DefaultClient, srv.URL)}
+	ml, err := remote.ListModels(ctx, true)
+	require.NoError(t, err)
+	require.Len(t, ml.Providers, 1)
+	remByID := map[string]string{}
+	remRepl := map[string]string{}
+	for _, m := range ml.Providers[0].Models {
+		remByID[m.ID] = m.DeprecationDate
+		remRepl[m.ID] = m.ReplacementModel
+	}
+	assert.Equal(t, "2027-01-14", remByID["gpt-4o"])
+	assert.Equal(t, "gpt-6-luna", remRepl["gpt-4o"])
+	assert.Empty(t, remByID["gpt-5.4"])
 }

@@ -137,8 +137,9 @@ func TestReflectCommand(t *testing.T) {
 	_, err = w.Run(ctx, s.ID, api.Turn{Text: "/reflect 7", Command: true}, ignore)
 	require.NoError(t, err)
 	reflect := llm.Requests[2]
-	assert.Contains(t, systemText(reflect.Config), "You are Harness Reflect", "the command's agent, though Blitz answered before")
+	assert.Contains(t, userTextAt(reflect.Contents), "Harness Maintain", "the command injects the harness-maintain skill")
 	assert.Contains(t, userTextAt(reflect.Contents), "Reflect on this workspace's runs")
+	assert.Contains(t, userTextAt(reflect.Contents), "references/reflect.md")
 	assert.Contains(t, userTextAt(reflect.Contents), "Evidence since: 7")
 	evidence := functionResponseText(llm.Requests[3].Contents, "harness_evidence")
 	assert.Contains(t, evidence, "tool_failed read_file `missing.txt`", "the evidence reaches the reflector")
@@ -367,9 +368,10 @@ func TestScheduledReflect(t *testing.T) {
 
 	require.NoError(t, w.ScheduledReflect(context.Background()))
 	require.Len(t, llm.Requests, 4)
-	assert.Contains(t, systemText(llm.Requests[0].Config), "You are Harness Reflect")
 	assert.Contains(t, userTextAt(llm.Requests[0].Contents), "running unattended")
+	assert.Contains(t, userTextAt(llm.Requests[0].Contents), "# Harness Reflect")
 	assert.Contains(t, declaredTools(llm.Requests[0]), "harness_propose")
+	assert.NotContains(t, scheduledReflectTools, "run_shell_command")
 	assert.Contains(t, functionResponseText(llm.Requests[2].Contents, "create_file"), "a scheduled reflection", "a read-only turn: nothing in the workspace changes")
 	st := w.harnessState()
 	assert.Len(t, st.Proposals, 2)

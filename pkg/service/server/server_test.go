@@ -90,10 +90,10 @@ func TestWorkspaceOperationsOverTheAPI(t *testing.T) {
 	require.NoError(t, err)
 	i := slices.IndexFunc(agents.Msg.Agents, func(a *pb.AgentInfo) bool { return a.Active })
 	assert.GreaterOrEqual(t, i, 0, "agents %v", agents.Msg.Agents)
-	assert.Equal(t, "blitz", agents.Msg.Agents[i].Name, "agents %v", agents.Msg.Agents)
-	_, setErr := c.workspaces.SetAgent(ctx, connect.NewRequest(&pb.SetAgentRequest{Workspace: dir, Name: "qa"}))
+	assert.Equal(t, "conductor", agents.Msg.Agents[i].Name, "agents %v", agents.Msg.Agents)
+	_, setErr := c.workspaces.SetAgent(ctx, connect.NewRequest(&pb.SetAgentRequest{Workspace: dir, Name: "sentinel"}))
 	require.NoError(t, setErr)
-	pin, err := c.workspaces.PinModel(ctx, connect.NewRequest(&pb.PinModelRequest{Workspace: dir, Agent: "qa", Ref: "anthropic/claude-haiku-4-5"}))
+	pin, err := c.workspaces.PinModel(ctx, connect.NewRequest(&pb.PinModelRequest{Workspace: dir, Agent: "sentinel", Ref: "anthropic/claude-haiku-4-5"}))
 	require.NoError(t, err, "pin %v", pin)
 	require.Equal(t, "claude-haiku-4-5", pin.Msg.Model, "pin %v %v", pin, err)
 	require.Equal(t, "", pin.Msg.Saved.Error, "pin %v %v", pin, err)
@@ -117,7 +117,7 @@ func TestWorkspaceOperationsOverTheAPI(t *testing.T) {
 
 	tools, err := c.workspaces.ListTools(ctx, connect.NewRequest(&pb.ListToolsRequest{Workspace: dir}))
 	assert.NoError(t, err, "tools %v", tools)
-	assert.Equal(t, "qa", tools.Msg.Agent, "tools %v %v", tools, err)
+	assert.Equal(t, "sentinel", tools.Msg.Agent, "tools %v %v", tools, err)
 	assert.NotEqual(t, 0, len(tools.Msg.Tools), "tools %v %v", tools, err)
 }
 

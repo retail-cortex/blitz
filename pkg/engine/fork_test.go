@@ -69,7 +69,7 @@ func TestForkSession(t *testing.T) {
 
 // /export writes prompts, answers and tool calls, secrets masked.
 func TestExportSession(t *testing.T) {
-	const secret = "sk-secret-0123456789abcdef"
+	const secret = "sk-secret-0123456789abcdef" // blitz:allow-secret
 	w, _ := openTestWith(t, func(c *config.Config) { c.LLM.OpenAI.APIKey = secret },
 		toolCall("list_files", map[string]any{"path": "."}), text("Nothing there; the key "+secret+" is safe."))
 	ctx := context.Background()
@@ -81,7 +81,7 @@ func TestExportSession(t *testing.T) {
 
 	md, err := w.ExportSession("")
 	require.NoError(t, err)
-	for _, want := range []string{"# Look around", "## You", "what's here?", "- `list_files` {\"path\":\".\"}", "  - → ", "## blitz", "Nothing there"} {
+	for _, want := range []string{"# Look around", "## You", "what's here?", "- `list_files` {\"path\":\".\"}", "  - → ", "## conductor", "Nothing there"} {
 		assert.Contains(t, md, want)
 	}
 	assert.NotContains(t, md, secret)

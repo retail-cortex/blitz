@@ -246,10 +246,10 @@ func TestSubagentUsesModelSettings(t *testing.T) {
 		cfg: func(c *config.Config) {
 			c.ModelSettings = map[string]config.ModelSettings{"claude-haiku-4-5": {Temperature: ptr(0.3)}}
 		},
-		opts: []Option{WithAgentModel("qa", withModelSettings(sub, "anthropic"))},
+		opts: []Option{WithAgentModel("sentinel", withModelSettings(sub, "anthropic"))},
 	})
 	// Called directly, as a hook would, without a run context.
-	_, err := f.eng.InvokeSubagent(context.Background(), "qa", "review")
+	_, err := f.eng.InvokeSubagent(context.Background(), "sentinel", "review")
 	require.NoError(t, err)
 	got := sub.last(t)
 	require.NotNil(t, got.Temperature, "sub-agent temperature %v", got.Temperature)
@@ -388,7 +388,7 @@ func TestAgentModelSettingsWin(t *testing.T) {
 	assert.Equal(t, float32(0.2), *got.Temperature)
 	assert.Equal(t, genai.ThinkingLevelMinimal, got.ThinkingConfig.ThinkingLevel, "the agent's effort over the session's")
 
-	require.NoError(t, f.eng.SetActiveAgent(context.Background(), "blitz"))
+	require.NoError(t, f.eng.SetActiveAgent(context.Background(), "conductor"))
 	_, err = collect(t, f.eng, "s", "hi")
 	require.NoError(t, err)
 	got = main.last(t)

@@ -181,7 +181,7 @@ func TestReadFileRepeats(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "f.txt"), "one\ntwo\n")
 			writeFile(t, filepath.Join(dir, "long.txt"), long.String())
 			rt := toolOf(t)(NewReadFileTool(ws))
-			a := newReader(t, ws, rt, "s/1", "coder")
+			a := newReader(t, ws, rt, "s/1", "architect")
 			b := newReader(t, ws, rt, "s/1", "reviewer")
 			out := tc.steps(t, a, b, dir)
 			require.Empty(t, errOf(out))
@@ -202,27 +202,27 @@ func TestReadKey(t *testing.T) {
 	assert.False(t, ok, "a call outside a conversation has no key")
 	_, ok = ReadKey(nil)
 	assert.False(t, ok)
-	ic := conversationIC{mockIC: &mockIC{ctx: context.Background()}, sess: stubSession{id: "s/1"}, agent: namedAgent{name: "coder"}}
+	ic := conversationIC{mockIC: &mockIC{ctx: context.Background()}, sess: stubSession{id: "s/1"}, agent: namedAgent{name: "architect"}}
 	key, ok := ReadKey(agent.NewToolContext(ic, "c", &session.EventActions{}, nil))
 	assert.True(t, ok)
-	assert.Equal(t, "s/1\x00\x00coder", key)
+	assert.Equal(t, "s/1\x00\x00architect", key)
 }
 
 func TestReadLogForgetsTheOldest(t *testing.T) {
 	var l ReadLog
 	result := []*genai.Content{{Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{Name: "read_file", Response: map[string]any{"digest": "d", "lines": "1-2"}}}}}}
 	ctxOf := func(sess string) agent.Context {
-		return agent.NewCallbackContext(conversationIC{mockIC: &mockIC{ctx: context.Background()}, sess: stubSession{id: sess}, agent: namedAgent{name: "coder"}}, &session.EventActions{})
+		return agent.NewCallbackContext(conversationIC{mockIC: &mockIC{ctx: context.Background()}, sess: stubSession{id: sess}, agent: namedAgent{name: "architect"}}, &session.EventActions{})
 	}
 	for i := range maxReadLogAgents + 1 {
 		l.Shown(ctxOf(fmt.Sprint(i)), result)
 	}
 	assert.Len(t, l.agents, maxReadLogAgents)
-	assert.NotContains(t, l.agents, "0\x00\x00coder")
+	assert.NotContains(t, l.agents, "0\x00\x00architect")
 	l.Shown(ctxOf("x"), nil) // nothing read: nothing kept
-	assert.NotContains(t, l.agents, "x\x00\x00coder")
+	assert.NotContains(t, l.agents, "x\x00\x00architect")
 	l.Shown(ctxOf("1"), nil) // the summary took them: none shown
-	assert.Empty(t, l.agents["1\x00\x00coder"])
+	assert.Empty(t, l.agents["1\x00\x00architect"])
 
 	var none *ReadLog
 	none.Shown(nil, nil)
@@ -258,12 +258,12 @@ func TestHandedRead(t *testing.T) {
 		name, text string
 		want       map[string]any
 	}{
-		{"a read handed over", "[coder] `read_file` tool returned result: {\"digest\":\"d\",\"lines\":\"1-2\"}", map[string]any{"digest": "d", "lines": "1-2"}},
-		{"a list_files handed over", "[coder] `list_files` tool returned result: {\"digest\":\"list:d\"}", map[string]any{"digest": "list:d"}},
-		{"a glob handed over", "[coder] `glob` tool returned result: {\"digest\":\"glob:d\"}", map[string]any{"digest": "glob:d"}},
-		{"another tool", "[coder] `grep` tool returned result: {\"digest\":\"d\"}", nil},
+		{"a read handed over", "[architect] `read_file` tool returned result: {\"digest\":\"d\",\"lines\":\"1-2\"}", map[string]any{"digest": "d", "lines": "1-2"}},
+		{"a list_files handed over", "[architect] `list_files` tool returned result: {\"digest\":\"list:d\"}", map[string]any{"digest": "list:d"}},
+		{"a glob handed over", "[architect] `glob` tool returned result: {\"digest\":\"glob:d\"}", map[string]any{"digest": "glob:d"}},
+		{"another tool", "[architect] `grep` tool returned result: {\"digest\":\"d\"}", nil},
 		{"words that only quote it", "I saw `read_file` tool returned result: {}", nil},
-		{"a result that isn't JSON", "[coder] `read_file` tool returned result: {cut", nil},
+		{"a result that isn't JSON", "[architect] `read_file` tool returned result: {cut", nil},
 		{"plain text", "For context:", nil},
 	}
 	for _, tc := range tests {
@@ -281,7 +281,7 @@ func TestListFilesAndGlobRepeats(t *testing.T) {
 
 	listTool := toolOf(t)(NewListFilesTool(ws))
 	globTool := toolOf(t)(NewGlobTool(ws))
-	ic := conversationIC{mockIC: &mockIC{ctx: context.Background()}, sess: stubSession{id: "s/list"}, agent: namedAgent{name: "coder"}}
+	ic := conversationIC{mockIC: &mockIC{ctx: context.Background()}, sess: stubSession{id: "s/list"}, agent: namedAgent{name: "architect"}}
 
 	var sent []*genai.Content
 	call := func(name string, rt runnerTool, args map[string]any) map[string]any {
@@ -369,7 +369,7 @@ func TestReadFileLineCappedReadLog(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(dir, "big.txt"), big.String())
 	rt := toolOf(t)(NewReadFileTool(ws))
-	a := newReader(t, ws, rt, "s/big", "coder")
+	a := newReader(t, ws, rt, "s/big", "architect")
 
 	// First unranged read returns lines 1-500 with digest and truncated=true.
 	first := a.read(map[string]any{"path": "big.txt"})

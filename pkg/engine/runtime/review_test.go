@@ -286,7 +286,7 @@ func TestReviewSeesAnswers(t *testing.T) {
 		e.LLMResponse.Content = &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{part}}
 		require.NoError(t, f.eng.sessions.AppendEvent(context.Background(), got.Session, e))
 	}
-	add("q", "blitz", &genai.Part{FunctionCall: &genai.FunctionCall{Name: "ask_user_question", Args: map[string]any{"question": "Which fixes should I apply?", "multi_select": true, "options": []any{"Add .agents/scratch/ to .gitignore", "chmod +x the scripts"}}}})
+	add("q", "conductor", &genai.Part{FunctionCall: &genai.FunctionCall{Name: "ask_user_question", Args: map[string]any{"question": "Which fixes should I apply?", "multi_select": true, "options": []any{"Add .agents/scratch/ to .gitignore", "chmod +x the scripts"}}}})
 	add("a", "user", &genai.Part{FunctionResponse: &genai.FunctionResponse{Name: "ask_user_question", Response: map[string]any{"answer": "Add .agents/scratch/ to .gitignore, chmod +x the scripts", "selected": []any{"Add .agents/scratch/ to .gitignore", "chmod +x the scripts"}}}})
 	add("p", "user", &genai.Part{FunctionResponse: &genai.FunctionResponse{Name: "exit_plan_mode", Response: map[string]any{"approved": true}}})
 	add("x", "user", &genai.Part{FunctionResponse: &genai.FunctionResponse{Name: "read_file", Response: map[string]any{"content": "secret stuff"}}})

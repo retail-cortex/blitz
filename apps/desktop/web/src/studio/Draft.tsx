@@ -8,7 +8,7 @@ import { mdiCreationOutline } from "@mdi/js";
 import { workspaces } from "../api";
 import { message } from "../errors";
 import { t } from "../i18n";
-import { Button, Dialog } from "@blitz/webui";
+import { Button, Dialog, Icon } from "@blitz/webui";
 
 /** What a draft is of (spec_040_studio STU-05). */
 type DraftKind = "agent" | "skill" | "script" | "rule" | "guardrail" | "eval" | "workflow_step" | "form" | "spec";
@@ -30,6 +30,7 @@ export function DraftButton({
   disabled,
   request: preset,
   label,
+  entry,
 }: {
   workspace: string;
   kind: DraftKind;
@@ -43,6 +44,8 @@ export function DraftButton({
   request?: string;
   /** The button's text, in place of Draft or Redraft. */
   label?: string;
+  /** Render as a top-of-form compose-style entry row instead of a small button. */
+  entry?: { title: string; subtitle: string };
 }) {
   const [open, setOpen] = useState(false);
   const [request, setRequest] = useState(preset ?? "");
@@ -67,20 +70,27 @@ export function DraftButton({
       setBusy(false);
     }
   };
+  const trigger = () => {
+    if (preset !== undefined) setRequest(preset);
+    setOpen(true);
+  };
   return (
     <>
-      <Button
-        small
-        icon={mdiCreationOutline}
-        disabled={disabled}
-        onClick={() => {
-          if (preset !== undefined) setRequest(preset);
-          setOpen(true);
-        }}
-        title={t("desktop.draft.hint")}
-      >
-        {label ?? t(current.trim() ? "desktop.draft.redraft" : "desktop.draft.draft")}
-      </Button>
+      {entry ? (
+        <div className="list">
+          <button type="button" className="list-item compose-entry" disabled={disabled} onClick={trigger} title={t("desktop.draft.hint")}>
+            <Icon path={mdiCreationOutline} />
+            <span className="lines">
+              <span className="ellipsis">{entry.title}</span>
+              <small className="ellipsis">{entry.subtitle}</small>
+            </span>
+          </button>
+        </div>
+      ) : (
+        <Button small icon={mdiCreationOutline} disabled={disabled} onClick={trigger} title={t("desktop.draft.hint")}>
+          {label ?? t(current.trim() ? "desktop.draft.redraft" : "desktop.draft.draft")}
+        </Button>
+      )}
       {open && (
         <Dialog
           title={t("desktop.draft.title")}

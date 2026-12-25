@@ -189,6 +189,26 @@ export async function stopSiftRun(workspace: string, runId: string): Promise<Sel
   return r.run;
 }
 
+/** Deletes a SIFT run (stopping it first when force=true) and removes it from the workspace store. */
+export async function deleteSiftRun(workspace: string, runId: string, force = false): Promise<{ stopped: boolean }> {
+  const r = await workspaces.deleteSelfImproveRun({ workspace, runId, force });
+  const slot = slotFor(workspace);
+  const ctl = slot.watchers.get(runId);
+  if (ctl) {
+    ctl.abort();
+    slot.watchers.delete(runId);
+  }
+  const nextEvents = { ...slot.state.events };
+  delete nextEvents[runId];
+  slot.state = {
+    runs: slot.state.runs.filter((x) => x.runId !== runId),
+    loaded: true,
+    events: nextEvents,
+  };
+  emit(slot);
+  return { stopped: Boolean(r.stopped) };
+}
+
 /** Subscribes to terminal SIFT run events (completed, budget_reached, stopped, failed; Implements: SIFTU-06). */
 export function onSiftRunEnded(fn: SiftRunEndedListener): () => void {
   endedListeners.add(fn);
@@ -212,6 +232,7 @@ export function useSiftRuns(workspace: string): SiftRunsState & {
   refresh: () => Promise<SelfImproveRun[]>;
   start: (params: Omit<StartSiftParams, "workspace">) => Promise<SelfImproveRun | undefined>;
   stop: (runId: string) => Promise<SelfImproveRun | undefined>;
+  remove: (runId: string, force?: boolean) => Promise<{ stopped: boolean }>;
   watch: (runId: string) => void;
 } {
   const subscribe = useCallback(
@@ -242,6 +263,7 @@ export function useSiftRuns(workspace: string): SiftRunsState & {
     refresh: () => refreshSiftRuns(workspace),
     start: (params) => startSiftRun({ ...params, workspace }),
     stop: (runId) => stopSiftRun(workspace, runId),
+    remove: (runId, force = false) => deleteSiftRun(workspace, runId, force),
     watch: (runId) => watchSiftRun(workspace, runId),
   };
 }

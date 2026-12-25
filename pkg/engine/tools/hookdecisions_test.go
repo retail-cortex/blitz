@@ -136,7 +136,7 @@ func TestHookIf(t *testing.T) {
 		{"web(*.example.com)", "web_fetch", map[string]any{"url": "https://api.example.com/v1"}, true},
 		{"web(*.example.com)", "browser", map[string]any{"action": "read"}, false},
 		{"skill(pdf)", "activate_skill", map[string]any{"skill_name": "pdf"}, true},
-		{"agent(qa)", "invoke_agent", map[string]any{"agent_name": "qa"}, true},
+		{"agent(sentinel)", "invoke_agent", map[string]any{"agent_name": "sentinel"}, true},
 		{"web_search", "web_search", nil, true},
 		{"shell(echo *)", "run_shell_command", map[string]any{"command": "echo 'unterminated"}, true}, // can't be ruled out
 	}

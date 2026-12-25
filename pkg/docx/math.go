@@ -25,78 +25,6 @@ func omml(latex string) string {
 	return p.expr(nil, mathStyle{})
 }
 
-type tokKind int
-
-const (
-	tChar  tokKind = iota // a letter, a symbol
-	tNum                  // digits and a decimal point
-	tCmd                  // \name, or \ and one other character
-	tOpen                 // {
-	tClose                // }
-	tSup                  // ^
-	tSub                  // _
-	tAmp                  // &
-	tRow                  // \\
-	tSpace                // white space (kept only in \text)
-)
-
-type token struct {
-	kind tokKind
-	s    string
-}
-
-func tokenize(s string) []token {
-	var out []token
-	r := []rune(s)
-	for i := 0; i < len(r); i++ {
-		c := r[i]
-		switch {
-		case c == '\\':
-			if i+1 >= len(r) {
-				out = append(out, token{tChar, "\\"})
-				continue
-			}
-			if r[i+1] == '\\' {
-				out = append(out, token{tRow, ""})
-				i++
-				continue
-			}
-			j := i + 1
-			if unicode.IsLetter(r[j]) {
-				for j < len(r) && unicode.IsLetter(r[j]) {
-					j++
-				}
-			} else {
-				j++
-			}
-			out = append(out, token{tCmd, string(r[i+1 : j])})
-			i = j - 1
-		case c == '{':
-			out = append(out, token{tOpen, "{"})
-		case c == '}':
-			out = append(out, token{tClose, "}"})
-		case c == '^':
-			out = append(out, token{tSup, "^"})
-		case c == '_':
-			out = append(out, token{tSub, "_"})
-		case c == '&':
-			out = append(out, token{tAmp, "&"})
-		case unicode.IsSpace(c):
-			out = append(out, token{tSpace, " "})
-		case unicode.IsDigit(c):
-			j := i
-			for j < len(r) && (unicode.IsDigit(r[j]) || r[j] == '.' && j+1 < len(r) && unicode.IsDigit(r[j+1])) {
-				j++
-			}
-			out = append(out, token{tNum, string(r[i:j])})
-			i = j - 1
-		default:
-			out = append(out, token{tChar, string(c)})
-		}
-	}
-	return out
-}
-
 // mathStyle is how a run is set: plain (upright), bold, a script.
 type mathStyle struct {
 	sty  string // "p", "b", "i", "bi" or "" (Word's default: italic letters)
@@ -304,59 +232,79 @@ func (p *mathParser) atom(st mathStyle) string {
 }
 
 func (p *mathParser) command(name string, st mathStyle) string {
+	if out, ok := p.structCommand(name, st); ok {
+		return out
+	}
+	if out, ok := p.textOrMetaCommand(name); ok {
+		return out
+	}
+	return p.lookupCommand(name, st)
+}
+
+func (p *mathParser) structCommand(name string, st mathStyle) (string, bool) {
 	switch name {
 	case "frac", "dfrac", "tfrac", "cfrac":
 		num, den := p.arg(st), p.arg(st)
-		return "<m:f><m:num>" + num + "</m:num><m:den>" + den + "</m:den></m:f>"
+		return "<m:f><m:num>" + num + "</m:num><m:den>" + den + "</m:den></m:f>", true
 	case "binom", "dbinom", "tbinom":
 		num, den := p.arg(st), p.arg(st)
-		return delimited("(", ")", `<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num>`+num+"</m:num><m:den>"+den+"</m:den></m:f>")
+		return delimited("(", ")", `<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num>`+num+"</m:num><m:den>"+den+"</m:den></m:f>"), true
 	case "sqrt":
-		deg := ""
-		p.skipSpace()
-		if t, ok := p.peek(); ok && t.kind == tChar && t.s == "[" {
-			p.i++
-			deg = p.expr(func(t token) bool { return t.kind == tChar && t.s == "]" }, st)
-			p.i++
-		}
-		e := p.arg(st)
-		if deg == "" {
-			return `<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>` + e + "</m:e></m:rad>"
-		}
-		return "<m:rad><m:deg>" + deg + "</m:deg><m:e>" + e + "</m:e></m:rad>"
+		return p.sqrt(st), true
 	case "left":
 		open := p.delim()
 		inner := p.expr(func(t token) bool { return t.kind == tCmd && t.s == "right" }, st)
 		p.i++ // \right
-		return delimited(open, p.delim(), inner)
+		return delimited(open, p.delim(), inner), true
 	case "right":
 		p.delim()
-		return ""
+		return "", true
 	case "begin":
-		return p.environment(p.rawArg(), st)
+		return p.environment(p.rawArg(), st), true
 	case "end":
 		p.rawArg()
-		return ""
-	case "text", "textrm", "textnormal", "mbox", "textup":
-		return run(p.rawArg(), mathStyle{sty: "p", text: true})
-	case "textbf":
-		return run(p.rawArg(), mathStyle{sty: "b", text: true})
-	case "textit", "emph":
-		return run(p.rawArg(), mathStyle{sty: "i", text: true})
-	case "operatorname":
-		return run(p.rawArg(), mathStyle{sty: "p"})
+		return "", true
 	case "overline":
-		return `<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>` + p.arg(st) + "</m:e></m:bar>"
+		return `<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>` + p.arg(st) + "</m:e></m:bar>", true
 	case "underline":
-		return "<m:bar><m:e>" + p.arg(st) + "</m:e></m:bar>"
-	case "displaystyle", "textstyle", "scriptstyle", "limits", "nolimits", "nonumber", "notag", "label":
-		if name == "label" {
-			p.rawArg()
-		}
-		return ""
-	case "tag":
-		return run("("+p.rawArg()+")", mathStyle{sty: "p"})
+		return "<m:bar><m:e>" + p.arg(st) + "</m:e></m:bar>", true
 	}
+	return "", false
+}
+
+func (p *mathParser) sqrt(st mathStyle) string {
+	deg := ""
+	p.skipSpace()
+	if t, ok := p.peek(); ok && t.kind == tChar && t.s == "[" {
+		p.i++
+		deg = p.expr(func(t token) bool { return t.kind == tChar && t.s == "]" }, st)
+		p.i++
+	}
+	e := p.arg(st)
+	if deg == "" {
+		return `<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>` + e + "</m:e></m:rad>"
+	}
+	return "<m:rad><m:deg>" + deg + "</m:deg><m:e>" + e + "</m:e></m:rad>"
+}
+
+func (p *mathParser) textOrMetaCommand(name string) (string, bool) {
+	if ts, ok := textCommands[name]; ok {
+		return run(p.rawArg(), ts), true
+	}
+	if ignoredCommands[name] {
+		return "", true
+	}
+	if name == "label" {
+		p.rawArg()
+		return "", true
+	}
+	if name == "tag" {
+		return run("("+p.rawArg()+")", mathStyle{sty: "p"}), true
+	}
+	return "", false
+}
+
+func (p *mathParser) lookupCommand(name string, st mathStyle) string {
 	if s, ok := fonts[name]; ok {
 		return p.arg(s)
 	}
@@ -426,17 +374,26 @@ func (p *mathParser) nary(st mathStyle) string {
 
 // environment is a matrix, cases or aligned equations, to its \end.
 func (p *mathParser) environment(name string, st mathStyle) string {
-	stop := func(t token) bool {
-		return t.kind == tAmp || t.kind == tRow || (t.kind == tCmd && t.s == "end")
-	}
 	if name == "array" {
 		p.rawArg() // the column spec
 	}
+	rows := p.parseEnvRows(st)
+	name = strings.TrimSuffix(name, "*")
+	if eqArrayEnvs[name] {
+		return eqArray(rows)
+	}
+	return matrix(name, rows)
+}
+
+func isEnvStop(t token) bool {
+	return t.kind == tAmp || t.kind == tRow || (t.kind == tCmd && t.s == "end")
+}
+
+func (p *mathParser) parseEnvRows(st mathStyle) [][]string {
 	var rows [][]string
 	row := []string{}
 	for {
-		cell := p.expr(stop, st)
-		row = append(row, cell)
+		row = append(row, p.expr(isEnvStop, st))
 		t, ok := p.next()
 		if !ok {
 			break
@@ -454,23 +411,30 @@ func (p *mathParser) environment(name string, st mathStyle) string {
 	if len(row) > 1 || (len(row) == 1 && row[0] != "") {
 		rows = append(rows, row)
 	}
-	name = strings.TrimSuffix(name, "*")
-	switch name {
-	case "aligned", "align", "gathered", "gather", "split", "alignat", "eqnarray", "multline":
-		var b strings.Builder
-		b.WriteString("<m:eqArr>")
-		for _, r := range rows {
-			b.WriteString("<m:e>" + strings.Join(r, "") + "</m:e>")
-		}
-		b.WriteString("</m:eqArr>")
-		return b.String()
+	return rows
+}
+
+func eqArray(rows [][]string) string {
+	var b strings.Builder
+	b.WriteString("<m:eqArr>")
+	for _, r := range rows {
+		b.WriteString("<m:e>" + strings.Join(r, "") + "</m:e>")
 	}
+	b.WriteString("</m:eqArr>")
+	return b.String()
+}
+
+func matrix(name string, rows [][]string) string {
 	cols := 0
 	for _, r := range rows {
 		cols = max(cols, len(r))
 	}
+	jc := "center"
+	if name == "cases" {
+		jc = "left"
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val="%d"/><m:mcJc m:val="%s"/></m:mcPr></m:mc></m:mcs></m:mPr>`, max(cols, 1), map[bool]string{true: "left", false: "center"}[name == "cases"])
+	fmt.Fprintf(&b, `<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val="%d"/><m:mcJc m:val="%s"/></m:mcPr></m:mc></m:mcs></m:mPr>`, max(cols, 1), jc)
 	for _, r := range rows {
 		b.WriteString("<m:mr>")
 		for c := range cols {
@@ -483,14 +447,11 @@ func (p *mathParser) environment(name string, st mathStyle) string {
 		b.WriteString("</m:mr>")
 	}
 	b.WriteString("</m:m>")
-	pair := map[string][2]string{
-		"pmatrix": {"(", ")"}, "bmatrix": {"[", "]"}, "Bmatrix": {"{", "}"}, "vmatrix": {"|", "|"}, "Vmatrix": {"‖", "‖"}, "cases": {"{", ""},
-	}[name]
-	open, closing := pair[0], pair[1]
-	if open == "" && closing == "" {
+	pair := envDelimiters[name]
+	if pair[0] == "" && pair[1] == "" {
 		return b.String()
 	}
-	return delimited(open, closing, b.String())
+	return delimited(pair[0], pair[1], b.String())
 }
 
 func delimited(open, closing, inner string) string {
@@ -525,63 +486,4 @@ func run(s string, st mathStyle) string {
 		out += "</m:rPr>"
 	}
 	return out + `<m:t xml:space="preserve">` + escape(s) + "</m:t></m:r>"
-}
-
-var fonts = map[string]mathStyle{
-	"mathbf": {sty: "b"}, "boldsymbol": {sty: "bi"}, "bm": {sty: "bi"}, "mathrm": {sty: "p"}, "mathit": {sty: "i"},
-	"mathcal": {scr: "script", sty: "p"}, "mathscr": {scr: "script", sty: "p"}, "mathbb": {scr: "double-struck", sty: "p"},
-	"mathfrak": {scr: "fraktur", sty: "p"}, "mathsf": {scr: "sans-serif", sty: "p"}, "mathtt": {scr: "monospace", sty: "p"},
-}
-
-var accents = map[string]string{
-	"hat": "̂", "widehat": "̂", "bar": "̅", "tilde": "̃", "widetilde": "̃", "vec": "⃗",
-	"dot": "̇", "ddot": "̈", "check": "̌", "breve": "̆", "acute": "́", "grave": "̀",
-}
-
-var spaces = map[string]string{
-	",": " ", ":": " ", ";": " ", "!": "", " ": " ", "quad": " ", "qquad": "  ", "enspace": " ",
-}
-
-var naryOps = map[string]string{
-	"sum": "∑", "prod": "∏", "coprod": "∐", "int": "∫", "iint": "∬", "iiint": "∭", "oint": "∮",
-	"bigcup": "⋃", "bigcap": "⋂", "bigoplus": "⨁", "bigotimes": "⨂", "bigvee": "⋁", "bigwedge": "⋀",
-}
-
-var limitFuncs = map[string]bool{"lim": true, "max": true, "min": true, "sup": true, "inf": true, "argmax": true, "argmin": true, "limsup": true, "liminf": true}
-
-var funcs = map[string]bool{
-	"sin": true, "cos": true, "tan": true, "cot": true, "sec": true, "csc": true, "arcsin": true, "arccos": true, "arctan": true,
-	"sinh": true, "cosh": true, "tanh": true, "log": true, "ln": true, "lg": true, "exp": true, "det": true, "dim": true,
-	"ker": true, "deg": true, "gcd": true, "hom": true, "arg": true, "Pr": true, "tr": true, "rank": true, "diag": true,
-}
-
-var delimiters = map[string]string{
-	"{": "{", "}": "}", "langle": "⟨", "rangle": "⟩", "lvert": "|", "rvert": "|", "lVert": "‖", "rVert": "‖", "|": "‖",
-	"lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉", "vert": "|", "Vert": "‖",
-}
-
-var symbols = map[string]string{
-	// Greek
-	"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ", "varepsilon": "ε", "zeta": "ζ", "eta": "η",
-	"theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π",
-	"varpi": "ϖ", "rho": "ρ", "varrho": "ϱ", "sigma": "σ", "varsigma": "ς", "tau": "τ", "upsilon": "υ", "phi": "ϕ",
-	"varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ",
-	"Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
-	// operators and relations
-	"pm": "±", "mp": "∓", "times": "×", "div": "÷", "cdot": "⋅", "ast": "∗", "star": "⋆", "circ": "∘", "bullet": "∙",
-	"oplus": "⊕", "otimes": "⊗", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "neq": "≠", "ne": "≠", "approx": "≈",
-	"equiv": "≡", "sim": "∼", "simeq": "≃", "cong": "≅", "propto": "∝", "ll": "≪", "gg": "≫", "in": "∈", "notin": "∉",
-	"ni": "∋", "subset": "⊂", "supset": "⊃", "subseteq": "⊆", "supseteq": "⊇", "cup": "∪", "cap": "∩", "setminus": "∖",
-	"wedge": "∧", "land": "∧", "vee": "∨", "lor": "∨", "neg": "¬", "lnot": "¬", "forall": "∀", "exists": "∃",
-	"mid": "∣", "parallel": "∥", "perp": "⊥", "models": "⊨", "vdash": "⊢",
-	// arrows
-	"to": "→", "rightarrow": "→", "leftarrow": "←", "gets": "←", "leftrightarrow": "↔", "Rightarrow": "⇒",
-	"Leftarrow": "⇐", "Leftrightarrow": "⇔", "implies": "⟹", "iff": "⟺", "mapsto": "↦", "uparrow": "↑",
-	"downarrow": "↓", "longrightarrow": "⟶", "longleftarrow": "⟵",
-	// misc
-	"infty": "∞", "partial": "∂", "nabla": "∇", "emptyset": "∅", "varnothing": "∅", "ell": "ℓ", "hbar": "ℏ",
-	"Re": "ℜ", "Im": "ℑ", "aleph": "ℵ", "angle": "∠", "degree": "°", "prime": "′", "dots": "…", "ldots": "…",
-	"cdots": "⋯", "vdots": "⋮", "ddots": "⋱", "therefore": "∴", "because": "∵", "top": "⊤", "bot": "⊥",
-	"langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉",
-	"{": "{", "}": "}", "%": "%", "$": "$", "&": "&", "#": "#", "_": "_", "|": "‖",
 }

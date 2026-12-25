@@ -63,7 +63,7 @@ func TestAgentFilesReload(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(dir, "quote.md")))
 	_, ok = find()
 	assert.False(t, ok, "a removed file's agent is gone")
-	assert.Equal(t, "blitz", w.ActiveAgent().Name, "the active agent falls back to blitz")
+	assert.Equal(t, "conductor", w.ActiveAgent().Name, "the active agent falls back to conductor")
 }
 
 // Blitz routes to the user's agents (~/.blitz/agents) and the workspace's
@@ -95,7 +95,7 @@ func TestBlitzRoutesToGlobalAndWorkspaceAgents(t *testing.T) {
 			require.Len(t, results, 1)
 			assert.Equal(t, agent+" says fine", results[0]["response"], "result %v", results[0])
 			assert.Empty(t, results[0]["error"], "result %v", results[0])
-			assert.Equal(t, "blitz", authors[len(authors)-1], "blitz answers after the call: %v", authors)
+			assert.Equal(t, "conductor", authors[len(authors)-1], "conductor answers after the call: %v", authors)
 		}},
 	}
 	for _, p := range places {

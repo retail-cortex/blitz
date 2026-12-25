@@ -389,6 +389,19 @@ export function AgentEditor({
                 <Icon path={mdiAlertCircleOutline} size="sm" /> {file.problem}
               </div>
             )}
+            <DraftButton
+              workspace={workspace || context}
+              kind="agent"
+              name={form.displayName || form.name}
+              description={form.description}
+              current={form.prompt}
+              onUse={(text) => set("prompt", text)}
+              disabled={!(workspace || context)}
+              entry={{
+                title: t(form.prompt.trim() ? "desktop.draft.redraft_title" : "desktop.draft.title"),
+                subtitle: t("desktop.draft.entry_agent"),
+              }}
+            />
             <div className="pair">
               <Field label={t("desktop.agents.display_name")}>
                 {(id) => (
@@ -414,7 +427,6 @@ export function AgentEditor({
               onValue={(v) => set("prompt", v)}
               dir={workspace || context}
               workspace={scope === AgentScope.WORKSPACE ? workspace : ""}
-              tools={<DraftButton workspace={workspace || context} kind="agent" name={form.displayName || form.name} description={form.description} current={form.prompt} onUse={(text) => set("prompt", text)} disabled={!(workspace || context)} />}
             />
             <label className="row agent-switch">
               <Switch checked={form.background} label={t("desktop.agents.background")} onChange={(v) => set("background", v)} />

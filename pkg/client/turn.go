@@ -57,6 +57,45 @@ func streamDropped(err error) bool {
 	return true
 }
 
+func turnMsg(t api.Turn) *pb.Turn {
+	turn := &pb.Turn{
+		Text: t.Text, Prompt: t.Prompt, Plan: t.Plan, ReadOnly: t.ReadOnly, Aside: t.Aside, Accepted: t.Accepted,
+		MaxTurns: int32(t.MaxTurns), FetchGrants: t.FetchGrants, MaxCostUsd: t.MaxCostUSD, Command: t.Command,
+		Context: contextMsgs(t.Context),
+	}
+	if t.Timeout > 0 {
+		turn.Timeout = durationpb.New(t.Timeout)
+	}
+	for _, img := range t.Images {
+		turn.ImageIds = append(turn.ImageIds, img.SHA256)
+	}
+	return turn
+}
+
+// stopTurn tells the service to stop the turn, which the stream's end no
+// longer does; ctx has ended, so it's asked on a context of its own.
+func (r *Remote) stopTurn(ctx context.Context, id string) {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnStopWait)
+	defer cancel()
+	_, _ = r.sessions.StopTurn(sctx, connect.NewRequest(&pb.StopTurnRequest{Workspace: r.dir, TurnId: id}))
+}
+
+func turnRetryDelay(tries int) time.Duration {
+	if tries < len(turnRetries) {
+		return turnRetries[tries]
+	}
+	return turnRetryMax
+}
+
+func waitTurnRetry(ctx context.Context, tries int) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(turnRetryDelay(tries)):
+		return nil
+	}
+}
+
 // Run runs a turn in the service, answering its approval requests and
 // questions through the UI set with SetUI. OnFinished runs when the turn's
 // last event arrives, after the service has collected unread steer
@@ -68,30 +107,13 @@ func streamDropped(err error) bool {
 // happened. Stopping is said, not left to the stream's end: when ctx
 // ends (Ctrl-C), the service is told to stop the turn.
 func (r *Remote) Run(ctx context.Context, sessionID string, t api.Turn, on func(api.Event)) (api.TurnResult, error) {
-	turn := &pb.Turn{
-		Text: t.Text, Prompt: t.Prompt, Plan: t.Plan, ReadOnly: t.ReadOnly, Aside: t.Aside, Accepted: t.Accepted,
-		MaxTurns: int32(t.MaxTurns), FetchGrants: t.FetchGrants, MaxCostUsd: t.MaxCostUSD, Command: t.Command,
-	}
-	if t.Timeout > 0 {
-		turn.Timeout = durationpb.New(t.Timeout)
-	}
-	for _, img := range t.Images {
-		turn.ImageIds = append(turn.ImageIds, img.SHA256)
-	}
-	turn.Context = contextMsgs(t.Context)
+	turn := turnMsg(t)
 	r.ranIn(sessionID)
 	r.mu.Lock()
 	approve, ask := r.approve, r.ask
 	r.mu.Unlock()
 
 	id := newTurnID()
-	// stop tells the service to stop the turn, which the stream's end no
-	// longer does; ctx has ended, so it's asked on a context of its own.
-	stop := func() {
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnStopWait)
-		defer cancel()
-		_, _ = r.sessions.StopTurn(sctx, connect.NewRequest(&pb.StopTurnRequest{Workspace: r.dir, TurnId: id}))
-	}
 	var last uint64 // the last event received, by its seq
 	var lost time.Time
 	tries := 0
@@ -100,37 +122,28 @@ func (r *Remote) Run(ctx context.Context, sessionID string, t api.Turn, on func(
 		if done {
 			return res, err
 		}
-		switch {
-		case ctx.Err() != nil:
-			stop()
+		if ctx.Err() != nil {
+			r.stopTurn(ctx, id)
 			return api.TurnResult{}, cmp.Or(fromAPI(err), ctx.Err())
-		case last == 0 || !streamDropped(err):
+		}
+		if last == 0 || !streamDropped(err) {
 			// The service's own answer; or a service that doesn't number
 			// its events (an older one, whose turn ended with the stream):
 			// asking again would run the prompt twice.
-			if err == nil {
-				err = errors.New(i18n.T("attached.turn_unfinished"))
-			}
-			return api.TurnResult{}, fromAPI(err)
+			return api.TurnResult{}, fromAPI(cmp.Or(err, errors.New(i18n.T("attached.turn_unfinished"))))
 		}
 		if lost.IsZero() {
 			lost = time.Now()
 		}
 		if time.Since(lost) >= turnGiveUp {
-			stop() // no longer followed: so it doesn't run on unseen
+			r.stopTurn(ctx, id) // no longer followed: so it doesn't run on unseen
 			return api.TurnResult{}, fromAPI(err)
 		}
-		wait := turnRetryMax
-		if tries < len(turnRetries) {
-			wait = turnRetries[tries]
+		if werr := waitTurnRetry(ctx, tries); werr != nil {
+			r.stopTurn(ctx, id)
+			return api.TurnResult{}, werr
 		}
 		tries++
-		select {
-		case <-ctx.Done():
-			stop()
-			return api.TurnResult{}, ctx.Err()
-		case <-time.After(wait):
-		}
 	}
 }
 
@@ -146,40 +159,50 @@ func (r *Remote) follow(ctx context.Context, sessionID string, turn *pb.Turn, id
 	defer stream.Close()
 	for stream.Receive() {
 		alive()
-		m := stream.Msg()
-		if m.Seq > 0 {
-			if m.Seq <= *last {
-				continue // sent again: already acted on
-			}
-			*last = m.Seq
-		}
-		ev := m.Event
+		ev := nextTurnEvent(stream.Msg(), last)
 		if ev == nil {
 			continue
 		}
-		switch k := ev.Kind.(type) {
-		case *pb.TurnEvent_Accepted:
-			if t.OnAccepted != nil {
-				t.OnAccepted()
-			}
-		case *pb.TurnEvent_ApprovalRequest:
-			r.answerApproval(ctx, approve, k.ApprovalRequest)
-		case *pb.TurnEvent_Question:
-			r.answerQuestion(ctx, ask, k.Question)
-		case *pb.TurnEvent_Finished:
-			if t.OnFinished != nil {
-				t.OnFinished()
-			}
-			f := k.Finished
-			res := api.TurnResult{Output: f.Output, Before: usage(f.Before), After: usage(f.After), Leftover: f.Leftover}
-			return res, true, errorFromInfo(f.Error)
-		default:
-			if e, ok := event(ev); ok {
-				on(e)
-			}
+		if res, done, err := r.dispatchTurnEvent(ctx, ev, t, approve, ask, on); done {
+			return res, true, err
 		}
 	}
 	return api.TurnResult{}, false, stream.Err()
+}
+
+func nextTurnEvent(m *pb.RunTurnResponse, last *uint64) *pb.TurnEvent {
+	if m.Seq > 0 {
+		if m.Seq <= *last {
+			return nil // sent again: already acted on
+		}
+		*last = m.Seq
+	}
+	return m.Event
+}
+
+func (r *Remote) dispatchTurnEvent(ctx context.Context, ev *pb.TurnEvent, t api.Turn, approve api.Approver, ask api.UserPromptFunc, on func(api.Event)) (api.TurnResult, bool, error) {
+	switch k := ev.Kind.(type) {
+	case *pb.TurnEvent_Accepted:
+		if t.OnAccepted != nil {
+			t.OnAccepted()
+		}
+	case *pb.TurnEvent_ApprovalRequest:
+		r.answerApproval(ctx, approve, k.ApprovalRequest)
+	case *pb.TurnEvent_Question:
+		r.answerQuestion(ctx, ask, k.Question)
+	case *pb.TurnEvent_Finished:
+		if t.OnFinished != nil {
+			t.OnFinished()
+		}
+		f := k.Finished
+		res := api.TurnResult{Output: f.Output, Before: usage(f.Before), After: usage(f.After), Leftover: f.Leftover}
+		return res, true, errorFromInfo(f.Error)
+	default:
+		if e, ok := event(ev); ok {
+			on(e)
+		}
+	}
+	return api.TurnResult{}, false, nil
 }
 
 func (r *Remote) answerApproval(ctx context.Context, approve api.Approver, req *pb.ApprovalRequest) {

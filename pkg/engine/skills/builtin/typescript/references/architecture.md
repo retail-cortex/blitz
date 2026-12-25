@@ -1,18 +1,28 @@
-# TypeScript Architecture, Modularity & DRY/KISS
+# TypeScript Architecture, Testability & Strict Type Design
 
-## Module Decomposition
+## 1. Module Decomposition & Testability Seams
 
-- **One responsibility per file (~300–450 lines ceiling):** separate domain types, pure transformations, I/O clients, and CLI/HTTP wiring into distinct files rather than building monolithic index/service files.
-- **Explicit exports:** avoid circular imports and hidden module-load side effects; inject configuration and I/O dependencies into services and handlers.
+- **One responsibility per file (~300–450 lines ceiling):** separate pure domain types/rules, stateless formatters/parsers, external I/O adapters (HTTP, DB, storage), and CLI/server composition roots.
+- **Pure core + structural dependency injection:** avoid top-level `process.env` reads, module-global caches, or hardcoded `fetch` singletons inside business modules. Accept narrow structural options (`interface Clock { now(): number }`, `fetchFn: typeof fetch = fetch`) so tests inject deterministic fakes directly without brittle module-level `vi.mock("./client")` wiring.
+- **Acyclic explicit exports:** keep import graphs strictly DAG-ordered (types/domain at the bottom, adapters in the middle, entrypoints at the top) and avoid barrel `index.ts` files that pull heavy side-effecting dependencies into every test.
 
-## Strict Types Without Over-Engineering
+## 2. Strict Types Without Over-Engineering
 
-- **Model states explicitly:** use discriminated unions (`{ ok: true; value: T } | { ok: false; error: E }`) rather than optional-everything bags or boolean flag combinations.
-- **Eliminate `any`:** accept `unknown` at untrusted boundaries (JSON, HTTP, env, CLI) and narrow with type guards or the project's schema validator (e.g., `zod`/`valibot`). Never suppress errors with `@ts-ignore` or `as any`.
-- **Keep types simple (KISS):** avoid clever multi-level conditional/mapped types where clear interfaces or small union types suffice.
+- **Make illegal states unrepresentable:** model state machines and outcomes with discriminated unions rather than bags of optional booleans:
 
-## DRY & Control Flow
+  ```ts
+  export type ParseResult<T> =
+    | { readonly ok: true; readonly value: T }
+    | { readonly ok: false; readonly error: string; readonly line: number };
+  ```
 
-- **Early returns:** keep functions concise (~40–70 lines) and guard invalid states at the top so the main path stays unindented.
-- **Extract repeated logic & literals:** when call chains, error formatting, or long inline strings/templates repeat, lift them into a single shared helper or constant module.
-- **Async hygiene:** propagate `AbortSignal` through fetch/async flows, avoid floating promises, and clean up timers/streams in `try`/`finally`.
+  Pair `switch (state.kind)` with an exhaustive `default: { const _exhaustive: never = state; return _exhaustive; }` check so adding a union variant fails compilation everywhere it isn't handled.
+- **Eliminate `any` and unsafe casts:** accept `unknown` at every untrusted boundary (`JSON.parse`, `Response.json()`, `process.env`, webhook payloads, IPC) and narrow via type predicates (`x is User`) or the repository's schema parser (`zod`, `valibot`, `typebox`). Never paper over type mismatches with `as unknown as T` or unexplained `@ts-ignore`.
+- **Leverage `satisfies` and `as const`:** validate configuration tables against an interface with `satisfies Record<Role, Permission[]>` while preserving narrow literal inference.
+- **Compiler strictness baseline:** favor `"strict": true`, `"noUncheckedIndexedAccess": true`, `"noImplicitOverride": true`, and `"verbatimModuleSyntax": true` in `tsconfig.json`.
+
+## 3. DRY, Control Flow & Async Hygiene
+
+- **Guard clauses & flat functions (~40–70 lines):** handle null/empty/invalid states with early returns at the top of the function so the happy path stays unindented.
+- **Extract repeated pipelines & literals:** reuse existing project utilities (`lsp` `symbols`) and lift repeated call sequences, error normalizers, or long inline SQL/prompt/URL templates into shared typed helpers or constants.
+- **Cancellation, backpressure & cleanup:** thread `AbortSignal` through async I/O (`fetch(url, { signal: AbortSignal.timeout(10_000) })`), never leave floating unhandled promises, use `Promise.allSettled` when partial failure must be inspected, and release timers, file handles, or event listeners in `finally` (or `using` / `Symbol.dispose`).

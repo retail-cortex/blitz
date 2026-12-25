@@ -12,9 +12,10 @@ import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setTransport } from "../api";
 import { RunTurnResponseSchema, SessionInfoSchema, SessionService, type RunTurnResponse, type SessionInfo } from "../gen/blitz/v1/session_pb";
-import { ApprovalRequestSchema, TextSchema, ToolCallSchema, TurnEventSchema, TurnFinishedSchema, UsageSchema, type Task, type Usage } from "../gen/blitz/v1/turn_pb";
+import { ApprovalRequestSchema, TaskSchema, TasksSchema, TextSchema, ToolCallSchema, TurnEventSchema, TurnFinishedSchema, UsageSchema, type Task, type Usage } from "../gen/blitz/v1/turn_pb";
 import { PullOutcome, WorkspaceService } from "../gen/blitz/v1/workspace_pb";
 import { usageUpdatedEvent, type UsageUpdatedDetail } from "../events";
+import type { TaskTime } from "../taskTimes";
 import type { Entry } from "../turns";
 import type { Pending } from "../waits";
 import { summarizeRuns, type SessionRunState } from "./useConversationRun";
@@ -121,6 +122,7 @@ describe("summarizeRuns (DESK-07, DSK-111)", () => {
     started: 0,
     entries: [],
     tasks: [],
+    taskTimes: new Map(),
     waits: waiting ? [{ kind: "approval", req: create(ApprovalRequestSchema, { requestId: "r1", tool: "shell" }) }] : [],
     turnUsage: "",
     error: "",
@@ -661,6 +663,175 @@ describe("useConversationRun per-session streaming & liveTurn resumption (DESK-0
       expect(usageEvents).toContainEqual({ dir: "/repo" });
     } finally {
       window.removeEventListener(usageUpdatedEvent, onUsageEvent);
+    }
+  });
+
+  it("preserves per-session task timers across session switches, background task updates, and finished runs (DSK-76, DSK-111)", async () => {
+    let now = 10_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const channels = new Map<string, LiveTurnChannel>();
+
+      setTransport(
+        createRouterTransport(({ service }) => {
+          service(SessionService, {
+            runTurn: (req, ctx) => {
+              let ch = channels.get(req.turnId);
+              if (!ch) {
+                ch = new LiveTurnChannel();
+                channels.set(req.turnId, ch);
+              }
+              return ch.watch(req.afterSeq, ctx.signal);
+            },
+            getActiveSession: () => ({ session: makeSession("s-tasks-1") }),
+          });
+        }),
+      );
+
+      const sess1 = makeSession("s-tasks-1");
+      const sess2 = makeSession("s-tasks-2");
+      const taskEvt = (items: { content: string; status: string }[]) =>
+        create(TurnEventSchema, {
+          kind: {
+            case: "tasks",
+            value: create(TasksSchema, {
+              items: items.map((x) => create(TaskSchema, x)),
+            }),
+          },
+        });
+
+      type HarnessApi = {
+        tasks: Task[];
+        taskTimes: ReadonlyMap<string, TaskTime>;
+        hook: ReturnType<typeof useConversationRun>;
+        switchTo: (next: SessionInfo) => void;
+      };
+      const api: { cur?: HarnessApi } = {};
+
+      function Harness() {
+        const [session, setSession] = useState<SessionInfo>(sess1);
+        const [entries, setEntries] = useState<Entry[]>([]);
+        const entriesRef = useRef(entries);
+        entriesRef.current = entries;
+        const [tasks, setTasks] = useState<Task[]>([]);
+        const [taskTimes, setTaskTimes] = useState<ReadonlyMap<string, TaskTime>>(() => new Map());
+        const [running, setRunning] = useState(false);
+        const [, setWaits] = useState<Pending[]>([]);
+        const [, setTurnUsage] = useState("");
+        const [, setTotal] = useState<Usage | undefined>();
+        const [, setError] = useState("");
+        const stick = useRef(true);
+
+        const hook = useConversationRun({
+          dir: "/repo",
+          name: "repo",
+          session,
+          entriesRef,
+          running,
+          setRunning,
+          setEntries,
+          setTasks,
+          setTaskTimes,
+          setWaits,
+          setTurnUsage,
+          setTotal,
+          setError,
+          refreshList: async () => {},
+          refreshTotal: async () => {},
+          fail: () => {},
+          onSettingsChanged: () => {},
+          tell: () => {},
+          snack: () => {},
+          stick,
+          registerStop: () => {},
+        });
+
+        api.cur = {
+          tasks,
+          taskTimes,
+          hook,
+          switchTo: (next: SessionInfo) => {
+            setSession(next);
+            if (!hook.syncSession(next.id)) {
+              setEntries([]);
+            }
+          },
+        };
+        return null;
+      }
+
+      host = document.body.appendChild(document.createElement("div"));
+      root = createRoot(host);
+      act(() => root!.render(<Harness />));
+
+      // Start turn in sess1 and emit initial tasks at t=10_000.
+      let run1!: Promise<void>;
+      act(() => {
+        run1 = api.cur!.hook.run("build proto");
+      });
+      await vi.waitFor(() => expect(channels.size).toBe(1));
+      const ch1 = [...channels.values()][0];
+      await act(async () => {
+        ch1.push(taskEvt([{ content: "step 1", status: "in_progress" }, { content: "step 2", status: "pending" }]));
+      });
+      expect(api.cur!.taskTimes.get("step 1")).toEqual({ start: 10_000 });
+
+      // Advance clock 30s and switch to sess2 (which also runs its own tasks at t=40_000).
+      now = 40_000;
+      act(() => api.cur!.switchTo(sess2));
+      expect(api.cur!.tasks).toEqual([]);
+      expect(api.cur!.taskTimes.size).toBe(0);
+
+      let run2!: Promise<void>;
+      act(() => {
+        run2 = api.cur!.hook.run("other work");
+      });
+      await vi.waitFor(() => expect(channels.size).toBe(2));
+      const ch2 = [...channels.values()][1];
+      await act(async () => {
+        ch2.push(taskEvt([{ content: "other step", status: "in_progress" }]));
+      });
+      expect(api.cur!.taskTimes.get("other step")).toEqual({ start: 40_000 });
+
+      // While viewing sess2, sess1 completes step 1 and starts step 2 at t=52_000.
+      now = 52_000;
+      await act(async () => {
+        ch1.push(taskEvt([{ content: "step 1", status: "done" }, { content: "step 2", status: "in_progress" }]));
+      });
+
+      // Switch back to sess1 at t=70_000 -> step 1 keeps { start: 10_000, end: 52_000 } and step 2 keeps { start: 52_000 }!
+      now = 70_000;
+      act(() => api.cur!.switchTo(sess1));
+      expect(api.cur!.tasks.map((x) => x.status)).toEqual(["done", "in_progress"]);
+      expect(api.cur!.taskTimes.get("step 1")).toEqual({ start: 10_000, end: 52_000 });
+      expect(api.cur!.taskTimes.get("step 2")).toEqual({ start: 52_000 });
+
+      // Finish sess1 while viewing sess2, then switch back to sess1 -> completed tasks & timers persist until dismissed!
+      act(() => api.cur!.switchTo(sess2));
+      now = 85_000;
+      await act(async () => {
+        ch1.push(taskEvt([{ content: "step 1", status: "done" }, { content: "step 2", status: "done" }]));
+        ch1.finish("all done");
+      });
+      await run1;
+
+      act(() => api.cur!.switchTo(sess1));
+      expect(api.cur!.tasks.map((x) => x.status)).toEqual(["done", "done"]);
+      expect(api.cur!.taskTimes.get("step 1")).toEqual({ start: 10_000, end: 52_000 });
+      expect(api.cur!.taskTimes.get("step 2")).toEqual({ start: 52_000, end: 85_000 });
+
+      // Dismissing clears completed tasks and timers for sess1.
+      act(() => api.cur!.hook.dismissTasks(sess1.id));
+      expect(api.cur!.tasks).toEqual([]);
+      expect(api.cur!.taskTimes.size).toBe(0);
+
+      // Clean up sess2 turn.
+      await act(async () => {
+        ch2.finish("done");
+      });
+      await run2;
+    } finally {
+      nowSpy.mockRestore();
     }
   });
 });

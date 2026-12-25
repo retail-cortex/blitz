@@ -139,7 +139,7 @@ func TestCompleter(t *testing.T) {
 	os.WriteFile(filepath.Join(ws, "src", "main.go"), nil, 0o644)
 	os.WriteFile(filepath.Join(ws, ".env"), nil, 0o644)
 	c := NewCompleter(ws)
-	c.Source(SrcAgents, func() []string { return []string{"helios", "blitz"} })
+	c.Source(SrcAgents, func() []string { return []string{"fabricator", "conductor"} })
 
 	do := func(line string) []string {
 		cands, _ := c.Do([]rune(line), len([]rune(line)))
@@ -151,8 +151,8 @@ func TestCompleter(t *testing.T) {
 	}
 	got := do("/un")
 	assert.Equal(t, []string{"do ", "pin "}, got, "/un -> %q", got)
-	got = do("/agent he")
-	assert.Equal(t, []string{"lios "}, got, "/agent he -> %q", got)
+	got = do("/agent fa")
+	assert.Equal(t, []string{"bricator "}, got, "/agent fa -> %q", got)
 	got = do("/undo ")
 	assert.Equal(t, []string{"--force "}, got, "/undo -> %q", got)
 	assert.Equal(t, "main.go,pkg/", strings.Join(do("look at @src/"), ","), "@src/ ->")
@@ -254,9 +254,9 @@ func TestApprovalsAndMemoryCommands(t *testing.T) {
 
 func TestResumeCommand(t *testing.T) {
 	app := newFullApp(t)
-	rec, _ := local(app).Storage().CreateSession("", "earlier", "blitz")
+	rec, _ := local(app).Storage().CreateSession("", "earlier", "conductor")
 	local(app).Storage().AddMessage("user", "remember the plan")
-	local(app).Storage().CreateSession("", "later", "blitz")
+	local(app).Storage().CreateSession("", "later", "conductor")
 
 	out := captureStdout(t, func() { HandleCommand(context.Background(), "/resume "+rec.ID, app) })
 	assert.Equal(t, rec.ID, local(app).Storage().Active().ID, "resume: active=%s out=%s", local(app).Storage().Active().ID, out)
@@ -326,10 +326,10 @@ func TestCtrlCAtApprovalCancelsTurn(t *testing.T) {
 func TestSessionListScopedToWorkspace(t *testing.T) {
 	app := newFullApp(t)
 	local(app).Storage().SetWorkspace("/proj/other")
-	local(app).Storage().CreateSession("", "elsewhere", "blitz")
+	local(app).Storage().CreateSession("", "elsewhere", "conductor")
 	local(app).Storage().AddMessage("user", "hi") // saved with its first message
 	local(app).Storage().SetWorkspace("/proj/here")
-	local(app).Storage().CreateSession("", "local", "blitz")
+	local(app).Storage().CreateSession("", "local", "conductor")
 	local(app).Storage().AddMessage("user", "hi")
 
 	out := captureStdout(t, func() { HandleCommand(context.Background(), "/session list", app) })
@@ -345,7 +345,7 @@ func TestCompactCommand(t *testing.T) {
 	app := newFullApp(t) // mock: create_file call, "created", then default replies
 	ctx := context.Background()
 	assert.Contains(t, captureStdout(t, func() { HandleCommand(ctx, "/compact", app) }), "No active session", "no session")
-	local(app).Storage().CreateSession("", "t", "blitz")
+	local(app).Storage().CreateSession("", "t", "conductor")
 	sid := local(app).Storage().Active().ID
 	for _, p := range []string{"make a file", "second turn"} {
 		t.Run(p, func(t *testing.T) {
@@ -355,7 +355,7 @@ func TestCompactCommand(t *testing.T) {
 	out := captureStdout(t, func() { HandleCommand(ctx, "/compact keep file names", app) })
 	assert.Contains(t, out, "Replaced", "/compact output: %s", out)
 	fresh := newFullApp(t)
-	local(fresh).Storage().CreateSession("", "t", "blitz")
+	local(fresh).Storage().CreateSession("", "t", "conductor")
 	out = captureStdout(t, func() { HandleCommand(ctx, "/compact", fresh) })
 	assert.Contains(t, out, "nothing to compact", "empty session: %s", out)
 }

@@ -40,51 +40,28 @@ func languageClient(t *testing.T, s *Server) pb.LanguageServiceClient {
 	return pb.NewLanguageServiceClient(http.DefaultClient, srv.URL)
 }
 
-// The editor's round: open a document, complete, hover, find the
-// definition, watch its problems go as it's fixed, and close it.
-func TestLanguageService(t *testing.T) {
-	_, s := serve(t, fakeGo)
-	lc := languageClient(t, s)
-	ctx := context.Background()
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc Foo() {}\n\nvar _ = Foo\n"), 0o644))
-
-	opened, err := lc.OpenDocument(ctx, connect.NewRequest(&pb.OpenDocumentRequest{Workspace: dir, Client: "w1", Path: "main.go", Text: "package main\nfunc Foo() {}\n\nvar _ = Foo\n", Version: 1}))
-	require.NoError(t, err)
-	doc := opened.Msg.Document
-	require.NotEmpty(t, doc)
-	assert.Equal(t, "go", opened.Msg.Language)
-	assert.Contains(t, []pb.ServerState{pb.ServerState_SERVER_STATE_READY, pb.ServerState_SERVER_STATE_STARTING}, opened.Msg.State)
-
-	watch, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stream, err := lc.WatchDiagnostics(watch, connect.NewRequest(&pb.WatchDiagnosticsRequest{Workspace: dir, Client: "w1"}))
-	require.NoError(t, err)
-	defer stream.Close()
-	next := func() *pb.WatchDiagnosticsResponse {
-		t.Helper()
-		got := make(chan *pb.WatchDiagnosticsResponse, 1)
-		go func() {
-			if stream.Receive() {
-				got <- stream.Msg()
-			}
-			close(got)
-		}()
-		select {
-		case m := <-got:
-			require.NotNil(t, m, "the stream ended: %v", stream.Err())
-			return m
-		case <-time.After(10 * time.Second):
-			t.Fatal("no diagnostics")
-			return nil
+func nextDiagnostic(t *testing.T, stream *connect.ServerStreamForClient[pb.WatchDiagnosticsResponse]) *pb.WatchDiagnosticsResponse {
+	t.Helper()
+	got := make(chan *pb.WatchDiagnosticsResponse, 1)
+	go func() {
+		if stream.Receive() {
+			got <- stream.Msg()
 		}
+		close(got)
+	}()
+	select {
+	case m := <-got:
+		require.NotNil(t, m, "the stream ended: %v", stream.Err())
+		return m
+	case <-time.After(10 * time.Second):
+		t.Fatal("no diagnostics")
+		return nil
 	}
-	d := next()
-	assert.Equal(t, doc, d.Document)
-	require.Len(t, d.Diagnostics, 1)
-	assert.Equal(t, "fake problem", d.Diagnostics[0].Message)
-	assert.Equal(t, &pb.TextRange{Start: &pb.TextPosition{Line: 1, Column: 3}, End: &pb.TextPosition{Line: 1, Column: 6}}, d.Diagnostics[0].Range)
+}
 
+func assertLanguageDocumentQueries(t *testing.T, lc pb.LanguageServiceClient, dir, doc string) {
+	t.Helper()
+	ctx := context.Background()
 	comp, err := lc.Complete(ctx, connect.NewRequest(&pb.CompleteRequest{Workspace: dir, Document: doc, Version: 1, Position: &pb.TextPosition{Line: 4, Column: 9}}))
 	require.NoError(t, err)
 	require.Len(t, comp.Msg.Items, 1)
@@ -108,11 +85,16 @@ func TestLanguageService(t *testing.T) {
 	require.Len(t, toks.Msg.Tokens, 1)
 	assert.Equal(t, "keyword", toks.Msg.Tokens[0].Type)
 	assert.Equal(t, &pb.TextRange{Start: &pb.TextPosition{Line: 1, Column: 1}, End: &pb.TextPosition{Line: 1, Column: 8}}, toks.Msg.Tokens[0].Range)
+}
+
+func assertLanguageLifecycleAndRestart(t *testing.T, lc pb.LanguageServiceClient, dir, doc string, stream *connect.ServerStreamForClient[pb.WatchDiagnosticsResponse]) {
+	t.Helper()
+	ctx := context.Background()
 
 	// Fixed in the editor, unsaved: the problem goes.
-	_, err = lc.ChangeDocument(ctx, connect.NewRequest(&pb.ChangeDocumentRequest{Workspace: dir, Document: doc, Version: 2, Text: "package main // fixed\n"}))
+	_, err := lc.ChangeDocument(ctx, connect.NewRequest(&pb.ChangeDocumentRequest{Workspace: dir, Document: doc, Version: 2, Text: "package main // fixed\n"}))
 	require.NoError(t, err)
-	d = next()
+	d := nextDiagnostic(t, stream)
 	assert.Equal(t, int64(2), d.Version)
 	assert.Empty(t, d.Diagnostics)
 
@@ -148,7 +130,7 @@ func TestLanguageService(t *testing.T) {
 	_, info = errorReason(t, err)
 	assert.Equal(t, "NO_SERVER", info.Reason)
 	// The next request starts it again, with the document's text.
-	hover, err = lc.Hover(ctx, connect.NewRequest(&pb.HoverRequest{Workspace: dir, Document: doc, Version: 2, Position: &pb.TextPosition{Line: 1, Column: 1}}))
+	hover, err := lc.Hover(ctx, connect.NewRequest(&pb.HoverRequest{Workspace: dir, Document: doc, Version: 2, Position: &pb.TextPosition{Line: 1, Column: 1}}))
 	require.NoError(t, err)
 	assert.Contains(t, hover.Msg.Text, "func Foo()")
 
@@ -159,6 +141,38 @@ func TestLanguageService(t *testing.T) {
 	_, err = lc.ChangeDocument(ctx, connect.NewRequest(&pb.ChangeDocumentRequest{Workspace: dir, Document: doc, Version: 3, Text: ""}))
 	_, info = errorReason(t, err)
 	assert.Equal(t, "UNKNOWN_DOCUMENT", info.Reason)
+}
+
+// The editor's round: open a document, complete, hover, find the
+// definition, watch its problems go as it's fixed, and close it.
+func TestLanguageService(t *testing.T) {
+	_, s := serve(t, fakeGo)
+	lc := languageClient(t, s)
+	ctx := context.Background()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc Foo() {}\n\nvar _ = Foo\n"), 0o644))
+
+	opened, err := lc.OpenDocument(ctx, connect.NewRequest(&pb.OpenDocumentRequest{Workspace: dir, Client: "w1", Path: "main.go", Text: "package main\nfunc Foo() {}\n\nvar _ = Foo\n", Version: 1}))
+	require.NoError(t, err)
+	doc := opened.Msg.Document
+	require.NotEmpty(t, doc)
+	assert.Equal(t, "go", opened.Msg.Language)
+	assert.Contains(t, []pb.ServerState{pb.ServerState_SERVER_STATE_READY, pb.ServerState_SERVER_STATE_STARTING}, opened.Msg.State)
+
+	watch, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := lc.WatchDiagnostics(watch, connect.NewRequest(&pb.WatchDiagnosticsRequest{Workspace: dir, Client: "w1"}))
+	require.NoError(t, err)
+	defer stream.Close()
+
+	d := nextDiagnostic(t, stream)
+	assert.Equal(t, doc, d.Document)
+	require.Len(t, d.Diagnostics, 1)
+	assert.Equal(t, "fake problem", d.Diagnostics[0].Message)
+	assert.Equal(t, &pb.TextRange{Start: &pb.TextPosition{Line: 1, Column: 3}, End: &pb.TextPosition{Line: 1, Column: 6}}, d.Diagnostics[0].Range)
+
+	assertLanguageDocumentQueries(t, lc, dir, doc)
+	assertLanguageLifecycleAndRestart(t, lc, dir, doc, stream)
 }
 
 // Files without a server, bad paths and a missing server (a workspace

@@ -57,5 +57,5 @@ export function copyName(name: string, taken: readonly string[]): string {
   }
 }
 
-/** The status bar's label for the agent with personality p: "Blitz · Mentor", or the agent alone for default. */
+/** The status bar's label for the agent with personality p: "Conductor · Mentor", or the agent alone for default. */
 export const agentWithPersonality = (agent: string, p: PersonalityLike | undefined) => (p && p.name !== "default" ? `${agent} · ${personalityLabel(p)}` : agent);

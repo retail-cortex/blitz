@@ -29,6 +29,7 @@ go_test(
         "lsp_test.go",
         "manager_test.go",
         "outline_test.go",
+        "recheck_test.go",
         "root_test.go",
         "semantic_test.go",
         "server_test.go",

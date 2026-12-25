@@ -103,6 +103,7 @@ func TestInfoFromTheTable(t *testing.T) {
 		{"anthropic", "vertex-anthropic", "claude-sonnet-4-5@20250929", ThinkingBudget, true, false, 200_000, 64_000, false},
 		{"", "api", "anthropic/claude-opus-4.7", ThinkingAdaptive, false, true, 200_000, 64_000, false},
 		// Gemini top minus 4
+		{"gemini", "gemini", "gemini-helium", ThinkingAdaptive, true, true, 1_048_576, 65_536, false},
 		{"gemini", "gemini", "gemini-4-argon", ThinkingBudget, true, true, 1_048_576, 65_536, false},
 		{"gemini", "gemini", "gemini-3.8-flash", ThinkingBudget, true, true, 1_048_576, 65_536, false},
 		{"gemini", "gemini", "gemini-3.1-pro", ThinkingBudget, true, true, 1_048_576, 65_536, false},
@@ -150,6 +151,41 @@ func TestInfoFromTheTable(t *testing.T) {
 	assert.Equal(t, "openai", Info("", "api", "openai/gpt-5").API)
 	assert.Equal(t, "antigravity", Info("", "antigravity", "gemini-4-argon").API)
 	assert.Equal(t, "openai", Info("", "", "x").API)
+
+	nb3 := Info("gemini", "gemini", "gemini-nano-banana-3")
+	assert.Equal(t, 131_072, nb3.ContextWindow)
+	assert.Equal(t, 65_536, nb3.MaxOutput)
+	assert.Equal(t, ToolsNone, nb3.Tools)
+	assert.Equal(t, ThinkingAdaptive, nb3.Thinking)
+	assert.True(t, nb3.Effort)
+	assert.False(t, nb3.Sampling)
+
+	nb21 := Info("gemini", "gemini", "gemini-nano-banana-2.1")
+	assert.Equal(t, 131_072, nb21.ContextWindow)
+	assert.Equal(t, 32_768, nb21.MaxOutput)
+	assert.Equal(t, ToolsNone, nb21.Tools)
+	assert.False(t, nb21.Sampling)
+
+	helium := Info("gemini", "gemini", "gemini-helium")
+	assert.Equal(t, 1_048_576, helium.ContextWindow)
+	assert.Equal(t, 65_536, helium.MaxOutput)
+	assert.Equal(t, ToolsNative, helium.Tools)
+	assert.True(t, helium.Vision)
+	assert.Equal(t, ThinkingAdaptive, helium.Thinking)
+	assert.True(t, helium.Effort)
+	assert.Empty(t, helium.DeprecationDate)
+	assert.Empty(t, helium.ReplacementModel)
+
+	argon := Info("gemini", "gemini", "gemini-4-argon")
+	assert.Equal(t, "2026-12-15", argon.DeprecationDate)
+	assert.Equal(t, "gemini-4-carbon", argon.ReplacementModel)
+
+	sonnet := Info("anthropic", "bedrock", "us.anthropic.claude-3-5-sonnet-20241022-v1:0")
+	assert.Equal(t, "2025-10-28", sonnet.DeprecationDate)
+	assert.Equal(t, "claude-sonnet-4-6", sonnet.ReplacementModel)
+
+	gpt54 := Info("openai", "openai", "gpt-5.4")
+	assert.Empty(t, gpt54.DeprecationDate)
 }
 
 func kinds(list []Accept) []images.Kind {

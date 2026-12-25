@@ -115,14 +115,10 @@ func (s *Server) pollPR(ctx context.Context, entry *prWatchEntry) {
 	if ctx.Err() != nil {
 		return
 	}
-	w, ok := s.lookupOpenWorkspace(entry.workspace)
-	if !ok {
-		var err error
-		w, err = s.workspace(ctx, entry.workspace)
-		if err != nil {
-			slog.Warn("pr watch: open workspace failed", "workspace", entry.workspace, "session", entry.sessionID, "pr", entry.prNumber, "error", err)
-			return
-		}
+	w, err := s.ensurePRWorkspace(ctx, entry.workspace)
+	if err != nil {
+		slog.Warn("pr watch: open workspace failed", "workspace", entry.workspace, "session", entry.sessionID, "pr", entry.prNumber, "error", err)
+		return
 	}
 	status, err := s.fetchPR(ctx, w, entry.prNumber)
 	if err != nil {
@@ -133,7 +129,7 @@ func (s *Server) pollPR(ctx context.Context, entry *prWatchEntry) {
 	if pr == nil {
 		return
 	}
-	if strings.EqualFold(pr.State, "MERGED") || strings.EqualFold(pr.State, "CLOSED") {
+	if isClosedPR(pr.State) {
 		_, _, _ = w.SetSessionPullRequest(entry.sessionID, entry.prNumber, false)
 		s.stopSinglePRWatch(entry)
 		return
@@ -164,6 +160,17 @@ func (s *Server) pollPR(ctx context.Context, entry *prWatchEntry) {
 	entry.markHandled(pr, newFailures, newConflict, newComments)
 }
 
+func (s *Server) ensurePRWorkspace(ctx context.Context, dir string) (*workspace, error) {
+	if w, ok := s.lookupOpenWorkspace(dir); ok {
+		return w, nil
+	}
+	return s.workspace(ctx, dir)
+}
+
+func isClosedPR(state string) bool {
+	return strings.EqualFold(state, "MERGED") || strings.EqualFold(state, "CLOSED")
+}
+
 func (s *Server) stopSinglePRWatch(entry *prWatchEntry) {
 	s.prWatch.mu.Lock()
 	if cur := s.prWatch.entries[entry.sessionID]; cur == entry {
@@ -176,12 +183,15 @@ func (s *Server) stopSinglePRWatch(entry *prWatchEntry) {
 func (e *prWatchEntry) diff(pr *engine.PullRequestInfo) (failures []engine.PullRequestCheck, conflict bool, comments []engine.PullRequestComment) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.diffChecks(pr.Checks), e.diffConflict(pr.Mergeable), e.diffComments(pr.Comments)
+}
 
+func (e *prWatchEntry) diffChecks(checks []engine.PullRequestCheck) []engine.PullRequestCheck {
+	var failures []engine.PullRequestCheck
 	passing := map[string]struct{}{}
-	for _, c := range pr.Checks {
+	for _, c := range checks {
 		if isFailingCheck(c) {
-			sig := checkFailureSig(c)
-			if e.seenFailures[c.Name] != sig {
+			if e.seenFailures[c.Name] != checkFailureSig(c) {
 				failures = append(failures, c)
 			}
 		} else if strings.EqualFold(c.Conclusion, "success") {
@@ -192,25 +202,30 @@ func (e *prWatchEntry) diff(pr *engine.PullRequestInfo) (failures []engine.PullR
 	for name := range passing {
 		delete(e.seenFailures, name)
 	}
+	return failures
+}
 
-	if strings.EqualFold(pr.Mergeable, "CONFLICTING") {
-		if !e.wasConflicting {
-			conflict = true
-		}
-	} else if strings.EqualFold(pr.Mergeable, "MERGEABLE") {
+func (e *prWatchEntry) diffConflict(mergeable string) bool {
+	if strings.EqualFold(mergeable, "CONFLICTING") {
+		return !e.wasConflicting
+	}
+	if strings.EqualFold(mergeable, "MERGEABLE") {
 		e.wasConflicting = false
 	}
+	return false
+}
 
-	for _, c := range pr.Comments {
+func (e *prWatchEntry) diffComments(all []engine.PullRequestComment) []engine.PullRequestComment {
+	var comments []engine.PullRequestComment
+	for _, c := range all {
 		if c.Resolved || strings.TrimSpace(c.Body) == "" {
 			continue
 		}
-		key := prCommentKey(c)
-		if _, seen := e.seenComments[key]; !seen {
+		if _, seen := e.seenComments[prCommentKey(c)]; !seen {
 			comments = append(comments, c)
 		}
 	}
-	return failures, conflict, comments
+	return comments
 }
 
 func (e *prWatchEntry) markHandled(pr *engine.PullRequestInfo, failures []engine.PullRequestCheck, conflict bool, comments []engine.PullRequestComment) {
@@ -266,41 +281,51 @@ func formatPRWatchPrompt(pr *engine.PullRequestInfo, failures []engine.PullReque
 	if pr.HeadBranch != "" && pr.BaseBranch != "" {
 		fmt.Fprintf(&b, "Branch: `%s` -> `%s`\n", pr.HeadBranch, pr.BaseBranch)
 	}
-	if len(failures) > 0 {
-		b.WriteString("\n## Failing CI Checks\n")
-		for _, c := range failures {
-			fmt.Fprintf(&b, "- **%s** (%s)", c.Name, c.Conclusion)
-			if c.DetailsURL != "" {
-				fmt.Fprintf(&b, " — %s", c.DetailsURL)
-			}
-			b.WriteString("\n")
-			if s := strings.TrimSpace(c.Summary); s != "" {
-				fmt.Fprintf(&b, "  ```\n  %s\n  ```\n", s)
-			}
-		}
-	}
+	writePRFailures(&b, failures)
 	if conflict {
 		b.WriteString("\n## Merge Conflicts\n")
 		fmt.Fprintf(&b, "- PR #%d currently has merge conflicts against `%s`. Rebase or merge `%s`, resolve conflicts, and verify tests pass.\n", pr.Number, pr.BaseBranch, pr.BaseBranch)
 	}
-	if len(comments) > 0 {
-		b.WriteString("\n## New Review Comments\n")
-		for _, c := range comments {
-			loc := ""
-			if c.Path != "" {
-				if c.Line > 0 {
-					loc = fmt.Sprintf(" (`%s:%d`)", c.Path, c.Line)
-				} else {
-					loc = fmt.Sprintf(" (`%s`)", c.Path)
-				}
-			}
-			author := c.Author
-			if author == "" {
-				author = "reviewer"
-			}
-			fmt.Fprintf(&b, "- **%s**%s: %s\n", author, loc, strings.TrimSpace(c.Body))
-		}
-	}
+	writePRComments(&b, comments)
 	b.WriteString("\nPlease investigate these items, fix the code and tests as needed, and summarize what you changed.")
 	return b.String()
+}
+
+func writePRFailures(b *strings.Builder, failures []engine.PullRequestCheck) {
+	if len(failures) == 0 {
+		return
+	}
+	b.WriteString("\n## Failing CI Checks\n")
+	for _, c := range failures {
+		fmt.Fprintf(b, "- **%s** (%s)", c.Name, c.Conclusion)
+		if c.DetailsURL != "" {
+			fmt.Fprintf(b, " — %s", c.DetailsURL)
+		}
+		b.WriteString("\n")
+		if s := strings.TrimSpace(c.Summary); s != "" {
+			fmt.Fprintf(b, "  ```\n  %s\n  ```\n", s)
+		}
+	}
+}
+
+func writePRComments(b *strings.Builder, comments []engine.PullRequestComment) {
+	if len(comments) == 0 {
+		return
+	}
+	b.WriteString("\n## New Review Comments\n")
+	for _, c := range comments {
+		loc := ""
+		if c.Path != "" {
+			if c.Line > 0 {
+				loc = fmt.Sprintf(" (`%s:%d`)", c.Path, c.Line)
+			} else {
+				loc = fmt.Sprintf(" (`%s`)", c.Path)
+			}
+		}
+		author := c.Author
+		if author == "" {
+			author = "reviewer"
+		}
+		fmt.Fprintf(b, "- **%s**%s: %s\n", author, loc, strings.TrimSpace(c.Body))
+	}
 }

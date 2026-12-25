@@ -27,7 +27,7 @@ import {
   mdiTune,
 } from "@mdi/js";
 import { config, sessions, workspaces } from "./api";
-import { configChanged } from "./events";
+import { configChanged, openSettingsEvent } from "./events";
 import { message, reason } from "./errors";
 import { language, t, tn } from "./i18n";
 import type { Usage } from "./gen/blitz/v1/turn_pb";
@@ -59,7 +59,8 @@ function openSections(): Set<string> {
     return new Set();
   }
 }
-function keepOpen(id: string, open: boolean) {
+/** Saves whether a workspace settings section is unfolded (Implements: ENV-07). */
+export function keepOpen(id: string, open: boolean) {
   const all = openSections();
   if (open) all.add(id);
   else all.delete(id);
@@ -94,6 +95,16 @@ function Section({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(() => openSections().has(id));
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      if ((e as CustomEvent<{ section?: string }>).detail?.section === id) {
+        keepOpen(id, true);
+        setOpen(true);
+      }
+    };
+    window.addEventListener(openSettingsEvent, onOpen);
+    return () => window.removeEventListener(openSettingsEvent, onOpen);
+  }, [id]);
   const toggle = () =>
     setOpen((o) => {
       keepOpen(id, !o);
@@ -117,7 +128,7 @@ function Section({
 
 /** Speech models to suggest for [audio] model: Gemini's and OpenAI's. */
 const speechModels = ["gemini/gemini-2.5-flash-preview-tts", "gemini/gemini-2.5-pro-preview-tts", "openai/gpt-4o-mini-tts", "openai/tts-1-hd"];
-const imageModels = ["gemini/gemini-3.1-flash-image", "gemini/gemini-3.1-flash-lite-image", "gemini/gemini-3-pro-image"];
+const imageModels = ["gemini/gemini-nano-banana-3", "gemini/gemini-nano-banana-2.1", "gemini/gemini-3.1-flash-image", "gemini/gemini-3.1-flash-lite-image", "gemini/gemini-3-pro-image"];
 
 /** The reserved browser profile that browses signed out (spec_049_browser_profiles BP-03e). */
 export const anonymousProfile = "anonymous";
@@ -359,7 +370,7 @@ export function WorkspaceSettingsForm({
                 />
                 <datalist id={`${id}-image`}>
                   {/* The image models the providers list (the organization's too), then Gemini's. */}
-                  {[...new Set([...catalog.all.filter((m) => /image/i.test(m)), ...imageModels])].map((m) => (
+                  {[...new Set([...catalog.all.filter((m) => /image|nano-banana|imagen/i.test(m)), ...imageModels])].map((m) => (
                     <option key={m} value={m} />
                   ))}
                 </datalist>
@@ -460,6 +471,11 @@ export function WorkspaceSettingsForm({
               </select>
             )}
           </Field>
+        </Section>
+
+        {/* Language servers & toolchains (Implements: ENV-07): reachable in simple mode too from EnvironmentCard, editor banner, and status bar. */}
+        <Section id="language-servers" icon={mdiCodeBraces} title={t("desktop.env.settings.title")} scope={t("desktop.rs.scope.workspace")}>
+          <LanguageServers dir={dir} />
         </Section>
 
         {/* Simple mode stops here: what follows has sensible defaults. */}
@@ -583,10 +599,6 @@ export function WorkspaceSettingsForm({
 
             <Section id="external-dirs" icon={mdiFolderOutline} title={t("desktop.settings.external_dirs")} scope={t("desktop.rs.scope.workspace")} summary={t("desktop.rs.external_dirs_summary")}>
               <ExternalDirSettings dir={dir} />
-            </Section>
-
-            <Section id="language-servers" icon={mdiCodeBraces} title={t("desktop.lsp.title")} scope={t("desktop.rs.scope.workspace")}>
-              <LanguageServers dir={dir} />
             </Section>
 
             <Section

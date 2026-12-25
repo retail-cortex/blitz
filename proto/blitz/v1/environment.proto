@@ -1,0 +1,152 @@
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+syntax = "proto3";
+
+package blitz.v1;
+
+option go_package = "github.com/retail-cortex/blitz/proto/blitz/v1;blitzv1";
+
+// EnvironmentService inspects workspace language toolchains, manages isolated
+// ~/.blitz sandbox installations, and persists per-workspace tool version pins
+// (.agents/specs/021-environment-toolchain.md; Implements: ENV-01..ENV-08).
+service EnvironmentService {
+  // CheckEnvironment inspects detected workspace languages, version pins,
+  // ~/.blitz sandbox installations, and system PATH availability for every
+  // Blitz-supported tool (Implements: ENV-01, ENV-02, ENV-03, ENV-04, ENV-05, ENV-06, ENV-07, ENV-08).
+  rpc CheckEnvironment(CheckEnvironmentRequest) returns (CheckEnvironmentResponse);
+  // InstallTool installs a Blitz-supported language server or runtime into the
+  // isolated ~/.blitz sandbox, streaming progress phases and automatically
+  // restarting affected language servers (Implements: ENV-02, ENV-03, ENV-04, ENV-05, ENV-06, ENV-07, ENV-08).
+  // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+  rpc InstallTool(InstallToolRequest) returns (stream InstallToolEvent);
+  // UninstallTool removes a sandbox-installed tool version (or all versions
+  // when version is empty) and refreshes affected language servers
+  // (Implements: ENV-02, ENV-04, ENV-07, ENV-08).
+  rpc UninstallTool(UninstallToolRequest) returns (UninstallToolResponse);
+  // SetWorkspaceVersions persists per-workspace prefer_sandbox and tool version
+  // overrides, reloads workspace settings, and restarts affected language
+  // servers (Implements: ENV-02, ENV-04, ENV-07, ENV-08).
+  rpc SetWorkspaceVersions(SetWorkspaceVersionsRequest) returns (SetWorkspaceVersionsResponse);
+}
+
+// ToolKind categorizes a managed environment tool as a language server or
+// runtime (Implements: ENV-01, ENV-03).
+enum ToolKind {
+  TOOL_KIND_UNSPECIFIED = 0;
+  // Language Server Protocol server (e.g. gopls, pyright, starpls).
+  TOOL_KIND_LSP = 1;
+  // Language runtime or package manager (e.g. node, pnpm).
+  TOOL_KIND_RUNTIME = 2;
+}
+
+// ToolStatus reports whether a catalog tool is ready for use in a workspace
+// (Implements: ENV-01, ENV-04).
+enum ToolStatus {
+  TOOL_STATUS_UNSPECIFIED = 0;
+  // Available and satisfies any active version pin.
+  TOOL_STATUS_READY = 1;
+  // Not found in the ~/.blitz sandbox or system PATH.
+  TOOL_STATUS_MISSING = 2;
+  // Installed, but the active version does not satisfy the workspace pin.
+  TOOL_STATUS_VERSION_MISMATCH = 3;
+}
+
+// ToolSource identifies where a resolved tool binary or package originated
+// (Implements: ENV-02).
+enum ToolSource {
+  TOOL_SOURCE_UNSPECIFIED = 0;
+  // Resolved from the isolated ~/.blitz sandbox (~/.blitz/tools or ~/.blitz/bin).
+  TOOL_SOURCE_BLITZ_SANDBOX = 1;
+  // Resolved from the host system PATH.
+  TOOL_SOURCE_SYSTEM_PATH = 2;
+  // No matching installation was found.
+  TOOL_SOURCE_NONE = 3;
+}
+
+// InstallPhase identifies the current stage of a sandboxed tool installation
+// stream (Implements: ENV-02, ENV-03).
+enum InstallPhase {
+  INSTALL_PHASE_UNSPECIFIED = 0;
+  // Downloading an archive or release binary.
+  INSTALL_PHASE_DOWNLOADING = 1;
+  // Verifying download checksums.
+  INSTALL_PHASE_VERIFYING = 2;
+  // Extracting, installing packages, or promoting symlinks into ~/.blitz.
+  INSTALL_PHASE_INSTALLING = 3;
+  // Restarting affected language servers after installation.
+  INSTALL_PHASE_RESTARTING_LSP = 4;
+  // Installation completed successfully.
+  INSTALL_PHASE_DONE = 5;
+  // Installation terminated with an error.
+  INSTALL_PHASE_FAILED = 6;
+}
+
+// EnvironmentTool describes the catalog metadata, detection state, version pin,
+// and sandbox/PATH resolution for a single Blitz-supported tool
+// (Implements: ENV-01, ENV-02, ENV-03, ENV-04).
+message EnvironmentTool {
+  string id = 1;
+  string display_name = 2;
+  ToolKind kind = 3;
+  string language = 4;
+  bool detected_in_workspace = 5;
+  ToolStatus status = 6;
+  ToolSource source = 7;
+  string resolved_path = 8;
+  string installed_version = 9;
+  string pinned_version = 10;
+  string pin_source = 11;
+  bool sandbox_installable = 12;
+  string install_command = 13;
+  string missing_prerequisite = 14;
+  repeated string installed_versions = 15;
+}
+
+// Request message for EnvironmentService.CheckEnvironment.
+message CheckEnvironmentRequest {
+  string workspace_dir = 1;
+}
+
+// Response message for EnvironmentService.CheckEnvironment.
+message CheckEnvironmentResponse {
+  repeated EnvironmentTool tools = 1;
+  bool prefer_sandbox = 2;
+  string tools_dir = 3;
+  string bin_dir = 4;
+}
+
+// Request message for EnvironmentService.InstallTool.
+message InstallToolRequest {
+  string workspace_dir = 1;
+  string tool_id = 2;
+  string version = 3;
+}
+
+// Streamed progress event for EnvironmentService.InstallTool.
+message InstallToolEvent {
+  InstallPhase phase = 1;
+  string message = 2;
+  int32 progress_percent = 3;
+  EnvironmentTool tool = 4;
+}
+
+// Request message for EnvironmentService.UninstallTool.
+message UninstallToolRequest {
+  string workspace_dir = 1;
+  string tool_id = 2;
+  string version = 3;
+}
+
+// Response message for EnvironmentService.UninstallTool.
+message UninstallToolResponse {}
+
+// Request message for EnvironmentService.SetWorkspaceVersions.
+message SetWorkspaceVersionsRequest {
+  string workspace_dir = 1;
+  optional bool prefer_sandbox = 2;
+  map<string, string> versions = 3;
+}
+
+// Response message for EnvironmentService.SetWorkspaceVersions.
+message SetWorkspaceVersionsResponse {}

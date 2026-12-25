@@ -33,6 +33,7 @@ import { addToContext, filesTouched, openFile } from "../events";
 import { readDocDrop } from "../files/docDrop";
 import type { PictureFile, PictureModel, PictureSession, PictureTurn } from "../gen/blitz/v1/workspace_pb";
 import { t, tn } from "../i18n";
+import { deprecationNoticeText, deprecationSeverity } from "../models";
 import { cost } from "../workflowRuns";
 import { againRequest, controls, fitSettings, newSeed, standsAlone, keepSettings, loadSettings, maxReferenceBytes, panoramic, ratioShape, refProblem, referenceTypes, roles, type Ref, type Role, type Settings } from "./pictures";
 import "./pictures.css";
@@ -406,17 +407,26 @@ export function PicturesDrawer({ dir, start, onClose }: { dir: string; start?: P
                         const of = models.filter((m) => m.kind === kind);
                         return of.length ? (
                           <optgroup key={kind} label={t(`desktop.pictures.kind.${kind}`)}>
-                            {of.map((m) => (
-                              <option key={m.ref} value={m.ref}>
-                                {m.organization ? t("desktop.pictures.org_model", { name: m.name }) : m.name}
-                              </option>
-                            ))}
+                            {of.map((m) => {
+                              const label = m.organization ? t("desktop.pictures.org_model", { name: m.name }) : m.name;
+                              const dep = m.deprecationDate ? deprecationNoticeText(m.deprecationDate) : "";
+                              return (
+                                <option key={m.ref} value={m.ref}>
+                                  {dep ? `${label} (${dep})` : label}
+                                </option>
+                              );
+                            })}
                           </optgroup>
                         ) : null;
                       })}
                     </select>
                   )}
                 </Field>
+                {model?.deprecationDate && (
+                  <p className={`t-body-sm ${deprecationSeverity(model.deprecationDate) === "danger" ? "error-text" : "warn-text"}`} style={{ margin: 0 }}>
+                    {deprecationNoticeText(model.deprecationDate, model.replacementModel)}
+                  </p>
+                )}
 
                 {can.references && (
                   <div className="stack" style={{ gap: 6 }}>

@@ -32,12 +32,13 @@ const Manifest = "plugin.toml"
 // The component directories and files a plugin may hold.
 // Implements: PLG-50
 const (
-	SkillsDir   = "skills"   // <name>/SKILL.md, as skills.paths
-	CommandsDir = "commands" // *.md, as .blitz/commands
-	AgentsDir   = "agents"   // *.md, as ~/.blitz/agents
-	HooksFile   = "hooks.toml"
-	MCPFile     = "mcp.toml"
-	CLIFile     = "cli.toml"
+	SkillsDir        = "skills"   // <name>/SKILL.md, as skills.paths
+	CommandsDir      = "commands" // *.md, as .blitz/commands
+	AgentsDir        = "agents"   // *.md, as ~/.blitz/agents
+	HooksFile        = "hooks.toml"
+	MCPFile          = "mcp.toml"
+	CLIFile          = "cli.toml"
+	ConfigParamsFile = "config-parameters.json"
 )
 
 // Meta is plugin.toml.
@@ -61,15 +62,18 @@ type Plugin struct {
 	Meta
 	Dir string
 
-	Skills   []string // skill names
-	Commands []string // command names
-	Agents   []string // agent names
-	Hooks    config.HooksConfig
-	MCP      []config.MCPServerConfig
-	CLI      *CLISpec
+	Skills       []string // skill names
+	Commands     []string // command names
+	Agents       []string // agent names
+	Hooks        config.HooksConfig
+	MCP          []config.MCPServerConfig
+	CLI          *CLISpec
+	ConfigParams []ConfigParam
 }
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+var reservedPluginNames = []string{"enable", "disable"}
 
 // Read reads the plugin in dir.
 func Read(dir string) (*Plugin, error) {
@@ -79,6 +83,9 @@ func Read(dir string) (*Plugin, error) {
 			return nil, fmt.Errorf("%s has no %s: not a plugin", dir, Manifest)
 		}
 		return nil, fmt.Errorf("%s: %w", Manifest, err)
+	}
+	if slices.Contains(reservedPluginNames, p.Name) {
+		return nil, fmt.Errorf("%s: name %q is reserved", Manifest, p.Name)
 	}
 	if !validName.MatchString(p.Name) {
 		return nil, fmt.Errorf("%s: name %q: lower-case letters, digits, '.', '_' and '-'", Manifest, p.Name)
@@ -106,6 +113,9 @@ func Read(dir string) (*Plugin, error) {
 			return nil, fmt.Errorf("%s: %w", CLIFile, err)
 		}
 		p.CLI = c
+	}
+	if p.ConfigParams, err = readConfigParams(dir); err != nil {
+		return nil, err
 	}
 	return p, nil
 }

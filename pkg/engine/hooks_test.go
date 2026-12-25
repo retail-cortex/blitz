@@ -111,7 +111,7 @@ func TestLifecycleHooks(t *testing.T) {
 	e := submit[0]
 	assert.NotEqual(t, "", e["prompt_id"], "event context fields %v", e)
 	assert.Equal(t, "default", e["permission_mode"], "event context fields %v", e)
-	assert.Equal(t, "blitz", e["agent"], "event context fields %v", e)
+	assert.Equal(t, "conductor", e["agent"], "event context fields %v", e)
 	assert.Equal(t, w.Dir(), e["cwd"], "event context fields %v", e)
 	assert.True(t, strings.HasSuffix(e["transcript_path"].(string), s.ID+".jsonl"), "event context fields %v", e)
 }
@@ -165,12 +165,12 @@ func TestTurnFinishedNotification(t *testing.T) {
 
 func TestSubagentAndCompactionHooks(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "events.jsonl")
-	invoke := &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{Name: "invoke_agent", Args: map[string]any{"agent_name": "qa", "prompt": "check it"}}}}}
+	invoke := &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{Name: "invoke_agent", Args: map[string]any{"agent_name": "sentinel", "prompt": "check it"}}}}}
 	w, _ := openTestWith(t, func(c *config.Config) {
 		for _, list := range []*[]config.HookConfig{&c.Hooks.SubagentStart, &c.Hooks.SubagentStop, &c.Hooks.PreCompact, &c.Hooks.PostCompact} {
 			*list = []config.HookConfig{hookLog(log, "")}
 		}
-	}, invoke, text("qa says fine"), text("done"), text("second answer"), text("summary of the start"))
+	}, invoke, text("sentinel says fine"), text("done"), text("second answer"), text("summary of the start"))
 	s, _ := w.NewSession()
 	w.Run(context.Background(), s.ID, api.Turn{Text: "delegate"}, func(api.Event) {})
 	w.Run(context.Background(), s.ID, api.Turn{Text: "again"}, func(api.Event) {})
@@ -179,10 +179,10 @@ func TestSubagentAndCompactionHooks(t *testing.T) {
 	evs := hookEvents(t, log, 4)
 	start, stop := ofEvent(evs, "subagent_start"), ofEvent(evs, "subagent_stop")
 	assert.Len(t, start, 1, "subagent_start %v", start)
-	assert.Equal(t, "qa", start[0]["subagent"], "subagent_start %v", start)
+	assert.Equal(t, "sentinel", start[0]["subagent"], "subagent_start %v", start)
 	assert.Equal(t, "check it", start[0]["prompt"], "subagent_start %v", start)
 	assert.Len(t, stop, 1, "subagent_stop %v", stop)
-	assert.Equal(t, "qa says fine", stop[0]["output"], "subagent_stop %v", stop)
+	assert.Equal(t, "sentinel says fine", stop[0]["output"], "subagent_stop %v", stop)
 	pre, post := ofEvent(evs, "pre_compact"), ofEvent(evs, "post_compact")
 	assert.Len(t, pre, 1, "compaction events %v %v", pre, post)
 	assert.Equal(t, "manual", pre[0]["reason"], "compaction events %v %v", pre, post)

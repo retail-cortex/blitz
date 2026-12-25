@@ -64,6 +64,8 @@ func TestHost(t *testing.T) {
 		{"one that isn't", "ProgramExists", []any{file + ".no"}, http.StatusOK, "false"},
 		{"a missing argument", "ProgramExists", nil, http.StatusInternalServerError, `{"error":"missing argument 1"}`},
 		{"the notice", "License", []any{"notice"}, http.StatusOK, mustJSON(t, legal.Notice)},
+		{"the full license", "License", []any{"full"}, http.StatusOK, mustJSON(t, legal.License)},
+		{"third-party notices", "License", []any{"third-party"}, http.StatusOK, mustJSON(t, legal.ThirdParty)},
 		{"an unknown license", "License", []any{"other"}, http.StatusInternalServerError, `{"error":"unknown license text \"other\""}`},
 		{"a document that would run", "OpenDocument", []any{file}, http.StatusInternalServerError, ""},
 		{"no folder there", "OpenFolder", []any{file + ".no"}, http.StatusInternalServerError, ""},
@@ -230,6 +232,11 @@ func TestHostPrefsSandboxAndCLI(t *testing.T) {
 	code, body = call(t, h, "SandboxStatus")
 	require.Equal(t, http.StatusOK, code, string(body))
 	assert.Contains(t, string(body), `"state"`)
+	if goruntime.GOOS != "linux" {
+		code, body = call(t, h, "FixSandbox")
+		require.Equal(t, http.StatusOK, code, string(body))
+		assert.Contains(t, string(body), `"status"`)
+	}
 	code, body = call(t, h, "CLIStatus")
 	assert.Equal(t, http.StatusOK, code, string(body))
 }
@@ -265,10 +272,51 @@ func fakeSystem(t *testing.T) (*fakeService, string, *[]string) {
 
 // shortTemp is a directory short enough for a socket's path.
 func shortTemp(t *testing.T) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "host")
 	require.NoError(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+// SetTray and Repair propagate login-item installation errors.
+func TestHostLoginItemErrors(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("the registry")
+	}
+	t.Run("SetTray install failure", func(t *testing.T) {
+		svc, beside, _ := fakeSystem(t)
+		file := filepath.Join(t.TempDir(), "not-a-dir")
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+		t.Setenv("HOME", file)
+		t.Setenv("XDG_CONFIG_HOME", file)
+		h := Host{Service: svc, Beside: beside, Tray: "/opt/blitz/blitz-tray"}.Handler()
+		code, _ := call(t, h, "SetTray", true)
+		assert.Equal(t, http.StatusInternalServerError, code)
+	})
+	t.Run("Repair tray and service failures", func(t *testing.T) {
+		svc, beside, _ := fakeSystem(t)
+		t.Setenv("XDG_CONFIG_HOME", "")
+		tray := filepath.Join(beside, "blitz-tray")
+		blitzd := filepath.Join(beside, "blitzd")
+		require.NoError(t, os.WriteFile(tray, nil, 0o755))
+		require.NoError(t, os.WriteFile(blitzd, nil, 0o755))
+		require.NoError(t, loginitem.InstallTray(filepath.Join(beside, "gone", "blitz-tray")))
+		require.NoError(t, loginitem.Install(filepath.Join(beside, "gone", "blitzd")))
+
+		loginitem.RunSystem = func(string, ...string) error { return errors.New("system command failed") }
+		if os.Geteuid() != 0 {
+			trayPath, err := loginitem.TrayPath()
+			require.NoError(t, err)
+			require.NoError(t, os.Chmod(trayPath, 0o400))
+			t.Cleanup(func() { _ = os.Chmod(trayPath, 0o644) })
+		}
+		err := Host{Service: svc, Beside: beside, Tray: tray}.Repair()
+		assert.ErrorContains(t, err, "repairing the service's login item")
+		if goruntime.GOOS == "darwin" || os.Geteuid() != 0 {
+			assert.ErrorContains(t, err, "repairing the tray's login entry")
+		}
+	})
 }
 
 // The window in use counts the desktop app's use, once a day; a host
@@ -285,15 +333,28 @@ func TestUsed(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(retail.Close)
-	h := Host{Use: &activity.Recorder{Dir: t.TempDir(), Version: "dev", URL: retail.URL}}.Handler()
+	dir := t.TempDir()
+	h := Host{Use: &activity.Recorder{Dir: dir, Version: "dev", URL: retail.URL}}.Handler()
 	code, _ := call(t, h, "Used")
 	require.Equal(t, http.StatusOK, code)
 	code, _ = call(t, h, "Used")
 	require.Equal(t, http.StatusOK, code)
 	assert.Eventually(t, func() bool {
 		mu.Lock()
-		defer mu.Unlock()
-		return len(fronts) == 1
+		n := len(fronts)
+		mu.Unlock()
+		if n != 1 {
+			return false
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "activity.json"))
+		if err != nil {
+			return false
+		}
+		var s struct {
+			Pending []any `json:"pending"`
+			Sent    []any `json:"sent"`
+		}
+		return json.Unmarshal(data, &s) == nil && len(s.Pending) == 0 && len(s.Sent) == 1
 	}, 5*time.Second, 10*time.Millisecond)
 	mu.Lock()
 	assert.Equal(t, []string{"desktop"}, fronts, "once a day")

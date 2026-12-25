@@ -86,113 +86,129 @@ type ServiceStatus struct {
 // stops waiting.
 type hostMethod func(ctx context.Context, args []json.RawMessage) (any, error)
 
-func (h Host) methods() map[string]hostMethod {
-	path := func(f func(string) error) hostMethod {
-		return func(_ context.Context, args []json.RawMessage) (any, error) {
-			var p string
-			if err := arg(args, 0, &p); err != nil {
-				return nil, err
-			}
-			return nil, f(p)
+func pathMethod(f func(string) error) hostMethod {
+	return func(_ context.Context, args []json.RawMessage) (any, error) {
+		var p string
+		if err := arg(args, 0, &p); err != nil {
+			return nil, err
 		}
+		return nil, f(p)
 	}
+}
+
+func (h Host) methods() map[string]hostMethod {
 	m := map[string]hostMethod{
-		"Version":       func(context.Context, []json.RawMessage) (any, error) { return h.Version, nil },
-		"ServiceStatus": func(context.Context, []json.RawMessage) (any, error) { return h.status(), nil },
-		"InstallService": func(context.Context, []json.RawMessage) (any, error) {
-			return nil, h.installService()
-		},
-		"SetTray": func(_ context.Context, args []json.RawMessage) (any, error) {
-			var on bool
-			if err := arg(args, 0, &on); err != nil {
-				return nil, err
-			}
-			if on {
-				if err := loginitem.InstallTray(h.Tray); err != nil {
-					return nil, err
-				}
-				return nil, h.startTray()
-			}
-			return nil, loginitem.UninstallTray()
-		},
+		"Version":        func(context.Context, []json.RawMessage) (any, error) { return h.Version, nil },
+		"ServiceStatus":  func(context.Context, []json.RawMessage) (any, error) { return h.status(), nil },
+		"InstallService": func(context.Context, []json.RawMessage) (any, error) { return nil, h.installService() },
+		"SetTray":        h.setTray,
 		"StopService":    func(context.Context, []json.RawMessage) (any, error) { return nil, h.Service.Stop() },
 		"RestartService": func(context.Context, []json.RawMessage) (any, error) { return nil, h.Service.Restart() },
-		"ProgramExists": func(_ context.Context, args []json.RawMessage) (any, error) {
-			var p string
-			if err := arg(args, 0, &p); err != nil {
-				return nil, err
-			}
-			return ProgramExists(p), nil
-		},
-		"OpenFolder":   path(fileview.OpenFolder),
-		"OpenDocument": path(fileview.OpenDocument),
-		"RevealPath":   path(fileview.RevealPath),
-		"FileManager":  func(context.Context, []json.RawMessage) (any, error) { return fileview.FileManager(), nil },
-		"License": func(_ context.Context, args []json.RawMessage) (any, error) {
-			var which string
-			if err := arg(args, 0, &which); err != nil {
-				return nil, err
-			}
-			return License(which)
-		},
-		"SandboxStatus": func(ctx context.Context, _ []json.RawMessage) (any, error) { return SandboxStatus(ctx), nil },
-		"FixSandbox":    func(ctx context.Context, _ []json.RawMessage) (any, error) { return FixSandbox(ctx), nil },
 	}
-	if h.Prefs != nil {
-		m["GetPrefs"] = func(context.Context, []json.RawMessage) (any, error) { return h.Prefs.Load() }
-		m["SavePrefs"] = func(_ context.Context, args []json.RawMessage) (any, error) {
-			var p Prefs
-			if err := arg(args, 0, &p); err != nil {
-				return nil, err
-			}
-			return h.Prefs.Save(p)
-		}
-	}
-	// The blitz command: a link on PATH, or on Windows its folder on the
-	// user's PATH.
-	m["CLIStatus"] = func(context.Context, []json.RawMessage) (any, error) { return CurrentCLIStatus(), nil }
-	m["InstallCLI"] = func(context.Context, []json.RawMessage) (any, error) { return InstallCLI() }
-	m["ReinstallCLI"] = func(context.Context, []json.RawMessage) (any, error) { return ReinstallCLI() }
+	h.registerShellMethods(m)
+	h.registerCLIMethods(m)
+	h.registerPrefsMethods(m)
+	h.registerUpdateMethods(m)
 	if u := h.Use; u != nil {
 		// Used: the window opened or came forward. A ping goes the first
 		// time each day, in the background, with any the service couldn't
 		// send (it has no proxy; the app's network has, AI-14).
 		m["Used"] = func(context.Context, []json.RawMessage) (any, error) { u.UseAndSend(activity.Desktop); return nil, nil }
 	}
-	if u := h.Updates; u != nil {
-		// CheckUpdate(force): when the app opens (force false: GitHub is
-		// asked only five days after the last check) or Check now (true).
-		m["CheckUpdate"] = func(ctx context.Context, args []json.RawMessage) (any, error) {
-			var force bool
-			if len(args) > 0 {
-				if err := arg(args, 0, &force); err != nil {
-					return nil, err
-				}
-			}
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			return u.Check(ctx, force), nil
-		}
-		m["DownloadUpdate"] = func(ctx context.Context, _ []json.RawMessage) (any, error) {
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-			defer cancel()
-			return u.Download(ctx), nil
-		}
-		m["ApplyUpdate"] = func(context.Context, []json.RawMessage) (any, error) { return nil, u.Apply() }
-		// The downloaded releases, and cleaning them up (EL-90a).
-		m["UpdateDownloads"] = func(context.Context, []json.RawMessage) (any, error) { return u.Downloads(), nil }
-		// PruneUpdateDownloads(keep): the newest keep stay, and the one staged.
-		m["PruneUpdateDownloads"] = func(_ context.Context, args []json.RawMessage) (any, error) {
-			keep := 0
-			if len(args) > 0 {
-				if err := arg(args, 0, &keep); err != nil {
-					return nil, err
-				}
-			}
-			return u.PruneDownloads(max(keep, 0))
-		}
-	}
 	return m
+}
+
+func (h Host) setTray(_ context.Context, args []json.RawMessage) (any, error) {
+	var on bool
+	if err := arg(args, 0, &on); err != nil {
+		return nil, err
+	}
+	if on {
+		if err := loginitem.InstallTray(h.Tray); err != nil {
+			return nil, err
+		}
+		return nil, h.startTray()
+	}
+	return nil, loginitem.UninstallTray()
+}
+
+func (h Host) registerShellMethods(m map[string]hostMethod) {
+	m["ProgramExists"] = func(_ context.Context, args []json.RawMessage) (any, error) {
+		var p string
+		if err := arg(args, 0, &p); err != nil {
+			return nil, err
+		}
+		return ProgramExists(p), nil
+	}
+	m["OpenFolder"] = pathMethod(fileview.OpenFolder)
+	m["OpenDocument"] = pathMethod(fileview.OpenDocument)
+	m["RevealPath"] = pathMethod(fileview.RevealPath)
+	m["FileManager"] = func(context.Context, []json.RawMessage) (any, error) { return fileview.FileManager(), nil }
+	m["License"] = func(_ context.Context, args []json.RawMessage) (any, error) {
+		var which string
+		if err := arg(args, 0, &which); err != nil {
+			return nil, err
+		}
+		return License(which)
+	}
+	m["SandboxStatus"] = func(ctx context.Context, _ []json.RawMessage) (any, error) { return SandboxStatus(ctx), nil }
+	m["FixSandbox"] = func(ctx context.Context, _ []json.RawMessage) (any, error) { return FixSandbox(ctx), nil }
+}
+
+func (h Host) registerCLIMethods(m map[string]hostMethod) {
+	// The blitz command: a link on PATH, or on Windows its folder on the
+	// user's PATH.
+	m["CLIStatus"] = func(context.Context, []json.RawMessage) (any, error) { return CurrentCLIStatus(), nil }
+	m["InstallCLI"] = func(context.Context, []json.RawMessage) (any, error) { return InstallCLI() }
+	m["ReinstallCLI"] = func(context.Context, []json.RawMessage) (any, error) { return ReinstallCLI() }
+}
+
+func (h Host) registerPrefsMethods(m map[string]hostMethod) {
+	if h.Prefs == nil {
+		return
+	}
+	m["GetPrefs"] = func(context.Context, []json.RawMessage) (any, error) { return h.Prefs.Load() }
+	m["SavePrefs"] = func(_ context.Context, args []json.RawMessage) (any, error) {
+		var p Prefs
+		if err := arg(args, 0, &p); err != nil {
+			return nil, err
+		}
+		return h.Prefs.Save(p)
+	}
+}
+
+func (h Host) registerUpdateMethods(m map[string]hostMethod) {
+	u := h.Updates
+	if u == nil {
+		return
+	}
+	// CheckUpdate(force): when the app opens (force false: GitHub is
+	// asked only five days after the last check) or Check now (true).
+	m["CheckUpdate"] = func(ctx context.Context, args []json.RawMessage) (any, error) {
+		var force bool
+		if err := optionalArg(args, 0, &force); err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return u.Check(ctx, force), nil
+	}
+	m["DownloadUpdate"] = func(ctx context.Context, _ []json.RawMessage) (any, error) {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+		defer cancel()
+		return u.Download(ctx), nil
+	}
+	m["ApplyUpdate"] = func(context.Context, []json.RawMessage) (any, error) { return nil, u.Apply() }
+	// The downloaded releases, and cleaning them up (EL-90a).
+	m["UpdateDownloads"] = func(context.Context, []json.RawMessage) (any, error) { return u.Downloads(), nil }
+	// PruneUpdateDownloads(keep): the newest keep stay, and the one staged.
+	m["PruneUpdateDownloads"] = func(_ context.Context, args []json.RawMessage) (any, error) {
+		keep := 0
+		if err := optionalArg(args, 0, &keep); err != nil {
+			return nil, err
+		}
+		return u.PruneDownloads(max(keep, 0))
+	}
 }
 
 // startTray starts the tray where launchd hasn't (a tray already running
@@ -281,6 +297,14 @@ func ProgramExists(path string) bool {
 func arg(args []json.RawMessage, i int, v any) error {
 	if i >= len(args) {
 		return fmt.Errorf("missing argument %d", i+1)
+	}
+	return json.Unmarshal(args[i], v)
+}
+
+// optionalArg decodes the i-th argument into v if present.
+func optionalArg(args []json.RawMessage, i int, v any) error {
+	if i >= len(args) {
+		return nil
 	}
 	return json.Unmarshal(args[i], v)
 }

@@ -34,21 +34,8 @@ func read(t *testing.T, root, rel string) string {
 	return string(b)
 }
 
-// EN-93: the person's own assets sync both ways: sent when changed here,
-// brought here when changed elsewhere, removed on the other side when
-// removed on one; changed on both, this computer's wins and the other's is
-// kept under conflicts; what can't sync is said and left alone.
-func TestSyncPersonal(t *testing.T) {
-	_, s, c, _, _ := setup(t)
-	ctx := context.Background()
-	require.NoError(t, c.SignInBrowser(ctx, browse(t), nil))
-	root, state := t.TempDir(), filepath.Join(t.TempDir(), "personal.json")
-	_, err := SyncPersonal(ctx, c, root, state)
-	assert.Error(t, err, "a service before them")
-
-	s.Mu.Lock()
-	s.Personal, s.PersonalAllowed = map[string]*enterprisetest.PersonalAsset{}, map[string]bool{"agent": true, "skill": true, "workflow": true}
-	s.Mu.Unlock()
+func seedPersonalFixtures(t *testing.T, root string) {
+	t.Helper()
 	write(t, root, "agents/a.md", "---\nname: a\n---\nA.\n")
 	write(t, root, "agents/unreadable.md", "x")
 	write(t, root, "skills/s/SKILL.md", "---\nname: s\n---\nS.\n")
@@ -59,9 +46,43 @@ func TestSyncPersonal(t *testing.T) {
 	write(t, root, "skills/Big Notes/SKILL.md", "x")
 	write(t, root, "workflows/w.flow.yaml", "nodes: []\n")
 	write(t, root, "rules/r.md", "Be brief.\n")
-	write(t, root, "skills/keyed/SKILL.md", "---\nname: keyed\n---\nUse AKIAIOSFODNN7EXAMPLE.\n")
+	write(t, root, "skills/keyed/SKILL.md", "---\nname: keyed\n---\nUse AKIAIOSFODNN7EXAMPLE.\n") // blitz:allow-secret
 	write(t, root, "skills/allowed/SKILL.md", "---\nname: allowed\n---\nAn example: AKIAIOSFODNN7EXAMPLE blitz:allow-secret\n")
 	require.NoError(t, os.Symlink(filepath.Join(root, "skills", "s"), filepath.Join(root, "skills", "linked")))
+}
+
+func setupPersonalSync(t *testing.T) (*enterprisetest.Service, *Client, string, string) {
+	t.Helper()
+	_, s, c, _, _ := setup(t)
+	ctx := context.Background()
+	require.NoError(t, c.SignInBrowser(ctx, browse(t), nil))
+	s.Mu.Lock()
+	s.Personal = map[string]*enterprisetest.PersonalAsset{}
+	s.PersonalAllowed = map[string]bool{"agent": true, "skill": true, "workflow": true}
+	s.Mu.Unlock()
+	root, state := t.TempDir(), filepath.Join(t.TempDir(), "personal.json")
+	write(t, root, "agents/a.md", "---\nname: a\n---\nA.\n")
+	write(t, root, "skills/s/SKILL.md", "---\nname: s\n---\nS.\n")
+	write(t, root, "workflows/w.flow.yaml", "nodes: []\n")
+	_, err := SyncPersonal(ctx, c, root, state)
+	require.NoError(t, err)
+	return s, c, root, state
+}
+
+// EN-93, EN-36a: initial personal sync sends valid allowed assets, skips
+// secrets, disallowed kinds, binary files, invalid names, and symlinks.
+func TestSyncPersonalInitial(t *testing.T) {
+	_, s, c, _, _ := setup(t)
+	ctx := context.Background()
+	require.NoError(t, c.SignInBrowser(ctx, browse(t), nil))
+	root, state := t.TempDir(), filepath.Join(t.TempDir(), "personal.json")
+	_, err := SyncPersonal(ctx, c, root, state)
+	assert.Error(t, err, "a service before them")
+
+	s.Mu.Lock()
+	s.Personal, s.PersonalAllowed = map[string]*enterprisetest.PersonalAsset{}, map[string]bool{"agent": true, "skill": true, "workflow": true}
+	s.Mu.Unlock()
+	seedPersonalFixtures(t, root)
 
 	rep, err := SyncPersonal(ctx, c, root, state)
 	require.NoError(t, err)
@@ -78,30 +99,47 @@ func TestSyncPersonal(t *testing.T) {
 	assert.NotContains(t, s.Personal, "skill/keyed")
 	assert.Equal(t, "echo hi\n", s.Personal["skill/s"].Files["skills/s/scripts/x.sh"])
 	s.Mu.Unlock()
+}
+
+func setPersonal(s *enterprisetest.Service, key string, rev int, files map[string]string) {
+	s.Mu.Lock()
+	s.Personal[key] = &enterprisetest.PersonalAsset{Revision: rev, Files: files}
+	s.Mu.Unlock()
+}
+
+// EN-93: the person's own assets sync both ways: sent when changed here,
+// brought here when changed elsewhere, removed on the other side when
+// removed on one; changed on both, this computer's wins and the other's is
+// kept under conflicts; invalid remote paths are rejected.
+func TestSyncPersonal(t *testing.T) {
+	s, c, root, state := setupPersonalSync(t)
+	ctx := context.Background()
 
 	steps := []struct {
 		name   string
 		change func()
-		check  func(SyncReport)
+		check  func(t *testing.T, r SyncReport, err error)
 	}{
-		{"nothing changed", func() {}, func(r SyncReport) { assert.Empty(t, append(append(r.Sent, r.Received...), r.Removed...)) }},
+		{"nothing changed", func() {}, func(t *testing.T, r SyncReport, err error) {
+			require.NoError(t, err)
+			assert.Empty(t, append(append(r.Sent, r.Received...), r.Removed...))
+		}},
 		{"changed on another computer", func() {
-			s.Mu.Lock()
-			s.Personal["agent/a"] = &enterprisetest.PersonalAsset{Revision: 2, Files: map[string]string{"agents/a.md": "---\nname: a\n---\nA, there.\n"}}
-			s.Mu.Unlock()
-		}, func(r SyncReport) {
+			setPersonal(s, "agent/a", 2, map[string]string{"agents/a.md": "---\nname: a\n---\nA, there.\n"})
+		}, func(t *testing.T, r SyncReport, err error) {
+			require.NoError(t, err)
 			assert.Equal(t, []string{"agent/a"}, r.Received)
 			assert.Contains(t, read(t, root, "agents/a.md"), "A, there.")
 		}},
-		{"changed here", func() { write(t, root, "skills/s/SKILL.md", "---\nname: s\n---\nS, here.\n") }, func(r SyncReport) {
+		{"changed here", func() { write(t, root, "skills/s/SKILL.md", "---\nname: s\n---\nS, here.\n") }, func(t *testing.T, r SyncReport, err error) {
+			require.NoError(t, err)
 			assert.Equal(t, []string{"skill/s"}, r.Sent)
 		}},
 		{"changed on both", func() {
 			write(t, root, "agents/a.md", "---\nname: a\n---\nMine.\n")
-			s.Mu.Lock()
-			s.Personal["agent/a"] = &enterprisetest.PersonalAsset{Revision: 3, Files: map[string]string{"agents/a.md": "---\nname: a\n---\nTheirs.\n"}}
-			s.Mu.Unlock()
-		}, func(r SyncReport) {
+			setPersonal(s, "agent/a", 3, map[string]string{"agents/a.md": "---\nname: a\n---\nTheirs.\n"})
+		}, func(t *testing.T, r SyncReport, err error) {
+			require.NoError(t, err)
 			assert.Equal(t, []string{"agent/a"}, r.Conflicts)
 			assert.Contains(t, read(t, root, "conflicts/agents/a.md"), "Theirs.")
 			assert.Contains(t, read(t, root, "agents/a.md"), "Mine.")
@@ -113,29 +151,29 @@ func TestSyncPersonal(t *testing.T) {
 			s.Mu.Lock()
 			delete(s.Personal, "workflow/w")
 			s.Mu.Unlock()
-		}, func(r SyncReport) {
+		}, func(t *testing.T, r SyncReport, err error) {
+			require.NoError(t, err)
 			assert.Equal(t, []string{"workflow/w"}, r.Removed)
 			assert.NoFileExists(t, filepath.Join(root, "workflows", "w.flow.yaml"))
 		}},
-		{"removed here", func() { require.NoError(t, os.RemoveAll(filepath.Join(root, "skills", "s"))) }, func(r SyncReport) {
+		{"removed here", func() { require.NoError(t, os.RemoveAll(filepath.Join(root, "skills", "s"))) }, func(t *testing.T, r SyncReport, err error) {
+			require.NoError(t, err)
 			assert.Equal(t, []string{"skill/s"}, r.Removed)
 			s.Mu.Lock()
 			assert.NotContains(t, s.Personal, "skill/s")
 			s.Mu.Unlock()
 		}},
 		{"new on another computer", func() {
-			s.Mu.Lock()
-			s.Personal["skill/t"] = &enterprisetest.PersonalAsset{Revision: 1, Files: map[string]string{"skills/t/SKILL.md": "T", "skills/t/refs/a.md": "ref"}}
-			s.Mu.Unlock()
-		}, func(r SyncReport) {
+			setPersonal(s, "skill/t", 1, map[string]string{"skills/t/SKILL.md": "T", "skills/t/refs/a.md": "ref"})
+		}, func(t *testing.T, r SyncReport, err error) {
+			require.NoError(t, err)
 			assert.Equal(t, []string{"skill/t"}, r.Received)
 			assert.Equal(t, "ref", read(t, root, "skills/t/refs/a.md"))
 		}},
 		{"a file that isn't the asset's", func() {
-			s.Mu.Lock()
-			s.Personal["agent/evil"] = &enterprisetest.PersonalAsset{Revision: 1, Files: map[string]string{"agents/../../x.md": "x"}}
-			s.Mu.Unlock()
-		}, func(r SyncReport) {
+			setPersonal(s, "agent/evil", 1, map[string]string{"agents/../../x.md": "x"})
+		}, func(t *testing.T, _ SyncReport, err error) {
+			assert.ErrorContains(t, err, "not one of evil's files")
 			assert.NoFileExists(t, filepath.Join(filepath.Dir(root), "x.md"))
 		}},
 	}
@@ -143,21 +181,23 @@ func TestSyncPersonal(t *testing.T) {
 		t.Run(st.name, func(t *testing.T) {
 			st.change()
 			rep, err := SyncPersonal(ctx, c, root, state)
-			if st.name == "a file that isn't the asset's" {
-				assert.ErrorContains(t, err, "not one of evil's files")
-			} else {
-				require.NoError(t, err)
-			}
-			st.check(rep)
+			st.check(t, rep, err)
 		})
 	}
+}
+
+// Removed on both sides, per-asset service errors, and stale base revisions.
+func TestSyncPersonalFailureEdges(t *testing.T) {
+	s, c, root, state := setupPersonalSync(t)
+	ctx := context.Background()
 
 	// Removed on both sides: forgotten.
-	require.NoError(t, os.RemoveAll(filepath.Join(root, "skills", "t")))
+	require.NoError(t, os.RemoveAll(filepath.Join(root, "skills", "s")))
 	s.Mu.Lock()
-	delete(s.Personal, "skill/t")
+	delete(s.Personal, "skill/s")
+	s.Personal["agent/evil"] = &enterprisetest.PersonalAsset{Revision: 1, Files: map[string]string{"agents/../../x.md": "x"}}
 	s.Mu.Unlock()
-	_, err = SyncPersonal(ctx, c, root, state)
+	_, err := SyncPersonal(ctx, c, root, state)
 	assert.Error(t, err, "agent/evil still doesn't write")
 
 	// The service fails one: said, the rest synced.
@@ -167,6 +207,9 @@ func TestSyncPersonal(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(root, "agents", "unwritable.md")))
 
 	// From an old revision: changed elsewhere.
+	s.Mu.Lock()
+	s.Personal["agent/a"].Revision = 4
+	s.Mu.Unlock()
 	_, err = c.PutPersonal(ctx, "agent", "a", map[string]string{"agents/a.md": "x"}, 1)
 	assert.ErrorIs(t, err, ErrChangedElsewhere)
 	assert.ErrorIs(t, c.DeletePersonal(ctx, "agent", "a", 1), ErrChangedElsewhere)

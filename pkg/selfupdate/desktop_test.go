@@ -61,9 +61,18 @@ func TestDesktopAsset(t *testing.T) {
 	assert.Error(t, err)
 }
 
+const (
+	testWinZip              = "Blitz_9.9.9_windows_x64.zip"
+	testWinZipBundle        = "Blitz_9.9.9_windows_x64.zip.sigstore.json"
+	testMacDMG              = "Blitz_9.9.9_macos_arm64.dmg"
+	testMacDMGBundle        = "Blitz_9.9.9_macos_arm64.dmg.sigstore.json"
+	testTruncatedTarPayload = "this is not a tar header but long enough to be read as one, almost"
+)
+
 // zipOf and tarOf make packages from name → content ("->target" makes a
 // link in a tarball).
 func zipOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
 	var b bytes.Buffer
 	zw := zip.NewWriter(&b)
 	for name, body := range files {
@@ -75,7 +84,22 @@ func zipOf(t *testing.T, files map[string]string) []byte {
 	return b.Bytes()
 }
 
+func badMethodZip(t *testing.T, name string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	h := &zip.FileHeader{Name: name, Method: 99}
+	h.SetMode(0o644)
+	w, err := zw.CreateRaw(h)
+	require.NoError(t, err)
+	_, err = w.Write([]byte("x"))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return b.Bytes()
+}
+
 func tarOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
 	var b bytes.Buffer
 	gz := gzip.NewWriter(&b)
 	tw := tar.NewWriter(gz)
@@ -96,6 +120,7 @@ func tarOf(t *testing.T, files map[string]string) []byte {
 
 // serveRelease serves files as tag v9.9.9's, and returns its source.
 func serveRelease(t *testing.T, files map[string][]byte) Source {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := files[filepath.Base(r.URL.Path)]
 		if !ok {
@@ -111,6 +136,7 @@ func serveRelease(t *testing.T, files map[string][]byte) Source {
 // fakeVerify makes the signature check answer err, and records what it
 // was given.
 func fakeVerify(t *testing.T, err error) *string {
+	t.Helper()
 	var got string
 	old := VerifyPackage
 	t.Cleanup(func() { VerifyPackage = old })
@@ -127,7 +153,7 @@ func TestStage(t *testing.T) {
 	t.Run("Windows: the zip, checked against its own bundle", func(t *testing.T) {
 		got := fakeVerify(t, nil)
 		pkg := zipOf(t, map[string]string{"Blitz/Blitz.exe": "new", "Blitz/resources/app/package.json": "{}"})
-		src := serveRelease(t, map[string][]byte{"Blitz_9.9.9_windows_x64.zip": pkg, "Blitz_9.9.9_windows_x64.zip.sigstore.json": []byte("bundle")})
+		src := serveRelease(t, map[string][]byte{testWinZip: pkg, testWinZipBundle: []byte("bundle")})
 		root, err := Stage(ctx, src, "v9.9.9", "windows", "amd64", t.TempDir(), "")
 		require.NoError(t, err)
 		assert.Equal(t, "PK|bundle", *got, "the package's own bytes and bundle")
@@ -153,17 +179,17 @@ func TestStage(t *testing.T) {
 		old := unpackDMG
 		t.Cleanup(func() { unpackDMG = old })
 		unpackDMG = func(_ context.Context, dmg, dst string) error {
-			assert.True(t, strings.HasSuffix(dmg, "Blitz_9.9.9_macos_arm64.dmg"))
+			assert.True(t, strings.HasSuffix(dmg, testMacDMG))
 			return os.MkdirAll(filepath.Join(dst, "Contents"), 0o755)
 		}
-		src := serveRelease(t, map[string][]byte{"Blitz_9.9.9_macos_arm64.dmg": []byte("dmg"), "Blitz_9.9.9_macos_arm64.dmg.sigstore.json": []byte("b")})
+		src := serveRelease(t, map[string][]byte{testMacDMG: []byte("dmg"), testMacDMGBundle: []byte("b")})
 		root, err := Stage(ctx, src, "v9.9.9", "darwin", "arm64", t.TempDir(), "")
 		require.NoError(t, err)
 		assert.DirExists(t, filepath.Join(root, "Contents"))
 	})
 	t.Run("a signature that doesn't verify unpacks nothing", func(t *testing.T) {
 		fakeVerify(t, errors.New("the release's signature doesn't verify"))
-		src := serveRelease(t, map[string][]byte{"Blitz_9.9.9_windows_x64.zip": zipOf(t, nil), "Blitz_9.9.9_windows_x64.zip.sigstore.json": []byte("b")})
+		src := serveRelease(t, map[string][]byte{testWinZip: zipOf(t, nil), testWinZipBundle: []byte("b")})
 		dir := t.TempDir()
 		_, err := Stage(ctx, src, "v9.9.9", "windows", "amd64", dir, "")
 		assert.ErrorContains(t, err, "nothing was installed")
@@ -323,7 +349,7 @@ func TestStageAndUnpackFailures(t *testing.T) {
 	truncated := filepath.Join(dir, "trunc.tar.gz")
 	var b bytes.Buffer
 	gz := gzip.NewWriter(&b)
-	gz.Write([]byte("this is not a tar header but long enough to be read as one, almost"))
+	gz.Write([]byte(testTruncatedTarPayload))
 	gz.Close()
 	require.NoError(t, os.WriteFile(truncated, b.Bytes(), 0o600))
 	assert.Error(t, untar(truncated, filepath.Join(dir, "o4")))
@@ -386,4 +412,94 @@ func TestUnpackWhereNothingCanBeWritten(t *testing.T) {
 	z := filepath.Join(dir, "f.zip")
 	require.NoError(t, os.WriteFile(z, zipOf(t, map[string]string{"f": "x"}), 0o600))
 	assert.Error(t, unzip(z, under))
+}
+
+func TestStageFilesystemFailures(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("permissions don't stop root")
+	}
+	ctx := context.Background()
+	t.Run("cannot clear existing staged output", func(t *testing.T) {
+		fakeVerify(t, nil)
+		dir := t.TempDir()
+		out := filepath.Join(dir, "new")
+		require.NoError(t, os.MkdirAll(filepath.Join(out, "child"), 0o755))
+		require.NoError(t, os.Chmod(out, 0o555))
+		t.Cleanup(func() { os.Chmod(out, 0o755) })
+		src := serveRelease(t, map[string][]byte{testWinZip: zipOf(t, nil), testWinZipBundle: []byte("b")})
+		_, err := Stage(ctx, src, "v9.9.9", "windows", "amd64", dir, "")
+		assert.Error(t, err)
+	})
+	t.Run("cannot create dmg staging output dir", func(t *testing.T) {
+		dir := t.TempDir()
+		old := VerifyPackage
+		t.Cleanup(func() {
+			os.Chmod(dir, 0o755)
+			VerifyPackage = old
+		})
+		VerifyPackage = func(context.Context, io.Reader, []byte, string) error {
+			return os.Chmod(dir, 0o555)
+		}
+		src := serveRelease(t, map[string][]byte{
+			testMacDMG:       []byte("dmg"),
+			testMacDMGBundle: []byte("b"),
+		})
+		_, err := Stage(ctx, src, "v9.9.9", "darwin", "arm64", dir, "")
+		assert.Error(t, err)
+	})
+}
+
+func TestHdiutilCopyEdgeCases(t *testing.T) {
+	ctx := context.Background()
+	t.Run("default command runs exec", func(t *testing.T) {
+		_, err := command(ctx, filepath.Join(t.TempDir(), "no-such-program"))
+		assert.Error(t, err)
+	})
+	t.Run("mount temp dir creation fails", func(t *testing.T) {
+		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing-tmp"))
+		err := hdiutilCopy(ctx, "x.dmg", filepath.Join(t.TempDir(), "Blitz.app"))
+		assert.Error(t, err)
+	})
+}
+
+func TestUnpackEdgeCases(t *testing.T) {
+	dir := t.TempDir()
+	t.Run("zip unsupported compression method", func(t *testing.T) {
+		p := filepath.Join(dir, "method.zip")
+		require.NoError(t, os.WriteFile(p, badMethodZip(t, "Blitz/Blitz.exe"), 0o600))
+		assert.ErrorIs(t, unzip(p, filepath.Join(dir, "out-zip")), zip.ErrAlgorithm)
+	})
+	t.Run("tar symlink onto existing path fails", func(t *testing.T) {
+		var b bytes.Buffer
+		gz := gzip.NewWriter(&b)
+		tw := tar.NewWriter(gz)
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: "a", Linkname: "b", Typeflag: tar.TypeSymlink}))
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: "a", Linkname: "c", Typeflag: tar.TypeSymlink}))
+		require.NoError(t, tw.Close())
+		require.NoError(t, gz.Close())
+		p := filepath.Join(dir, "dup-link.tar.gz")
+		require.NoError(t, os.WriteFile(p, b.Bytes(), 0o600))
+		assert.Error(t, untar(p, filepath.Join(dir, "out-tar")))
+	})
+	t.Run("writeFile over existing directory fails", func(t *testing.T) {
+		existing := filepath.Join(dir, "as-dir")
+		require.NoError(t, os.Mkdir(existing, 0o755))
+		assert.Error(t, writeFile(existing, strings.NewReader("x"), 0o600))
+	})
+}
+
+func TestApplyOldDirUnremovable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("permissions don't stop root")
+	}
+	dir := t.TempDir()
+	root := filepath.Join(dir, "Blitz")
+	staged := filepath.Join(dir, "staged")
+	old := root + ".old"
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	require.NoError(t, os.MkdirAll(staged, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(old, "child"), 0o755))
+	require.NoError(t, os.Chmod(old, 0o555))
+	t.Cleanup(func() { os.Chmod(old, 0o755) })
+	assert.Error(t, Apply(staged, root))
 }

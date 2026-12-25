@@ -10,6 +10,7 @@
 import { createClient, type Interceptor, type Transport } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { ConfigService } from "./gen/blitz/v1/config_pb";
+import { EnvironmentService } from "./gen/blitz/v1/environment_pb";
 import { FileService } from "./gen/blitz/v1/file_pb";
 import { LanguageService } from "./gen/blitz/v1/language_pb";
 import { ScratchService } from "./gen/blitz/v1/scratch_pb";
@@ -65,6 +66,7 @@ const make = () => ({
   workspaces: createClient(WorkspaceService, transport),
   workers: createClient(WorkerService, transport),
   config: createClient(ConfigService, transport),
+  environment: createClient(EnvironmentService, transport),
   files: createClient(FileService, transport),
   language: createClient(LanguageService, transport),
   scratches: createClient(ScratchService, transport),
@@ -81,6 +83,8 @@ export const workspaces = new Proxy({} as ReturnType<typeof make>["workspaces"],
 export const workers = new Proxy({} as ReturnType<typeof make>["workers"], { get: (_, k) => Reflect.get(clients.workers, k) });
 /** ConfigService: providers, API keys and the settings files. */
 export const config = new Proxy({} as ReturnType<typeof make>["config"], { get: (_, k) => Reflect.get(clients.config, k) });
+/** EnvironmentService: workspace language servers, runtimes, sandbox installs and version pins (Implements: ENV-05, ENV-06, ENV-07). */
+export const environment = new Proxy({} as ReturnType<typeof make>["environment"], { get: (_, k) => Reflect.get(clients.environment, k) });
 /** FileService: the workspace's files, for the Files shelf and the editor. */
 export const files = new Proxy({} as ReturnType<typeof make>["files"], { get: (_, k) => Reflect.get(clients.files, k) });
 /** LanguageService: the workspace's language servers, for the editor. */

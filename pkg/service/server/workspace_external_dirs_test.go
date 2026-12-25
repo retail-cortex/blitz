@@ -42,19 +42,8 @@ func readAuditEntries(t *testing.T, path string) []audit.Entry {
 	return out
 }
 
-func TestExternalDirsServiceLifecycleAndAudit(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("MODENV_PREFIX", "")
-
-	ws := t.TempDir()
-	roExt := t.TempDir()
-	rwExt := t.TempDir()
-	globalExt := t.TempDir()
-	cliExt := t.TempDir()
-	auditDir := filepath.Join(t.TempDir(), "audit")
-
+func serveExternalDirsAudit(t *testing.T, home, globalExt, cliExt, auditDir string) (pb.WorkspaceServiceClient, *Server) {
+	t.Helper()
 	globalCfg := filepath.Join(home, ".blitz")
 	require.NoError(t, os.MkdirAll(globalCfg, 0o700))
 	globalTOML := strings.Join([]string{
@@ -82,8 +71,71 @@ func TestExternalDirsServiceLifecycleAndAudit(t *testing.T) {
 	}, WithCLIAddDirs([]string{cliExt}))
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { srv.Close(); s.Close() })
+	return pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL), s
+}
 
-	w := pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL)
+func assertExternalDirTypedErrors(t *testing.T, ctx context.Context, w pb.WorkspaceServiceClient, ws, home, roExt, globalExt string) {
+	t.Helper()
+	// Typed error reason checks.
+	_, err := w.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
+		Workspace: ws,
+		Path:      home,
+		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_ONLY,
+	}))
+	code, info := errorReason(t, err)
+	assert.Equal(t, connect.CodePermissionDenied, code)
+	assert.Equal(t, "BLOCKED_EXTERNAL_DIR", info.Reason)
+
+	_, err = w.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
+		Workspace: ws,
+		Path:      roExt,
+		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_ONLY,
+	}))
+	code, info = errorReason(t, err)
+	assert.Equal(t, connect.CodeAlreadyExists, code)
+	assert.Equal(t, "EXTERNAL_DIR_EXISTS", info.Reason)
+
+	_, err = w.UpdateExternalDir(ctx, connect.NewRequest(&pb.UpdateExternalDirRequest{
+		Workspace: ws,
+		Path:      globalExt,
+		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_WRITE,
+	}))
+	code, info = errorReason(t, err)
+	assert.Equal(t, connect.CodeFailedPrecondition, code)
+	assert.Equal(t, "EXTERNAL_DIR_GLOBAL_READONLY", info.Reason)
+
+	_, err = w.RemoveExternalDir(ctx, connect.NewRequest(&pb.RemoveExternalDirRequest{
+		Workspace: ws,
+		Path:      filepath.Join(t.TempDir(), "missing"),
+	}))
+	code, info = errorReason(t, err)
+	assert.Equal(t, connect.CodeNotFound, code)
+	assert.Equal(t, "EXTERNAL_DIR_NOT_FOUND", info.Reason)
+
+	_, err = w.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
+		Workspace: ws,
+		Path:      ws,
+		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_ONLY,
+	}))
+	code, info = errorReason(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, code)
+	assert.Equal(t, "INVALID_EXTERNAL_DIR", info.Reason)
+}
+
+func TestExternalDirsServiceLifecycleAndAudit(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
+
+	ws := t.TempDir()
+	roExt := t.TempDir()
+	rwExt := t.TempDir()
+	globalExt := t.TempDir()
+	cliExt := t.TempDir()
+	auditDir := filepath.Join(t.TempDir(), "audit")
+
+	w, s := serveExternalDirsAudit(t, home, globalExt, cliExt, auditDir)
 	ctx := context.Background()
 
 	// Closed workspace is not opened eagerly when listing or mutating.
@@ -144,50 +196,50 @@ func TestExternalDirsServiceLifecycleAndAudit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(sbAfterAdd.Msg.Summary, "\n"), config.CanonicalSandboxPath(ws, rwExt))
 
-	// Typed error reason checks.
-	_, err = w.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
+	assertExternalDirTypedErrors(t, ctx, w, ws, home, roExt, globalExt)
+}
+
+func assertExternalDirsMutateDuringApproval(t *testing.T, ctx context.Context, c every, s *Server, ws, ext, ext2, requestID string) {
+	t.Helper()
+	// While turn runs: AddExternalDir updates in place without closing or disrupting the turn.
+	res, aerr := c.workspaces.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
 		Workspace: ws,
-		Path:      home,
+		Path:      ext,
 		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_ONLY,
 	}))
-	code, info := errorReason(t, err)
-	assert.Equal(t, connect.CodePermissionDenied, code)
-	assert.Equal(t, "BLOCKED_EXTERNAL_DIR", info.Reason)
+	require.NoError(t, aerr)
+	assert.False(t, res.Msg.Reopened)
+	assert.False(t, res.Msg.NeedsReopen)
+	assert.NotEmpty(t, s.openDirs())
 
-	_, err = w.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
-		Workspace: ws,
-		Path:      roExt,
-		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_ONLY,
-	}))
-	code, info = errorReason(t, err)
-	assert.Equal(t, connect.CodeAlreadyExists, code)
-	assert.Equal(t, "EXTERNAL_DIR_EXISTS", info.Reason)
+	listRes, lerr := c.workspaces.ListExternalDirs(ctx, connect.NewRequest(&pb.ListExternalDirsRequest{Workspace: ws}))
+	require.NoError(t, lerr)
+	assert.False(t, listRes.Msg.NeedsReopen)
+	require.Len(t, listRes.Msg.Dirs, 1)
+	assert.True(t, listRes.Msg.Dirs[0].Active, "new dir is active immediately while turn runs")
 
-	_, err = w.UpdateExternalDir(ctx, connect.NewRequest(&pb.UpdateExternalDirRequest{
+	// SaveConfigFile mutating sandbox.read_only_paths also updates in place without disrupting the active turn.
+	saveRes, serr := c.config.SaveConfigFile(ctx, connect.NewRequest(&pb.SaveConfigFileRequest{
 		Workspace: ws,
-		Path:      globalExt,
-		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_WRITE,
+		Text:      fmt.Sprintf("[sandbox]\nread_only_paths = [%s, %s]\n", strconv.Quote(ext), strconv.Quote(ext2)),
 	}))
-	code, info = errorReason(t, err)
-	assert.Equal(t, connect.CodeFailedPrecondition, code)
-	assert.Equal(t, "EXTERNAL_DIR_GLOBAL_READONLY", info.Reason)
+	require.NoError(t, serr)
+	assert.Empty(t, saveRes.Msg.Change.Problems)
 
-	_, err = w.RemoveExternalDir(ctx, connect.NewRequest(&pb.RemoveExternalDirRequest{
-		Workspace: ws,
-		Path:      filepath.Join(t.TempDir(), "missing"),
-	}))
-	code, info = errorReason(t, err)
-	assert.Equal(t, connect.CodeNotFound, code)
-	assert.Equal(t, "EXTERNAL_DIR_NOT_FOUND", info.Reason)
+	listAfterSave, lerr := c.workspaces.ListExternalDirs(ctx, connect.NewRequest(&pb.ListExternalDirsRequest{Workspace: ws}))
+	require.NoError(t, lerr)
+	assert.False(t, listAfterSave.Msg.NeedsReopen)
+	require.Len(t, listAfterSave.Msg.Dirs, 2)
+	for _, d := range listAfterSave.Msg.Dirs {
+		assert.True(t, d.Active, "saved dir %s must be active immediately", d.Path)
+	}
 
-	_, err = w.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
+	_, err := c.sessions.Approve(ctx, connect.NewRequest(&pb.ApproveRequest{
 		Workspace: ws,
-		Path:      ws,
-		Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_ONLY,
+		RequestId: requestID,
+		Decision:  pb.Decision_DECISION_DENY,
 	}))
-	code, info = errorReason(t, err)
-	assert.Equal(t, connect.CodeInvalidArgument, code)
-	assert.Equal(t, "INVALID_EXTERNAL_DIR", info.Reason)
+	require.NoError(t, err)
 }
 
 func TestExternalDirsBusyReopenAndSaveConfigFile(t *testing.T) {
@@ -208,45 +260,7 @@ func TestExternalDirsBusyReopenAndSaveConfigFile(t *testing.T) {
 
 	for stream.Receive() {
 		if ar := stream.Msg().Event.GetApprovalRequest(); ar != nil {
-			// While turn runs: AddExternalDir updates in place without closing or disrupting the turn.
-			res, aerr := c.workspaces.AddExternalDir(ctx, connect.NewRequest(&pb.AddExternalDirRequest{
-				Workspace: ws,
-				Path:      ext,
-				Mode:      pb.ExternalDirMode_EXTERNAL_DIR_MODE_READ_ONLY,
-			}))
-			require.NoError(t, aerr)
-			assert.False(t, res.Msg.Reopened)
-			assert.False(t, res.Msg.NeedsReopen)
-			assert.NotEmpty(t, s.openDirs())
-
-			listRes, lerr := c.workspaces.ListExternalDirs(ctx, connect.NewRequest(&pb.ListExternalDirsRequest{Workspace: ws}))
-			require.NoError(t, lerr)
-			assert.False(t, listRes.Msg.NeedsReopen)
-			require.Len(t, listRes.Msg.Dirs, 1)
-			assert.True(t, listRes.Msg.Dirs[0].Active, "new dir is active immediately while turn runs")
-
-			// SaveConfigFile mutating sandbox.read_only_paths also updates in place without disrupting the active turn.
-			saveRes, serr := c.config.SaveConfigFile(ctx, connect.NewRequest(&pb.SaveConfigFileRequest{
-				Workspace: ws,
-				Text:      fmt.Sprintf("[sandbox]\nread_only_paths = [%s, %s]\n", strconv.Quote(ext), strconv.Quote(ext2)),
-			}))
-			require.NoError(t, serr)
-			assert.Empty(t, saveRes.Msg.Change.Problems)
-
-			listAfterSave, lerr := c.workspaces.ListExternalDirs(ctx, connect.NewRequest(&pb.ListExternalDirsRequest{Workspace: ws}))
-			require.NoError(t, lerr)
-			assert.False(t, listAfterSave.Msg.NeedsReopen)
-			require.Len(t, listAfterSave.Msg.Dirs, 2)
-			for _, d := range listAfterSave.Msg.Dirs {
-				assert.True(t, d.Active, "saved dir %s must be active immediately", d.Path)
-			}
-
-			_, err = c.sessions.Approve(ctx, connect.NewRequest(&pb.ApproveRequest{
-				Workspace: ws,
-				RequestId: ar.RequestId,
-				Decision:  pb.Decision_DECISION_DENY,
-			}))
-			require.NoError(t, err)
+			assertExternalDirsMutateDuringApproval(t, ctx, c, s, ws, ext, ext2, ar.RequestId)
 		}
 	}
 

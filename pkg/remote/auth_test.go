@@ -6,6 +6,8 @@ package remote
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,202 +21,174 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// TestScopedTokenGuard verifies REM-01: scoped remote-control tokens
-// (observe vs approve/run), 401 on unauthenticated/revoked/expired requests,
-// 403 on insufficient scopes or unexposed procedures, and default rejection of
-// DECISION_ALWAYS from remote clients.
-func TestScopedTokenGuard(t *testing.T) {
+const (
+	testProcRunShell       = "/blitz.v1.WorkspaceService/RunShell"
+	testBodyDecisionAlways = `{"requestId":"r1","decision":"DECISION_ALWAYS"}`
+	testBodyDecisionOnce   = `{"requestId":"r1","decision":"DECISION_ONCE"}`
+)
+
+type guardFixture struct {
+	handler       http.Handler
+	observeTok    string
+	approveTok    string
+	runTok        string
+	alwaysTok     string
+	revokedTok    string
+	expiredTok    string
+	lastPrincipal Principal
+	lastBody      []byte
+}
+
+func newGuardFixture(t *testing.T) *guardFixture {
+	t.Helper()
 	store := NewTokenStore()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	store.now = func() time.Time { return now }
 
-	observeTok, _, err := store.Issue(IssueOptions{Subject: "observer", Scopes: []Scope{ScopeObserve}})
+	fx := &guardFixture{}
+	fx.observeTok = mustIssueToken(t, store, IssueOptions{Subject: "observer", Scopes: []Scope{ScopeObserve}})
+	fx.approveTok = mustIssueToken(t, store, IssueOptions{Subject: "approver", Scopes: []Scope{ScopeApprove}})
+	fx.runTok = mustIssueToken(t, store, IssueOptions{Subject: "runner", Scopes: []Scope{ScopeRun}})
+	fx.alwaysTok = mustIssueToken(t, store, IssueOptions{Subject: "admin-approver", Scopes: []Scope{ScopeApprove}, AllowDecisionAlways: true})
+	var revRec TokenRecord
+	var err error
+	fx.revokedTok, revRec, err = store.Issue(IssueOptions{Subject: "revoked", Scopes: []Scope{ScopeObserve}})
 	require.NoError(t, err)
-	approveTok, _, err := store.Issue(IssueOptions{Subject: "approver", Scopes: []Scope{ScopeApprove}})
-	require.NoError(t, err)
-	runTok, _, err := store.Issue(IssueOptions{Subject: "runner", Scopes: []Scope{ScopeRun}})
-	require.NoError(t, err)
-	alwaysTok, _, err := store.Issue(IssueOptions{Subject: "admin-approver", Scopes: []Scope{ScopeApprove}, AllowDecisionAlways: true})
-	require.NoError(t, err)
-	revokedTok, revokedRec, err := store.Issue(IssueOptions{Subject: "revoked", Scopes: []Scope{ScopeObserve}})
-	require.NoError(t, err)
-	require.True(t, store.Revoke(revokedRec.ID))
-	expiredTok, _, err := store.Issue(IssueOptions{Subject: "expiring", Scopes: []Scope{ScopeObserve}, TTL: time.Minute})
-	require.NoError(t, err)
+	require.True(t, store.Revoke(revRec.ID))
+	fx.expiredTok = mustIssueToken(t, store, IssueOptions{Subject: "expiring", Scopes: []Scope{ScopeObserve}, TTL: time.Minute})
 	now = now.Add(2 * time.Minute)
 
-	var lastPrincipal Principal
-	var lastBody []byte
-	h := GuardMiddleware(store, GuardOptions{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fx.handler = GuardMiddleware(store, GuardOptions{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := PrincipalFromContext(r.Context())
 		require.True(t, ok)
-		lastPrincipal = p
+		fx.lastPrincipal = p
 		buf := &bytes.Buffer{}
 		_, _ = buf.ReadFrom(r.Body)
-		lastBody = buf.Bytes()
+		fx.lastBody = buf.Bytes()
 		w.WriteHeader(http.StatusOK)
 	}))
+	return fx
+}
 
-	cases := []struct {
-		name        string
-		authHeader  string
-		path        string
-		contentType string
-		body        string
-		wantStatus  int
-		wantCode    string
-	}{
-		{
-			name:       "missing authorization header returns 401",
-			path:       "/blitz.v1.WorkspaceService/ListWorkspaces",
-			wantStatus: http.StatusUnauthorized,
-			wantCode:   "unauthenticated",
-		},
-		{
-			name:       "invalid bearer token returns 401",
-			authHeader: "Bearer blz_rem_bogus",
-			path:       "/blitz.v1.WorkspaceService/ListWorkspaces",
-			wantStatus: http.StatusUnauthorized,
-			wantCode:   "unauthenticated",
-		},
-		{
-			name:       "non-bearer scheme returns 401",
-			authHeader: "Basic dXNlcjpwYXNz",
-			path:       "/blitz.v1.WorkspaceService/ListWorkspaces",
-			wantStatus: http.StatusUnauthorized,
-			wantCode:   "unauthenticated",
-		},
-		{
-			name:       "revoked token returns 401",
-			authHeader: "Bearer " + revokedTok,
-			path:       "/blitz.v1.WorkspaceService/ListWorkspaces",
-			wantStatus: http.StatusUnauthorized,
-			wantCode:   "unauthenticated",
-		},
-		{
-			name:       "expired token returns 401",
-			authHeader: "Bearer " + expiredTok,
-			path:       "/blitz.v1.WorkspaceService/ListWorkspaces",
-			wantStatus: http.StatusUnauthorized,
-			wantCode:   "unauthenticated",
-		},
-		{
-			name:       "observe token allowed on ListWorkspaces",
-			authHeader: "Bearer " + observeTok,
-			path:       "/blitz.v1.WorkspaceService/ListWorkspaces",
-			wantStatus: http.StatusOK,
-		},
-		{
-			name:       "observe token forbidden on Approve (403)",
-			authHeader: "Bearer " + observeTok,
-			path:       "/blitz.v1.SessionService/Approve",
-			body:       `{"decision":"DECISION_ONCE"}`,
-			wantStatus: http.StatusForbidden,
-			wantCode:   "forbidden",
-		},
-		{
-			name:       "observe token forbidden on RunTurn (403)",
-			authHeader: "Bearer " + observeTok,
-			path:       "/blitz.v1.SessionService/RunTurn",
-			wantStatus: http.StatusForbidden,
-			wantCode:   "forbidden",
-		},
-		{
-			name:       "approve token allowed on observe endpoint",
-			authHeader: "Bearer " + approveTok,
-			path:       "/blitz.v1.WorkspaceService/GetServiceInfo",
-			wantStatus: http.StatusOK,
-		},
-		{
-			name:       "approve token allowed on Approve ONCE",
-			authHeader: "Bearer " + approveTok,
-			path:       "/blitz.v1.SessionService/Approve",
-			body:       `{"requestId":"r1","decision":"DECISION_ONCE"}`,
-			wantStatus: http.StatusOK,
-		},
-		{
-			name:       "approve token forbidden on RunTurn (403)",
-			authHeader: "Bearer " + approveTok,
-			path:       "/blitz.v1.SessionService/RunTurn",
-			wantStatus: http.StatusForbidden,
-			wantCode:   "forbidden",
-		},
-		{
-			name:       "run token allowed on RunTurn",
-			authHeader: "Bearer " + runTok,
-			path:       "/blitz.v1.SessionService/RunTurn",
-			wantStatus: http.StatusOK,
-		},
-		{
-			name:       "run token forbidden on Approve (403)",
-			authHeader: "Bearer " + runTok,
-			path:       "/blitz.v1.SessionService/Approve",
-			body:       `{"decision":"DECISION_ONCE"}`,
-			wantStatus: http.StatusForbidden,
-			wantCode:   "forbidden",
-		},
-		{
-			name:       "unlisted dangerous procedure fails closed (403)",
-			authHeader: "Bearer " + runTok,
-			path:       "/blitz.v1.WorkspaceService/RunShell",
-			wantStatus: http.StatusForbidden,
-			wantCode:   "forbidden",
-		},
-		{
-			name:       "DECISION_ALWAYS string rejected by default (403)",
-			authHeader: "Bearer " + approveTok,
-			path:       "/blitz.v1.SessionService/Approve",
-			body:       `{"requestId":"r1","decision":"DECISION_ALWAYS"}`,
-			wantStatus: http.StatusForbidden,
-			wantCode:   "decision_always_forbidden",
-		},
-		{
-			name:       "DECISION_ALWAYS numeric enum rejected by default (403)",
-			authHeader: "Bearer " + approveTok,
-			path:       "/blitz.v1.SessionService/Approve",
-			body:       `{"requestId":"r1","decision":4}`,
-			wantStatus: http.StatusForbidden,
-			wantCode:   "decision_always_forbidden",
-		},
-		{
-			name:       "DECISION_ALWAYS permitted only when token explicitly allows it",
-			authHeader: "Bearer " + alwaysTok,
-			path:       "/blitz.v1.SessionService/Approve",
-			body:       `{"requestId":"r1","decision":"DECISION_ALWAYS"}`,
-			wantStatus: http.StatusOK,
-		},
+func mustIssueToken(t *testing.T, store *TokenStore, opts IssueOptions) string {
+	t.Helper()
+	tok, _, err := store.Issue(opts)
+	require.NoError(t, err)
+	return tok
+}
+
+func (fx *guardFixture) doPost(authHeader, path, body string) *httptest.ResponseRecorder {
+	fx.lastPrincipal = Principal{}
+	fx.lastBody = nil
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body))
+	if authHeader != "" {
+		req.Header.Set("Authorization", authHeader)
 	}
+	rec := httptest.NewRecorder()
+	fx.handler.ServeHTTP(rec, req)
+	return rec
+}
 
+// TestScopedTokenGuardAuthErrors verifies REM-01: 401 on missing, invalid,
+// non-bearer, revoked, or expired credentials.
+func TestScopedTokenGuardAuthErrors(t *testing.T) {
+	fx := newGuardFixture(t)
+	cases := []struct {
+		name       string
+		authHeader string
+	}{
+		{"missing authorization header returns 401", ""},
+		{"invalid bearer token returns 401", "Bearer blz_rem_bogus"},
+		{"non-bearer scheme returns 401", "Basic dXNlcjpwYXNz"},
+		{"revoked token returns 401", "Bearer " + fx.revokedTok},
+		{"expired token returns 401", "Bearer " + fx.expiredTok},
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			lastPrincipal = Principal{}
-			lastBody = nil
-			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
-			if tc.authHeader != "" {
-				req.Header.Set("Authorization", tc.authHeader)
-			}
-			if tc.contentType != "" {
-				req.Header.Set("Content-Type", tc.contentType)
-			}
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			assert.Equal(t, tc.wantStatus, rec.Code, "body=%s", rec.Body.String())
-			if tc.wantCode != "" {
-				assert.Contains(t, rec.Body.String(), tc.wantCode)
-			}
-			if tc.wantStatus == http.StatusOK {
-				assert.NotEmpty(t, lastPrincipal.TokenID)
-				assert.Equal(t, tc.body, string(lastBody), "request body must be preserved for handler")
-			}
+			rec := fx.doPost(tc.authHeader, procListWorkspaces, "")
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, "body=%s", rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "unauthenticated")
 		})
 	}
+}
+
+// TestScopedTokenGuardScopes verifies REM-01: least-privilege scope enforcement
+// across observe, approve, run, and fail-closed rejection of unlisted procedures.
+func TestScopedTokenGuardScopes(t *testing.T) {
+	fx := newGuardFixture(t)
+
+	allowed := []struct {
+		name  string
+		token string
+		path  string
+		body  string
+	}{
+		{"observe token allowed on ListWorkspaces", fx.observeTok, procListWorkspaces, ""},
+		{"approve token allowed on observe endpoint", fx.approveTok, procGetServiceInfo, ""},
+		{"approve token allowed on Approve ONCE", fx.approveTok, procSessionApprove, testBodyDecisionOnce},
+		{"run token allowed on RunTurn", fx.runTok, procSessionRunTurn, ""},
+	}
+	for _, tc := range allowed {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := fx.doPost("Bearer "+tc.token, tc.path, tc.body)
+			assert.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
+			assert.NotEmpty(t, fx.lastPrincipal.TokenID)
+			assert.Equal(t, tc.body, string(fx.lastBody), "request body must be preserved for handler")
+		})
+	}
+
+	denied := []struct {
+		name  string
+		token string
+		path  string
+		body  string
+	}{
+		{"observe token forbidden on Approve (403)", fx.observeTok, procSessionApprove, testBodyDecisionOnce},
+		{"observe token forbidden on RunTurn (403)", fx.observeTok, procSessionRunTurn, ""},
+		{"approve token forbidden on RunTurn (403)", fx.approveTok, procSessionRunTurn, ""},
+		{"run token forbidden on Approve (403)", fx.runTok, procSessionApprove, testBodyDecisionOnce},
+		{"unlisted dangerous procedure fails closed (403)", fx.runTok, testProcRunShell, ""},
+	}
+	for _, tc := range denied {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := fx.doPost("Bearer "+tc.token, tc.path, tc.body)
+			assert.Equal(t, http.StatusForbidden, rec.Code, "body=%s", rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "forbidden")
+		})
+	}
+}
+
+// TestScopedTokenGuardDecisionAlways verifies REM-01 default rejection of
+// DECISION_ALWAYS in JSON payloads unless explicitly allowed by token policy.
+func TestScopedTokenGuardDecisionAlways(t *testing.T) {
+	fx := newGuardFixture(t)
+
+	rejected := []struct {
+		name string
+		body string
+	}{
+		{"DECISION_ALWAYS string rejected by default (403)", testBodyDecisionAlways},
+		{"DECISION_ALWAYS numeric enum rejected by default (403)", `{"requestId":"r1","decision":4}`},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := fx.doPost("Bearer "+fx.approveTok, procSessionApprove, tc.body)
+			assert.Equal(t, http.StatusForbidden, rec.Code, "body=%s", rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "decision_always_forbidden")
+		})
+	}
+
+	t.Run("DECISION_ALWAYS permitted only when token explicitly allows it", func(t *testing.T) {
+		rec := fx.doPost("Bearer "+fx.alwaysTok, procSessionApprove, testBodyDecisionAlways)
+		assert.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
+		assert.Equal(t, testBodyDecisionAlways, string(fx.lastBody))
+	})
 }
 
 // TestGuardRejectsProtobufDecisionAlways verifies REM-01 for binary protobuf Approve calls.
 func TestGuardRejectsProtobufDecisionAlways(t *testing.T) {
 	store := NewTokenStore()
-	tok, _, err := store.Issue(IssueOptions{Subject: "mobile", Scopes: []Scope{ScopeApprove}})
-	require.NoError(t, err)
+	tok := mustIssueToken(t, store, IssueOptions{Subject: "mobile", Scopes: []Scope{ScopeApprove}})
 
 	reached := false
 	h := GuardMiddleware(store, GuardOptions{})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -224,7 +198,7 @@ func TestGuardRejectsProtobufDecisionAlways(t *testing.T) {
 
 	alwaysWire, err := proto.Marshal(&pb.ApproveRequest{RequestId: "r1", Decision: pb.Decision_DECISION_ALWAYS})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/blitz.v1.SessionService/Approve", bytes.NewReader(alwaysWire))
+	req := httptest.NewRequest(http.MethodPost, procSessionApprove, bytes.NewReader(alwaysWire))
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/proto")
 	rec := httptest.NewRecorder()
@@ -234,7 +208,7 @@ func TestGuardRejectsProtobufDecisionAlways(t *testing.T) {
 
 	onceWire, err := proto.Marshal(&pb.ApproveRequest{RequestId: "r1", Decision: pb.Decision_DECISION_ONCE})
 	require.NoError(t, err)
-	req2 := httptest.NewRequest(http.MethodPost, "/blitz.v1.SessionService/Approve", bytes.NewReader(onceWire))
+	req2 := httptest.NewRequest(http.MethodPost, procSessionApprove, bytes.NewReader(onceWire))
 	req2.Header.Set("Authorization", "Bearer "+tok)
 	req2.Header.Set("Content-Type", "application/proto")
 	rec2 := httptest.NewRecorder()
@@ -258,6 +232,7 @@ func TestTokenStorePersistence(t *testing.T) {
 	p, err := reloaded.AuthenticateToken(raw)
 	require.NoError(t, err)
 	assert.Equal(t, "phone", p.Subject)
+	assert.Equal(t, []string{"approve", "observe"}, p.RoleNames())
 	assert.True(t, p.Allows(ScopeObserve))
 	assert.True(t, p.Allows(ScopeApprove))
 	assert.False(t, p.Allows(ScopeRun))
@@ -296,17 +271,35 @@ func TestParseAndValidateDecisions(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidScope)
 }
 
-func TestAuthEdgeCases(t *testing.T) {
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+
+func TestAuthTokenStoreEdgeCases(t *testing.T) {
 	_, ok := PrincipalFromContext(context.Background())
+	assert.False(t, ok)
+	var nilCtx context.Context
+	_, ok = PrincipalFromContext(nilCtx)
 	assert.False(t, ok)
 	assert.False(t, (Principal{Scopes: []Scope{ScopeRun}}).Allows(Scope("unknown")))
 
 	store := NewTokenStore()
+	store.now = nil
+	assert.False(t, store.clock().IsZero())
+
 	assert.False(t, store.Revoke("missing"))
 	_, err := store.AuthenticateRequest(nil)
 	assert.ErrorIs(t, err, ErrUnauthenticated)
 	_, err = store.AuthenticateToken("")
 	assert.ErrorIs(t, err, ErrUnauthenticated)
+
+	// Corrupt stored hash is skipped and empty subject falls back to token ID.
+	store.records["corrupt"] = TokenRecord{ID: "corrupt", HashHex: "not-hex"}
+	rec, err := store.AddRaw("id-no-subj", "", "secret-val", []Scope{ScopeObserve}, false, time.Time{})
+	require.NoError(t, err)
+	p, err := store.AuthenticateToken("secret-val")
+	require.NoError(t, err)
+	assert.Equal(t, rec.ID, p.Subject)
 
 	_, err = store.AddRaw("", "subj", "tok", []Scope{ScopeObserve}, false, time.Time{})
 	assert.Error(t, err)
@@ -318,18 +311,38 @@ func TestAuthEdgeCases(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidScope)
 	_, _, err = store.Issue(IssueOptions{Subject: "x", Scopes: nil})
 	assert.ErrorIs(t, err, ErrInvalidScope)
+}
+
+func TestAuthPersistenceAndBodyEdgeCases(t *testing.T) {
+	// OpenTokenStore error on corrupt JSON and directory path.
+	dir := t.TempDir()
+	badPath := filepath.Join(dir, "corrupt.json")
+	require.NoError(t, os.WriteFile(badPath, []byte("{bad"), 0o600))
+	_, err := OpenTokenStore(badPath)
+	assert.Error(t, err)
+	_, err = OpenTokenStore(dir)
+	assert.Error(t, err)
+
+	// Save failure rolls back in-memory record on Issue/AddRaw.
+	blocker := filepath.Join(dir, "blocker")
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+	unwritableStore := NewTokenStore()
+	unwritableStore.path = filepath.Join(blocker, "tokens.json")
+	_, _, err = unwritableStore.Issue(IssueOptions{Subject: "u", Scopes: []Scope{ScopeObserve}})
+	assert.Error(t, err)
+	assert.Empty(t, unwritableStore.List())
 
 	// GuardMiddleware with nil store fails closed (401).
 	nilGuard := GuardMiddleware(nil, GuardOptions{})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	rec := httptest.NewRecorder()
-	nilGuard.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/remote/v1/status", nil))
+	nilGuard.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, pathRemoteStatus, nil))
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 
-	// GuardMiddleware with WrapContext, empty body, invalid JSON, and oversized body on Approve.
-	tok, _, err := store.Issue(IssueOptions{Subject: "approver", Scopes: []Scope{ScopeApprove}})
-	require.NoError(t, err)
+	// GuardMiddleware with WrapContext and Approve body edge cases.
+	store := NewTokenStore()
+	tok := mustIssueToken(t, store, IssueOptions{Subject: "approver", Scopes: []Scope{ScopeApprove}})
 	wrappedCalled := false
 	h := GuardMiddleware(store, GuardOptions{
 		WrapContext: func(ctx context.Context, _ Principal) context.Context {
@@ -342,16 +355,20 @@ func TestAuthEdgeCases(t *testing.T) {
 
 	for _, tc := range []struct {
 		name       string
-		body       []byte
+		body       io.ReadCloser
 		wantStatus int
 	}{
-		{"empty body", nil, http.StatusOK},
-		{"non-json body", []byte("not-json"), http.StatusOK},
-		{"json without decision", []byte(`{"requestId":"r1"}`), http.StatusOK},
-		{"oversized body", bytes.Repeat([]byte("a"), maxApproveInspectBytes+10), http.StatusForbidden},
+		{"nil body", nil, http.StatusOK},
+		{"empty body", io.NopCloser(bytes.NewReader(nil)), http.StatusOK},
+		{"non-json body", io.NopCloser(bytes.NewReader([]byte("not-json"))), http.StatusOK},
+		{"json without decision", io.NopCloser(bytes.NewReader([]byte(`{"requestId":"r1"}`))), http.StatusOK},
+		{"json non-scalar decision", io.NopCloser(bytes.NewReader([]byte(`{"decision":true}`))), http.StatusOK},
+		{"oversized body", io.NopCloser(bytes.NewReader(bytes.Repeat([]byte("a"), maxApproveInspectBytes+10))), http.StatusForbidden},
+		{"unreadable body", io.NopCloser(failingReader{}), http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/remote/v1/approve", bytes.NewReader(tc.body))
+			req := httptest.NewRequest(http.MethodPost, pathRemoteApprove, nil)
+			req.Body = tc.body
 			req.Header.Set("Authorization", "Bearer "+tok)
 			r := httptest.NewRecorder()
 			h.ServeHTTP(r, req)
@@ -359,10 +376,4 @@ func TestAuthEdgeCases(t *testing.T) {
 		})
 	}
 	assert.True(t, wrappedCalled)
-
-	// OpenTokenStore error on corrupt JSON.
-	badPath := filepath.Join(t.TempDir(), "corrupt.json")
-	require.NoError(t, os.WriteFile(badPath, []byte("{bad"), 0o600))
-	_, err = OpenTokenStore(badPath)
-	assert.Error(t, err)
 }

@@ -93,70 +93,79 @@ var (
 	reTime  = regexp.MustCompile(`^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.?|p\.m\.?)?$`)
 )
 
+var simpleSchedules = map[string]string{
+	"hourly": "@hourly", "every hour": "@hourly",
+	"daily": "@daily", "every day": "@daily", "each day": "@daily",
+	"weekly": "@weekly", "every week": "@weekly",
+	"monthly": "@monthly", "every month": "@monthly",
+}
+
 // plainToCron translates the plain-text schedules it knows into cron.
 func plainToCron(text string) (string, error) {
 	s := strings.ToLower(strings.Join(strings.Fields(text), " "))
 	s = strings.TrimSuffix(s, ".")
-	switch s {
-	case "hourly", "every hour":
-		return "@hourly", nil
-	case "daily", "every day", "each day":
-		return "@daily", nil
-	case "weekly", "every week":
-		return "@weekly", nil
-	case "monthly", "every month":
-		return "@monthly", nil
+	if cronExpr, ok := simpleSchedules[s]; ok {
+		return cronExpr, nil
 	}
 	if m := reEvery.FindStringSubmatch(s); m != nil {
-		n := 1
-		if m[1] != "" {
-			var ok bool
-			if n, ok = number(m[1]); !ok || n < 1 {
-				return "", unknown(text)
-			}
-		}
-		switch m[2] {
-		case "minute":
-			if n >= 60 || 60%n != 0 {
-				return fmt.Sprintf("@every %dm", n), nil
-			}
-			return fmt.Sprintf("*/%d * * * *", n), nil
-		case "hour":
-			if n >= 24 || 24%n != 0 {
-				return fmt.Sprintf("@every %dh", n), nil
-			}
-			return fmt.Sprintf("0 */%d * * *", n), nil
-		case "day":
-			if n == 1 {
-				return "@daily", nil
-			}
-			// A day-of-month step (*/10) runs on the 1st, 11th, 21st and
-			// 31st, then the 1st again: no step fits every month.
-			return fmt.Sprintf("@every %dh", 24*n), nil
-		}
+		return everyToCron(m, text)
 	}
 	if m := reAt.FindStringSubmatch(s); m != nil {
-		hour, minute, err := clock(m[3])
-		if err != nil {
-			return "", fmt.Errorf("schedule %q: %w", text, err)
-		}
-		days := "*"
-		switch m[1] {
-		case "daily", "every day", "each day":
-		case "weekdays", "every weekday":
-			days = "1-5"
-		case "weekends", "every weekend":
-			days = "0,6"
-		default:
-			d, ok := weekdays[m[2]]
-			if !ok {
-				return "", unknown(text)
-			}
-			days = d
-		}
-		return fmt.Sprintf("%d %d * * %s", minute, hour, days), nil
+		return atToCron(m, text)
 	}
 	return "", unknown(text)
+}
+
+func everyToCron(m []string, orig string) (string, error) {
+	n := 1
+	if m[1] != "" {
+		var ok bool
+		if n, ok = number(m[1]); !ok || n < 1 {
+			return "", unknown(orig)
+		}
+	}
+	switch m[2] {
+	case "minute":
+		if n >= 60 || 60%n != 0 {
+			return fmt.Sprintf("@every %dm", n), nil
+		}
+		return fmt.Sprintf("*/%d * * * *", n), nil
+	case "hour":
+		if n >= 24 || 24%n != 0 {
+			return fmt.Sprintf("@every %dh", n), nil
+		}
+		return fmt.Sprintf("0 */%d * * *", n), nil
+	case "day":
+		if n == 1 {
+			return "@daily", nil
+		}
+		// A day-of-month step (*/10) runs on the 1st, 11th, 21st and
+		// 31st, then the 1st again: no step fits every month.
+		return fmt.Sprintf("@every %dh", 24*n), nil
+	}
+	return "", unknown(orig)
+}
+
+func atToCron(m []string, orig string) (string, error) {
+	hour, minute, err := clock(m[3])
+	if err != nil {
+		return "", fmt.Errorf("schedule %q: %w", orig, err)
+	}
+	days := "*"
+	switch m[1] {
+	case "daily", "every day", "each day":
+	case "weekdays", "every weekday":
+		days = "1-5"
+	case "weekends", "every weekend":
+		days = "0,6"
+	default:
+		d, ok := weekdays[m[2]]
+		if !ok {
+			return "", unknown(orig)
+		}
+		days = d
+	}
+	return fmt.Sprintf("%d %d * * %s", minute, hour, days), nil
 }
 
 func unknown(text string) error {
@@ -169,6 +178,25 @@ func number(s string) (int, bool) {
 	}
 	n, ok := numbers[s]
 	return n, ok
+}
+
+func applyMeridiem(hour int, meridiem string) (int, bool) {
+	if meridiem == "" {
+		return hour, true
+	}
+	if hour < 1 || hour > 12 {
+		return 0, false
+	}
+	if meridiem == "am" {
+		if hour == 12 {
+			return 0, true
+		}
+		return hour, true
+	}
+	if hour != 12 {
+		return hour + 12, true
+	}
+	return hour, true
 }
 
 // clock reads "6", "6 am", "6:30 PM", "18:30", "noon" or "midnight".
@@ -187,23 +215,8 @@ func clock(s string) (hour, minute int, err error) {
 	if m[2] != "" {
 		minute, _ = strconv.Atoi(m[2])
 	}
-	switch strings.ReplaceAll(m[3], ".", "") {
-	case "am":
-		if hour < 1 || hour > 12 {
-			return 0, 0, fmt.Errorf("%q isn't a time of day", s)
-		}
-		if hour == 12 {
-			hour = 0
-		}
-	case "pm":
-		if hour < 1 || hour > 12 {
-			return 0, 0, fmt.Errorf("%q isn't a time of day", s)
-		}
-		if hour != 12 {
-			hour += 12
-		}
-	}
-	if hour > 23 || minute > 59 {
+	var ok bool
+	if hour, ok = applyMeridiem(hour, strings.ReplaceAll(m[3], ".", "")); !ok || hour > 23 || minute > 59 {
 		return 0, 0, fmt.Errorf("%q isn't a time of day", s)
 	}
 	return hour, minute, nil

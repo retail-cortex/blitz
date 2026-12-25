@@ -20,7 +20,7 @@ Today a picture comes from asking an agent: `generate_image` takes a prompt, up 
 
 Blitz drives two kinds, and the panel follows the kind of the model chosen:
 
-- **Gemini image models** (`generateContent` with `responseModalities` TEXT and IMAGE; `generationConfig.imageConfig`): `gemini-3-pro-image`, `gemini-nano-banana-2.1`, `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-2.5-flash-image`. They answer with text and **one** picture per turn, take reference pictures, keep a conversation (each turn sees the earlier ones, its pictures included), and some think before drawing or ground in Google Search.
+- **Gemini image models** (`generateContent` with `responseModalities` TEXT and IMAGE; `generationConfig.imageConfig`): `gemini-nano-banana-3`, `gemini-nano-banana-2.1`, `gemini-3-pro-image`, `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-2.5-flash-image`. They answer with text and **one** picture per turn, take reference pictures, keep a conversation (each turn sees the earlier ones, its pictures included), and some think before drawing or ground in Google Search.
 - **Imagen models** (`generateImages`; `GenerateImagesConfig`): `imagen-4.0-generate-preview`, `imagen-3.0-generate-002`, `imagen-3.0-fast-generate-001` (and `-001`). Text to picture only: **1 to 4** pictures per request, no references, no conversation; a negative prompt, a person filter, a seed.
 
 The Go SDK Blitz uses (`google.golang.org/genai` v1.74.0) has every field this spec uses: `ImageConfig` (`AspectRatio`, `ImageSize`, `PersonGeneration`, `OutputMIMEType`, `OutputCompressionQuality`), `ThinkingConfig.ThinkingLevel` (`MINIMAL`, `LOW`, `MEDIUM`, `HIGH`), `GoogleSearch.SearchTypes.ImageSearch`, and `Models.GenerateImages` with `NegativePrompt`, `NumberOfImages`, `AspectRatio`, `ImageSize`, `Seed`, `PersonGeneration` (`DONT_ALLOW`, `ALLOW_ADULT`, `ALLOW_ALL`), `OutputMIMEType`, `OutputCompressionQuality`, `EnhancePrompt` and `AddWatermark`.
@@ -28,12 +28,13 @@ The Go SDK Blitz uses (`google.golang.org/genai` v1.74.0) has every field this s
 ## 3. The capability catalog
 
 - **PIC-01** What each model can do is **data**, one entry per model in a catalog (pkg/images/models), never a branch in the panel: its kind (gemini or imagen), display name, references (the most in all, and per role: characters, objects, styles), the most pictures per request, the sizes, the ratios, the thinking levels (and whether thinking is always on), search grounding (none, web, web and image), negative prompt, person filter, seed, output formats, and price (per picture for Imagen; per million tokens, input and output, for Gemini, with what a picture of each size costs in output tokens).
-- **PIC-02** The catalog's first entries, as the owner gave them on 2026-11-07 (Nano Banana 2.1's prices too: $1.50 a million input tokens, $0.15 cached, $30 a million image tokens, so 1K $0.0336, 2K $0.0504, 4K $0.113; search grounding $14 a thousand; its text and thinking, $7.50 a million, are counted at the image rate, a little over, as Blitz has one output price per model), **each checked against Google's documentation when it's written** (a field the documentation doesn't confirm is left at its conservative value until it is):
+- **PIC-02** The catalog's entries, as the owner gave them on 2026-11-07 and updated for Gemini Nano Banana 3 (GA 2026-12-08: $1.50 a million input tokens, $0.15 cached, $30 a million image tokens, so 1K $0.034, 2K $0.050, 4K $0.113, 8K $0.340; search grounding $14 a thousand; its text and thinking, $7.50 a million, are counted at the image rate, a little over, as Blitz has one output price per model), **each checked against Google's documentation when it's written** (a field the documentation doesn't confirm is left at its conservative value until it is):
 
 | Model | Kind | References (characters + objects) | Pictures | Sizes | Ratios | Thinking | Grounding |
 |---|---|---|---|---|---|---|---|
-| `gemini-3-pro-image` | gemini | 14 (4 + 6) | 1 | 1K, 2K, 4K | standard + panoramic | always on: Medium, High | web |
+| `gemini-nano-banana-3` | gemini | 14 (4 + 10) | 1 | 1K, 2K, 4K, 8K | standard + panoramic | Minimal, Medium, High | web + image |
 | `gemini-nano-banana-2.1` | gemini | 14 (4 + 10) | 1 | 1K, 2K, 4K | standard + panoramic | Minimal, Medium, High | web + image |
+| `gemini-3-pro-image` | gemini | 14 (4 + 6) | 1 | 1K, 2K, 4K | standard + panoramic | always on: Medium, High | web |
 | `gemini-3.1-flash-image` | gemini | 14 (4 + 10) | 1 | 0.5K, 1K, 2K, 4K | standard + panoramic | Minimal, Medium, High | web + image |
 | `gemini-3.1-flash-lite-image` | gemini | 1 | 1 | 1K | standard | fixed (minimal) | none |
 | `gemini-2.5-flash-image` | gemini | 14 | 1 | 1K, 2K | standard | none | none |
@@ -44,7 +45,7 @@ The Go SDK Blitz uses (`google.golang.org/genai` v1.74.0) has every field this s
   Standard ratios: 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9. Panoramic: 1:4, 4:1, 1:8, 8:1. Imagen's: 1:1, 3:4, 4:3, 9:16, 16:9. Reference pictures: PNG, JPEG or WebP, at most 7 MB each. Sizes are written with a capital K (`1K`; `1k` is refused).
 - **PIC-03** A model the catalog doesn't know (a new one, an organization's alias) is offered by its family (`*-image`: a Gemini image model with the most conservative of its family's values; `imagen-*`: Imagen 3's), marked "capabilities assumed", and corrected as it answers: a setting it refuses is learned (`modelfacts` `no_param`, spec_056) and its control hidden for that model from then on.
 - **PIC-04a** *2026-11-08 (the owner: "image generation should be supported from Open AI").* OpenAI's image models are a kind of their own (`KindOpenAI`, `pkg/images/models.go`): gpt-image-2.5-sunburst, gpt-image-2.5-flare, gpt-image-2, gpt-image-1.5 and gpt-image-1 (and any `gpt-image-…`, assumed), with the OpenAI provider's key. A turn is one request: from the prompt (`images/generations`), or from its references (up to 16, `images/edits`), 1 to 4 pictures, at 1:1 (1024×1024), 3:2 (1536×1024) or 2:3 (1024×1536), as PNG, JPEG or WebP. Priced per picture, as Imagen is; their prices aren't in the SDK, so each is $0.04, marked Assumed. Pictures lists them under OpenAI where an OpenAI key is set; `generate_image` draws with one as `[images] model = "openai/gpt-image-2"` (`pkg/engine/runtime/openai_pictures.go`).
-- **PIC-04** Which models are offered: the personal providers' (Gemini with a key, or Vertex AI) whose catalog entries match the provider's model list, and an organization's image models (MDL-95a). The `[images] model` is chosen first; with none, `gemini-nano-banana-2.1` when offered, else the first offered. **Owner:** the default (§13).
+- **PIC-04** Which models are offered: the personal providers' (Gemini with a key, or Vertex AI) whose catalog entries match the provider's model list, and an organization's image models (MDL-95a). The `[images] model` is chosen first; with none, `gemini-nano-banana-3` when offered (else `gemini-nano-banana-2.1`), else the first offered. **Owner:** the default (§13).
 
 ## 4. Opening Pictures
 
@@ -116,6 +117,6 @@ The catalog's entries and family defaults (PIC-01–PIC-03); request validation 
 1. **Where Pictures opens**: the middle panel from under the menu bar, as the editor's views (proposed), or a side panel beside the chat.
 2. **Saving**: explicit **Save** with a per-session **Save each picture** switch (proposed), or every picture saved as it's made.
 3. **The default folder**: `pictures/` (proposed), or beside the session's first reference.
-4. **The default model**: the `[images] model`, else `gemini-nano-banana-2.1` when offered (proposed).
+4. **The default model**: the `[images] model`, else `gemini-nano-banana-3` when offered (updated v1.8.0 from `gemini-nano-banana-2.1`).
 5. **Imagen's availability**: Imagen on the Gemini API needs a paid key, and `imagen-3.0-*` may be retired by Google; ship Imagen in phase 2 only for the models Google still serves when it's built.
 6. **The pasted capability figures**: the reference limits per role, the 7 MB limit, 0.5K and the 1:8 ratios, the thinking levels per model and image-search grounding are taken as given; each is checked against Google's documentation as the catalog is written, and the catalog wins over this table where they differ.

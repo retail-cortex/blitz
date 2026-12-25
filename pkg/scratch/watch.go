@@ -277,12 +277,9 @@ func (sw *scratchWatcher) checkUnattached() {
 	}
 }
 
-func (sw *scratchWatcher) handleEvent(ev fsnotify.Event) {
-	evKey := normalizeWatchKey(ev.Name)
-	parentKey := normalizeWatchKey(filepath.Dir(ev.Name))
-
+func (sw *scratchWatcher) syncEventTargets(evKey string, removed bool) {
 	for _, t := range sw.targets {
-		if t.attached && evKey == t.dirKey && ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+		if t.attached && evKey == t.dirKey && removed {
 			sw.detachTarget(t)
 			continue
 		}
@@ -290,6 +287,14 @@ func (sw *scratchWatcher) handleEvent(ev fsnotify.Event) {
 			sw.attachTarget(t, true)
 		}
 	}
+}
+
+func (sw *scratchWatcher) handleEvent(ev fsnotify.Event) {
+	evKey := normalizeWatchKey(ev.Name)
+	parentKey := normalizeWatchKey(filepath.Dir(ev.Name))
+	removed := ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0
+
+	sw.syncEventTargets(evKey, removed)
 
 	if ev.Op == fsnotify.Chmod {
 		return
@@ -304,7 +309,7 @@ func (sw *scratchWatcher) handleEvent(ev fsnotify.Event) {
 			// Re-scan on remove/rename so a sibling rename target is still
 			// observed if the OS watcher drops its create event (e.g. kqueue
 			// dirChange aborting on a dangling symlink in the same folder).
-			if ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+			if removed {
 				sw.rescanTarget(t)
 			}
 		}

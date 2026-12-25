@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/retail-cortex/blitz/pkg/api"
+	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/plugins"
 )
@@ -60,6 +61,33 @@ func (w *Workspace) PluginsOrgOff() bool { return w.pluginsOrgOff() }
 // trust or preference changes take effect (PLG-54).
 // Implements: SRV-09, PLG-54
 func (w *Workspace) RefreshPluginTools() { w.rebuildAfterPluginTrustChange(context.Background()) }
+
+// ReloadPluginsConfig updates the workspace's in-memory PluginsConfig
+// (preserving --plugin-dir Dirs) from cfg and reloads all plugins.
+// Implements: SRV-09, PLG-48, PLG-52, PLG-54
+func (w *Workspace) ReloadPluginsConfig(ctx context.Context, cfg *config.Config) {
+	if w == nil || w.cfg == nil {
+		return
+	}
+	if cfg != nil {
+		w.cfgMu.Lock()
+		dirs := w.cfg.Plugins.Dirs
+		next := config.PluginsConfig{
+			Enable:  slices.Clone(cfg.Plugins.Enable),
+			Disable: slices.Clone(cfg.Plugins.Disable),
+			Dirs:    dirs,
+		}
+		if len(cfg.Plugins.Settings) > 0 {
+			next.Settings = make(map[string]map[string]any, len(cfg.Plugins.Settings))
+			for name := range cfg.Plugins.Settings {
+				next.Settings[name] = cfg.Plugins.PluginSettings(name)
+			}
+		}
+		w.cfg.Plugins = next
+		w.cfgMu.Unlock()
+	}
+	w.ReloadPlugins(ctx)
+}
 
 // ReloadPlugins re-reads enabled plugins from the plugin store and updates
 // loaded plugins, slash command dirs, skills, agents, hooks, MCP servers,
@@ -236,6 +264,7 @@ func (w *Workspace) RunPluginCommand(ctx context.Context, in RunPluginCommandInp
 		Hash:         liveHash,
 		Command:      in.Command,
 		Args:         in.Args,
+		Config:       w.pluginSettingsFor(l.Plugin),
 		ReviewWrites: reviewWrites,
 		FromAgent:    false,
 	})

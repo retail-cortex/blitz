@@ -56,75 +56,83 @@ func (h configService) ShareWithOrganization(ctx context.Context, r req[pb.Share
 	if !c.Status().SignedIn {
 		return nil, enterpriseError(enterprise.ErrNotSignedIn)
 	}
-	dir, err := filepath.Abs(r.Msg.Workspace)
+	folder := h.s.orgFolder(c, cfg)
+	dir, err := validateShareFolder(c, folder, r.Msg.Workspace)
 	if err != nil {
-		return nil, invalid(err)
+		return nil, err
+	}
+	cleanup, err := ensureShareRepo(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	notes, err := prepareShareCommit(ctx, dir, folder, asPerson(c.Status().Person))
+	if err != nil {
+		return nil, err
+	}
+	w, err := h.pushSharedWorkspace(ctx, c, dir, r.Msg)
+	if err != nil {
+		return nil, err
+	}
+	return ok(&pb.ShareWithOrganizationResponse{Workspace: h.s.orgWorkspaceMsg(w, folder, sharedFor(c.URL())), Notes: notes})
+}
+
+func validateShareFolder(c *enterprise.Client, folder, rawWorkspace string) (string, error) {
+	dir, err := filepath.Abs(rawWorkspace)
+	if err != nil {
+		return "", invalid(err)
 	}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		return nil, invalid(fmt.Errorf("%s isn't a folder", r.Msg.Workspace))
+		return "", invalid(fmt.Errorf("%s isn't a folder", rawWorkspace))
 	}
-	folder := h.s.orgFolder(c, cfg)
 	already := apiError(connect.CodeFailedPrecondition, "ALREADY_SHARED", fmt.Errorf("%s is one of the organization's workspaces already", dir))
 	if rel, err := filepath.Rel(folder, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, already
+		return "", already
 	}
 	for _, sf := range sharedFor(c.URL()) {
 		if samePath(sf.Dir, dir) {
-			return nil, already
+			return "", already
 		}
 	}
+	return dir, nil
+}
 
-	// A repository of its own, with its work committed.
-	var notes []string
-	if top, err := gitText(ctx, dir, "rev-parse", "--show-toplevel"); err != nil {
+// ensureShareRepo ensures dir is the root of its own git repository, initializing
+// one if needed. When it initializes a repository, cleanup removes .git if no
+// initial commit was made before returning.
+func ensureShareRepo(ctx context.Context, dir string) (func(), error) {
+	top, err := gitText(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
 		if _, err := gitText(ctx, dir, "init", "-q", "-b", "main"); err != nil {
 			return nil, invalid(err)
 		}
-		// A refusal before its first commit leaves the folder as it was.
-		defer func() {
+		return func() {
 			if _, err := gitText(context.WithoutCancel(ctx), dir, "rev-parse", "--verify", "-q", "HEAD"); err != nil {
 				_ = os.RemoveAll(filepath.Join(dir, ".git"))
 			}
-		}()
-	} else if real, _ := filepath.EvalSymlinks(dir); filepath.Clean(top) != dir && filepath.Clean(top) != real {
+		}, nil
+	}
+	if real, _ := filepath.EvalSymlinks(dir); filepath.Clean(top) != dir && filepath.Clean(top) != real {
 		return nil, apiError(connect.CodeFailedPrecondition, "INSIDE_REPOSITORY",
 			fmt.Errorf("%s is inside the repository %s: share that folder instead", dir, top))
 	}
-	who := asPerson(c.Status().Person)
+	return nil, nil
+}
+
+// prepareShareCommit scans for secrets, commits uncommitted changes if needed,
+// and reports any large files in HEAD.
+func prepareShareCommit(ctx context.Context, dir, folder string, who []string) ([]string, error) {
 	changes, err := gitText(ctx, dir, "status", "--porcelain")
 	if err != nil {
 		return nil, invalid(err)
 	}
 	_, noHead := gitText(ctx, dir, "rev-parse", "--verify", "-q", "HEAD")
-
-	// Nothing secret goes, in its files or its history: its changes are
-	// read before they're committed, so a refusal leaves no commit behind.
-	found, read, err := changedSecrets(ctx, dir, maxShareScan)
-	if err != nil {
-		return nil, invalid(err)
+	if err := checkShareSecrets(ctx, dir, noHead == nil); err != nil {
+		return nil, err
 	}
-	complete := read <= maxShareScan
-	if complete && noHead == nil {
-		var more []secretscan.Finding
-		more, complete, err = secretscan.History(ctx, dir, "HEAD", maxShareScan-read)
-		if err != nil {
-			return nil, invalid(err)
-		}
-		found = append(found, more...)
-	}
-	if len(found) > 0 {
-		return nil, apiError(connect.CodeFailedPrecondition, "SECRETS_FOUND", fmt.Errorf(
-			"nothing was shared: the folder or its history holds what look like secrets: %s. Remove them from the files and the history, or mark a false alarm with %s on its line",
-			findings(found), secretscan.AllowMarker))
-	}
-	if !complete {
-		// What wasn't read could hold a key: nothing goes unread (EN-66).
-		return nil, apiError(connect.CodeFailedPrecondition, "SECRETS_UNCHECKED", fmt.Errorf(
-			"nothing was shared: the folder and its history hold more than %d files, too many to check for secrets. Share a copy of the folder without its history (a new repository)", maxShareScan),
-			"max_files", strconv.Itoa(maxShareScan))
-	}
-
-	// Its work committed.
+	var notes []string
 	if changes != "" || noHead != nil {
 		if _, err := gitText(ctx, dir, "add", "-A"); err != nil {
 			return nil, invalid(err)
@@ -137,50 +145,93 @@ func (h configService) ShareWithOrganization(ctx context.Context, r req[pb.Share
 			notes = append(notes, "Your changes not yet committed were committed first, as “"+msg+"”.")
 		}
 	}
-	if tree, err := gitText(ctx, dir, "ls-tree", "-r", "-l", "HEAD"); err == nil {
-		for _, line := range strings.Split(tree, "\n") {
-			f := strings.Fields(line) // <mode> blob <sha> <size>\t<path>
-			if len(f) < 5 {
-				continue
-			}
-			if size, _ := strconv.ParseInt(f[3], 10, 64); size > largeShareFile {
-				notes = append(notes, fmt.Sprintf("%s is %d MB: large files make every copy slow to sync.", strings.Join(f[4:], " "), size>>20))
-			}
-		}
-	}
+	return append(notes, largeShareFileNotes(ctx, dir)...), nil
+}
 
-	// The workspace, and the folder pushed to it.
-	name := cmp.Or(r.Msg.Name, filepath.Base(dir))
-	w, err := c.CreateWorkspace(ctx, name, r.Msg.Handle, r.Msg.Personal)
+// checkShareSecrets scans changed files and (when hasHead) git history for
+// secrets before anything is committed or pushed (EN-66).
+func checkShareSecrets(ctx context.Context, dir string, hasHead bool) error {
+	found, read, err := changedSecrets(ctx, dir, maxShareScan)
 	if err != nil {
-		return nil, enterpriseError(err)
+		return invalid(err)
 	}
-	if _, err := gitText(ctx, dir, "remote", "get-url", sharedRemote); err == nil {
-		_, err = gitText(ctx, dir, "remote", "set-url", sharedRemote, w.CloneURL)
+	complete := read <= maxShareScan
+	if complete && hasHead {
+		var more []secretscan.Finding
+		more, complete, err = secretscan.History(ctx, dir, "HEAD", maxShareScan-read)
 		if err != nil {
-			return nil, invalid(err)
+			return invalid(err)
 		}
-	} else if _, err := gitText(ctx, dir, "remote", "add", sharedRemote, w.CloneURL); err != nil {
-		return nil, invalid(err)
+		found = append(found, more...)
+	}
+	if len(found) > 0 {
+		return apiError(connect.CodeFailedPrecondition, "SECRETS_FOUND", fmt.Errorf(
+			"nothing was shared: the folder or its history holds what look like secrets: %s. Remove them from the files and the history, or mark a false alarm with %s on its line",
+			findings(found), secretscan.AllowMarker))
+	}
+	if !complete {
+		// What wasn't read could hold a key: nothing goes unread (EN-66).
+		return apiError(connect.CodeFailedPrecondition, "SECRETS_UNCHECKED", fmt.Errorf(
+			"nothing was shared: the folder and its history hold more than %d files, too many to check for secrets. Share a copy of the folder without its history (a new repository)", maxShareScan),
+			"max_files", strconv.Itoa(maxShareScan))
+	}
+	return nil
+}
+
+func largeShareFileNotes(ctx context.Context, dir string) []string {
+	tree, err := gitText(ctx, dir, "ls-tree", "-r", "-l", "HEAD")
+	if err != nil {
+		return nil
+	}
+	var notes []string
+	for _, line := range strings.Split(tree, "\n") {
+		f := strings.Fields(line) // <mode> blob <sha> <size>\t<path>
+		if len(f) < 5 {
+			continue
+		}
+		if size, _ := strconv.ParseInt(f[3], 10, 64); size > largeShareFile {
+			notes = append(notes, fmt.Sprintf("%s is %d MB: large files make every copy slow to sync.", strings.Join(f[4:], " "), size>>20))
+		}
+	}
+	return notes
+}
+
+func (h configService) pushSharedWorkspace(ctx context.Context, c *enterprise.Client, dir string, req *pb.ShareWithOrganizationRequest) (enterprise.Workspace, error) {
+	name := cmp.Or(req.Name, filepath.Base(dir))
+	w, err := c.CreateWorkspace(ctx, name, req.Handle, req.Personal)
+	if err != nil {
+		return enterprise.Workspace{}, enterpriseError(err)
+	}
+	if err := setShareRemote(ctx, dir, w.CloneURL); err != nil {
+		return enterprise.Workspace{}, invalid(err)
 	}
 	if err := h.s.setHelper(ctx, dir, c.URL()); err != nil {
-		return nil, invalid(err)
+		return enterprise.Workspace{}, invalid(err)
 	}
 	// Recorded before it's sent: a push that fails leaves the folder
 	// shared, and its sync sends it (sharing again would make a second
 	// workspace, or find the handle taken).
 	if err := addShared(c.URL(), w.Handle, sharedFolder{Dir: dir, Remote: sharedRemote}); err != nil {
-		return nil, apiError(connect.CodeInternal, "INTERNAL", err)
+		return enterprise.Workspace{}, apiError(connect.CodeInternal, "INTERNAL", err)
 	}
 	if err := h.s.git(ctx, dir, "push", "-q", sharedRemote, "HEAD:main"); err != nil {
 		h.s.ent.kickCatalog()
-		return nil, apiError(connect.CodeUnavailable, "PUSH_FAILED",
+		return enterprise.Workspace{}, apiError(connect.CodeUnavailable, "PUSH_FAILED",
 			fmt.Errorf("the workspace %s was made and the folder is shared with it, but it couldn't be sent yet: it's sent as it syncs (Save now in Changes tries at once): %w", w.Handle, err),
 			"handle", w.Handle)
 	}
 	trackShared(ctx, dir, sharedRemote)
 	h.s.ent.kickCatalog() // a folder to keep in step
-	return ok(&pb.ShareWithOrganizationResponse{Workspace: h.s.orgWorkspaceMsg(w, folder, sharedFor(c.URL())), Notes: notes})
+	return w, nil
+}
+
+func setShareRemote(ctx context.Context, dir, cloneURL string) error {
+	if _, err := gitText(ctx, dir, "remote", "get-url", sharedRemote); err == nil {
+		_, err = gitText(ctx, dir, "remote", "set-url", sharedRemote, cloneURL)
+		return err
+	}
+	_, err := gitText(ctx, dir, "remote", "add", sharedRemote, cloneURL)
+	return err
 }
 
 // findings names what a secret scan found, each by file and line, the

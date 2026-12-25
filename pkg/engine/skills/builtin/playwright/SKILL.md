@@ -1,23 +1,32 @@
 ---
 name: playwright
-description: Check a web app in Blitz's built-in browser, then keep what you checked as Playwright tests (@playwright/test); and debug a failing Playwright test by replaying its steps in the built-in browser
-tags: [playwright, e2e, testing, browser, frontend]
-version: "1.0.0"
+description: Check a web app in Blitz's built-in browser, then keep what you checked as deterministic Playwright tests (@playwright/test) with accessible locators, typed fixtures, and zero hard sleeps; debug failing specs in the built-in browser and audit suites
+tags: [playwright, e2e, testing, browser, accessibility, frontend]
+version: "2.0.0"
 author: "Blitz"
 category: development
-agents: [blitz, coder]
+agents: [conductor, architect, sentinel]
 trigger_phrases:
   - write playwright tests
   - add an end-to-end test
   - e2e test this flow
   - the playwright test is failing
   - check the page in the browser and test it
+execution_hints:
+  hitl_tier: TIER_1_AUTO_READ
+scripts:
+  - name: audit
+    description: Analyze Playwright spec files for waitForTimeout hard sleeps, .only focus leaks, page.pause(), fragile XPath/CSS combinators, repeated literals, and test branching
+    language: builtin
+    entry_point: playwright.audit
 ---
 # Playwright with the built-in browser
 
 Two tools, two jobs. The **`browser` tool** is how you see the app: it drives Blitz's own Chromium (in a tab the user can watch in the desktop app, or headless), through Blitz's proxy, so site approvals and `deny_domains` apply. **Playwright** is how the project keeps what you saw: test files it runs in CI. Explore with the first, then write the second; never the other way round.
 
 Don't connect Playwright to the built-in browser (its debugging port is Blitz's, not the project's), and don't open pages with the shell. Playwright runs its own browsers with `npx playwright test`.
+
+Read `references/patterns-and-fixtures.md` (`read_skill_file`) for typed `test.extend` fixtures, `storageState` auth setup projects, `page.route` / API seeding, `@axe-core/playwright` accessibility checks, `page.clock` deterministic timers, and CI trace debugging.
 
 ## 1. Look first
 
@@ -101,15 +110,16 @@ Turn each step into Playwright, preferring what a user perceives:
 
 - Locators: `getByRole`, `getByLabel`, `getByText`, then `getByTestId` where the project uses test ids; CSS only as a last resort. The CSS selectors you used in the browser tool are for exploring, not for the test.
 - Waiting: rely on auto-waiting and web-first assertions (`await expect(locator).toBeVisible()`); never `waitForTimeout`. Wait on a response with `page.waitForResponse` when the page gives nothing visible.
-- Each test sets up its own state (an API call or a fixture, not the previous test) and runs alone and in parallel; sign in once with `storageState` if the project does.
-- One flow per test, named for what the user does: `test("saves a new address", …)`.
+- Each test sets up its own state (an API call or a fixture, not the previous test) and runs alone and in parallel; sign in once with `storageState` if the project does. See `references/patterns-and-fixtures.md`.
+- One flow per test, named for what the user does: `test("saves a new address", …)`, with zero `if`/`else` branching inside `test(…)` callbacks.
 
-## 5. Run and fix it
+## 5. Run, audit and fix it
 
+- Run `run_skill_script` (`skill: "playwright", script: "audit"`, optional `args: ["<dir>"]`) to catch `waitForTimeout`, `.only` focus leaks, `page.pause()`, fragile XPath/CSS combinator locators, and `if`/`else` test branching before running CI checks.
 - Run just the new spec: `npx playwright test path/to/spec.ts --project=chromium` (or the project's script), then the whole suite.
 - When it fails, read the error and the trace (`--trace on`, then `npx playwright show-trace`), and replay the failing step in the built-in browser (`navigate`, then the same actions) with `screenshot` and `console` to see the page as it was. Fix the cause (a wrong locator, a missing wait on a response, a real bug), not the symptom: no retries or timeouts added to make it pass.
 - A test that passes alone but fails in the suite shares state: find it.
 
 ## 6. Check it
 
-Before saying it's done: the new specs pass three runs in a row (`--repeat-each=3`), the whole suite passes, and the app's process is stopped. Say which flows the tests cover, what you saw in the browser that they don't (and why), and any bug you found.
+Before saying it's done: `playwright` `audit` is clean, the new specs pass three runs in a row (`--repeat-each=3`), the whole suite passes, and the app's process is stopped. Say which flows the tests cover, what you saw in the browser that they don't (and why), and any bug you found.

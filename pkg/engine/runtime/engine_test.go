@@ -39,7 +39,7 @@ func TestEngineExecution(t *testing.T) {
 	eng, err := NewEngine(ctx, cfg, agentReg, skillProv, toolReg, mockModel)
 	require.NoError(t, err, "failed to create engine")
 
-	assert.Equal(t, "blitz", eng.ActiveAgent(), "expected active agent 'blitz', got '%s'", eng.ActiveAgent())
+	assert.Equal(t, "conductor", eng.ActiveAgent(), "expected active agent 'conductor', got '%s'", eng.ActiveAgent())
 
 	var observedTexts []string
 	err = eng.Execute(ctx, "session-1", "Write a hello world program", func(ev *session.Event) error {
@@ -58,10 +58,10 @@ func TestEngineExecution(t *testing.T) {
 	joined := strings.Join(observedTexts, " ")
 	assert.Contains(t, joined, "Wrote the code.", "expected output to contain 'Wrote the code.', got: %s", joined)
 
-	// Test switching agent to helios
-	err = eng.SetActiveAgent(ctx, "helios")
-	require.NoError(t, err, "failed to switch agent to helios")
-	assert.Equal(t, "helios", eng.ActiveAgent(), "expected active agent 'helios', got '%s'", eng.ActiveAgent())
+	// Test switching agent to fabricator
+	err = eng.SetActiveAgent(ctx, "fabricator")
+	require.NoError(t, err, "failed to switch agent to fabricator")
+	assert.Equal(t, "fabricator", eng.ActiveAgent(), "expected active agent 'fabricator', got '%s'", eng.ActiveAgent())
 }
 
 // A specialist that loads skills sees the skills offered to it; one that
@@ -78,20 +78,39 @@ func TestSkillIndex(t *testing.T) {
 	eng, err := NewEngine(context.Background(), cfg, agentReg, skillProv, toolReg, NewMockLLM("mock-model"))
 	require.NoError(t, err)
 
-	coder, _ := agentReg.Get("coder")
-	text := eng.subInstruction(coder)
+	architect, _ := agentReg.Get("architect")
+	text := eng.subInstruction(architect)
 	assert.Contains(t, text, "## Available Agent Skills:")
-	for _, name := range []string{"**go**", "**python**", "**typescript**", "**react**", "**sql**", "**playwright**", "**python-uv**"} {
+	for _, name := range []string{"**go**", "**python**", "**typescript**", "**react**", "**sql**", "**playwright**"} {
 		assert.Contains(t, text, name)
 	}
-	qa, _ := agentReg.Get("qa")
-	assert.NotContains(t, eng.subInstruction(qa), "## Available Agent Skills:", "qa can't activate skills")
+	sentinel, _ := agentReg.Get("sentinel")
+	sentinelText := eng.subInstruction(sentinel)
+	assert.Contains(t, sentinelText, "## Available Agent Skills:")
+	for _, name := range []string{"**code-review**", "**playwright**", "**testing-tdd**", "**go**", "**python**", "**typescript**", "**react**", "**r**", "**sql**"} {
+		assert.Contains(t, sentinelText, name)
+	}
+	seeker, _ := agentReg.Get("seeker")
+	assert.NotContains(t, eng.subInstruction(seeker), "## Available Agent Skills:", "seeker can't activate skills")
 	for _, name := range []string{"**go**", "**typescript**", "**sql**"} {
-		assert.Contains(t, eng.skillIndex("blitz"), name)
+		assert.Contains(t, eng.skillIndex("conductor"), name)
+	}
+
+	// Every skill declared in a built-in agent's frontmatter skills: list
+	// must exist in the built-in skill provider and be offered to that agent.
+	for _, spec := range agentReg.List() {
+		for _, dep := range spec.Skills {
+			sk, ok := skillProv.Get(dep.Name)
+			require.True(t, ok, "agent %s declares unknown skill %s", spec.Name, dep.Name)
+			assert.True(t, sk.OfferedTo(spec.Name), "agent %s declares skill %s, which is not offered to it", spec.Name, dep.Name)
+		}
+		if len(spec.Skills) > 0 {
+			assert.Contains(t, spec.Tools, "activate_skill", "agent %s declares skills without activate_skill tool", spec.Name)
+		}
 	}
 
 	cfg.Skills.Enabled = false
-	assert.Empty(t, eng.skillIndex("blitz"))
+	assert.Empty(t, eng.skillIndex("conductor"))
 }
 
 func TestRunStateChildInheritsConversationModel(t *testing.T) {

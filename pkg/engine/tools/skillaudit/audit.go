@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -96,6 +97,9 @@ func Run(ctx context.Context, ws WorkspaceReader, entryPoint string, args []stri
 	if ws == nil {
 		return "", 1, fmt.Errorf("workspace reader is nil")
 	}
+	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		return fmt.Sprintf(`{"analyzer":%q,"usage":"%s [dir] [--max-lines N]"}`, entryPoint, entryPoint), 0, nil
+	}
 	opts, err := parseArgs(args)
 	if err != nil {
 		return "", 1, err
@@ -115,6 +119,8 @@ func Run(ctx context.Context, ws WorkspaceReader, entryPoint string, args []stri
 		rep, err = runSQLAudit(ctx, ws, opts)
 	case "r.audit":
 		rep, err = runRAudit(ctx, ws, opts)
+	case "playwright.audit":
+		rep, err = runPlaywrightAudit(ctx, ws, opts)
 	default:
 		return "", 1, fmt.Errorf("unknown builtin entry_point %q", entryPoint)
 	}

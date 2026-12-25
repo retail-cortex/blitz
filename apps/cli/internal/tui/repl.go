@@ -343,7 +343,7 @@ func RunREPL(ctx context.Context, app *App) error {
 	}
 	exitPrompt := ExitPrompt{CanPrompt: true, AllowCancel: true, Tasks: app}
 	promptText := func() string {
-		return fmt.Sprintf("%s%s%s%s %s›%s ", Bold+Green, app.Workspace.ActiveAgent().Name, Reset, modeTag(app.Workspace.Settings().PermissionMode), Bold+Green, Reset)
+		return fmt.Sprintf("%s%s%s%s %s›%s ", Bold+Green, activeAgentLabel(app, ""), Reset, modeTag(app.Workspace.Settings().PermissionMode), Bold+Green, Reset)
 	}
 	if pk, ok := app.Input.(interface{ SetPromptKeys(PromptKeys) }); ok {
 		// Shift+Tab reaches bypass only if the session started in it.

@@ -59,6 +59,7 @@ func ParseRef(v string) (string, bool) {
 var (
 	defaultOnce  sync.Once
 	defaultStore Store
+	currentGOOS  = goruntime.GOOS
 )
 
 // Default is this machine's store: the Keychain on macOS, the Credential
@@ -67,11 +68,11 @@ var (
 func Default(dir string) Store {
 	defaultOnce.Do(func() {
 		switch {
-		case goruntime.GOOS == "darwin":
+		case currentGOOS == "darwin":
 			defaultStore = keychain{}
-		case goruntime.GOOS == "windows":
+		case currentGOOS == "windows":
 			defaultStore = osStore(dir)
-		case goruntime.GOOS == "linux" && secretServiceAvailable():
+		case currentGOOS == "linux" && secretServiceAvailable():
 			defaultStore = secretService{}
 		default:
 			defaultStore = &FileStore{Path: filepath.Join(dir, "secrets.toml")}
@@ -108,6 +109,26 @@ func (keychain) Get(name string) (string, error) {
 	return fromSecurity(strings.TrimSuffix(string(out), "\n")), nil
 }
 
+func isHexedTextRune(r rune) bool {
+	return r == '\n' || r == '\r' || r == '\t' || (r > unicode.MaxASCII && unicode.IsPrint(r))
+}
+
+func isBinaryRune(r rune) bool {
+	return r < ' ' || r == 0x7f || (!unicode.IsPrint(r) && r != ' ')
+}
+
+func classifyHexText(b []byte) (hexed, valid bool) {
+	for _, r := range string(b) {
+		switch {
+		case isHexedTextRune(r):
+			hexed = true
+		case isBinaryRune(r):
+			return false, false
+		}
+	}
+	return hexed, true
+}
+
 // fromSecurity is a value as find-generic-password -w printed it: a value
 // with anything but printable ASCII in it (a new line, an accent) comes in
 // hex. It's decoded when it decodes to such text, so a key that only
@@ -117,19 +138,10 @@ func fromSecurity(out string) string {
 	if err != nil || len(b) == 0 || !utf8.Valid(b) {
 		return out
 	}
-	hexed := false
-	for _, r := range string(b) {
-		switch {
-		case r == '\n' || r == '\r' || r == '\t' || r > unicode.MaxASCII && unicode.IsPrint(r):
-			hexed = true
-		case r < ' ' || r == 0x7f || !unicode.IsPrint(r) && r != ' ':
-			return out // random bytes: a key written in hex
-		}
+	if hexed, valid := classifyHexText(b); hexed && valid {
+		return string(b)
 	}
-	if !hexed {
-		return out
-	}
-	return string(b)
+	return out
 }
 
 // Set writes through `security -i`, the command on stdin: the secret

@@ -3,6 +3,7 @@
 package secrets
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -123,4 +124,33 @@ func TestResolve(t *testing.T) {
 	}
 	_, ok := v.Resolve("")(OnlyWorkspace, "token")
 	assert.False(t, ok, "no workspace: no workspace secrets")
+}
+
+type failingStore struct {
+	setErr    error
+	deleteErr error
+}
+
+func (f failingStore) Kind() string               { return "failing" }
+func (f failingStore) Get(string) (string, error) { return "", ErrNotFound }
+func (f failingStore) Set(string, string) error   { return f.setErr }
+func (f failingStore) Delete(string) error        { return f.deleteErr }
+
+func TestVaultErrors(t *testing.T) {
+	t.Run("corrupt index on Set and Delete", func(t *testing.T) {
+		idx := filepath.Join(t.TempDir(), "names.toml")
+		require.NoError(t, os.WriteFile(idx, []byte("[[[ broken"), 0o600))
+		v := Vault{Store: &Memory{}, Index: idx}
+		assert.ErrorContains(t, v.Set(GlobalScope, "token", "val"), "secrets' names")
+		assert.ErrorContains(t, v.Delete(GlobalScope, "token"), "secrets' names")
+	})
+
+	t.Run("store errors on Set and Delete", func(t *testing.T) {
+		v := Vault{
+			Store: failingStore{setErr: errors.New("set boom"), deleteErr: errors.New("del boom")},
+			Index: filepath.Join(t.TempDir(), "names.toml"),
+		}
+		assert.EqualError(t, v.Set(GlobalScope, "token", "val"), "set boom")
+		assert.EqualError(t, v.Delete(GlobalScope, "token"), "del boom")
+	})
 }

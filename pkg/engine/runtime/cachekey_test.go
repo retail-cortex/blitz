@@ -278,32 +278,32 @@ func TestSubagentStablePromptCacheKey(t *testing.T) {
 
 	t.Run("middleware derives stable key from parentSession:agent:model across unique subagent IDs", func(t *testing.T) {
 		ctx1 := stubADKSessionCtx{
-			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-1", "coder"),
-			sess:    stubADKSession{id: "subagent-coder-1"},
+			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-1", "architect"),
+			sess:    stubADKSession{id: "subagent-architect-1"},
 		}
 		ctx2 := stubADKSessionCtx{
-			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-1", "coder"),
-			sess:    stubADKSession{id: "subagent-coder-2"},
+			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-1", "architect"),
+			sess:    stubADKSession{id: "subagent-architect-2"},
 		}
 		ctxOtherAgent := stubADKSessionCtx{
-			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-1", "qa"),
-			sess:    stubADKSession{id: "subagent-qa-3"},
+			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-1", "sentinel"),
+			sess:    stubADKSession{id: "subagent-sentinel-3"},
 		}
 		ctxOtherParent := stubADKSessionCtx{
-			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-2", "coder"),
-			sess:    stubADKSession{id: "subagent-coder-4"},
+			Context: withSubagentCacheIdentity(withActiveTier(context.Background(), "mid"), "parent-sess-2", "architect"),
+			sess:    stubADKSession{id: "subagent-architect-4"},
 		}
 
 		doc1 := runMW(ctx1, `{"model":"gpt-5","input":"first"}`)
 		doc2 := runMW(ctx2, `{"model":"gpt-5","input":"second"}`)
 		docPromoted := runMW(ctx1, `{"model":"gpt-5.4-pro","input":"promoted"}`)
-		docOtherAgent := runMW(ctxOtherAgent, `{"model":"gpt-5","input":"qa"}`)
+		docOtherAgent := runMW(ctxOtherAgent, `{"model":"gpt-5","input":"sentinel"}`)
 		docOtherParent := runMW(ctxOtherParent, `{"model":"gpt-5","input":"other"}`)
 
-		wantCoderMid := cacheKeyForSession("parent-sess-1:coder:gpt-5")
-		assert.Equal(t, wantCoderMid, doc1["prompt_cache_key"])
-		assert.Equal(t, wantCoderMid, doc2["prompt_cache_key"], "repeated sub-agent invocations must reuse cache key")
-		assert.Equal(t, cacheKeyForSession("parent-sess-1:coder:gpt-5.4-pro"), docPromoted["prompt_cache_key"])
+		wantArchitectMid := cacheKeyForSession("parent-sess-1:architect:gpt-5")
+		assert.Equal(t, wantArchitectMid, doc1["prompt_cache_key"])
+		assert.Equal(t, wantArchitectMid, doc2["prompt_cache_key"], "repeated sub-agent invocations must reuse cache key")
+		assert.Equal(t, cacheKeyForSession("parent-sess-1:architect:gpt-5.4-pro"), docPromoted["prompt_cache_key"])
 		assert.NotEqual(t, doc1["prompt_cache_key"], docPromoted["prompt_cache_key"], "model promotion must isolate cache key")
 		assert.NotEqual(t, doc1["prompt_cache_key"], docOtherAgent["prompt_cache_key"], "distinct sub-agents must isolate cache key")
 		assert.NotEqual(t, doc1["prompt_cache_key"], docOtherParent["prompt_cache_key"], "distinct parent sessions must isolate cache key")
@@ -327,19 +327,19 @@ func TestSubagentStablePromptCacheKey(t *testing.T) {
 			option.WithHTTPClient(client), option.WithMaxRetries(0))
 		require.NoError(t, err)
 
-		f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("coder", oaiLLM)}})
+		f := newEngineWith(t, fixtureOpts{opts: []Option{WithAgentModel("architect", oaiLLM)}})
 		parentCtx := context.WithValue(context.Background(), runStateKey{}, &runState{sessionID: "parent-conv-99"})
 
-		out1, err := f.eng.InvokeSubagent(parentCtx, "coder", "task one")
+		out1, err := f.eng.InvokeSubagent(parentCtx, "architect", "task one")
 		require.NoError(t, err)
 		assert.Equal(t, "subagent done", out1)
 
-		out2, err := f.eng.InvokeSubagent(parentCtx, "coder", "task two")
+		out2, err := f.eng.InvokeSubagent(parentCtx, "architect", "task two")
 		require.NoError(t, err)
 		assert.Equal(t, "subagent done", out2)
 
 		require.Len(t, capturedKeys, 2)
-		want := cacheKeyForSession("parent-conv-99:coder:gpt-5")
+		want := cacheKeyForSession("parent-conv-99:architect:gpt-5")
 		assert.Equal(t, want, capturedKeys[0])
 		assert.Equal(t, want, capturedKeys[1], "second sub-agent invocation must send identical prompt_cache_key")
 	})

@@ -144,10 +144,7 @@ func (b *SlackBridge) openSocketURL(ctx context.Context) (string, error) {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return "", &HTTPStatusError{StatusCode: resp.StatusCode, Body: string(body)}
-	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= http.StatusBadRequest {
 		return "", &HTTPStatusError{StatusCode: resp.StatusCode, Body: string(body)}
 	}
 	var out slackOpenResponse
@@ -210,13 +207,8 @@ func (b *SlackBridge) connectOnce(ctx context.Context, markConnected func()) err
 	if err != nil {
 		return err
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, b.backoff.DialTimeout)
-	defer cancel()
-	conn, resp, err := b.dialer.DialContext(dialCtx, wsURL, nil)
+	conn, err := b.dialSocket(ctx, wsURL)
 	if err != nil {
-		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-			return &HTTPStatusError{StatusCode: resp.StatusCode, Body: "slack socket handshake rejected"}
-		}
 		return err
 	}
 	defer conn.Close()
@@ -230,6 +222,23 @@ func (b *SlackBridge) connectOnce(ctx context.Context, markConnected func()) err
 		return conn.SetReadDeadline(time.Now().Add(b.backoff.ReadTimeout))
 	})
 
+	return b.readSocketLoop(ctx, conn)
+}
+
+func (b *SlackBridge) dialSocket(ctx context.Context, wsURL string) (*websocket.Conn, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, b.backoff.DialTimeout)
+	defer cancel()
+	conn, resp, err := b.dialer.DialContext(dialCtx, wsURL, nil)
+	if err != nil {
+		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+			return nil, &HTTPStatusError{StatusCode: resp.StatusCode, Body: "slack socket handshake rejected"}
+		}
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (b *SlackBridge) readSocketLoop(ctx context.Context, conn *websocket.Conn) error {
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(b.backoff.ReadTimeout)); err != nil {
 			return err
@@ -241,23 +250,35 @@ func (b *SlackBridge) connectOnce(ctx context.Context, markConnected func()) err
 			}
 			return err
 		}
-		if env.EnvelopeID != "" {
-			_ = conn.SetWriteDeadline(time.Now().Add(b.backoff.DialTimeout))
-			if err := conn.WriteJSON(map[string]string{"envelope_id": env.EnvelopeID}); err != nil {
-				return err
-			}
+		if err := b.ackEnvelope(conn, env.EnvelopeID); err != nil {
+			return err
 		}
-		switch env.Type {
-		case "hello":
-			continue
-		case "disconnect":
-			return fmt.Errorf("slack requested disconnect: %s", env.Reason)
-		case "interactive":
-			b.handleInteractive(ctx, env.Payload)
-		case "events_api":
-			b.handleEvent(ctx, env.Payload)
+		if err := b.dispatchEnvelope(ctx, env); err != nil {
+			return err
 		}
 	}
+}
+
+func (b *SlackBridge) ackEnvelope(conn *websocket.Conn, envelopeID string) error {
+	if envelopeID == "" {
+		return nil
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(b.backoff.DialTimeout))
+	return conn.WriteJSON(map[string]string{"envelope_id": envelopeID})
+}
+
+func (b *SlackBridge) dispatchEnvelope(ctx context.Context, env slackEnvelope) error {
+	switch env.Type {
+	case "hello":
+		return nil
+	case "disconnect":
+		return fmt.Errorf("slack requested disconnect: %s", env.Reason)
+	case "interactive":
+		b.handleInteractive(ctx, env.Payload)
+	case "events_api":
+		b.handleEvent(ctx, env.Payload)
+	}
+	return nil
 }
 
 func (b *SlackBridge) handleInteractive(ctx context.Context, raw json.RawMessage) {
@@ -311,59 +332,75 @@ func (b *SlackBridge) handleEvent(ctx context.Context, raw json.RawMessage) {
 	}
 	switch strings.ToLower(fields[0]) {
 	case "status":
-		ws, err := b.cfg.Backend.ListWorkspaces(ctx)
-		if err != nil {
-			b.postReply(ctx, p.Event.Channel, fmt.Sprintf("Status error: %v", err))
-			return
-		}
-		if len(ws) == 0 {
-			b.postReply(ctx, p.Event.Channel, "Blitz online. No open workspaces.")
-			return
-		}
-		b.postReply(ctx, p.Event.Channel, "Blitz online. Workspaces: "+strings.Join(ws, ", "))
+		b.handleStatusCommand(ctx, p.Event.Channel)
 	case "approve":
-		if len(fields) < 3 {
-			b.postReply(ctx, p.Event.Channel, "Usage: approve <request_id> <once|session|deny> [workspace]")
-			return
-		}
-		reqID, decisionName := fields[1], fields[2]
-		workspace := ""
-		if len(fields) >= 4 {
-			workspace = fields[3]
-		}
-		// REM-01: reject DECISION_ALWAYS by default.
-		d, err := ParseApprovalDecision(decisionName, b.cfg.AllowDecisionAlways)
-		if err != nil {
-			b.postReply(ctx, p.Event.Channel, fmt.Sprintf("Rejected approval %s: %v", reqID, err))
-			return
-		}
-		if err := b.cfg.Backend.Approve(ctx, workspace, reqID, d); err != nil {
-			b.postReply(ctx, p.Event.Channel, fmt.Sprintf("Approval %s failed: %v", reqID, err))
-			return
-		}
-		b.postReply(ctx, p.Event.Channel, fmt.Sprintf("Approved %s (%s).", reqID, decisionName))
+		b.handleApproveCommand(ctx, p.Event.Channel, fields)
 	case "run":
-		if len(fields) < 3 {
-			b.postReply(ctx, p.Event.Channel, "Usage: run <workspace> <prompt>")
-			return
-		}
-		turnID, err := b.cfg.Backend.StartTurn(ctx, fields[1], "", strings.Join(fields[2:], " "))
-		if err != nil {
-			b.postReply(ctx, p.Event.Channel, fmt.Sprintf("Run failed: %v", err))
-			return
-		}
-		b.postReply(ctx, p.Event.Channel, fmt.Sprintf("Started turn %s.", turnID))
+		b.handleRunCommand(ctx, p.Event.Channel, fields)
 	case "stop":
-		if len(fields) < 3 {
-			b.postReply(ctx, p.Event.Channel, "Usage: stop <workspace> <turn_id>")
-			return
-		}
-		if err := b.cfg.Backend.StopTurn(ctx, fields[1], fields[2]); err != nil {
-			b.postReply(ctx, p.Event.Channel, fmt.Sprintf("Stop failed: %v", err))
-			return
-		}
-		b.postReply(ctx, p.Event.Channel, fmt.Sprintf("Stopped turn %s.", fields[2]))
+		b.handleStopCommand(ctx, p.Event.Channel, fields)
 	}
+}
+
+func (b *SlackBridge) handleStatusCommand(ctx context.Context, channel string) {
+	ws, err := b.cfg.Backend.ListWorkspaces(ctx)
+	if err != nil {
+		b.postReply(ctx, channel, fmt.Sprintf("Status error: %v", err))
+		return
+	}
+	if len(ws) == 0 {
+		b.postReply(ctx, channel, "Blitz online. No open workspaces.")
+		return
+	}
+	b.postReply(ctx, channel, "Blitz online. Workspaces: "+strings.Join(ws, ", "))
+}
+
+func (b *SlackBridge) handleApproveCommand(ctx context.Context, channel string, fields []string) {
+	if len(fields) < 3 {
+		b.postReply(ctx, channel, "Usage: approve <request_id> <once|session|deny> [workspace]")
+		return
+	}
+	reqID, decisionName := fields[1], fields[2]
+	workspace := ""
+	if len(fields) >= 4 {
+		workspace = fields[3]
+	}
+	// REM-01: reject DECISION_ALWAYS by default.
+	d, err := ParseApprovalDecision(decisionName, b.cfg.AllowDecisionAlways)
+	if err != nil {
+		b.postReply(ctx, channel, fmt.Sprintf("Rejected approval %s: %v", reqID, err))
+		return
+	}
+	if err := b.cfg.Backend.Approve(ctx, workspace, reqID, d); err != nil {
+		b.postReply(ctx, channel, fmt.Sprintf("Approval %s failed: %v", reqID, err))
+		return
+	}
+	b.postReply(ctx, channel, fmt.Sprintf("Approved %s (%s).", reqID, decisionName))
+}
+
+func (b *SlackBridge) handleRunCommand(ctx context.Context, channel string, fields []string) {
+	if len(fields) < 3 {
+		b.postReply(ctx, channel, "Usage: run <workspace> <prompt>")
+		return
+	}
+	turnID, err := b.cfg.Backend.StartTurn(ctx, fields[1], "", strings.Join(fields[2:], " "))
+	if err != nil {
+		b.postReply(ctx, channel, fmt.Sprintf("Run failed: %v", err))
+		return
+	}
+	b.postReply(ctx, channel, fmt.Sprintf("Started turn %s.", turnID))
+}
+
+func (b *SlackBridge) handleStopCommand(ctx context.Context, channel string, fields []string) {
+	if len(fields) < 3 {
+		b.postReply(ctx, channel, "Usage: stop <workspace> <turn_id>")
+		return
+	}
+	if err := b.cfg.Backend.StopTurn(ctx, fields[1], fields[2]); err != nil {
+		b.postReply(ctx, channel, fmt.Sprintf("Stop failed: %v", err))
+		return
+	}
+	b.postReply(ctx, channel, fmt.Sprintf("Stopped turn %s.", fields[2]))
 }
 
 // PostApprovalRequest posts an interactive Slack approval card for ev.

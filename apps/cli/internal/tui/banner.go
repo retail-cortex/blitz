@@ -296,13 +296,34 @@ func shellSandbox(summary []string) string {
 	return ""
 }
 
+// activeAgentLabel returns the active agent's DisplayName when available,
+// falling back to its raw Name or the settings agent ID.
+func activeAgentLabel(app *App, settingsAgent string) string {
+	a := app.Workspace.ActiveAgent()
+	if settingsAgent != "" && a.Name != "" && a.Name != settingsAgent {
+		for _, info := range app.Workspace.ListAgents() {
+			if info.Name == settingsAgent {
+				if info.DisplayName != "" {
+					return info.DisplayName
+				}
+				return info.Name
+			}
+		}
+		return settingsAgent
+	}
+	if a.DisplayName != "" {
+		return a.DisplayName
+	}
+	if a.Name != "" {
+		return a.Name
+	}
+	return settingsAgent
+}
+
 // printBanner prints the session's first lines (CLP-01).
 func printBanner(app *App) {
 	st := app.Workspace.Settings()
-	agent := st.Agent
-	if agent == "" {
-		agent = app.Workspace.ActiveAgent().Name
-	}
+	agent := activeAgentLabel(app, st.Agent)
 	model := st.Model.Name
 	if model == "" {
 		model = app.Workspace.Model().Name

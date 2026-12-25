@@ -1025,3 +1025,92 @@ func TestSiftDiffAndApplyIgnoreSubsequentHeadCommits(t *testing.T) {
 	assert.FileExists(t, filepath.Join(w.Dir(), "unrelated.txt"))
 	assert.FileExists(t, filepath.Join(w.Dir(), ".agents", "agents", "my-agent.md"))
 }
+
+func TestSiftDeleteSelfImproveRun(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("cleans up worktrees, candidate branches, and checkpoint", func(t *testing.T) {
+		w, _ := remoteRepos(t)
+
+		wtActive, err := w.siftCreateWorktree("HEAD")
+		require.NoError(t, err)
+		wtRemoved, err := w.siftCreateWorktree("HEAD")
+		require.NoError(t, err)
+		// Simulate CleanupNode removing the worktree checkout while retaining the branch.
+		w.siftRemoveWorktree(wtRemoved.Path, false)
+		assert.NoDirExists(t, wtRemoved.Path)
+
+		// Also create a sift/<runID>/* branch and a non-SIFT branch that must be preserved.
+		runID := "si-delete-full"
+		siftBranch := "sift/" + runID + "/cand-1"
+		_, err = gitOutput(ctx, w.Dir(), "branch", siftBranch, "HEAD")
+		require.NoError(t, err)
+		_, err = gitOutput(ctx, w.Dir(), "branch", "feature/keep-me", "HEAD")
+		require.NoError(t, err)
+
+		cp := sift.Checkpoint{
+			RunID:     runID,
+			Workspace: w.Dir(),
+			Target:    "habits",
+			Mode:      sift.ModeHarness,
+			Status:    sift.StatusCompleted,
+			Nodes: []sift.Node{
+				{ID: 0, ParentID: -1, Summary: "root"},
+				{ID: 1, ParentID: 0, Branch: wtActive.Branch, Worktree: wtActive.Path, Summary: "active wt"},
+				{ID: 2, ParentID: 0, Branch: wtRemoved.Branch, Worktree: wtRemoved.Path, Summary: "retained branch"},
+				{ID: 3, ParentID: 0, Branch: "blitz/si-already-gone", Worktree: "/nonexistent/si-already-gone", Summary: "already gone"},
+				{ID: 4, ParentID: 0, Branch: "feature/keep-me", Summary: "non-sift branch should not be deleted"},
+			},
+		}
+		require.NoError(t, sift.SaveCheckpoint(w.siftCheckpointDir(), cp))
+		require.NoError(t, sift.SaveCheckpoint(w.siftCheckpointDir(), sift.Checkpoint{
+			RunID: "si-keep-other", Workspace: w.Dir(), Status: sift.StatusCompleted,
+		}))
+
+		require.NoError(t, w.DeleteSelfImproveRun(ctx, runID))
+
+		assert.NoDirExists(t, wtActive.Path)
+		assert.NoDirExists(t, filepath.Join(w.siftCheckpointDir(), runID))
+		for _, gone := range []string{wtActive.Branch, wtRemoved.Branch, siftBranch} {
+			_, revErr := gitOutput(ctx, w.Dir(), "rev-parse", "--verify", "--quiet", gone)
+			assert.Error(t, revErr, "expected branch %q to be deleted", gone)
+		}
+		_, keepErr := gitOutput(ctx, w.Dir(), "rev-parse", "--verify", "--quiet", "feature/keep-me")
+		assert.NoError(t, keepErr, "unrelated branch must be preserved")
+
+		runs, err := w.ListSelfImproveRuns(ctx, 10)
+		require.NoError(t, err)
+		require.Len(t, runs, 1)
+		assert.Equal(t, "si-keep-other", runs[0].RunID)
+	})
+
+	t.Run("deletes run with corrupt checkpoint json", func(t *testing.T) {
+		w, _ := remoteRepos(t)
+		runDir := filepath.Join(w.siftCheckpointDir(), "si-corrupt")
+		require.NoError(t, os.MkdirAll(runDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(runDir, "checkpoint.json"), []byte("{bad"), 0o600))
+
+		require.NoError(t, w.DeleteSelfImproveRun(ctx, "si-corrupt"))
+		assert.NoDirExists(t, runDir)
+	})
+
+	w, _ := remoteRepos(t)
+	errCases := []struct {
+		name    string
+		runID   string
+		wantErr error
+	}{
+		{name: "missing run", runID: "si-missing", wantErr: os.ErrNotExist},
+		{name: "empty run id", runID: "", wantErr: sift.ErrInvalidRunID},
+		{name: "dotdot traversal", runID: "..", wantErr: sift.ErrInvalidRunID},
+		{name: "slash traversal", runID: "../escape", wantErr: sift.ErrInvalidRunID},
+		{name: "backslash traversal", runID: `..\escape`, wantErr: sift.ErrInvalidRunID},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := w.DeleteSelfImproveRun(ctx, tc.runID)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, tc.wantErr)
+		})
+	}
+}

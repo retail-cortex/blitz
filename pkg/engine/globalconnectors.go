@@ -18,7 +18,7 @@ import (
 // GlobalConnectors are the person's own connections, every workspace's
 // (spec_047_connectors CON-18): Settings › Resources › Connectors changes them, never
 // a workspace's Studio. They're read with no workspace: the built-in and
-// global descriptors only, the global secrets, and the built-in sql-query
+// global descriptors only, the global secrets, and the built-in sql
 // skill.
 type GlobalConnectors struct {
 	// Config is the global settings (config.Load).
@@ -103,7 +103,7 @@ func (g GlobalConnectors) ReadSchema(ctx context.Context, c connectors.Connectio
 }
 
 // DraftQuery is the query builder for a global connection
-// (Workspace.DraftConnectorQuery), with the built-in sql-query skill.
+// (Workspace.DraftConnectorQuery), with the built-in sql skill.
 func (g GlobalConnectors) DraftQuery(ctx context.Context, c connectors.Connection, values map[string]string, request string) (QueryDraft, error) {
 	newModel := g.NewModel
 	if newModel == nil {

@@ -11,7 +11,6 @@ import (
 	"image/png"
 	"io"
 	"log/slog"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -153,7 +152,7 @@ func startACPHarness(t *testing.T, mutate func(*config.Config), replies ...*gena
 	return startACPHarnessWithAuth(t, true, mutate, replies...)
 }
 
-func startACPHarnessWithAuth(t *testing.T, configured bool, mutate func(*config.Config), replies ...*genai.Content) *acpHarness {
+func initTestHomeEnv(t *testing.T, configured bool) string {
 	t.Helper()
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
@@ -167,10 +166,13 @@ func startACPHarnessWithAuth(t *testing.T, configured bool, mutate func(*config.
 		require.NoError(t, os.MkdirAll(cfgDir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(cfgDir, ".env.toml"), []byte("[llm]\nprovider = \"ollama\"\n"), 0o600))
 	}
+	return homeDir
+}
 
+func startTestDaemonServer(t *testing.T, mutate func(*config.Config), replies ...*genai.Content) (DaemonClients, func()) {
+	t.Helper()
 	storageDir := t.TempDir()
 	imagesDir := t.TempDir()
-	workspaceDir := t.TempDir()
 
 	srv := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()
@@ -190,12 +192,24 @@ func startACPHarnessWithAuth(t *testing.T, configured bool, mutate func(*config.
 	})
 	httpSrv := httptest.NewServer(srv.Handler())
 
-	cfgClient := pb.NewConfigServiceClient(http.DefaultClient, httpSrv.URL)
 	clients := DaemonClients{
-		Sessions:   pb.NewSessionServiceClient(http.DefaultClient, httpSrv.URL),
-		Workspaces: pb.NewWorkspaceServiceClient(http.DefaultClient, httpSrv.URL),
-		Config:     cfgClient,
+		Sessions:   pb.NewSessionServiceClient(httpSrv.Client(), httpSrv.URL),
+		Workspaces: pb.NewWorkspaceServiceClient(httpSrv.Client(), httpSrv.URL),
+		Config:     pb.NewConfigServiceClient(httpSrv.Client(), httpSrv.URL),
 	}
+	cleanup := func() {
+		httpSrv.Client().CloseIdleConnections()
+		httpSrv.Close()
+		srv.Close()
+	}
+	return clients, cleanup
+}
+
+func startACPHarnessWithAuth(t *testing.T, configured bool, mutate func(*config.Config), replies ...*genai.Content) *acpHarness {
+	t.Helper()
+	homeDir := initTestHomeEnv(t, configured)
+	workspaceDir := t.TempDir()
+	clients, stopServer := startTestDaemonServer(t, mutate, replies...)
 
 	c2aReader, c2aWriter := io.Pipe()
 	a2cReader, a2cWriter := io.Pipe()
@@ -229,14 +243,13 @@ func startACPHarnessWithAuth(t *testing.T, configured bool, mutate func(*config.
 
 	t.Cleanup(func() {
 		disconnect()
-		httpSrv.Close()
-		srv.Close()
+		stopServer()
 	})
 
 	return &acpHarness{
 		workspaceDir: workspaceDir,
 		homeDir:      homeDir,
-		configClient: cfgClient,
+		configClient: clients.Config,
 		client:       tc,
 		conn:         clientConn,
 		disconnect:   disconnect,

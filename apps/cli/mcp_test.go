@@ -64,8 +64,8 @@ func TestMCPCommandDetails(t *testing.T) {
 		err  string
 	}{
 		{args: []string{"mcp", "add", "x", "https://mcp.example/x", "--header", "nocolon"}, err: "--header"},
-		{args: []string{"mcp", "add", "tools", "srv", "--prefix", "t", "--agents", "qa,helios", "--env", "K=ab"}, says: []string{`Added MCP server "tools"`}},
-		{args: []string{"mcp", "get", "tools"}, says: []string{"prefix:   t", "agents:   qa, helios", "env:      K=****"}},
+		{args: []string{"mcp", "add", "tools", "srv", "--prefix", "t", "--agents", "sentinel,fabricator", "--env", "K=ab"}, says: []string{`Added MCP server "tools"`}},
+		{args: []string{"mcp", "get", "tools"}, says: []string{"prefix:   t", "agents:   sentinel, fabricator", "env:      K=****"}},
 		{args: []string{"mcp", "get", "ghost"}, err: "no MCP server"},
 		{args: []string{"mcp", "login", "ghost"}, err: "no MCP server"},
 		{args: []string{"mcp", "login", "tools"}, err: "only http servers sign in"},

@@ -65,10 +65,19 @@ func (h configService) ListOrgItems(_ context.Context, r req[pb.ListOrgItemsRequ
 		listed[a.Kind+"/"+a.Name] = true
 		out.Items = append(out.Items, orgItem(org, a))
 	}
-	// The policy's rules and guardrails the library doesn't list (a
-	// service before it): each applies, locked.
+	out.Items = append(out.Items, legacyPolicyOrgItems(org, r.Msg.Kind, listed)...)
+	sort.Slice(out.Items, func(i, j int) bool {
+		return out.Items[i].Kind+"/"+out.Items[i].Name < out.Items[j].Kind+"/"+out.Items[j].Name
+	})
+	return ok(out)
+}
+
+// legacyPolicyOrgItems lists the policy's rules and guardrails the library
+// doesn't list (a service before it): each applies, locked.
+func legacyPolicyOrgItems(org config.OrgLayer, wantKind string, listed map[string]bool) []*pb.OrgItem {
+	var out []*pb.OrgItem
 	for _, kind := range []string{"rule", "guardrail"} {
-		if r.Msg.Kind != "" && r.Msg.Kind != kind {
+		if wantKind != "" && wantKind != kind {
 			continue
 		}
 		entries, _ := os.ReadDir(filepath.Join(org.PolicyDir, kind+"s"))
@@ -81,13 +90,10 @@ func (h configService) ListOrgItems(_ context.Context, r req[pb.ListOrgItemsRequ
 			if path := kind + "s." + name; org.Explain[path].Level != "" {
 				it.DecidedBy = org.Why(path)
 			}
-			out.Items = append(out.Items, it)
+			out = append(out, it)
 		}
 	}
-	sort.Slice(out.Items, func(i, j int) bool {
-		return out.Items[i].Kind+"/"+out.Items[i].Name < out.Items[j].Kind+"/"+out.Items[j].Name
-	})
-	return ok(out)
+	return out
 }
 
 // SetOrgItem switches one of the organization's available assets on or

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Ryan McGuinness
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
-// Package specs reads a project's specification as the project-spec agent
+// Package specs reads a project's specification as the spec-writer skill
 // (/spec) writes it, .agents/specs/NNN-<name>.md with README.md as the
 // index, and checks it without a model (spec_057_spec_driven SDD-01..05):
 // the title, the status, what each spec depends on, the requirements'

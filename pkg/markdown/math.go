@@ -82,6 +82,13 @@ const maxInlineMath = 2048
 
 func (inlineMath) Trigger() []byte { return []byte{'$'} }
 
+func canCloseInlineMath(body []byte, i, fence, n int) bool {
+	if n != fence || isSpace(body[i-1]) {
+		return false
+	}
+	return fence == 2 || i+n >= len(body) || body[i+n] < '0' || body[i+n] > '9'
+}
+
 func (inlineMath) Parse(_ ast.Node, block text.Reader, _ parser.Context) ast.Node {
 	if block.PrecendingCharacter() == '$' {
 		return nil // inside a run of $ that didn't open a formula
@@ -104,7 +111,7 @@ func (inlineMath) Parse(_ ast.Node, block text.Reader, _ parser.Context) ast.Nod
 			// A closing run is as long as the opening one, after something
 			// other than a space, and (for $) before something other than
 			// a digit.
-			if n == fence && !isSpace(body[i-1]) && (fence == 2 || i+n >= len(body) || body[i+n] < '0' || body[i+n] > '9') {
+			if canCloseInlineMath(body, i, fence, n) {
 				block.Advance(fence + i + n)
 				return &Math{Source: string(body[:i]), Display: fence == 2}
 			}

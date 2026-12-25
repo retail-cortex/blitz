@@ -87,7 +87,7 @@ A descriptor that can't be used (an unknown backend, a capability the backend la
 | `try` | **Try it** on a query |
 | `queries` | **Your queries**: SQL with parameters, each a tool of its own |
 | `schema` | **Read the tables**: the tables and their columns |
-| `query-builder` | **Write a query**: describe it, and the sql-query skill writes it from the schema (needs `schema` and `queries`) |
+| `query-builder` | **Write a query**: describe it, and the `sql` skill writes it from the schema (needs `schema` and `queries`) |
 
 A kind lists the ones it has, and its backend must be able to: the **toolbox** backend (MCP Toolbox for Databases, inside Blitz) can do them all.
 

@@ -149,58 +149,56 @@ var decodable = map[string]bool{"image/png": true, "image/jpeg": true, "image/gi
 // from files, PrepareStream) as they are.
 func Prepare(name string, data []byte, o Options) (*Image, error) {
 	mime := Detect(name, data[:min(len(data), 4096)])
-	switch KindOf(mime) {
+	switch kind := KindOf(mime); kind {
 	case KindDocument:
 		return prepareDocument(name, data)
 	case KindText:
-		if len(data) > MaxTextBytes {
-			return nil, errors.New(i18n.T("attach.too_large_text", "name", name, "size", humanBytes(len(data)), "limit", humanBytes(MaxTextBytes)))
-		}
-		if !looksLikeText(data) || !utf8.Valid(data) {
-			return nil, fmt.Errorf("%s: %w", name, ErrNotImage)
-		}
-		return kept(name, data, mime, KindText), nil
+		return prepareText(name, data, mime)
 	case KindAudio, KindVideo:
-		o = o.withDefaults()
-		if int64(len(data)) > max(o.MaxInput, MaxDocumentBytes) {
-			return nil, errors.New(i18n.T("attach.too_large_media", "name", name, "size", humanBytes(len(data))))
-		}
-		img := kept(name, data, mime, KindOf(mime))
-		img.Seconds = Duration(mime, data)
-		return img, nil
+		return prepareAV(name, data, mime, kind, o)
 	case KindImage:
-		if !decodable[mime] { // HEIC, HEIF
-			o = o.withDefaults()
-			if int64(len(data)) > o.MaxInput {
-				return nil, tooLarge(name, len(data), int(o.MaxInput))
-			}
-			return kept(name, data, mime, KindImage), nil
-		}
+		return prepareImage(name, data, mime, o)
 	default:
 		return nil, fmt.Errorf("%s: %w", name, ErrNotImage)
 	}
+}
+
+func prepareText(name string, data []byte, mime string) (*Image, error) {
+	if len(data) > MaxTextBytes {
+		return nil, errors.New(i18n.T("attach.too_large_text", "name", name, "size", humanBytes(len(data)), "limit", humanBytes(MaxTextBytes)))
+	}
+	if !looksLikeText(data) || !utf8.Valid(data) {
+		return nil, fmt.Errorf("%s: %w", name, ErrNotImage)
+	}
+	return kept(name, data, mime, KindText), nil
+}
+
+func prepareAV(name string, data []byte, mime string, kind Kind, o Options) (*Image, error) {
+	o = o.withDefaults()
+	if int64(len(data)) > max(o.MaxInput, MaxDocumentBytes) {
+		return nil, errors.New(i18n.T("attach.too_large_media", "name", name, "size", humanBytes(len(data))))
+	}
+	img := kept(name, data, mime, kind)
+	img.Seconds = Duration(mime, data)
+	return img, nil
+}
+
+func prepareImage(name string, data []byte, mime string, o Options) (*Image, error) {
 	o = o.withDefaults()
 	if int64(len(data)) > o.MaxInput {
 		return nil, tooLarge(name, len(data), int(o.MaxInput))
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("%s: unreadable image: %w", name, err)
+	if !decodable[mime] { // HEIC, HEIF
+		return kept(name, data, mime, KindImage), nil
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxPixels {
-		return nil, fmt.Errorf("%s: %d×%d pixels is too large", name, cfg.Width, cfg.Height)
-	}
-	// Decode fully even when the image is kept as is: providers reject
-	// corrupt images, and the header alone proves little.
-	src, _, err := image.Decode(bytes.NewReader(data))
+	cfg, src, err := decodeImage(name, data)
 	if err != nil {
-		return nil, fmt.Errorf("%s: unreadable image: %w", name, err)
+		return nil, err
 	}
 	img := &Image{Name: path.Base(strings.ReplaceAll(name, `\`, "/")), Data: data, MIME: mime, Kind: KindImage,
 		Width: cfg.Width, Height: cfg.Height, OriginalBytes: len(data)}
 
-	// GIF (Gemini doesn't take it) and BMP (Claude doesn't) become PNG.
-	if cfg.Width > o.MaxDimension || cfg.Height > o.MaxDimension || len(data) > MaxEncodedBytes || mime == "image/gif" || mime == "image/bmp" {
+	if needsShrink(cfg, len(data), mime, o.MaxDimension) {
 		if err := img.shrink(src, o.MaxDimension); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -208,6 +206,29 @@ func Prepare(name string, data []byte, o Options) (*Image, error) {
 	sum := sha256.Sum256(img.Data)
 	img.SHA256 = hex.EncodeToString(sum[:])
 	return img, nil
+}
+
+func decodeImage(name string, data []byte) (image.Config, image.Image, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return image.Config{}, nil, fmt.Errorf("%s: unreadable image: %w", name, err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxPixels {
+		return image.Config{}, nil, fmt.Errorf("%s: %d×%d pixels is too large", name, cfg.Width, cfg.Height)
+	}
+	// Decode fully even when the image is kept as is: providers reject
+	// corrupt images, and the header alone proves little.
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return image.Config{}, nil, fmt.Errorf("%s: unreadable image: %w", name, err)
+	}
+	return cfg, src, nil
+}
+
+// needsShrink reports whether an image must be scaled or re-encoded: GIF
+// (Gemini doesn't take it) and BMP (Claude doesn't) become PNG.
+func needsShrink(cfg image.Config, size int, mime string, maxDim int) bool {
+	return cfg.Width > maxDim || cfg.Height > maxDim || size > MaxEncodedBytes || mime == "image/gif" || mime == "image/bmp"
 }
 
 func prepareDocument(name string, data []byte) (*Image, error) {

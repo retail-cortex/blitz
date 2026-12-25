@@ -28,6 +28,48 @@ import (
 	"google.golang.org/genai"
 )
 
+const siftTestBenchEvalCmd = `grep -q improved app.txt && echo '{"score": 1.0}' || echo '{"score": 0.2}'`
+
+func assertSiftRecommendations(t *testing.T, ctx context.Context, w pb.WorkspaceServiceClient, dir, sessID string) {
+	t.Helper()
+	rec, err := w.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
+		Workspace: dir,
+		SessionId: sessID,
+		Target:    "habits",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "habits", rec.Msg.Target)
+	assert.Equal(t, "habits", rec.Msg.ArtifactKind)
+	assert.NotEmpty(t, rec.Msg.DefaultAllowPaths)
+	assert.Equal(t, "synthesized habit cases", rec.Msg.EvalSource)
+	assert.False(t, rec.Msg.RequiresEvalCmd)
+	assert.Equal(t, "claude-haiku-4-5", rec.Msg.CodingModel)
+	assert.Greater(t, rec.Msg.EstTotalUsd, 0.0)
+
+	// SIFTA-04: RecommendSelfImproveResponse returns artifact metadata for typed targets.
+	scriptRec, err := w.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
+		Workspace: dir,
+		SessionId: sessID,
+		Target:    "script:.agents/scripts/check.py",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "script", scriptRec.Msg.ArtifactKind)
+	assert.Equal(t, []string{".agents/scripts/check.py"}, scriptRec.Msg.DefaultAllowPaths)
+	assert.Equal(t, "eval_cmd", scriptRec.Msg.EvalSource)
+	assert.True(t, scriptRec.Msg.RequiresEvalCmd)
+
+	metaRec, err := w.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
+		Workspace: dir,
+		SessionId: sessID,
+		Target:    "eval:basics",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "eval", metaRec.Msg.ArtifactKind)
+	assert.Equal(t, "meta_eval", metaRec.Msg.Mode)
+	assert.Equal(t, []string{".agents/evals/basics.md"}, metaRec.Msg.DefaultAllowPaths)
+	assert.False(t, metaRec.Msg.RequiresEvalCmd)
+}
+
 func TestServerSelfImproveRPCs(t *testing.T) {
 	ctx := context.Background()
 	c, _ := serveEvery(t, func(cfg *config.Config) {
@@ -60,42 +102,7 @@ func TestServerSelfImproveRPCs(t *testing.T) {
 	assert.True(t, setRes.Msg.Settings.Enabled)
 	assert.InDelta(t, 4.50, setRes.Msg.Settings.MaxCostUsd, 1e-6)
 
-	rec, err := c.workspaces.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
-		Workspace: dir,
-		SessionId: sessID,
-		Target:    "habits",
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, "habits", rec.Msg.Target)
-	assert.Equal(t, "habits", rec.Msg.ArtifactKind)
-	assert.NotEmpty(t, rec.Msg.DefaultAllowPaths)
-	assert.Equal(t, "synthesized habit cases", rec.Msg.EvalSource)
-	assert.False(t, rec.Msg.RequiresEvalCmd)
-	assert.Equal(t, "claude-haiku-4-5", rec.Msg.CodingModel)
-	assert.Greater(t, rec.Msg.EstTotalUsd, 0.0)
-
-	// SIFTA-04: RecommendSelfImproveResponse returns artifact metadata for typed targets.
-	scriptRec, err := c.workspaces.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
-		Workspace: dir,
-		SessionId: sessID,
-		Target:    "script:.agents/scripts/check.py",
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, "script", scriptRec.Msg.ArtifactKind)
-	assert.Equal(t, []string{".agents/scripts/check.py"}, scriptRec.Msg.DefaultAllowPaths)
-	assert.Equal(t, "eval_cmd", scriptRec.Msg.EvalSource)
-	assert.True(t, scriptRec.Msg.RequiresEvalCmd)
-
-	metaRec, err := c.workspaces.RecommendSelfImprove(ctx, connect.NewRequest(&pb.RecommendSelfImproveRequest{
-		Workspace: dir,
-		SessionId: sessID,
-		Target:    "eval:basics",
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, "eval", metaRec.Msg.ArtifactKind)
-	assert.Equal(t, "meta_eval", metaRec.Msg.Mode)
-	assert.Equal(t, []string{".agents/evals/basics.md"}, metaRec.Msg.DefaultAllowPaths)
-	assert.False(t, metaRec.Msg.RequiresEvalCmd)
+	assertSiftRecommendations(t, ctx, c.workspaces, dir, sessID)
 
 	runs, err := c.workspaces.ListSelfImproveRuns(ctx, connect.NewRequest(&pb.ListSelfImproveRunsRequest{Workspace: dir, Limit: 5}))
 	require.NoError(t, err)
@@ -226,6 +233,10 @@ func TestServerSelfImproveInvalidWorkspaceErrors(t *testing.T) {
 		}},
 		{"ApplySelfImproveNode", func() error {
 			_, err := c.workspaces.ApplySelfImproveNode(ctx, connect.NewRequest(&pb.ApplySelfImproveNodeRequest{Workspace: "relative/dir", RunId: "r1", NodeId: 1}))
+			return err
+		}},
+		{"DeleteSelfImproveRun", func() error {
+			_, err := c.workspaces.DeleteSelfImproveRun(ctx, connect.NewRequest(&pb.DeleteSelfImproveRunRequest{Workspace: "relative/dir", RunId: "r1"}))
 			return err
 		}},
 	}
@@ -394,7 +405,7 @@ func TestServerStartSelfImproveE2EAndDiffApply(t *testing.T) {
 		Mode:       "code",
 		AllowPaths: []string{"app.txt"},
 		EasyCmd:    "test -f app.txt",
-		EvalCmd:    `grep -q improved app.txt && echo '{"score": 1.0}' || echo '{"score": 0.2}'`,
+		EvalCmd:    siftTestBenchEvalCmd,
 		Settings: &pb.SelfImproveSettings{
 			MaxCostUsd: 5.0, MaxNodes: 2, MaxComparisons: 1, MaxWallTime: "2m",
 		},
@@ -640,5 +651,118 @@ func TestServerSIDue_Runs(t *testing.T) {
 		s.upkeep.wg.Wait()
 		_, busy := s.upkeep.sift.Load(dir)
 		assert.False(t, busy)
+	})
+}
+
+func TestServerDeleteSelfImproveRun(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("validation and missing run errors", func(t *testing.T) {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		c, _ := serveSiftWith(t, t.TempDir(), nil, nil)
+
+		cases := []struct {
+			name       string
+			runID      string
+			wantCode   connect.Code
+			wantReason string
+		}{
+			{name: "empty run_id", runID: "", wantCode: connect.CodeInvalidArgument, wantReason: "INVALID_ARGUMENT"},
+			{name: "whitespace run_id", runID: "   ", wantCode: connect.CodeInvalidArgument, wantReason: "INVALID_ARGUMENT"},
+			{name: "traversal run_id", runID: "../secret", wantCode: connect.CodeInvalidArgument, wantReason: "INVALID_ARGUMENT"},
+			{name: "missing run", runID: "si-not-found", wantCode: connect.CodeNotFound, wantReason: "RUN_NOT_FOUND"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := c.workspaces.DeleteSelfImproveRun(ctx, connect.NewRequest(&pb.DeleteSelfImproveRunRequest{
+					Workspace: dir,
+					RunId:     tc.runID,
+				}))
+				require.Error(t, err)
+				assert.Equal(t, tc.wantCode, connect.CodeOf(err))
+				assert.Equal(t, tc.wantReason, errorInfo(err).GetReason())
+			})
+		}
+	})
+
+	t.Run("finished run is deleted and removed from list", func(t *testing.T) {
+		dir := initSiftGitRepo(t, "app.txt", "baseline\n")
+		c, _ := serveSiftWith(t, t.TempDir(), nil, newSiftE2EModelFactory())
+
+		stream, err := c.workspaces.StartSelfImprove(ctx, connect.NewRequest(&pb.StartSelfImproveRequest{
+			Workspace:  dir,
+			Target:     "app-bench",
+			Mode:       "code",
+			AllowPaths: []string{"app.txt"},
+			EasyCmd:    "test -f app.txt",
+			EvalCmd:    siftTestBenchEvalCmd,
+			Settings: &pb.SelfImproveSettings{
+				MaxCostUsd: 5.0, MaxNodes: 2, MaxComparisons: 1, MaxWallTime: "2m",
+			},
+		}))
+		require.NoError(t, err)
+		defer stream.Close()
+		_, final := collectSelfImproveStream(t, stream)
+		require.NotNil(t, final)
+		runID := final.Run.RunId
+
+		delRes, err := c.workspaces.DeleteSelfImproveRun(ctx, connect.NewRequest(&pb.DeleteSelfImproveRunRequest{
+			Workspace: dir,
+			RunId:     runID,
+		}))
+		require.NoError(t, err)
+		assert.False(t, delRes.Msg.Stopped)
+
+		listed, err := c.workspaces.ListSelfImproveRuns(ctx, connect.NewRequest(&pb.ListSelfImproveRunsRequest{Workspace: dir, Limit: 5}))
+		require.NoError(t, err)
+		assert.Empty(t, listed.Msg.Runs)
+
+		// Second delete returns NOT_FOUND.
+		_, err = c.workspaces.DeleteSelfImproveRun(ctx, connect.NewRequest(&pb.DeleteSelfImproveRunRequest{
+			Workspace: dir,
+			RunId:     runID,
+		}))
+		require.Error(t, err)
+		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+		assert.Equal(t, "RUN_NOT_FOUND", errorInfo(err).GetReason())
+	})
+
+	t.Run("active run requires force and force stops then deletes", func(t *testing.T) {
+		dir := initSiftGitRepo(t, "app.txt", "baseline\n")
+		llm := thinking{calls: make(chan struct{}, 8)}
+		c, s := serveSiftWith(t, t.TempDir(), nil, func(_ context.Context, _ *config.Config, _ string) (model.LLM, error) {
+			return llm, nil
+		})
+
+		runID := startBlockingSiftRun(t, c.workspaces, dir, true)
+		waitSiftLLMCall(t, llm.calls, "active SIFT run for delete test")
+
+		// Without force: FAILED_PRECONDITION and run stays active.
+		_, err := c.workspaces.DeleteSelfImproveRun(ctx, connect.NewRequest(&pb.DeleteSelfImproveRunRequest{
+			Workspace: dir,
+			RunId:     runID,
+			Force:     false,
+		}))
+		require.Error(t, err)
+		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+		assert.Equal(t, "FAILED_PRECONDITION", errorInfo(err).GetReason())
+		assert.NotNil(t, s.liveSift(dir, runID))
+
+		// With force=true: stops active run, waits for it to finish, and deletes checkpoint.
+		delRes, err := c.workspaces.DeleteSelfImproveRun(ctx, connect.NewRequest(&pb.DeleteSelfImproveRunRequest{
+			Workspace: dir,
+			RunId:     runID,
+			Force:     true,
+		}))
+		require.NoError(t, err)
+		assert.True(t, delRes.Msg.Stopped)
+		assert.Nil(t, s.liveSift(dir, runID))
+		_, stillBusy := s.upkeep.sift.Load(dir)
+		assert.False(t, stillBusy)
+
+		listed, err := c.workspaces.ListSelfImproveRuns(ctx, connect.NewRequest(&pb.ListSelfImproveRunsRequest{Workspace: dir, Limit: 5}))
+		require.NoError(t, err)
+		assert.Empty(t, listed.Msg.Runs)
 	})
 }

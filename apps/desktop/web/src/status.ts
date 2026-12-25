@@ -8,6 +8,7 @@
 // of the page that know it: the workspace its settings and view, the
 // conversation its usage, the editor its cursor.
 import { useSyncExternalStore } from "react";
+import type { ServerState } from "./gen/blitz/v1/language_pb";
 import type { UsageGroup } from "./gen/blitz/v1/session_pb";
 import type { Usage } from "./gen/blitz/v1/turn_pb";
 import type { GetSettingsResponse } from "./gen/blitz/v1/workspace_pb";
@@ -26,6 +27,8 @@ export interface Cursor {
   warnings?: number;
   /** Why the file has no language server's help ("" or undefined: it has). */
   server?: string;
+  /** Active file's language server state for interactive status bar actions (Implements: ENV-06). */
+  serverState?: ServerState;
 }
 
 /** A conversation's resolved model tiering settings (.agents/specs/009 TIER-10). */

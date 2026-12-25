@@ -264,7 +264,7 @@ func TestApplyBrokenAndEnv(t *testing.T) {
 	assert.Empty(t, loaded)
 	assert.Contains(t, strings.Join(problems, "\n"), "plugin bad: plugin.toml: version")
 
-	got := rootedServer(config.MCPServerConfig{Env: map[string]string{"ROOT": RootVar + "/x"}}, "/p")
+	got := rootedServer(config.MCPServerConfig{Env: map[string]string{"ROOT": RootVar + "/x"}}, "/p", "{}")
 	assert.Equal(t, map[string]string{"ROOT": "/p/x"}, got.Env)
 }
 
@@ -356,13 +356,13 @@ func TestMarketplaceSources(t *testing.T) {
 func TestSwapIn(t *testing.T) {
 	cases := map[string]struct {
 		old, staged bool
-		wantErr     bool
+		assertErr   assert.ErrorAssertionFunc
 		want        string
 	}{
-		"new":            {staged: true, want: "new"},
-		"replaces":       {old: true, staged: true, want: "new"},
-		"restores":       {old: true, wantErr: true, want: "old"},
-		"nothing at all": {wantErr: true},
+		"new":            {staged: true, assertErr: assert.NoError, want: "new"},
+		"replaces":       {old: true, staged: true, assertErr: assert.NoError, want: "new"},
+		"restores":       {old: true, assertErr: assert.Error, want: "old"},
+		"nothing at all": {assertErr: assert.Error},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -378,12 +378,7 @@ func TestSwapIn(t *testing.T) {
 					require.NoError(t, os.WriteFile(filepath.Join(path, "f"), []byte(content), 0o600))
 				}
 			}
-			err := swapIn(staging, dst)
-			if c.wantErr {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
+			c.assertErr(t, swapIn(staging, dst))
 			if c.want != "" {
 				b, err := os.ReadFile(filepath.Join(dst, "f"))
 				require.NoError(t, err)

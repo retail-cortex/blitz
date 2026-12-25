@@ -319,7 +319,10 @@ func TestSettle(t *testing.T) {
 		branches := runGit(t, dir, "branch", "--list", w.Branch)
 		assert.Empty(t, strings.TrimSpace(branches))
 	})
+}
 
+// Implements: DESK-07, SRV-06, SES-60, SES-61
+func TestSettleForceAndAhead(t *testing.T) {
 	t.Run("squash-merged branch deleted with forceDeleteBranch", func(t *testing.T) {
 		dir := cleanRepo(t)
 		w, err := Create(dir, "squash-wt", "")
@@ -355,8 +358,15 @@ func TestSettle(t *testing.T) {
 		assert.Equal(t, 2, ahead)
 		assert.Equal(t, "feat: latest subject", subj)
 
-		assert.Equal(t, []any{0, ""}, func() []any { a, s := Ahead(dir, Worktree{}); return []any{a, s} }())
-		assert.Equal(t, []any{0, ""}, func() []any { a, s := Ahead("", Worktree{Branch: "blitz/missing"}); return []any{a, s} }())
+		aEmpty, sEmpty := Ahead(dir, Worktree{})
+		assert.Zero(t, aEmpty)
+		assert.Empty(t, sEmpty)
+		aNoDir, sNoDir := Ahead("", Worktree{Branch: "blitz/missing"})
+		assert.Zero(t, aNoDir)
+		assert.Empty(t, sNoDir)
+		aBadBranch, sBadBranch := Ahead("", Worktree{Branch: "blitz/missing", Path: dir})
+		assert.Zero(t, aBadBranch)
+		assert.Empty(t, sBadBranch)
 
 		// Make tracked file dirty, then force-settle.
 		require.NoError(t, os.WriteFile(filepath.Join(w.Path, "main.go"), []byte("package main // dirty\n"), 0o644))
@@ -369,4 +379,11 @@ func TestSettle(t *testing.T) {
 		branches := runGit(t, dir, "branch", "--list", w.Branch)
 		assert.Empty(t, strings.TrimSpace(branches))
 	})
+}
+
+func TestWorktreeBranchCleanupAndExcludeErrors(t *testing.T) {
+	dir := cleanRepo(t)
+	assert.NoError(t, deleteWorktreeBranch(dir, "main", false))
+	assert.NoError(t, deleteWorktreeBranch(dir, BranchPrefix+"does-not-exist", false))
+	assert.Error(t, excludeWorktrees(t.TempDir()))
 }

@@ -114,46 +114,85 @@ func TypeForName(name string) string {
 // it's UTF-8 without NULs. "" when it's none of them.
 func Detect(name string, head []byte) string {
 	byName := TypeForName(name)
-	switch {
-	case pdftext.IsPDF(head):
-		return pdftext.MIME
-	case hasBrand(head):
-		return isoType(head, byName)
-	case bytes.HasPrefix(head, []byte("fLaC")):
-		return "audio/flac"
-	case bytes.HasPrefix(head, []byte("FLV")):
-		return "video/x-flv"
-	case bytes.HasPrefix(head, asfGUID):
-		return "video/x-ms-wmv"
-	case len(head) >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WAVE":
-		return "audio/wav"
-	case len(head) >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "AVI ":
-		return "video/x-msvideo"
-	case bytes.HasPrefix(head, []byte("OggS")):
-		if bytes.Contains(head[:min(len(head), 64)], []byte("OpusHead")) {
-			return "audio/opus"
-		}
-		return "audio/ogg"
-	case bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3}): // EBML: WebM, Matroska
-		if KindOf(byName) == KindAudio {
-			return "audio/webm"
-		}
-		return "video/webm"
-	case len(head) >= 2 && head[0] == 0xFF && head[1]&0xF6 == 0xF0: // an ADTS AAC frame
-		return "audio/aac"
-	case bytes.HasPrefix(head, []byte("ID3")) || len(head) >= 2 && head[0] == 0xFF && head[1]&0xE0 == 0xE0:
-		return "audio/mpeg"
-	case bytes.HasPrefix(head, []byte{0, 0, 1, 0xBA}) || bytes.HasPrefix(head, []byte{0, 0, 1, 0xB3}):
-		return "video/mpeg"
-	case bytes.HasPrefix(head, []byte("BM")) && byName == "image/bmp":
-		return "image/bmp"
+	if mime := detectMagic(head, byName); mime != "" {
+		return mime
 	}
-	switch sniffed := http.DetectContentType(head); sniffed {
-	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp":
+	if sniffed := http.DetectContentType(head); decodable[sniffed] {
 		return sniffed
 	}
 	if KindOf(byName) == KindText && looksLikeText(head) {
 		return "text/plain"
+	}
+	return ""
+}
+
+type prefixRule struct {
+	prefix []byte
+	mime   string
+}
+
+var magicPrefixes = []prefixRule{
+	{[]byte("fLaC"), "audio/flac"},
+	{[]byte("FLV"), "video/x-flv"},
+	{asfGUID, "video/x-ms-wmv"},
+	{[]byte{0, 0, 1, 0xBA}, "video/mpeg"},
+	{[]byte{0, 0, 1, 0xB3}, "video/mpeg"},
+}
+
+func detectMagic(head []byte, byName string) string {
+	if pdftext.IsPDF(head) {
+		return pdftext.MIME
+	}
+	if hasBrand(head) {
+		return isoType(head, byName)
+	}
+	for _, r := range magicPrefixes {
+		if bytes.HasPrefix(head, r.prefix) {
+			return r.mime
+		}
+	}
+	if mime := detectContainer(head, byName); mime != "" {
+		return mime
+	}
+	if mime := detectAudioStream(head); mime != "" {
+		return mime
+	}
+	if bytes.HasPrefix(head, []byte("BM")) && byName == "image/bmp" {
+		return "image/bmp"
+	}
+	return ""
+}
+
+func detectContainer(head []byte, byName string) string {
+	if len(head) >= 12 && string(head[:4]) == "RIFF" {
+		switch string(head[8:12]) {
+		case "WAVE":
+			return "audio/wav"
+		case "AVI ":
+			return "video/x-msvideo"
+		}
+	}
+	if bytes.HasPrefix(head, []byte("OggS")) {
+		if bytes.Contains(head[:min(len(head), 64)], []byte("OpusHead")) {
+			return "audio/opus"
+		}
+		return "audio/ogg"
+	}
+	if bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3}) { // EBML: WebM, Matroska
+		if KindOf(byName) == KindAudio {
+			return "audio/webm"
+		}
+		return "video/webm"
+	}
+	return ""
+}
+
+func detectAudioStream(head []byte) string {
+	if len(head) >= 2 && head[0] == 0xFF && head[1]&0xF6 == 0xF0 { // an ADTS AAC frame
+		return "audio/aac"
+	}
+	if bytes.HasPrefix(head, []byte("ID3")) || (len(head) >= 2 && head[0] == 0xFF && head[1]&0xE0 == 0xE0) {
+		return "audio/mpeg"
 	}
 	return ""
 }

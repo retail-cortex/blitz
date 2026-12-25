@@ -295,17 +295,29 @@ export function JobCard({ dir, name }: { dir: string; name: string }) {
 }
 
 // How long a task list item has run, or ran, as m:ss.
-const ranFor = (time: TaskTime, now: number) => clock(((time.end ?? now) - time.start) / 1000);
+const ranFor = (time: TaskTime, now: number) => clock(Math.max(0, (time.end ?? now) - time.start) / 1000);
 
 /** Collapsible progress checklist for the agent's current turn tasks. */
-export function TaskList({ tasks, onDismiss }: { tasks: Task[]; onDismiss?: () => void }) {
+export function TaskList({
+  tasks,
+  times: controlledTimes,
+  onDismiss,
+}: {
+  tasks: Task[];
+  times?: ReadonlyMap<string, TaskTime>;
+  onDismiss?: () => void;
+}) {
   const done = tasks.filter((x) => x.status === "done").length;
   const allDone = done === tasks.length;
   const [open, setOpen] = useState(true);
   useEffect(() => setOpen(!allDone), [allDone]); // folds itself once every task is done
-  // How long each item has run (in progress, ticking) or ran (done).
-  const [times, setTimes] = useState<Map<string, TaskTime>>(new Map());
-  useEffect(() => setTimes((prev) => taskTimes(prev, tasks, Date.now())), [tasks]);
+  // How long each item has run (in progress, ticking) or ran (done); owned by the session run when passed.
+  const [localTimes, setLocalTimes] = useState<Map<string, TaskTime>>(new Map());
+  useEffect(() => {
+    if (controlledTimes) return;
+    setLocalTimes((prev) => taskTimes(prev, tasks, Date.now()));
+  }, [controlledTimes, tasks]);
+  const times = controlledTimes ?? localTimes;
   const now = useNow(tasks.some((x) => x.status === "in_progress"));
   return (
     <div className="tasks card outlined">

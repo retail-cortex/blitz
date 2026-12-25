@@ -15,6 +15,7 @@ import (
 func TestRunKeyElsewhere(t *testing.T) {
 	assert.Empty(t, runPath())
 	assert.False(t, runInstalled())
+	assert.Empty(t, runProgram())
 	assert.ErrorIs(t, installRun("/b/blitz-tray"), ErrUnsupported)
 	assert.ErrorIs(t, uninstallRun(), ErrUnsupported)
 }

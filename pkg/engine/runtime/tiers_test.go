@@ -285,7 +285,7 @@ func TestEngineTierRoutingAndPrecedence(t *testing.T) {
 		}))
 
 		ctx := tools.WithInvokeTier(context.Background(), tiers.Frontier)
-		out, err := eng.InvokeSubagent(ctx, "web-retriever", "fetch docs")
+		out, err := eng.InvokeSubagent(ctx, "seeker", "fetch docs")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5", out)
 		assert.Equal(t, int32(0), builderCalls.Load(), "tierBuilder not called when disabled")
@@ -303,41 +303,41 @@ func TestEngineTierRoutingAndPrecedence(t *testing.T) {
 		pinned := &recordingLLM{name: "pinned-model", seenTier: &lastTier}
 
 		eng := newTestEngine(t, cfg, base,
-			WithAgentModel("qa", pinned),
+			WithAgentModel("sentinel", pinned),
 			WithTierBuilder(func(_ context.Context, ref string) (model.LLM, error) {
 				builderCalls.Add(1)
 				return &recordingLLM{name: ref, seenTier: &lastTier}, nil
 			}),
 		)
 
-		// 1. web-retriever has frontmatter tier: lightweight -> gpt-5-mini.
-		out, err := eng.InvokeSubagent(context.Background(), "web-retriever", "crawl")
+		// 1. seeker has frontmatter tier: lightweight -> gpt-5-mini.
+		out, err := eng.InvokeSubagent(context.Background(), "seeker", "crawl")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5-mini", out)
 		assert.Equal(t, tiers.Lightweight, lastTier)
 		assert.Equal(t, int32(1), builderCalls.Load())
 
 		// Second call reuses lazy cache without rebuilding.
-		out, err = eng.InvokeSubagent(context.Background(), "agent-creator", "scaffold")
+		out, err = eng.InvokeSubagent(context.Background(), "seeker", "crawl again")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5-mini", out)
 		assert.Equal(t, int32(1), builderCalls.Load(), "lazy cache hit")
 
-		// 2. planning-agent has frontmatter tier: frontier -> gpt-5.4-pro.
-		out, err = eng.InvokeSubagent(context.Background(), "planning-agent", "plan")
+		// 2. arbiter has frontmatter tier: frontier -> gpt-5.4-pro.
+		out, err = eng.InvokeSubagent(context.Background(), "arbiter", "evaluate")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5.4-pro", out)
 		assert.Equal(t, tiers.Frontier, lastTier)
 
 		// 3. Explicit invoke_agent tier hint overrides frontmatter tier (TIER-03).
 		hintCtx := tools.WithInvokeTier(context.Background(), tiers.Frontier)
-		out, err = eng.InvokeSubagent(hintCtx, "web-retriever", "hard research")
+		out, err = eng.InvokeSubagent(hintCtx, "seeker", "hard research")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5.4-pro", out)
 		assert.Equal(t, tiers.Frontier, lastTier)
 
 		// 4. [agent_models] pin beats both invoke_agent tier hint and frontmatter (TIER-03).
-		out, err = eng.InvokeSubagent(hintCtx, "qa", "write tests")
+		out, err = eng.InvokeSubagent(hintCtx, "sentinel", "write tests")
 		require.NoError(t, err)
 		assert.Equal(t, "from:pinned-model", out)
 		assert.Empty(t, lastTier)
@@ -348,7 +348,7 @@ func TestEngineTierRoutingAndPrecedence(t *testing.T) {
 			sessionID:         "sess-conv",
 			conversationModel: convLLM,
 		})
-		out, err = eng.InvokeSubagent(convCtx, "web-retriever", "fetch")
+		out, err = eng.InvokeSubagent(convCtx, "seeker", "fetch")
 		require.NoError(t, err)
 		assert.Equal(t, "from:anthropic/claude-haiku-4-5", out)
 		assert.Equal(t, tiers.Lightweight, lastTier)
@@ -359,7 +359,7 @@ func TestEngineTierRoutingAndPrecedence(t *testing.T) {
 			sessionID: "sess-worker",
 			model:     runOverride,
 		})
-		out, err = eng.InvokeSubagent(runCtx, "web-retriever", "fetch")
+		out, err = eng.InvokeSubagent(runCtx, "seeker", "fetch")
 		require.NoError(t, err)
 		assert.Equal(t, "from:worker-fixed", out)
 
@@ -369,7 +369,7 @@ func TestEngineTierRoutingAndPrecedence(t *testing.T) {
 			sessionID: "sess-off",
 			tiers:     tiers.Settings{Enabled: &off},
 		})
-		out, err = eng.InvokeSubagent(offCtx, "web-retriever", "fetch")
+		out, err = eng.InvokeSubagent(offCtx, "seeker", "fetch")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5", out)
 		assert.Empty(t, lastTier)
@@ -377,7 +377,7 @@ func TestEngineTierRoutingAndPrecedence(t *testing.T) {
 		// 8. SetModel clears lazy tier cache.
 		prevCalls := builderCalls.Load()
 		require.NoError(t, eng.SetModel(context.Background(), &recordingLLM{name: "gpt-5"}))
-		out, err = eng.InvokeSubagent(context.Background(), "web-retriever", "crawl again")
+		out, err = eng.InvokeSubagent(context.Background(), "seeker", "crawl again")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5-mini", out)
 		assert.Equal(t, prevCalls+1, builderCalls.Load(), "SetModel cleared lazy tier cache")
@@ -394,7 +394,7 @@ func TestEngineTierRoutingAndPrecedence(t *testing.T) {
 			return nil, errors.New("missing key")
 		}))
 
-		out, err := eng.InvokeSubagent(context.Background(), "web-retriever", "crawl")
+		out, err := eng.InvokeSubagent(context.Background(), "seeker", "crawl")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gpt-5", out)
 		assert.Equal(t, tiers.Lightweight, lastTier)
@@ -450,7 +450,7 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 			}),
 		)
 
-		out, err := eng.InvokeSubagent(context.Background(), "web-retriever", "fetch")
+		out, err := eng.InvokeSubagent(context.Background(), "seeker", "fetch")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gw/claude-haiku-4-5", out)
 		assert.Equal(t, tiers.Lightweight, lastTier)
@@ -518,7 +518,7 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 		assert.Contains(t, replies, "from:explicit-model")
 
 		// Explicit [agent_models] pin wins over WithTierOverride.
-		require.NoError(t, eng.PinModel(context.Background(), "blitz", makeRec("pinned-blitz")))
+		require.NoError(t, eng.PinModel(context.Background(), "conductor", makeRec("pinned-conductor")))
 		replies = nil
 		err = eng.Execute(context.Background(), "s-pinned", "plan", func(ev *session.Event) error {
 			if ev != nil && ev.Content != nil && len(ev.Content.Parts) > 0 && ev.Author != "user" {
@@ -527,7 +527,7 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 			return nil
 		}, WithTierOverride(tiers.Frontier))
 		require.NoError(t, err)
-		assert.Contains(t, replies, "from:pinned-blitz")
+		assert.Contains(t, replies, "from:pinned-conductor")
 	})
 
 	t.Run("unpinned root turn routes to root agent tier when different from base", func(t *testing.T) {
@@ -608,7 +608,7 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 		ctx := context.WithValue(context.Background(), runStateKey{}, st)
 
 		// Lightweight on Gemini conversation must pass "gemini/gemini-3.8-flash", not bare "gemini-3.8-flash".
-		out, err := eng.InvokeSubagent(ctx, "web-retriever", "fetch")
+		out, err := eng.InvokeSubagent(ctx, "seeker", "fetch")
 		require.NoError(t, err)
 		assert.Equal(t, "from:gemini/gemini-3.8-flash", out)
 		assert.Equal(t, tiers.Lightweight, lastTier)
@@ -666,7 +666,7 @@ func TestResolveModelKey(t *testing.T) {
 			setup: func(t *testing.T) *Engine {
 				return newEngineForKey(t, "openai", true, baseOpenAI, nil)
 			},
-			agentName: "coder",
+			agentName: "architect",
 			opts:      []ExecOption{WithModel(explicit), WithTierOverride(tiers.Lightweight)},
 			want:      "anthropic/claude-opus-5",
 		},
@@ -674,10 +674,10 @@ func TestResolveModelKey(t *testing.T) {
 			name: "pinned agent model wins over tiers and conversation model",
 			setup: func(t *testing.T) *Engine {
 				eng := newEngineForKey(t, "openai", true, baseOpenAI, nil)
-				require.NoError(t, eng.PinModel(context.Background(), "coder", pinned))
+				require.NoError(t, eng.PinModel(context.Background(), "architect", pinned))
 				return eng
 			},
-			agentName: "coder",
+			agentName: "architect",
 			opts:      []ExecOption{WithConversationModel(convGemini), WithTierOverride(tiers.Frontier)},
 			want:      "openai/gpt-5-pinned",
 		},
@@ -686,7 +686,7 @@ func TestResolveModelKey(t *testing.T) {
 			setup: func(t *testing.T) *Engine {
 				return newEngineForKey(t, "openai", false, baseOpenAI, nil)
 			},
-			agentName: "coder",
+			agentName: "architect",
 			opts:      []ExecOption{WithConversationModel(convGemini)},
 			want:      "gemini/gemini-4-neon",
 		},
@@ -695,7 +695,7 @@ func TestResolveModelKey(t *testing.T) {
 			setup: func(t *testing.T) *Engine {
 				return newEngineForKey(t, "openai", true, baseOpenAI, nil)
 			},
-			agentName: "blitz",
+			agentName: "conductor",
 			opts:      []ExecOption{WithTierOverride(tiers.Frontier)},
 			want:      "openai/gpt-5.4-pro",
 		},
@@ -704,7 +704,7 @@ func TestResolveModelKey(t *testing.T) {
 			setup: func(t *testing.T) *Engine {
 				return newEngineForKey(t, "openai", true, baseOpenAI, nil)
 			},
-			agentName: "web-retriever",
+			agentName: "seeker",
 			opts:      []ExecOption{WithConversationModel(convGemini)},
 			want:      "gemini/gemini-3.8-flash",
 		},
@@ -719,7 +719,7 @@ func TestResolveModelKey(t *testing.T) {
 				eng.mu.Unlock()
 				return eng
 			},
-			agentName: "web-retriever",
+			agentName: "seeker",
 			want:      "openai/gpt-5-mini",
 		},
 		{
@@ -731,7 +731,7 @@ func TestResolveModelKey(t *testing.T) {
 				eng.cfg.LLM.Provider = ""
 				return eng
 			},
-			agentName: "blitz",
+			agentName: "conductor",
 			opts:      []ExecOption{WithTierOverride(tiers.Frontier)},
 			want:      "custom-frontier",
 		},

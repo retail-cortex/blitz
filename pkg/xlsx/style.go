@@ -67,97 +67,124 @@ func formatFromStyle(st *excelize.Style) CellFormat {
 	return cf
 }
 
+var builtinNumFmts = map[int]string{
+	1:  "integer",
+	3:  "integer",
+	2:  "number",
+	4:  "number",
+	5:  "currency",
+	6:  "currency",
+	7:  "currency",
+	8:  "currency",
+	9:  "percent",
+	10: "percent",
+	14: "date",
+	15: "date",
+	16: "date",
+	17: "date",
+	22: "date",
+}
+
 func classifyNumFmt(numFmt int, custom *string) string {
 	if custom != nil && *custom != "" {
-		c := strings.ToLower(*custom)
-		switch {
-		case strings.Contains(c, "%"):
-			return "percent"
-		case strings.ContainsAny(c, "$€£¥"):
-			return "currency"
-		case strings.Contains(c, "yyyy") || strings.Contains(c, "yy-mm"):
-			return "date"
-		case strings.Contains(c, ".0"):
-			return "number"
-		case strings.Contains(c, "#,##0") || c == "0":
-			return "integer"
+		if kind := classifyCustomNumFmt(*custom); kind != "" {
+			return kind
 		}
 	}
-	switch numFmt {
-	case 1, 3:
-		return "integer"
-	case 2, 4:
-		return "number"
-	case 5, 6, 7, 8:
-		return "currency"
-	case 9, 10:
+	return builtinNumFmts[numFmt]
+}
+
+func classifyCustomNumFmt(raw string) string {
+	c := strings.ToLower(raw)
+	switch {
+	case strings.Contains(c, "%"):
 		return "percent"
-	case 14, 15, 16, 17, 22:
+	case strings.ContainsAny(c, "$€£¥"):
+		return "currency"
+	case strings.Contains(c, "yyyy") || strings.Contains(c, "yy-mm"):
 		return "date"
+	case strings.Contains(c, ".0"):
+		return "number"
+	case strings.Contains(c, "#,##0") || c == "0":
+		return "integer"
+	default:
+		return ""
 	}
-	return ""
+}
+
+var namedCustomNumFmts = map[string]string{
+	"number":   "#,##0.00",
+	"currency": "$#,##0.00",
+	"percent":  "0.0%",
+	"integer":  "#,##0",
+	"date":     "yyyy-mm-dd",
 }
 
 func applyFormatPatch(base *excelize.Style, patch CellFormat) *excelize.Style {
+	out := cloneStyle(base)
+	patchFont(out, patch)
+	patchAlignment(out, patch.Align)
+	patchNumberFormat(out, patch.NumberFormat)
+	return out
+}
+
+func cloneStyle(base *excelize.Style) *excelize.Style {
 	out := &excelize.Style{}
-	if base != nil {
-		*out = *base
-		if base.Font != nil {
-			f := *base.Font
-			out.Font = &f
-		}
-		if base.Alignment != nil {
-			a := *base.Alignment
-			out.Alignment = &a
-		}
+	if base == nil {
+		return out
 	}
-	if patch.Bold != nil || patch.Italic != nil {
-		if out.Font == nil {
-			out.Font = &excelize.Font{}
-		}
-		if patch.Bold != nil {
-			out.Font.Bold = *patch.Bold
-		}
-		if patch.Italic != nil {
-			out.Font.Italic = *patch.Italic
-		}
+	*out = *base
+	if base.Font != nil {
+		f := *base.Font
+		out.Font = &f
 	}
-	if patch.Align != "" {
-		if out.Alignment == nil {
-			out.Alignment = &excelize.Alignment{}
-		}
-		if patch.Align == "default" {
-			out.Alignment.Horizontal = ""
-		} else {
-			out.Alignment.Horizontal = patch.Align
-		}
-	}
-	if patch.NumberFormat != "" {
-		switch patch.NumberFormat {
-		case "general":
-			out.NumFmt = 0
-			out.CustomNumFmt = nil
-		case "number":
-			out.NumFmt = 0
-			s := "#,##0.00"
-			out.CustomNumFmt = &s
-		case "currency":
-			out.NumFmt = 0
-			s := "$#,##0.00"
-			out.CustomNumFmt = &s
-		case "percent":
-			out.NumFmt = 0
-			s := "0.0%"
-			out.CustomNumFmt = &s
-		case "integer":
-			out.NumFmt = 0
-			s := "#,##0"
-			out.CustomNumFmt = &s
-		case "date":
-			out.NumFmt = 0
-			s := "yyyy-mm-dd"
-			out.CustomNumFmt = &s
-		}
+	if base.Alignment != nil {
+		a := *base.Alignment
+		out.Alignment = &a
 	}
 	return out
+}
+
+func patchFont(out *excelize.Style, patch CellFormat) {
+	if patch.Bold == nil && patch.Italic == nil {
+		return
+	}
+	if out.Font == nil {
+		out.Font = &excelize.Font{}
+	}
+	if patch.Bold != nil {
+		out.Font.Bold = *patch.Bold
+	}
+	if patch.Italic != nil {
+		out.Font.Italic = *patch.Italic
+	}
+}
+
+func patchAlignment(out *excelize.Style, align string) {
+	if align == "" {
+		return
+	}
+	if out.Alignment == nil {
+		out.Alignment = &excelize.Alignment{}
+	}
+	if align == "default" {
+		out.Alignment.Horizontal = ""
+		return
+	}
+	out.Alignment.Horizontal = align
+}
+
+func patchNumberFormat(out *excelize.Style, numFmt string) {
+	if numFmt == "" {
+		return
+	}
+	if numFmt == "general" {
+		out.NumFmt = 0
+		out.CustomNumFmt = nil
+		return
+	}
+	if fmtStr, ok := namedCustomNumFmts[numFmt]; ok {
+		out.NumFmt = 0
+		out.CustomNumFmt = &fmtStr
+	}
 }

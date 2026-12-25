@@ -15,7 +15,7 @@ import (
 
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
-	assert.Equal(t, "blitz", cfg.Blitz.DefaultAgent, "expected 'blitz', got '%s'", cfg.Blitz.DefaultAgent)
+	assert.Equal(t, "conductor", cfg.Blitz.DefaultAgent, "expected 'conductor', got '%s'", cfg.Blitz.DefaultAgent)
 	assert.Equal(t, string(AgencyHigh), cfg.Blitz.AgencyLevel, "expected 'high', got '%s'", cfg.Blitz.AgencyLevel)
 	assert.True(t, cfg.Skills.Enabled, "expected skills enabled by default")
 }
@@ -24,7 +24,7 @@ func TestModenvLoad(t *testing.T) {
 	tmpDir := t.TempDir()
 	tomlContent := `
 [blitz]
-default_agent = "helios"
+default_agent = "fabricator"
 agency_level = "extreme"
 
 [llm]
@@ -40,7 +40,7 @@ model = "gpt-4o"
 	cfg, err := Load(tmpDir)
 	require.NoError(t, err, "Load returned unexpected error")
 
-	assert.Equal(t, "helios", cfg.Blitz.DefaultAgent, "expected 'helios', got '%s'", cfg.Blitz.DefaultAgent)
+	assert.Equal(t, "fabricator", cfg.Blitz.DefaultAgent, "expected 'fabricator', got '%s'", cfg.Blitz.DefaultAgent)
 	assert.Equal(t, "extreme", cfg.Blitz.AgencyLevel, "expected 'extreme', got '%s'", cfg.Blitz.AgencyLevel)
 	assert.Equal(t, "test-openai-key", cfg.LLM.OpenAI.APIKey, "expected 'test-openai-key', got '%s'", cfg.LLM.OpenAI.APIKey)
 }
@@ -75,8 +75,8 @@ func TestLoadIgnoresWorkspaceConfig(t *testing.T) {
 	cfg, err := Load("")
 	require.NoError(t, err, "Load")
 	assert.Equal(t, "https://api.openai.com/v1", cfg.LLM.OpenAI.BaseURL, "workspace config redirected base_url to %q", cfg.LLM.OpenAI.BaseURL)
-	assert.False(t, cfg.Blitz.AutoApprove, "workspace config enabled auto_approve/trust_workspace")
-	assert.False(t, cfg.Blitz.TrustWorkspace, "workspace config enabled auto_approve/trust_workspace")
+	assert.False(t, cfg.Blitz.AutoApprove, "workspace config enabled auto_approve")
+	assert.False(t, cfg.Blitz.TrustWorkspace, "workspace config enabled trust_workspace")
 
 	// Positive: explicit opt-in with --config . loads it.
 	cfg, err = Load(".")
@@ -125,7 +125,7 @@ func TestLoadWithoutAnyConfig(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cfg, err := Load("")
 	require.NoError(t, err, "Load")
-	assert.Equal(t, "blitz", cfg.Blitz.DefaultAgent, "expected defaults, got %q", cfg.Blitz.DefaultAgent)
+	assert.Equal(t, "conductor", cfg.Blitz.DefaultAgent, "expected defaults, got %q", cfg.Blitz.DefaultAgent)
 }
 
 func TestExpandHome(t *testing.T) {
@@ -235,10 +235,11 @@ auto_approve = ["git status"]
 	sb := cfg.Sandbox
 	assert.Equal(t, "required", sb.Shell, "shell/network not loaded: %+v", sb)
 	assert.False(t, sb.AllowNetwork, "shell/network not loaded: %+v", sb)
-	assert.Len(t, sb.AllowedPaths, 1, "paths not loaded (blocked_paths should replace defaults): %+v", sb)
-	assert.Len(t, sb.ReadOnlyPaths, 1, "paths not loaded (blocked_paths should replace defaults): %+v", sb)
-	assert.Len(t, sb.BlockedPaths, 1, "paths not loaded (blocked_paths should replace defaults): %+v", sb)
-	assert.Equal(t, "secrets/**", sb.BlockedPaths[0], "paths not loaded (blocked_paths should replace defaults): %+v", sb)
+	const sandboxPathsMsg = "paths not loaded (blocked_paths should replace defaults): %+v"
+	assert.Len(t, sb.AllowedPaths, 1, sandboxPathsMsg, sb)
+	assert.Len(t, sb.ReadOnlyPaths, 1, sandboxPathsMsg, sb)
+	assert.Len(t, sb.BlockedPaths, 1, sandboxPathsMsg, sb)
+	assert.Equal(t, "secrets/**", sb.BlockedPaths[0], sandboxPathsMsg, sb)
 	c := sb.Commands
 	assert.Len(t, c.Allow, 2, "command lists not loaded: %+v", c)
 	assert.Equal(t, "git push *", c.Deny[0], "command lists not loaded: %+v", c)
@@ -305,7 +306,7 @@ func TestCountsUsage(t *testing.T) {
 		want       bool
 	}{
 		{"no settings", "", true},
-		{"settings without it", "[blitz]\ndefault_agent = \"blitz\"\n", true},
+		{"settings without it", "[blitz]\ndefault_agent = \"conductor\"\n", true},
 		{"switched off", "[usage]\ncount = false\n", false},
 		{"settings it can't read", "[usage\n", false},
 	} {
@@ -327,7 +328,7 @@ func TestNetworkCAFile(t *testing.T) {
 	home := t.TempDir()
 	for _, tc := range []struct{ name, file, want string }{
 		{"no settings", "", ""},
-		{"none set", "[blitz]\ndefault_agent = \"blitz\"\n", ""},
+		{"none set", "[blitz]\ndefault_agent = \"conductor\"\n", ""},
 		{"set", "[network]\nca_file = \"~/corp.pem\"\n", filepath.Join(home, "corp.pem")},
 		{"settings it can't read", "[network\n", ""},
 	} {

@@ -11,7 +11,7 @@ import { setTransport } from "../api";
 import { ErrorInfoSchema } from "../gen/blitz/v1/turn_pb";
 import { CompletionItemSchema, LanguageService, SemanticTokenSchema, ServerState } from "../gen/blitz/v1/language_pb";
 import { create } from "@bufbuild/protobuf";
-import { completionOf, diagnosticsOf, docKey, LanguageSession, offsetOf, positionOf, semanticDecorations, semanticTokensField, semanticTokensFor, setSemanticTokens, snippetTemplate } from "./language";
+import { completionOf, diagnosticsOf, docKey, endLanguageSession, languageSession, LanguageSession, offsetOf, positionOf, reopenLanguage, semanticDecorations, semanticTokensField, semanticTokensFor, setSemanticTokens, snippetTemplate } from "./language";
 
 describe("positions", () => {
   const doc = Text.of(["package main", "", "func Foo() {}"]);
@@ -304,5 +304,66 @@ describe("semantic tokens", () => {
     const s = new LanguageSession("/ws");
     expect(await semanticTokensFor(s, "nope.go", () => Text.of([""]))).toBeUndefined();
     expect(s.version("nope.go")).toBeUndefined();
+  });
+});
+
+// Implements: ENV-06
+describe("reopenLanguage", () => {
+  afterEach(() => {
+    endLanguageSession("/ws-reopen");
+  });
+
+  it("re-opens matching language documents from MISSING to READY and notifies subscribers without touching other languages", async () => {
+    let goInstalled = false;
+    const opened: string[] = [];
+    const closed: string[] = [];
+    setTransport(
+      createRouterTransport(({ service }) => {
+        service(LanguageService, {
+          openDocument: (r) => {
+            opened.push(r.path);
+            if (r.path.endsWith(".go")) {
+              return goInstalled
+                ? { document: "doc-go-ready", language: "go", state: ServerState.READY }
+                : { document: "", language: "go", state: ServerState.MISSING, install: "go install golang.org/x/tools/gopls@latest" };
+            }
+            return { document: "doc-py", language: "python", state: ServerState.READY };
+          },
+          closeDocument: (r) => {
+            closed.push(r.document);
+            return {};
+          },
+          keepDocuments: () => ({ documents: ["doc-go-ready", "doc-py"] }),
+          async *watchDiagnostics() {},
+        });
+      }),
+    );
+
+    const session = languageSession("/ws-reopen");
+    await session.open("main.go", "package main\n");
+    await session.open("app.py", "print(1)\n");
+    expect(session.status("main.go")?.state).toBe(ServerState.MISSING);
+    expect(await session.ready("main.go")).toBeUndefined();
+
+    const notified = vi.fn();
+    session.subscribe("main.go", notified);
+
+    goInstalled = true;
+    await reopenLanguage("/ws-reopen", "go");
+
+    expect(opened).toEqual(["main.go", "app.py", "main.go"]);
+    expect(closed).toEqual([]);
+    expect(session.status("main.go")?.state).toBe(ServerState.READY);
+    expect(await session.ready("main.go")).toEqual({ id: "doc-go-ready", version: 1n });
+    expect(notified).toHaveBeenCalled();
+
+    // Calling reopenLanguage without a language filter reopens all open documents.
+    await reopenLanguage("/ws-reopen");
+    expect(opened.slice(3).sort()).toEqual(["app.py", "main.go"]);
+    expect(closed.sort()).toEqual(["doc-go-ready", "doc-py"]);
+  });
+
+  it("is a no-op when no language session exists for dir", async () => {
+    await expect(reopenLanguage("/ws-never-opened", "go")).resolves.toBeUndefined();
   });
 });

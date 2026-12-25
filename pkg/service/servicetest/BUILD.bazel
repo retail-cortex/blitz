@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Ryan McGuinness
 # SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "servicetest",
@@ -13,5 +13,16 @@ go_library(
         "//pkg/engine",
         "//pkg/service",
         "//pkg/service/server",
+    ],
+)
+
+go_test(
+    name = "servicetest_test",
+    srcs = ["servicetest_test.go"],
+    embed = [":servicetest"],
+    deps = [
+        "//pkg/engine",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

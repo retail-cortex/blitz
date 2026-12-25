@@ -49,6 +49,10 @@ type ListedModel struct {
 	// model (EN-21), else Blitz's facts for the name (spec_061_models
 	// MOD-01); nil when the organization says nothing.
 	Caps *enterprise.Capabilities
+	// DeprecationDate is the model's announced shutdown date (ISO YYYY-MM-DD,
+	// UTC), and ReplacementModel the suggested replacement.
+	DeprecationDate  string
+	ReplacementModel string
 }
 
 // listTimeout bounds each provider's listing.
@@ -158,6 +162,7 @@ func ListModels(ctx context.Context, cfg *config.Config, providers ...string) []
 				}
 				info := Info("", p, id)
 				m.Caps = &enterprise.Capabilities{Tools: info.Tools != ToolsNone, Images: info.Vision, Thinking: info.Thinking != ThinkingNone, Context: info.ContextWindow}
+				m.DeprecationDate, m.ReplacementModel = info.DeprecationDate, info.ReplacementModel
 				pm.Models = append(pm.Models, m)
 			}
 			out[i] = pm
@@ -232,6 +237,10 @@ func listProvider(ctx context.Context, cfg *config.Config, provider string) ([]s
 		if err != nil {
 			return nil, err
 		}
+		if provider == "ollama" && testing.Testing() && base == defaultOllamaBaseURL {
+			// An Ollama running on localhost where tests run isn't theirs (MOD-03).
+			return nil, errors.New("ollama isn't answering in tests")
+		}
 		opts = append(opts, option.WithAPIKey(key))
 		if base != "" {
 			opts = append(opts, option.WithBaseURL(base))
@@ -288,6 +297,9 @@ func listAPI(ctx context.Context, cfg *config.Config, prices *UsageTracker) Prov
 		}
 		info := Info("", "api", m.ID)
 		m.Caps = &enterprise.Capabilities{Tools: info.Tools != ToolsNone, Images: info.Vision, Thinking: info.Thinking != ThinkingNone, Context: info.ContextWindow}
+		if m.DeprecationDate == "" {
+			m.DeprecationDate, m.ReplacementModel = info.DeprecationDate, info.ReplacementModel
+		}
 		pm.Models = append(pm.Models, m)
 	}
 	return pm
@@ -314,6 +326,11 @@ func listEnterprise(ctx context.Context, cfg *config.Config) ProviderModels {
 		}
 		if m.Price != nil {
 			lm.Price = &config.ModelPrice{InputPerMTok: m.Price.InputPerMTok, OutputPerMTok: m.Price.OutputPerMTok}
+		}
+		if lm.DeprecationDate == "" {
+			if dep, ok := config.DeprecationFor(m.ID); ok {
+				lm.DeprecationDate, lm.ReplacementModel = dep.Date, dep.Replacement
+			}
 		}
 		pm.Models = append(pm.Models, lm)
 	}
@@ -473,7 +490,7 @@ func listClaudeACPModels(_ context.Context, cfg config.ClaudeACPConfig) ([]strin
 // notChat matches the models that can't hold a conversation: embeddings,
 // image, video, music and speech models, and retired families providers
 // still list (spec_061_models MOD-02).
-var notChat = regexp.MustCompile(`(?i)embed|imagen|(^|[-_/])image([-_]|$)|gpt-image|dall-e|veo|lyria|(^|[-_])tts([-_]|$)|whisper|transcribe|moderation|(^|[-_/])aqa($|[-_])|learnlm|native-audio|realtime`)
+var notChat = regexp.MustCompile(`(?i)embed|imagen|nano-banana|(^|[-_/])image([-_]|$)|gpt-image|dall-e|veo|lyria|(^|[-_])tts([-_]|$)|whisper|transcribe|moderation|(^|[-_/])aqa($|[-_])|learnlm|native-audio|realtime`)
 
 // ChatModel reports whether id is a model that holds a conversation; a
 // name Blitz doesn't know is kept, since it may be new.
@@ -616,7 +633,11 @@ func MenuModels(cfg *config.Config, pms []ProviderModels, current string) []Prov
 				if j := slices.IndexFunc(pm.Models, func(m ListedModel) bool { return m.ID == id }); j >= 0 {
 					kept = append(kept, pm.Models[j])
 				} else {
-					kept = append(kept, ListedModel{ID: id}) // chosen, though the provider doesn't list it now
+					lm := ListedModel{ID: id} // chosen, though the provider doesn't list it now
+					if dep, ok := config.DeprecationFor(id); ok {
+						lm.DeprecationDate, lm.ReplacementModel = dep.Date, dep.Replacement
+					}
+					kept = append(kept, lm)
 				}
 			}
 			pm.Models = kept

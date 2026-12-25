@@ -24,7 +24,7 @@ func sampleReasoning() api.Reasoning {
 		Turn:  0,
 		Nodes: []api.ReasoningNode{
 			{ID: "t", Kind: "turn", Title: "fix the failing test"},
-			{ID: "c1", Parent: "t", Kind: "call", Model: "gemini-flash", Author: "blitz", Usage: u, Duration: 2100 * time.Millisecond},
+			{ID: "c1", Parent: "t", Kind: "call", Model: "gemini-flash", Author: "conductor", Usage: u, Duration: 2100 * time.Millisecond},
 			{ID: "th1", Parent: "c1", Kind: "thought", Title: "Finding the test", Text: "It's in pkg/x.\nThe assertion is wrong."},
 			{ID: "tool1", Parent: "c1", Kind: "tool", Tool: "run_shell_command", Args: map[string]any{"command": "go test ./..."}, Status: api.NodeFailed, Duration: 1300 * time.Millisecond},
 			{ID: "a1", Parent: "c1", Kind: "agent", Title: "reviewer"},
@@ -65,7 +65,7 @@ func sampleGlobalReasoning() api.Reasoning {
 		Nodes: []api.ReasoningNode{
 			{ID: "t0", Kind: api.NodeTurn, TurnIndex: 0, Title: "check go conventions"},
 			{ID: "sk0", Parent: "t0", Kind: api.NodeSkill, TurnIndex: 0, SkillName: "code-review", SkillType: 1, SkillAppliedType: 1, SkillAction: api.SkillActionMention, Status: api.NodeOK},
-			{ID: "c0", Parent: "t0", Kind: api.NodeCall, TurnIndex: 0, Model: "gemini-2.5-flash", Author: "blitz", Tier: "mid", Usage: uMid, Duration: 900 * time.Millisecond},
+			{ID: "c0", Parent: "t0", Kind: api.NodeCall, TurnIndex: 0, Model: "gemini-2.5-flash", Author: "conductor", Tier: "mid", Usage: uMid, Duration: 900 * time.Millisecond},
 			{ID: "th0", Parent: "c0", Kind: api.NodeThought, TurnIndex: 0, Title: "Loading Go skill", Text: "Need references."},
 			{ID: "sk1", Parent: "c0", Kind: api.NodeSkill, TurnIndex: 0, SkillName: "go", SkillType: 2, SkillAppliedType: 2, SkillAction: api.SkillActionActivate, RefsAvailable: 3, RefsRead: 1, Status: api.NodeOK, Duration: 15 * time.Millisecond},
 			{ID: "sk2", Parent: "c0", Kind: api.NodeSkill, TurnIndex: 0, SkillName: "go", SkillType: 2, SkillAppliedType: 2, SkillAction: api.SkillActionReference, Args: map[string]any{"skill_name": "go", "path": "references/testing.md"}, Status: api.NodeOK, Duration: 8 * time.Millisecond},
@@ -73,11 +73,11 @@ func sampleGlobalReasoning() api.Reasoning {
 
 			{ID: "t1", Kind: api.NodeTurn, TurnIndex: 1, Title: "run tdd audit and fix"},
 			{ID: "sk_cmd", Parent: "t1", Kind: api.NodeSkill, TurnIndex: 1, SkillName: "check-preflight", SkillType: 1, SkillAppliedType: 1, SkillAction: api.SkillActionCommand, Status: api.NodeRunning},
-			{ID: "c1", Parent: "t1", Kind: api.NodeCall, TurnIndex: 1, Model: "claude-opus", Author: "blitz", Tier: "frontier", Effort: "high", Escalated: true, Usage: uFrontier, Duration: 3200 * time.Millisecond},
+			{ID: "c1", Parent: "t1", Kind: api.NodeCall, TurnIndex: 1, Model: "claude-opus", Author: "conductor", Tier: "frontier", Effort: "high", Escalated: true, Usage: uFrontier, Duration: 3200 * time.Millisecond},
 			{ID: "sk3", Parent: "c1", Kind: api.NodeSkill, TurnIndex: 1, SkillName: "testing-tdd", SkillType: 3, SkillAppliedType: 1, SkillMeta: true, SkillAction: api.SkillActionActivate, ScriptsAvailable: 2, ScriptsRun: 1, Status: api.NodeOK, Duration: 22 * time.Millisecond},
 			{ID: "sk4", Parent: "c1", Kind: api.NodeSkill, TurnIndex: 1, SkillName: "testing-tdd", SkillType: 3, SkillAppliedType: 3, SkillAction: api.SkillActionScript, Args: map[string]any{"skill": "testing-tdd", "script": "audit.py"}, Status: api.NodeFailed, Duration: 410 * time.Millisecond},
-			{ID: "a1", Parent: "c1", Kind: api.NodeAgent, TurnIndex: 1, Title: "coder", Tier: "frontier", Escalated: true},
-			{ID: "c2", Parent: "a1", Kind: api.NodeCall, TurnIndex: 1, Model: "gemini-2.5-pro", Author: "coder", Tier: "lightweight", RoutingNote: "fallback from primary"},
+			{ID: "a1", Parent: "c1", Kind: api.NodeAgent, TurnIndex: 1, Title: "architect", Tier: "frontier", Escalated: true},
+			{ID: "c2", Parent: "a1", Kind: api.NodeCall, TurnIndex: 1, Model: "gemini-2.5-pro", Author: "architect", Tier: "lightweight", RoutingNote: "fallback from primary"},
 		},
 		Skills: []api.ReasoningSkillSummary{
 			{Name: "code-review", SkillType: 1, AppliedType: 1, Mentions: 1, CallsAfter: 1},
@@ -144,8 +144,8 @@ func TestPrintReasoningGlobalAndSummary(t *testing.T) {
 		"claude-opus [frontier] [escalated] 15.0k in · 1.2k out · $0.0185 · effort: high · 3.2s",
 		"✓ [T3] testing-tdd activated · meta · 1/2 scripts · depth 1/3 · 22ms",
 		"✗ [T3] testing-tdd ran script · script=audit.py · 410ms",
-		"▸ coder [frontier] [escalated]",
-		"coder · gemini-2.5-pro [lightweight] [fallback]",
+		"▸ architect [frontier] [escalated]",
+		"architect · gemini-2.5-pro [lightweight] [fallback]",
 		"The session is longer than this",
 		"Skill & Routing Summary",
 		"Skills:",
@@ -182,7 +182,7 @@ func TestFilterReasoning(t *testing.T) {
 			name:    "skills only",
 			filter:  ReasoningFilter{SkillsOnly: true},
 			wantIn:  []string{"[T1] code-review", "[T2] go", "[T3] testing-tdd", "gemini-2.5-flash [mid]", "claude-opus [frontier]"},
-			wantOut: []string{"read_file", "Loading Go skill", "coder · gemini-2.5-pro"},
+			wantOut: []string{"read_file", "Loading Go skill", "architect · gemini-2.5-pro"},
 		},
 		{
 			name:    "skill type 1",
@@ -217,13 +217,13 @@ func TestFilterReasoning(t *testing.T) {
 		{
 			name:    "tier lightweight retains ancestor spine",
 			filter:  ReasoningFilter{Tier: "lightweight"},
-			wantIn:  []string{"Turn 2 of 2", "claude-opus [frontier] [escalated]", "▸ coder [frontier] [escalated]", "coder · gemini-2.5-pro [lightweight] [fallback]"},
+			wantIn:  []string{"Turn 2 of 2", "claude-opus [frontier] [escalated]", "▸ architect [frontier] [escalated]", "architect · gemini-2.5-pro [lightweight] [fallback]"},
 			wantOut: []string{"Turn 1 of 2", "gemini-2.5-flash", "script=audit.py"},
 		},
 		{
 			name:    "tier escalated",
 			filter:  ReasoningFilter{Tier: "escalated"},
-			wantIn:  []string{"Turn 2 of 2", "claude-opus [frontier] [escalated]", "▸ coder [frontier] [escalated]"},
+			wantIn:  []string{"Turn 2 of 2", "claude-opus [frontier] [escalated]", "▸ architect [frontier] [escalated]"},
 			wantOut: []string{"Turn 1 of 2", "gemini-2.5-flash"},
 		},
 		{

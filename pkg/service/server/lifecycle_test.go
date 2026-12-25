@@ -19,8 +19,76 @@ import (
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genai"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+func seedSessionTurn(t *testing.T, sessions pb.SessionServiceClient, dir, prompt string) string {
+	t.Helper()
+	ctx := context.Background()
+	sess, err := sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
+	require.NoError(t, err)
+	stream, err := sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
+		Workspace: dir,
+		SessionId: sess.Msg.Session.Id,
+		Turn:      &pb.Turn{Text: prompt},
+	}))
+	require.NoError(t, err)
+	for stream.Receive() {
+	}
+	require.NoError(t, stream.Err())
+	return sess.Msg.Session.Id
+}
+
+func assertLifecycleValidationErrors(t *testing.T, sessions pb.SessionServiceClient, dir, sessionID string) {
+	t.Helper()
+	ctx := context.Background()
+	invalid := "archived"
+	_, err := sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
+		Workspace: dir,
+		SessionId: sessionID,
+		Lifecycle: &invalid,
+	}))
+	code, info := errorReason(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, code)
+	assert.Equal(t, "INVALID_LIFECYCLE", info.Reason)
+
+	pinned := true
+	_, err = sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
+		Workspace: dir,
+		SessionId: "session-does-not-exist",
+		Pinned:    &pinned,
+	}))
+	code, info = errorReason(t, err)
+	assert.Equal(t, connect.CodeNotFound, code)
+	assert.Equal(t, "SESSION_NOT_FOUND", info.Reason)
+}
+
+func assertExpiredSnoozeAutoWakes(t *testing.T, sessions pb.SessionServiceClient, dir, s1ID, s2ID string) {
+	t.Helper()
+	ctx := context.Background()
+	snoozed := "snoozed"
+	past := time.Now().Add(-time.Minute).UTC()
+	_, err := sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
+		Workspace:   dir,
+		SessionId:   s1ID,
+		Lifecycle:   &snoozed,
+		SnoozeUntil: timestamppb.New(past),
+	}))
+	require.NoError(t, err)
+
+	listed, err := sessions.ListSessions(ctx, connect.NewRequest(&pb.ListSessionsRequest{Workspace: dir}))
+	require.NoError(t, err)
+	byID := map[string]*pb.SessionInfo{}
+	for _, sess := range listed.Msg.Sessions {
+		byID[sess.Id] = sess
+	}
+	require.Contains(t, byID, s1ID)
+	assert.True(t, byID[s1ID].Pinned)
+	assert.Equal(t, "", byID[s1ID].Lifecycle)
+	assert.Nil(t, byID[s1ID].SnoozeUntil)
+	assert.Equal(t, "settled", byID[s2ID].Lifecycle)
+}
 
 // Implements: DESK-10, SES-62, SES-63, DSK-124
 func TestSessionLifecycleRPC(t *testing.T) {
@@ -31,61 +99,19 @@ func TestSessionLifecycleRPC(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
-	// Create two sessions with messages so both are saved and listed.
-	s1, err := c.sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
-	require.NoError(t, err)
-	stream, err := c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
-		Workspace: dir,
-		SessionId: s1.Msg.Session.Id,
-		Turn:      &pb.Turn{Text: "first chat"},
-	}))
-	require.NoError(t, err)
-	for stream.Receive() {
-	}
-	require.NoError(t, stream.Err())
-
-	s2, err := c.sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
-	require.NoError(t, err)
-	stream, err = c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
-		Workspace: dir,
-		SessionId: s2.Msg.Session.Id,
-		Turn:      &pb.Turn{Text: "second chat"},
-	}))
-	require.NoError(t, err)
-	for stream.Receive() {
-	}
-	require.NoError(t, stream.Err())
-
-	boolPtr := func(v bool) *bool { return &v }
-	strPtr := func(v string) *string { return &v }
-
-	// Invalid lifecycle value returns INVALID_LIFECYCLE.
-	_, err = c.sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
-		Workspace: dir,
-		SessionId: s1.Msg.Session.Id,
-		Lifecycle: strPtr("archived"),
-	}))
-	code, info := errorReason(t, err)
-	assert.Equal(t, connect.CodeInvalidArgument, code)
-	assert.Equal(t, "INVALID_LIFECYCLE", info.Reason)
-
-	// Unknown session returns SESSION_NOT_FOUND.
-	_, err = c.sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
-		Workspace: dir,
-		SessionId: "session-does-not-exist",
-		Pinned:    boolPtr(true),
-	}))
-	code, info = errorReason(t, err)
-	assert.Equal(t, connect.CodeNotFound, code)
-	assert.Equal(t, "SESSION_NOT_FOUND", info.Reason)
+	s1ID := seedSessionTurn(t, c.sessions, dir, "first chat")
+	s2ID := seedSessionTurn(t, c.sessions, dir, "second chat")
+	assertLifecycleValidationErrors(t, c.sessions, dir, s1ID)
 
 	// Pin s1 and snooze it until a future time.
+	pinned := true
+	snoozed, settled := "snoozed", "settled"
 	future := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
 	upd, err := c.sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
 		Workspace:   dir,
-		SessionId:   s1.Msg.Session.Id,
-		Pinned:      boolPtr(true),
-		Lifecycle:   strPtr("snoozed"),
+		SessionId:   s1ID,
+		Pinned:      &pinned,
+		Lifecycle:   &snoozed,
 		SnoozeUntil: timestamppb.New(future),
 	}))
 	require.NoError(t, err)
@@ -97,8 +123,8 @@ func TestSessionLifecycleRPC(t *testing.T) {
 	// Settle s2 (the newest session); default continue_latest skips settled sessions and resumes s1 (SES-63).
 	upd2, err := c.sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
 		Workspace: dir,
-		SessionId: s2.Msg.Session.Id,
-		Lifecycle: strPtr("settled"),
+		SessionId: s2ID,
+		Lifecycle: &settled,
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, "settled", upd2.Msg.Session.Lifecycle)
@@ -110,134 +136,108 @@ func TestSessionLifecycleRPC(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.True(t, opened.Msg.Resumed)
-	assert.Equal(t, s1.Msg.Session.Id, opened.Msg.Session.Id)
+	assert.Equal(t, s1ID, opened.Msg.Session.Id)
 
 	// Explicitly loading the settled session still works and preserves its transcript (SES-63).
 	loadedSettled, err := c.sessions.LoadSession(ctx, connect.NewRequest(&pb.LoadSessionRequest{
 		Workspace: dir,
-		Ref:       s2.Msg.Session.Id,
+		Ref:       s2ID,
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, "settled", loadedSettled.Msg.Session.Lifecycle)
 	assert.GreaterOrEqual(t, len(loadedSettled.Msg.Session.Messages), 2)
 
 	// Expired snooze_until auto-wakes on ListSessions (SES-62).
-	past := time.Now().Add(-time.Minute).UTC()
-	_, err = c.sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
+	assertExpiredSnoozeAutoWakes(t, c.sessions, dir, s1ID, s2ID)
+}
+
+func assertActiveSessionAwake(t *testing.T, ctx context.Context, sessions pb.SessionServiceClient, dir string) {
+	t.Helper()
+	active, err := sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
+	require.NoError(t, err)
+	assert.Equal(t, "", active.Msg.Session.Lifecycle)
+	assert.Nil(t, active.Msg.Session.SnoozeUntil)
+}
+
+func runSnoozeAutoWakeCase(t *testing.T, future time.Time, turnID string, toolCall *genai.Content) {
+	t.Helper()
+	storageDir := t.TempDir()
+	c, _ := serve(t, func(cfg *config.Config) {
+		cfg.Session.StorageDir = storageDir
+		cfg.Blitz.AutoApprove = false
+		cfg.Blitz.PermissionMode = "default"
+	}, text("seed"), toolCall, text("done"))
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	id := seedSessionTurn(t, c.sessions, dir, "seed")
+	snoozed := "snoozed"
+	_, err := c.sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
 		Workspace:   dir,
-		SessionId:   s1.Msg.Session.Id,
-		Lifecycle:   strPtr("snoozed"),
-		SnoozeUntil: timestamppb.New(past),
+		SessionId:   id,
+		Lifecycle:   &snoozed,
+		SnoozeUntil: timestamppb.New(future),
 	}))
 	require.NoError(t, err)
 
-	listed, err := c.sessions.ListSessions(ctx, connect.NewRequest(&pb.ListSessionsRequest{Workspace: dir}))
+	stream, err := c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
+		Workspace: dir,
+		SessionId: id,
+		TurnId:    turnID,
+		Turn:      &pb.Turn{Text: "trigger wake"},
+	}))
 	require.NoError(t, err)
-	byID := map[string]*pb.SessionInfo{}
-	for _, sess := range listed.Msg.Sessions {
-		byID[sess.Id] = sess
+	sawPrompt := false
+	for stream.Receive() {
+		ev := stream.Msg().Event
+		if ar := ev.GetApprovalRequest(); ar != nil {
+			sawPrompt = true
+			assertActiveSessionAwake(t, ctx, c.sessions, dir)
+			_, aerr := c.sessions.Approve(ctx, connect.NewRequest(&pb.ApproveRequest{
+				Workspace: dir,
+				RequestId: ar.RequestId,
+				Decision:  pb.Decision_DECISION_DENY,
+			}))
+			require.NoError(t, aerr)
+		}
+		if q := ev.GetQuestion(); q != nil {
+			sawPrompt = true
+			assertActiveSessionAwake(t, ctx, c.sessions, dir)
+			_, aerr := c.sessions.Answer(ctx, connect.NewRequest(&pb.AnswerRequest{
+				Workspace: dir,
+				RequestId: q.RequestId,
+				Answer:    "yes",
+			}))
+			require.NoError(t, aerr)
+		}
 	}
-	require.Contains(t, byID, s1.Msg.Session.Id)
-	assert.True(t, byID[s1.Msg.Session.Id].Pinned)
-	assert.Equal(t, "", byID[s1.Msg.Session.Id].Lifecycle)
-	assert.Nil(t, byID[s1.Msg.Session.Id].SnoozeUntil)
-	assert.Equal(t, "settled", byID[s2.Msg.Session.Id].Lifecycle)
+	require.NoError(t, stream.Err())
+	assert.True(t, sawPrompt)
 }
 
 // Snoozed sessions auto-wake when a turn raises a pending approval or user question
 // (Implements: DESK-10, SES-62).
 func TestSessionLifecycleSnoozeAutoWakesOnApprovalAndQuestion(t *testing.T) {
-	strPtr := func(v string) *string { return &v }
 	future := time.Now().Add(4 * time.Hour).UTC()
-
 	cases := []struct {
-		name   string
-		turnID string
-		reply  func() *pb.TurnEvent
-		model  func() *config.Config
+		name     string
+		turnID   string
+		toolCall *genai.Content
 	}{
-		{name: "approval direct stream", turnID: ""},
-		{name: "question liveTurn stream", turnID: "live-wake-q"},
+		{
+			name:     "approval direct stream",
+			toolCall: call("create_file", map[string]any{"path": "wake.txt", "content": "hi\n"}),
+		},
+		{
+			name:     "question liveTurn stream",
+			turnID:   "live-wake-q",
+			toolCall: call("ask_user_question", map[string]any{"question": "Proceed?", "options": []any{"yes", "no"}}),
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var toolCall = call("create_file", map[string]any{"path": "wake.txt", "content": "hi\n"})
-			if tc.turnID != "" {
-				toolCall = call("ask_user_question", map[string]any{"question": "Proceed?", "options": []any{"yes", "no"}})
-			}
-			storageDir := t.TempDir()
-			c, _ := serve(t, func(cfg *config.Config) {
-				cfg.Session.StorageDir = storageDir
-				cfg.Blitz.AutoApprove = false
-				cfg.Blitz.PermissionMode = "default"
-			}, text("seed"), toolCall, text("done"))
-			ctx := context.Background()
-			dir := t.TempDir()
-
-			sess, err := c.sessions.NewSession(ctx, connect.NewRequest(&pb.NewSessionRequest{Workspace: dir}))
-			require.NoError(t, err)
-			id := sess.Msg.Session.Id
-
-			// Seed the session so it's saved on disk, then snooze it.
-			seedStream, err := c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
-				Workspace: dir,
-				SessionId: id,
-				Turn:      &pb.Turn{Text: "seed"},
-			}))
-			require.NoError(t, err)
-			for seedStream.Receive() {
-			}
-			require.NoError(t, seedStream.Err())
-
-			_, err = c.sessions.UpdateSessionLifecycle(ctx, connect.NewRequest(&pb.UpdateSessionLifecycleRequest{
-				Workspace:   dir,
-				SessionId:   id,
-				Lifecycle:   strPtr("snoozed"),
-				SnoozeUntil: timestamppb.New(future),
-			}))
-			require.NoError(t, err)
-
-			// Trigger the approval/question turn and verify the session wakes while waiting.
-			stream, err := c.sessions.RunTurn(ctx, connect.NewRequest(&pb.RunTurnRequest{
-				Workspace: dir,
-				SessionId: id,
-				TurnId:    tc.turnID,
-				Turn:      &pb.Turn{Text: "trigger wake"},
-			}))
-			require.NoError(t, err)
-			sawPrompt := false
-			for stream.Receive() {
-				ev := stream.Msg().Event
-				if ar := ev.GetApprovalRequest(); ar != nil {
-					sawPrompt = true
-					active, gerr := c.sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
-					require.NoError(t, gerr)
-					assert.Equal(t, "", active.Msg.Session.Lifecycle)
-					assert.Nil(t, active.Msg.Session.SnoozeUntil)
-					_, aerr := c.sessions.Approve(ctx, connect.NewRequest(&pb.ApproveRequest{
-						Workspace: dir,
-						RequestId: ar.RequestId,
-						Decision:  pb.Decision_DECISION_DENY,
-					}))
-					require.NoError(t, aerr)
-				}
-				if q := ev.GetQuestion(); q != nil {
-					sawPrompt = true
-					active, gerr := c.sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
-					require.NoError(t, gerr)
-					assert.Equal(t, "", active.Msg.Session.Lifecycle)
-					assert.Nil(t, active.Msg.Session.SnoozeUntil)
-					_, aerr := c.sessions.Answer(ctx, connect.NewRequest(&pb.AnswerRequest{
-						Workspace: dir,
-						RequestId: q.RequestId,
-						Answer:    "yes",
-					}))
-					require.NoError(t, aerr)
-				}
-			}
-			require.NoError(t, stream.Err())
-			assert.True(t, sawPrompt)
+			runSnoozeAutoWakeCase(t, future, tc.turnID, tc.toolCall)
 		})
 	}
 }

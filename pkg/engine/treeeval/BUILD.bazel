@@ -1,0 +1,49 @@
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "treeeval",
+    srcs = [
+        "harness.go",
+        "trace.go",
+    ],
+    importpath = "github.com/retail-cortex/blitz/pkg/engine/treeeval",
+    visibility = ["//pkg/engine:__subpackages__"],
+    deps = [
+        "//pkg/api",
+        "//pkg/config",
+        "//pkg/engine/agents",
+        "//pkg/engine/runtime",
+        "//pkg/engine/skills",
+        "//pkg/engine/tools",
+        "//pkg/engine/tools/skillaudit",
+        "@org_golang_google_adk_v2//model",
+        "@org_golang_google_adk_v2//session",
+        "@org_golang_google_genai//:genai",
+    ],
+)
+
+go_test(
+    name = "treeeval_test",
+    size = "large",
+    srcs = [
+        "live_test.go",
+        "trace_test.go",
+    ],
+    embed = [":treeeval"],
+    # Helios universal_constructor runs scripts through the OS sandbox, which
+    # cannot nest inside Bazel's macOS Seatbelt wrapper.
+    tags = ["no-sandbox"],
+    deps = [
+        "//pkg/config",
+        "//pkg/engine/agents",
+        "//pkg/engine/runtime",
+        "//pkg/engine/runtime/wirefake",
+        "//pkg/secrets",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_adk_v2//model",
+    ],
+)

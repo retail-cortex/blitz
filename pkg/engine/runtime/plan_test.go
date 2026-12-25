@@ -39,7 +39,7 @@ func TestPlanModeRefusesChangesButAllowsReading(t *testing.T) {
 
 func TestPlanModeCoversSubagents(t *testing.T) {
 	f := newEngineWith(t, fixtureOpts{},
-		toolCall("invoke_agent", map[string]any{"agent_name": "qa", "prompt": "write a test"}),
+		toolCall("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "write a test"}),
 		toolCall("create_file", map[string]any{"path": "sub.txt", "content": "x"}), // the sub-agent tries to write
 		textContent("sub-agent done"),
 		textContent("plan ready"))
@@ -77,7 +77,7 @@ func TestWithoutPlanModeToolsRunNormally(t *testing.T) {
 // sub-agents don't.
 func TestPrimaryAgentsHaveWorkflowTools(t *testing.T) {
 	f := newEngineWith(t, fixtureOpts{})
-	require.NoError(t, f.eng.SetActiveAgent(context.Background(), "qa"))
+	require.NoError(t, f.eng.SetActiveAgent(context.Background(), "sentinel"))
 	_, err := collect(t, f.eng, "s", "hi")
 	require.NoError(t, err)
 	var names []string
@@ -88,10 +88,10 @@ func TestPrimaryAgentsHaveWorkflowTools(t *testing.T) {
 	}
 	for _, want := range []string{"todo", "exit_plan_mode", "enter_plan_mode", "read_file"} {
 		t.Run(want, func(t *testing.T) {
-			assert.Contains(t, names, want, "qa lacks %s: %v", want, names)
+			assert.Contains(t, names, want, "sentinel lacks %s: %v", want, names)
 		})
 	}
-	assert.NotContains(t, names, "apply_patch", "qa got a tool its list doesn't have")
+	assert.NotContains(t, names, "web_search", "sentinel got a tool its list doesn't have")
 }
 
 // A turn whose agent entered plan mode refuses tools that change things.

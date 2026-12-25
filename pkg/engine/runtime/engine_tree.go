@@ -306,10 +306,10 @@ func (e *Engine) skillIndex(agent string) string {
 // rebuildLocked requires e.mu held for writing.
 func (e *Engine) rebuildLocked() error {
 	if _, ok := e.agentReg.Get(e.active); !ok {
-		if _, ok := e.agentReg.Get("blitz"); !ok {
-			return fmt.Errorf("default agent 'blitz' not found in registry")
+		if _, ok := e.agentReg.Get("conductor"); !ok {
+			return fmt.Errorf("default agent 'conductor' not found in registry")
 		}
-		e.active = "blitz"
+		e.active = "conductor"
 	}
 	t, err := e.buildTreeLocked(e.active, runModel{}, true)
 	if err != nil {

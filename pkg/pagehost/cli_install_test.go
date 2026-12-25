@@ -48,6 +48,8 @@ func TestCLIFromRunfiles(t *testing.T) {
 	}
 	_, err := InstallCLI()
 	assert.ErrorContains(t, err, "isn't installed beside the app")
+	_, err = ReinstallCLI()
+	assert.ErrorContains(t, err, "isn't installed beside the app")
 	assert.Empty(t, CurrentCLIStatus().CLI)
 
 	cli := program(t, filepath.Join(root, "_main", "apps", "cli"), "blitz")
@@ -124,4 +126,86 @@ func TestInstallCLIWithoutHome(t *testing.T) {
 	assert.Error(t, err)
 	_, err = ReinstallCLI()
 	assert.Error(t, err)
+}
+
+// Filesystem errors during CLI link removal, symlink creation, and shell profile updates.
+func TestCLIFileSystemErrors(t *testing.T) {
+	cli := program(t, t.TempDir(), "blitz")
+
+	t.Run("replaceSymlink rename fails over non-empty directory", func(t *testing.T) {
+		dir := t.TempDir()
+		busy := filepath.Join(dir, "blitz")
+		require.NoError(t, os.MkdirAll(filepath.Join(busy, "child"), 0o755))
+		assert.Error(t, replaceSymlink(cli, busy))
+		assert.NoFileExists(t, busy+".blitz-new")
+	})
+
+	if os.Geteuid() == 0 {
+		return
+	}
+
+	roDir := func(t *testing.T, setup func(dir string)) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "ro")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		if setup != nil {
+			setup(dir)
+		}
+		require.NoError(t, os.Chmod(dir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		return dir
+	}
+
+	t.Run("replaceSymlink symlink creation fails in read-only dir", func(t *testing.T) {
+		dir := roDir(t, nil)
+		assert.Error(t, replaceSymlink(cli, filepath.Join(dir, "blitz")))
+	})
+
+	t.Run("removeDeadCLILinks fails in read-only dir", func(t *testing.T) {
+		dir := roDir(t, func(d string) {
+			require.NoError(t, os.Symlink("/gone/blitz", filepath.Join(d, "blitz")))
+		})
+		_, err := reinstallCLI(cli, t.TempDir(), "/bin/zsh", "linux", []string{dir})
+		assert.ErrorContains(t, err, "couldn't be removed")
+	})
+
+	t.Run("installCLI fails removing dead link in read-only dir", func(t *testing.T) {
+		home := t.TempDir()
+		binDir := filepath.Join(home, ".local", "bin")
+		require.NoError(t, os.MkdirAll(binDir, 0o755))
+		require.NoError(t, os.Symlink("/gone/blitz", filepath.Join(binDir, "blitz")))
+		require.NoError(t, os.Chmod(binDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(binDir, 0o755) })
+		_, err := installCLI(cli, home, "/bin/zsh", "linux", []string{binDir})
+		assert.Error(t, err)
+	})
+
+	t.Run("installCLI fails creating link in read-only dir", func(t *testing.T) {
+		home := t.TempDir()
+		binDir := filepath.Join(home, ".local", "bin")
+		require.NoError(t, os.MkdirAll(binDir, 0o755))
+		require.NoError(t, os.Chmod(binDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(binDir, 0o755) })
+		_, err := installCLI(cli, home, "/bin/zsh", "linux", []string{binDir})
+		assert.Error(t, err)
+	})
+
+	t.Run("addToPath fails creating parent directory", func(t *testing.T) {
+		home := t.TempDir()
+		cfg := filepath.Join(home, ".config")
+		require.NoError(t, os.MkdirAll(cfg, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(cfg, 0o755) })
+		_, err := addToPath(home, "/usr/bin/fish", "linux", filepath.Join(home, ".local", "bin"))
+		assert.Error(t, err)
+	})
+
+	t.Run("addToPath fails opening read-only profile", func(t *testing.T) {
+		t.Setenv("ZDOTDIR", "")
+		home := t.TempDir()
+		rc := filepath.Join(home, ".zshrc")
+		require.NoError(t, os.WriteFile(rc, []byte("# existing\n"), 0o400))
+		t.Cleanup(func() { _ = os.Chmod(rc, 0o600) })
+		_, err := addToPath(home, "/bin/zsh", "linux", filepath.Join(home, ".local", "bin"))
+		assert.Error(t, err)
+	})
 }

@@ -59,6 +59,8 @@ func runServiceWith(t *testing.T, handler http.Handler) string {
 	return sock
 }
 
+const reportWorkerMD = "---\nschedule: Daily at 6 AM\n---\nWrite the report.\n"
+
 // A workspace's workers over the service: listed, enabled as shown, run
 // now with their events, their runs listed, disabled, and their typed
 // errors.
@@ -68,7 +70,7 @@ func TestRemoteWorkers(t *testing.T) {
 	require.NoError(t, err)
 	wd := filepath.Join(dir, "workers", "report")
 	require.NoError(t, os.MkdirAll(wd, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(wd, "WORKER.md"), []byte("---\nschedule: Daily at 6 AM\n---\nWrite the report.\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(wd, "WORKER.md"), []byte(reportWorkerMD), 0o644))
 	w := AttachWorkers(sock, dir)
 
 	list, err := w.ListWorkers()
@@ -215,7 +217,7 @@ func TestRemoteDeleteWorker(t *testing.T) {
 	require.NoError(t, err)
 	wd := filepath.Join(dir, "workers", "report")
 	require.NoError(t, os.MkdirAll(wd, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(wd, "WORKER.md"), []byte("---\nschedule: Daily at 6 AM\n---\nWrite the report.\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(wd, "WORKER.md"), []byte(reportWorkerMD), 0o644))
 	w := AttachWorkers(sock, dir)
 	require.NoError(t, w.DeleteWorker("report"))
 	assert.NoDirExists(t, wd)

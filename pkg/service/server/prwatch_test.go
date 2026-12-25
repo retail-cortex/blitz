@@ -85,6 +85,30 @@ func TestPullRequestRPCs(t *testing.T) {
 	assert.Equal(t, "NO_REMOTE", info.Reason)
 }
 
+func waitForActiveSessionMessages(t *testing.T, c clients, dir string, minCount int) []*pb.Message {
+	t.Helper()
+	ctx := context.Background()
+	require.Eventually(t, func() bool {
+		a, err := c.sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
+		return err == nil && len(a.Msg.Session.Messages) >= minCount
+	}, 5*time.Second, 20*time.Millisecond)
+	active, err := c.sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(active.Msg.Session.Messages), minCount)
+	return active.Msg.Session.Messages
+}
+
+func makeStubPRFetcher(mu *sync.Mutex, curPR *engine.PullRequestInfo) func(context.Context, *workspace, int) (engine.PullRequestStatus, error) {
+	return func(_ context.Context, _ *workspace, _ int) (engine.PullRequestStatus, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		cp := *curPR
+		cp.Checks = append([]engine.PullRequestCheck(nil), curPR.Checks...)
+		cp.Comments = append([]engine.PullRequestComment(nil), curPR.Comments...)
+		return engine.PullRequestStatus{PullRequest: &cp, Available: true}, nil
+	}
+}
+
 func TestPRWatchPollerTriggersLiveTurnAndDeduplicates(t *testing.T) {
 	prevInterval := prWatchInterval
 	prWatchInterval = 25 * time.Millisecond
@@ -100,34 +124,16 @@ func TestPRWatchPollerTriggersLiveTurnAndDeduplicates(t *testing.T) {
 
 	var mu sync.Mutex
 	curPR := &engine.PullRequestInfo{
-		Number:     42,
-		Title:      "Fix cart rounding",
-		URL:        "https://github.com/acme/shop/pull/42",
-		State:      "OPEN",
-		HeadBranch: "feat/rounding",
-		BaseBranch: "main",
-		Mergeable:  "MERGEABLE",
+		Number: 42, Title: "Fix cart rounding", URL: "https://github.com/acme/shop/pull/42",
+		State: "OPEN", HeadBranch: "feat/rounding", BaseBranch: "main", Mergeable: "MERGEABLE",
 		Checks: []engine.PullRequestCheck{
 			{Name: "unit-tests", Status: "completed", Conclusion: "failure", DetailsURL: "https://ci/1", Summary: "TestRounding failed: expected 100 got 99"},
 		},
 	}
-	pollCount := 0
-	s.prFetch = func(_ context.Context, _ *workspace, prNumber int) (engine.PullRequestStatus, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		pollCount++
-		cp := *curPR
-		cp.Checks = append([]engine.PullRequestCheck(nil), curPR.Checks...)
-		cp.Comments = append([]engine.PullRequestComment(nil), curPR.Comments...)
-		return engine.PullRequestStatus{PullRequest: &cp, Available: true}, nil
-	}
+	s.prFetch = makeStubPRFetcher(&mu, curPR)
 
-	// Enable Watch PR on the session.
 	res, err := c.workspaces.SetWatchPullRequest(ctx, connect.NewRequest(&pb.SetWatchPullRequestRequest{
-		Workspace: dir,
-		SessionId: sid,
-		PrNumber:  42,
-		Watch:     true,
+		Workspace: dir, SessionId: sid, PrNumber: 42, Watch: true,
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, sid, res.Msg.SessionId)
@@ -140,26 +146,18 @@ func TestPRWatchPollerTriggersLiveTurnAndDeduplicates(t *testing.T) {
 	assert.Equal(t, int32(42), active.Msg.Session.PrNumber)
 	assert.True(t, active.Msg.Session.WatchPr)
 
-	// Wait for the poller to detect the CI failure and run a liveTurn in the session.
-	require.Eventually(t, func() bool {
-		a, err := c.sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
-		return err == nil && len(a.Msg.Session.Messages) >= 2
-	}, 5*time.Second, 20*time.Millisecond)
+	msgs := waitForActiveSessionMessages(t, c, dir, 2)
+	assert.Contains(t, msgs[0].Text, "Failing CI Checks")
+	assert.Contains(t, msgs[0].Text, "TestRounding failed")
+	assert.Equal(t, "Investigated CI failure and fixed it.", msgs[1].Text)
 
-	active, err = c.sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
-	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(active.Msg.Session.Messages), 2)
-	assert.Contains(t, active.Msg.Session.Messages[0].Text, "Failing CI Checks")
-	assert.Contains(t, active.Msg.Session.Messages[0].Text, "TestRounding failed")
-	assert.Equal(t, "Investigated CI failure and fixed it.", active.Msg.Session.Messages[1].Text)
-
-	// Wait several more poll ticks with unchanged failure — must NOT re-trigger duplicate turns.
+	// Unchanged failure must NOT re-trigger duplicate turns.
 	time.Sleep(100 * time.Millisecond)
 	active, err = c.sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
 	require.NoError(t, err)
 	assert.Len(t, active.Msg.Session.Messages, 2, "duplicate CI failure must not trigger another turn")
 
-	// Now introduce a merge conflict and a new review comment -> triggers a second liveTurn.
+	// Merge conflict + new review comment triggers a second liveTurn.
 	mu.Lock()
 	curPR.Mergeable = "CONFLICTING"
 	curPR.Comments = []engine.PullRequestComment{
@@ -167,17 +165,11 @@ func TestPRWatchPollerTriggersLiveTurnAndDeduplicates(t *testing.T) {
 	}
 	mu.Unlock()
 
-	require.Eventually(t, func() bool {
-		a, err := c.sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
-		return err == nil && len(a.Msg.Session.Messages) >= 4
-	}, 5*time.Second, 20*time.Millisecond)
-
-	active, err = c.sessions.GetActiveSession(ctx, connect.NewRequest(&pb.GetActiveSessionRequest{Workspace: dir}))
-	require.NoError(t, err)
-	assert.Contains(t, active.Msg.Session.Messages[2].Text, "Merge Conflicts")
-	assert.Contains(t, active.Msg.Session.Messages[2].Text, "New Review Comments")
-	assert.Contains(t, active.Msg.Session.Messages[2].Text, "discount.go:42")
-	assert.Contains(t, active.Msg.Session.Messages[2].Text, "Please handle zero quantity.")
+	msgs = waitForActiveSessionMessages(t, c, dir, 4)
+	assert.Contains(t, msgs[2].Text, "Merge Conflicts")
+	assert.Contains(t, msgs[2].Text, "New Review Comments")
+	assert.Contains(t, msgs[2].Text, "discount.go:42")
+	assert.Contains(t, msgs[2].Text, "Please handle zero quantity.")
 
 	// Marking the PR MERGED automatically disables watch_pr.
 	mu.Lock()
@@ -247,16 +239,27 @@ func TestPRWatchDiffAndFormatEdgeCases(t *testing.T) {
 	}
 
 	// Table-driven check conclusions and comment edge cases.
+	expectFailure := func(want string) func(*testing.T, *engine.PullRequestInfo, []engine.PullRequestCheck, bool) {
+		return func(t *testing.T, pr *engine.PullRequestInfo, failures []engine.PullRequestCheck, conflict bool) {
+			t.Helper()
+			require.Len(t, failures, 1)
+			assert.True(t, conflict)
+			assert.Contains(t, formatPRWatchPrompt(pr, failures, conflict, nil), want)
+		}
+	}
+	expectClean := func(t *testing.T, _ *engine.PullRequestInfo, failures []engine.PullRequestCheck, _ bool) {
+		t.Helper()
+		assert.Empty(t, failures)
+	}
 	for _, tc := range []struct {
-		name         string
-		conclusion   string
-		wantFailing  bool
-		wantContains string
+		name       string
+		conclusion string
+		check      func(*testing.T, *engine.PullRequestInfo, []engine.PullRequestCheck, bool)
 	}{
-		{"timed_out", "timed_out", true, "timed_out"},
-		{"action_required", "action_required", true, "action_required"},
-		{"startup_failure", "startup_failure", true, "startup_failure"},
-		{"success", "success", false, ""},
+		{"timed_out", "timed_out", expectFailure("timed_out")},
+		{"action_required", "action_required", expectFailure("action_required")},
+		{"startup_failure", "startup_failure", expectFailure("startup_failure")},
+		{"success", "success", expectClean},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pr := &engine.PullRequestInfo{
@@ -270,14 +273,7 @@ func TestPRWatchDiffAndFormatEdgeCases(t *testing.T) {
 				},
 			}
 			failures, conflict, _ := entry.diff(pr)
-			if tc.wantFailing {
-				require.Len(t, failures, 1)
-				assert.True(t, conflict)
-				prompt := formatPRWatchPrompt(pr, failures, conflict, nil)
-				assert.Contains(t, prompt, tc.wantContains)
-			} else {
-				assert.Empty(t, failures)
-			}
+			tc.check(t, pr, failures, conflict)
 		})
 	}
 

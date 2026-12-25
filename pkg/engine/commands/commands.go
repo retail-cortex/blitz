@@ -32,10 +32,13 @@ type Command struct {
 	Name         string // without the slash; may be namespaced, "db:migrate"
 	Description  string
 	ArgumentHint string
-	// Agent and Model run the command's turn as another agent or on another
-	// model ("" for the session's).
+	// Agent, Skill, Model and Tier run the command's turn as another agent,
+	// with a skill's instructions injected, on another model, or on a model
+	// complexity tier ("" for the session's).
 	Agent string
+	Skill string
 	Model string
+	Tier  string
 	// AllowedTools limits the turn to these tools: nil is no limit, and
 	// empty (an allowed-tools with nothing in it) is no tools.
 	AllowedTools []string
@@ -55,7 +58,9 @@ type meta struct {
 	Description  string    `yaml:"description"`
 	ArgumentHint string    `yaml:"argument-hint"`
 	Agent        string    `yaml:"agent"`
+	Skill        string    `yaml:"skill"`
 	Model        string    `yaml:"model"`
+	Tier         string    `yaml:"tier"`
 	AllowedTools yaml.Node `yaml:"allowed-tools"`
 	Mode         string    `yaml:"mode"`
 	// DisableModelInvocation is Claude Code's, accepted and ignored: a
@@ -87,6 +92,13 @@ func Parse(name, source, path string, data []byte) (Command, error) {
 			return c, fmt.Errorf("frontmatter: %w", err)
 		}
 		c.Description, c.ArgumentHint, c.Agent, c.Model = fm.Description, fm.ArgumentHint, fm.Agent, fm.Model
+		c.Skill = strings.TrimSpace(fm.Skill)
+		switch tier := strings.ToLower(strings.TrimSpace(fm.Tier)); tier {
+		case "", "lightweight", "mid", "frontier":
+			c.Tier = tier
+		default:
+			return c, fmt.Errorf("tier %q: must be lightweight, mid, or frontier", fm.Tier)
+		}
 		var err error
 		if c.AllowedTools, err = toolList(fm.AllowedTools); err != nil {
 			return c, err

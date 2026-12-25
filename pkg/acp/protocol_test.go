@@ -47,102 +47,100 @@ func TestIDSerialization(t *testing.T) {
 	})
 }
 
-func TestProtocolMessages(t *testing.T) {
-	t.Run("initialize params and result", func(t *testing.T) {
-		p := InitializeParams{
-			ProtocolVersion: ProtocolVersion,
-			ClientInfo: ClientInfo{
-				Name:    "blitz",
-				Version: "1.3.5",
-			},
-			Capabilities: Capabilities{
-				Streaming: true,
-				Tools:     true,
-			},
-		}
-		data, err := json.Marshal(p)
-		require.NoError(t, err)
-		assert.Contains(t, string(data), `"protocolVersion":1`)
+func TestInitializeMessageSerialization(t *testing.T) {
+	p := InitializeParams{
+		ProtocolVersion: ProtocolVersion,
+		ClientInfo: ClientInfo{
+			Name:    "blitz",
+			Version: "1.3.5",
+		},
+		Capabilities: Capabilities{
+			Streaming: true,
+			Tools:     true,
+		},
+	}
+	data, err := json.Marshal(p)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"protocolVersion":1`)
 
-		res := InitializeResult{
-			ProtocolVersion: ProtocolVersion,
-			AgentInfo: AgentInfo{
-				Name:    "antigravity",
-				Version: "2.0",
-				Vendor:  "google",
-			},
-			Capabilities: Capabilities{
-				Streaming: true,
-			},
-		}
-		data, err = json.Marshal(res)
-		require.NoError(t, err)
-		assert.Contains(t, string(data), `"vendor":"google"`)
-	})
+	res := InitializeResult{
+		ProtocolVersion: ProtocolVersion,
+		AgentInfo: AgentInfo{
+			Name:    "antigravity",
+			Version: "2.0",
+			Vendor:  "google",
+		},
+		Capabilities: Capabilities{
+			Streaming: true,
+		},
+	}
+	data, err = json.Marshal(res)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"vendor":"google"`)
+}
 
-	t.Run("session event", func(t *testing.T) {
-		ev := SessionEvent{
-			SessionID: "s-123",
-			Type:      EventTextDelta,
-			Text:      "Hello from Antigravity",
-		}
-		data, err := json.Marshal(ev)
-		require.NoError(t, err)
-		assert.Contains(t, string(data), `"text_delta"`)
+func TestSessionEventSerialization(t *testing.T) {
+	ev := SessionEvent{
+		SessionID: "s-123",
+		Type:      EventTextDelta,
+		Text:      "Hello from Antigravity",
+	}
+	data, err := json.Marshal(ev)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"text_delta"`)
 
-		var decoded SessionEvent
-		err = json.Unmarshal(data, &decoded)
-		require.NoError(t, err)
-		assert.Equal(t, EventTextDelta, decoded.Type)
-		assert.Equal(t, "Hello from Antigravity", decoded.Text)
-	})
+	var decoded SessionEvent
+	err = json.Unmarshal(data, &decoded)
+	require.NoError(t, err)
+	assert.Equal(t, EventTextDelta, decoded.Type)
+	assert.Equal(t, "Hello from Antigravity", decoded.Text)
+}
 
-	t.Run("prompt content serialization", func(t *testing.T) {
-		p := SessionPromptParams{
-			SessionID: "s-1",
-			Prompt:    TextContent("hello ACP"),
-		}
-		data, err := json.Marshal(p)
-		require.NoError(t, err)
-		assert.Contains(t, string(data), `"prompt":[{"type":"text","text":"hello ACP"}]`)
+func TestPromptContentSerialization(t *testing.T) {
+	p := SessionPromptParams{
+		SessionID: "s-1",
+		Prompt:    TextContent("hello ACP"),
+	}
+	data, err := json.Marshal(p)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"prompt":[{"type":"text","text":"hello ACP"}]`)
 
-		// Unmarshal from array format
-		var decoded SessionPromptParams
-		err = json.Unmarshal(data, &decoded)
-		require.NoError(t, err)
-		require.Len(t, decoded.Prompt, 1)
-		assert.Equal(t, "hello ACP", decoded.Prompt[0].Text)
+	// Unmarshal from array format
+	var decoded SessionPromptParams
+	err = json.Unmarshal(data, &decoded)
+	require.NoError(t, err)
+	require.Len(t, decoded.Prompt, 1)
+	assert.Equal(t, "hello ACP", decoded.Prompt[0].Text)
 
-		// Unmarshal from string format (backwards compatibility)
-		legacyJSON := []byte(`{"sessionId":"s-1","prompt":"hello legacy"}`)
-		var decodedLegacy SessionPromptParams
-		err = json.Unmarshal(legacyJSON, &decodedLegacy)
-		require.NoError(t, err)
-		require.Len(t, decodedLegacy.Prompt, 1)
-		assert.Equal(t, "hello legacy", decodedLegacy.Prompt[0].Text)
+	// Unmarshal from string format (backwards compatibility)
+	legacyJSON := []byte(`{"sessionId":"s-1","prompt":"hello legacy"}`)
+	var decodedLegacy SessionPromptParams
+	err = json.Unmarshal(legacyJSON, &decodedLegacy)
+	require.NoError(t, err)
+	require.Len(t, decodedLegacy.Prompt, 1)
+	assert.Equal(t, "hello legacy", decodedLegacy.Prompt[0].Text)
 
-		// Invalid prompt content format
-		var invalidContent PromptContent
-		err = json.Unmarshal([]byte(`12345`), &invalidContent)
-		assert.Error(t, err)
-	})
+	// Invalid prompt content format
+	var invalidContent PromptContent
+	err = json.Unmarshal([]byte(`12345`), &invalidContent)
+	assert.Error(t, err)
+}
 
-	t.Run("session new and set model", func(t *testing.T) {
-		newParams := SessionNewParams{
-			Cwd:                 "/test/dir",
-			DisableBuiltInTools: true,
-		}
-		data, err := json.Marshal(newParams)
-		require.NoError(t, err)
-		assert.Contains(t, string(data), `"cwd":"/test/dir"`)
-		assert.Contains(t, string(data), `"disableBuiltInTools":true`)
+func TestSessionNewAndSetModelSerialization(t *testing.T) {
+	newParams := SessionNewParams{
+		Cwd:                 "/test/dir",
+		DisableBuiltInTools: true,
+	}
+	data, err := json.Marshal(newParams)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"cwd":"/test/dir"`)
+	assert.Contains(t, string(data), `"disableBuiltInTools":true`)
 
-		setParams := SetModelParams{
-			SessionID: "sess-1",
-			ModelID:   "gemini-3.8-flash-high",
-		}
-		data, err = json.Marshal(setParams)
-		require.NoError(t, err)
-		assert.Contains(t, string(data), `"modelId":"gemini-3.8-flash-high"`)
-	})
+	setParams := SetModelParams{
+		SessionID: "sess-1",
+		ModelID:   "gemini-3.8-flash-high",
+	}
+	data, err = json.Marshal(setParams)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"modelId":"gemini-3.8-flash-high"`)
 }

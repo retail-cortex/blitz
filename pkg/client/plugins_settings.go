@@ -43,6 +43,31 @@ type InstalledPlugin struct {
 	Summary         []string
 	CLI             *api.PluginCLI
 	Problem         string
+	ConfigParams    []PluginConfigParam
+}
+
+// PluginConfigParam describes one dynamic configuration parameter for a plugin
+// together with its resolved effective and inherited JSON values.
+// Implements: SRV-09, PLG-55
+type PluginConfigParam struct {
+	Key                string
+	DisplayName        string
+	Description        string
+	Type               string
+	DefaultValueJSON   string
+	ListValues         []string
+	ValueJSON          string
+	InheritedValueJSON string
+	IsOverridden       bool
+}
+
+// PluginConfig is returned by Settings.GetPluginConfig and Settings.SetPluginConfig.
+// Implements: SRV-09, PLG-55
+type PluginConfig struct {
+	Name             string
+	Params           []PluginConfigParam
+	WorkspaceEnabled string
+	GlobalEnabled    bool
 }
 
 // PluginMarketplaceEntry describes one plugin offered by a marketplace index.
@@ -277,6 +302,72 @@ func (s *Settings) RemovePluginMarketplace(ctx context.Context, name string) err
 	return fromAPI(err)
 }
 
+// GetPluginConfig fetches dynamic configuration parameters, effective/inherited
+// values, and enable state for an installed plugin in global (workspace == "")
+// or workspace scope (ConfigService.GetPluginConfig).
+// Implements: SRV-09, PLG-55
+func (s *Settings) GetPluginConfig(ctx context.Context, name, workspace string) (*PluginConfig, error) {
+	res, err := s.c.GetPluginConfig(ctx, connect.NewRequest(&pb.GetPluginConfigRequest{
+		Name:      name,
+		Workspace: workspace,
+	}))
+	if err != nil {
+		return nil, fromAPI(err)
+	}
+	return &PluginConfig{
+		Name:             res.Msg.Name,
+		Params:           pluginConfigParamsFromProto(res.Msg.Params),
+		WorkspaceEnabled: res.Msg.WorkspaceEnabled,
+		GlobalEnabled:    res.Msg.GlobalEnabled,
+	}, nil
+}
+
+// SetPluginConfig updates dynamic configuration parameters and/or workspace
+// enable state for an installed plugin (ConfigService.SetPluginConfig).
+// Implements: SRV-09, PLG-55
+func (s *Settings) SetPluginConfig(ctx context.Context, name, workspace string, valuesJSON map[string]string, resetKeys []string, workspaceEnabled string) (*PluginConfig, error) {
+	res, err := s.c.SetPluginConfig(ctx, connect.NewRequest(&pb.SetPluginConfigRequest{
+		Name:             name,
+		Workspace:        workspace,
+		ValuesJson:       valuesJSON,
+		ResetKeys:        resetKeys,
+		WorkspaceEnabled: workspaceEnabled,
+	}))
+	if err != nil {
+		return nil, fromAPI(err)
+	}
+	return &PluginConfig{
+		Name:             res.Msg.Name,
+		Params:           pluginConfigParamsFromProto(res.Msg.Params),
+		WorkspaceEnabled: res.Msg.WorkspaceEnabled,
+		GlobalEnabled:    res.Msg.GlobalEnabled,
+	}, nil
+}
+
+func pluginConfigParamsFromProto(params []*pb.PluginConfigParam) []PluginConfigParam {
+	if len(params) == 0 {
+		return nil
+	}
+	out := make([]PluginConfigParam, 0, len(params))
+	for _, p := range params {
+		if p == nil {
+			continue
+		}
+		out = append(out, PluginConfigParam{
+			Key:                p.Key,
+			DisplayName:        p.DisplayName,
+			Description:        p.Description,
+			Type:               p.Type,
+			DefaultValueJSON:   p.DefaultValueJson,
+			ListValues:         p.ListValues,
+			ValueJSON:          p.ValueJson,
+			InheritedValueJSON: p.InheritedValueJson,
+			IsOverridden:       p.IsOverridden,
+		})
+	}
+	return out
+}
+
 func installedPluginFromProto(p *pb.InstalledPlugin) InstalledPlugin {
 	if p == nil {
 		return InstalledPlugin{}
@@ -310,6 +401,7 @@ func installedPluginFromProto(p *pb.InstalledPlugin) InstalledPlugin {
 		Summary:         p.Summary,
 		CLI:             pluginCLIFromProto(p.Cli),
 		Problem:         p.Problem,
+		ConfigParams:    pluginConfigParamsFromProto(p.ConfigParams),
 	}
 }
 

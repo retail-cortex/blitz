@@ -120,40 +120,9 @@ var adoptUserPath = shellpath.AdoptUserPath
 // few seconds and removes the socket. A service already answering on the
 // socket is an error wrapping socket.ErrRunning.
 func Run(ctx context.Context, o Options) error {
-	if o.Socket == "" {
-		o.Socket = socket.DefaultSocket()
-	}
-	// The sandbox keeps the model's commands off it (spec_007 SH-23a).
-	tools.GuardSocket(o.Socket)
-	if o.Network != nil {
-		if err := o.Network.check(); err != nil {
-			return err
-		}
-	}
-	cfg, err := config.Load(o.Config)
-	if err != nil {
-		return fmt.Errorf("failed to load configuration: %w", err)
-	}
-	remoteTracker := o.RemoteTracker
-	if remoteTracker == nil {
-		remoteTracker = remote.NewStatusTracker()
-	}
-	remoteMgr, err := configureRemote(ctx, cfg, &o, remoteTracker)
+	cfg, remoteTracker, remoteMgr, err := prepareRun(ctx, &o)
 	if err != nil {
 		return err
-	}
-	if o.Network != nil {
-		if err := o.Network.check(); err != nil {
-			return err
-		}
-	}
-	// Started by the tray, launchd or systemd, the service has the system's
-	// bare PATH: the terminal's is the one the user's tools and language
-	// servers are on.
-	if o.AdoptPath {
-		if n := adoptUserPath(); n > 0 {
-			slog.Info("PATH from the login shell", "added", n)
-		}
 	}
 	warn := func(msg string) { slog.Warn(msg) }
 	defer engine.StartObservability(ctx, cfg, o.Version, warn)()
@@ -169,36 +138,9 @@ func Run(ctx context.Context, o Options) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
-	// Each workspace gets its own configuration: a workspace owns and
-	// changes it.
 	// The front ends' use, counted once a day (spec_054_active_installs).
 	use := &activity.Recorder{Dir: config.ExpandHome("~/.blitz"), Version: o.Version, On: config.CountsUsage, CAFile: config.NetworkCAFile}
-	var s *server.Server
-	s = server.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
-		cfg, err := config.LoadWorkspace(o.Config, dir) // its own settings over the global ones
-		if err != nil {
-			return nil, err
-		}
-		cfg.Tools.WorkspaceDir = dir
-		// The organization's ID for it (EN-22), and read-only for a Viewer's clone (EN-60).
-		cfg.Tools.OrgWorkspace, cfg.Tools.ReadOnly = s.OrgWorkspaceFor(ctx, dir)
-		o.Run.apply(cfg)
-		w, err := engine.Open(ctx, cfg, engine.Options{
-			Streaming:          true,
-			Warn:               func(msg string) { slog.Warn(msg, "workspace", dir) },
-			Workers:            store,
-			TrustProject:       o.Run.TrustProject,
-			AppendSystemPrompt: o.Run.AppendSystemPrompt,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if merr := w.ModelErr(); merr != nil {
-			slog.Warn("model unavailable", "workspace", dir, "error", engine.ModelErrorSummary(merr, cfg))
-		}
-		slog.Info("workspace opened", "workspace", dir)
-		return w, nil
-	}, server.WithScheduler(server.SchedulerConfig{Store: store, Runs: runs, MaxConcurrent: cfg.Workers.Policy.MaxConcurrent}), server.WithVersion(o.Version), server.WithConfigDir(o.Config), server.WithCLIAddDirs(o.Run.AddDirs), server.WithLogDir(logDir(cfg)), server.WithShutdown(stop), server.WithUse(use), server.WithRemoteStatus(func() *pb.RemoteBridgeStatus { return BridgeStatusProto(remoteTracker.Snapshot()) }))
+	s := newServiceServer(o, cfg, store, runs, use, stop, remoteTracker)
 	defer s.Close()
 	go server.RetryPings(ctx, use, pingRetry)
 
@@ -217,31 +159,121 @@ func Run(ctx context.Context, o Options) error {
 	}
 	fmt.Fprintf(os.Stderr, "Blitz service listening on %s\n", o.Socket)
 	slog.Info("serve", "socket", o.Socket)
-	netDone := make(chan error, 1)
-	if n := o.Network; n != nil {
-		slog.Info("serve", "network", n.Listener.Addr().String())
-		go func() {
-			serve := server.ServeTLS
-			if n.Plain {
-				serve = func(ctx context.Context, l net.Listener, h http.Handler, _ *tls.Config, grace time.Duration) error {
-					return server.ServePlain(ctx, l, h, grace)
-				}
-			}
-			err := serve(ctx, n.Listener, n.handler(s.Handler()), n.TLS, grace)
-			if err != nil && ctx.Err() == nil {
-				stop() // the socket's service stops with it
-			}
-			netDone <- err
-		}()
-	} else {
-		netDone <- nil
-	}
+	netDone := startNetworkServer(ctx, stop, o.Network, s.Handler())
 	err = server.Serve(ctx, l, s.Handler(), grace)
 	stop()
 	if nerr := <-netDone; nerr != nil && !errors.Is(nerr, http.ErrServerClosed) {
 		return errors.Join(err, fmt.Errorf("network listener: %w", nerr))
 	}
 	return err
+}
+
+func prepareRun(ctx context.Context, o *Options) (*config.Config, *remote.StatusTracker, *remote.BridgeManager, error) {
+	if o.Socket == "" {
+		o.Socket = socket.DefaultSocket()
+	}
+	// The sandbox keeps the model's commands off it (spec_007 SH-23a).
+	tools.GuardSocket(o.Socket)
+	if o.Network != nil {
+		if err := o.Network.check(); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	cfg, err := config.Load(o.Config)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to load configuration: %w", err)
+	}
+	remoteTracker := o.RemoteTracker
+	if remoteTracker == nil {
+		remoteTracker = remote.NewStatusTracker()
+	}
+	remoteMgr, err := configureRemote(ctx, cfg, o, remoteTracker)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// Started by the tray, launchd or systemd, the service has the system's
+	// bare PATH: the terminal's is the one the user's tools and language
+	// servers are on.
+	if o.AdoptPath {
+		if n := adoptUserPath(); n > 0 {
+			slog.Info("PATH from the login shell", "added", n)
+		}
+	}
+	return cfg, remoteTracker, remoteMgr, nil
+}
+
+func newServiceServer(
+	o Options,
+	cfg *config.Config,
+	store *workers.Store,
+	runs *workers.RunLog,
+	use *activity.Recorder,
+	stop context.CancelFunc,
+	remoteTracker *remote.StatusTracker,
+) *server.Server {
+	// Each workspace gets its own configuration: a workspace owns and
+	// changes it.
+	var s *server.Server
+	opener := func(ctx context.Context, dir string) (*engine.Workspace, error) {
+		wcfg, err := config.LoadWorkspace(o.Config, dir) // its own settings over the global ones
+		if err != nil {
+			return nil, err
+		}
+		wcfg.Tools.WorkspaceDir = dir
+		// The organization's ID for it (EN-22), and read-only for a Viewer's clone (EN-60).
+		wcfg.Tools.OrgWorkspace, wcfg.Tools.ReadOnly = s.OrgWorkspaceFor(ctx, dir)
+		o.Run.apply(wcfg)
+		w, err := engine.Open(ctx, wcfg, engine.Options{
+			Streaming:          true,
+			Warn:               func(msg string) { slog.Warn(msg, "workspace", dir) },
+			Workers:            store,
+			TrustProject:       o.Run.TrustProject,
+			AppendSystemPrompt: o.Run.AppendSystemPrompt,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if merr := w.ModelErr(); merr != nil {
+			slog.Warn("model unavailable", "workspace", dir, "error", engine.ModelErrorSummary(merr, wcfg))
+		}
+		slog.Info("workspace opened", "workspace", dir)
+		return w, nil
+	}
+	s = server.New(
+		opener,
+		server.WithScheduler(server.SchedulerConfig{Store: store, Runs: runs, MaxConcurrent: cfg.Workers.Policy.MaxConcurrent}),
+		server.WithVersion(o.Version),
+		server.WithConfigDir(o.Config),
+		server.WithCLIAddDirs(o.Run.AddDirs),
+		server.WithLogDir(logDir(cfg)),
+		server.WithShutdown(stop),
+		server.WithUse(use),
+		server.WithRemoteStatus(func() *pb.RemoteBridgeStatus { return BridgeStatusProto(remoteTracker.Snapshot()) }),
+	)
+	return s
+}
+
+func startNetworkServer(ctx context.Context, stop context.CancelFunc, n *Network, handler http.Handler) <-chan error {
+	netDone := make(chan error, 1)
+	if n == nil {
+		netDone <- nil
+		return netDone
+	}
+	slog.Info("serve", "network", n.Listener.Addr().String())
+	go func() {
+		serve := server.ServeTLS
+		if n.Plain {
+			serve = func(ctx context.Context, l net.Listener, h http.Handler, _ *tls.Config, grace time.Duration) error {
+				return server.ServePlain(ctx, l, h, grace)
+			}
+		}
+		err := serve(ctx, n.Listener, n.handler(handler), n.TLS, grace)
+		if err != nil && ctx.Err() == nil {
+			stop() // the socket's service stops with it
+		}
+		netDone <- err
+	}()
+	return netDone
 }
 
 // pingRetry is how often the service sends the day's pings that failed

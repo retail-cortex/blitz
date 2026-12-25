@@ -85,7 +85,7 @@ func TestEvalsOverTheAPI(t *testing.T) {
 
 	_, err = w.DraftEvalCases(ctx, connect.NewRequest(&pb.DraftEvalCasesRequest{Workspace: dir, Agent: "nobody"}))
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	drafted, err := w.DraftEvalCases(ctx, connect.NewRequest(&pb.DraftEvalCasesRequest{Workspace: dir, Agent: "blitz", Existing: spec.Cases}))
+	drafted, err := w.DraftEvalCases(ctx, connect.NewRequest(&pb.DraftEvalCasesRequest{Workspace: dir, Agent: "conductor", Existing: spec.Cases}))
 	require.NoError(t, err)
 	assert.NotEmpty(t, drafted.Msg.Problem, "the mock model drafts nothing")
 

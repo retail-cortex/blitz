@@ -45,6 +45,62 @@ func readTerminal(t *testing.T, c pb.TerminalServiceClient, dir, id string, from
 	return b.String(), last
 }
 
+func assertTerminalErrorCases(t *testing.T, ctx context.Context, c pb.TerminalServiceClient, dir, closedID, activeID string) {
+	t.Helper()
+	for name, tc := range map[string]struct {
+		call   func() error
+		reason string
+	}{
+		"outside the workspace": {func() error {
+			_, err := c.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{Workspace: dir, Dir: "../elsewhere"}))
+			return err
+		}, "BAD_PATH"},
+		"a folder that isn't there": {func() error {
+			_, err := c.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{Workspace: dir, Dir: "missing"}))
+			return err
+		}, "BAD_PATH"},
+		"a file": {func() error {
+			_, err := c.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{Workspace: dir, Dir: "notes.md"}))
+			return err
+		}, "BAD_PATH"},
+		"closed": {func() error {
+			_, err := c.CloseTerminal(ctx, connect.NewRequest(&pb.CloseTerminalRequest{Workspace: dir, Id: closedID}))
+			return err
+		}, "UNKNOWN_TERMINAL"},
+		"write to none": {func() error {
+			_, err := c.WriteTerminal(ctx, connect.NewRequest(&pb.WriteTerminalRequest{Workspace: dir, Id: "term-x", Data: []byte("x")}))
+			return err
+		}, "UNKNOWN_TERMINAL"},
+		"resize none": {func() error {
+			_, err := c.ResizeTerminal(ctx, connect.NewRequest(&pb.ResizeTerminalRequest{Workspace: dir, Id: "term-x", Cols: 1, Rows: 1}))
+			return err
+		}, "UNKNOWN_TERMINAL"},
+		"too small": {func() error {
+			_, err := c.ResizeTerminal(ctx, connect.NewRequest(&pb.ResizeTerminalRequest{Workspace: dir, Id: activeID}))
+			return err
+		}, "INVALID_ARGUMENT"},
+		"too much at once": {func() error {
+			_, err := c.WriteTerminal(ctx, connect.NewRequest(&pb.WriteTerminalRequest{Workspace: dir, Id: activeID, Data: make([]byte, terminal.MaxWrite+1)}))
+			return err
+		}, "INVALID_ARGUMENT"},
+		"watch none": {func() error {
+			stream, err := c.WatchTerminal(ctx, connect.NewRequest(&pb.WatchTerminalRequest{Workspace: dir, Id: "term-x"}))
+			if err != nil {
+				return err
+			}
+			defer stream.Close()
+			for stream.Receive() {
+			}
+			return stream.Err()
+		}, "UNKNOWN_TERMINAL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, info := errorReason(t, tc.call())
+			assert.Equal(t, tc.reason, info.Reason)
+		})
+	}
+}
+
 func TestTerminalService(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no PTYs here yet (TRM-50)")
@@ -94,58 +150,7 @@ func TestTerminalService(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, other.Msg.Terminal.Dir, "the workspace itself")
 
-	for name, tc := range map[string]struct {
-		call   func() error
-		reason string
-	}{
-		"outside the workspace": {func() error {
-			_, err := c.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{Workspace: dir, Dir: "../elsewhere"}))
-			return err
-		}, "BAD_PATH"},
-		"a folder that isn't there": {func() error {
-			_, err := c.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{Workspace: dir, Dir: "missing"}))
-			return err
-		}, "BAD_PATH"},
-		"a file": {func() error {
-			_, err := c.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{Workspace: dir, Dir: "notes.md"}))
-			return err
-		}, "BAD_PATH"},
-		"closed": {func() error {
-			_, err := c.CloseTerminal(ctx, connect.NewRequest(&pb.CloseTerminalRequest{Workspace: dir, Id: term.Id}))
-			return err
-		}, "UNKNOWN_TERMINAL"},
-		"write to none": {func() error {
-			_, err := c.WriteTerminal(ctx, connect.NewRequest(&pb.WriteTerminalRequest{Workspace: dir, Id: "term-x", Data: []byte("x")}))
-			return err
-		}, "UNKNOWN_TERMINAL"},
-		"resize none": {func() error {
-			_, err := c.ResizeTerminal(ctx, connect.NewRequest(&pb.ResizeTerminalRequest{Workspace: dir, Id: "term-x", Cols: 1, Rows: 1}))
-			return err
-		}, "UNKNOWN_TERMINAL"},
-		"too small": {func() error {
-			_, err := c.ResizeTerminal(ctx, connect.NewRequest(&pb.ResizeTerminalRequest{Workspace: dir, Id: other.Msg.Terminal.Id}))
-			return err
-		}, "INVALID_ARGUMENT"},
-		"too much at once": {func() error {
-			_, err := c.WriteTerminal(ctx, connect.NewRequest(&pb.WriteTerminalRequest{Workspace: dir, Id: other.Msg.Terminal.Id, Data: make([]byte, terminal.MaxWrite+1)}))
-			return err
-		}, "INVALID_ARGUMENT"},
-		"watch none": {func() error {
-			stream, err := c.WatchTerminal(ctx, connect.NewRequest(&pb.WatchTerminalRequest{Workspace: dir, Id: "term-x"}))
-			if err != nil {
-				return err
-			}
-			defer stream.Close()
-			for stream.Receive() {
-			}
-			return stream.Err()
-		}, "UNKNOWN_TERMINAL"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, info := errorReason(t, tc.call())
-			assert.Equal(t, tc.reason, info.Reason)
-		})
-	}
+	assertTerminalErrorCases(t, ctx, c, dir, term.Id, other.Msg.Terminal.Id)
 
 	// A window that goes away leaves the terminal running.
 	wctx, cancel := context.WithCancel(ctx)

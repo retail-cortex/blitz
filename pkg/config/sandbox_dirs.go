@@ -120,21 +120,10 @@ func canonicalBestEffort(p string) string {
 // it is an existing directory permitted under mode without exposing broad OS
 // roots, credential stores, or Blitz internals.
 func ValidateExternalDir(prefixDir, workspace, rawPath string, mode ExternalDirMode) (string, error) {
-	if mode != ModeReadOnly && mode != ModeReadWrite {
-		return "", fmt.Errorf("%w: unsupported mode %q", ErrInvalidExternalDir, mode)
-	}
-	trimmed := strings.TrimSpace(rawPath)
-	if trimmed == "" {
-		return "", fmt.Errorf("%w: path is empty", ErrInvalidExternalDir)
-	}
-	if strings.TrimSpace(workspace) == "" || !filepath.IsAbs(ExpandHome(workspace)) {
-		return "", fmt.Errorf("%w: workspace path must be absolute", ErrInvalidExternalDir)
-	}
-	wsCanonical, err := canonicalExistingDir(workspace)
+	wsCanonical, trimmed, err := validateExternalInputs(workspace, rawPath, mode)
 	if err != nil {
-		return "", fmt.Errorf("%w: workspace: %v", ErrInvalidExternalDir, err)
+		return "", err
 	}
-
 	expanded := ExpandHome(trimmed)
 	if !filepath.IsAbs(expanded) {
 		expanded = filepath.Join(wsCanonical, expanded)
@@ -143,20 +132,44 @@ func ValidateExternalDir(prefixDir, workspace, rawPath string, mode ExternalDirM
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrInvalidExternalDir, err)
 	}
-
 	if reason, blocked := blockedExternalReason(prefixDir, canonical); blocked {
 		return "", fmt.Errorf("%w: %s", ErrBlockedExternalDir, reason)
 	}
-	if sameSandboxPath(canonical, wsCanonical) {
-		return "", fmt.Errorf("%w: %q is already the primary workspace root", ErrInvalidExternalDir, rawPath)
-	}
-	if withinSandboxPath(wsCanonical, canonical) && mode == ModeReadWrite {
-		return "", fmt.Errorf("%w: %q is already writable inside the workspace", ErrInvalidExternalDir, rawPath)
-	}
-	if withinSandboxPath(canonical, wsCanonical) && mode == ModeReadOnly {
-		return "", fmt.Errorf("%w: %q is a parent of the workspace and cannot be added read-only", ErrInvalidExternalDir, rawPath)
+	if err := checkWorkspaceOverlap(rawPath, canonical, wsCanonical, mode); err != nil {
+		return "", err
 	}
 	return canonical, nil
+}
+
+func validateExternalInputs(workspace, rawPath string, mode ExternalDirMode) (wsCanonical, trimmed string, err error) {
+	if mode != ModeReadOnly && mode != ModeReadWrite {
+		return "", "", fmt.Errorf("%w: unsupported mode %q", ErrInvalidExternalDir, mode)
+	}
+	trimmed = strings.TrimSpace(rawPath)
+	if trimmed == "" {
+		return "", "", fmt.Errorf("%w: path is empty", ErrInvalidExternalDir)
+	}
+	if strings.TrimSpace(workspace) == "" || !filepath.IsAbs(ExpandHome(workspace)) {
+		return "", "", fmt.Errorf("%w: workspace path must be absolute", ErrInvalidExternalDir)
+	}
+	wsCanonical, err = canonicalExistingDir(workspace)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: workspace: %v", ErrInvalidExternalDir, err)
+	}
+	return wsCanonical, trimmed, nil
+}
+
+func checkWorkspaceOverlap(rawPath, canonical, wsCanonical string, mode ExternalDirMode) error {
+	if sameSandboxPath(canonical, wsCanonical) {
+		return fmt.Errorf("%w: %q is already the primary workspace root", ErrInvalidExternalDir, rawPath)
+	}
+	if withinSandboxPath(wsCanonical, canonical) && mode == ModeReadWrite {
+		return fmt.Errorf("%w: %q is already writable inside the workspace", ErrInvalidExternalDir, rawPath)
+	}
+	if withinSandboxPath(canonical, wsCanonical) && mode == ModeReadOnly {
+		return fmt.Errorf("%w: %q is a parent of the workspace and cannot be added read-only", ErrInvalidExternalDir, rawPath)
+	}
+	return nil
 }
 
 func canonicalExistingDir(raw string) (string, error) {
@@ -182,29 +195,43 @@ func blockedExternalReason(prefixDir, canonical string) (string, bool) {
 	if filepath.Dir(canonical) == canonical {
 		return fmt.Sprintf("filesystem root %q cannot be added", canonical), true
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		homeClean := filepath.Clean(home)
-		homeReal := canonicalBestEffort(home)
-		for _, h := range uniqueStrings(homeClean, homeReal) {
-			if sameSandboxPath(canonical, h) || withinSandboxPath(canonical, h) {
-				return fmt.Sprintf("home directory %q is too broad", canonical), true
-			}
+	if reason, ok := blockedHomeReason(canonical); ok {
+		return reason, true
+	}
+	if reason, ok := blockedSystemReason(canonical); ok {
+		return reason, true
+	}
+	return blockedBlitzReason(prefixDir, canonical)
+}
+
+func blockedHomeReason(canonical string) (string, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", false
+	}
+	homes := uniqueStrings(filepath.Clean(home), canonicalBestEffort(home))
+	for _, h := range homes {
+		if sameSandboxPath(canonical, h) || withinSandboxPath(canonical, h) {
+			return fmt.Sprintf("home directory %q is too broad", canonical), true
 		}
-		for _, sub := range []string{".ssh", ".gnupg", ".aws", filepath.Join(".config", "gcloud"), ".azure", ".kube", ".docker", ".blitz"} {
-			for _, h := range uniqueStrings(homeClean, homeReal) {
-				target := filepath.Join(h, sub)
-				if matchesBlockedTarget(canonical, target) {
-					return fmt.Sprintf("sensitive directory %q cannot be added", target), true
-				}
+	}
+	sensitive := []string{".ssh", ".gnupg", ".aws", filepath.Join(".config", "gcloud"), ".azure", ".kube", ".docker", ".blitz"}
+	for _, sub := range sensitive {
+		for _, h := range homes {
+			target := filepath.Join(h, sub)
+			if matchesBlockedTarget(canonical, target) {
+				return fmt.Sprintf("sensitive directory %q cannot be added", target), true
 			}
 		}
 	}
+	return "", false
+}
 
-	for _, exactOnly := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/var", "/Users", "/home", "/private"} {
-		for _, root := range expandedTargets(exactOnly) {
-			if sameSandboxPath(canonical, root) {
-				return fmt.Sprintf("system directory %q cannot be added", exactOnly), true
-			}
+func blockedSystemReason(canonical string) (string, bool) {
+	exactBlocked := []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/var", "/Users", "/home", "/private"}
+	for _, exactOnly := range exactBlocked {
+		if matchesExpanded(exactOnly, func(root string) bool { return sameSandboxPath(canonical, root) }) {
+			return fmt.Sprintf("system directory %q cannot be added", exactOnly), true
 		}
 	}
 	treeBlocked := []string{"/etc", "/proc", "/sys", "/dev", "/System", "/Library", `C:\Windows`, `C:\Users`, `C:\ProgramData`}
@@ -212,39 +239,36 @@ func blockedExternalReason(prefixDir, canonical string) (string, bool) {
 		treeBlocked = append(treeBlocked, sysRoot)
 	}
 	for _, blocked := range uniqueStrings(treeBlocked...) {
-		for _, root := range expandedTargets(blocked) {
-			if withinSandboxPath(root, canonical) {
-				return fmt.Sprintf("system directory %q cannot be added", blocked), true
-			}
+		if matchesExpanded(blocked, func(root string) bool { return withinSandboxPath(root, canonical) }) {
+			return fmt.Sprintf("system directory %q cannot be added", blocked), true
 		}
 	}
+	return "", false
+}
 
+func blockedBlitzReason(prefixDir, canonical string) (string, bool) {
+	matchBlocked := func(root string) bool { return matchesBlockedTarget(canonical, root) }
+	var runtimeDirs []string
 	if cfgDir := ConfigDir(prefixDir); cfgDir != "" {
-		for _, root := range expandedTargets(cfgDir) {
-			if matchesBlockedTarget(canonical, root) {
-				return fmt.Sprintf("blitz config directory %q cannot be added", cfgDir), true
-			}
+		if matchesExpanded(cfgDir, matchBlocked) {
+			return fmt.Sprintf("blitz config directory %q cannot be added", cfgDir), true
 		}
-		for _, root := range expandedTargets(filepath.Join(cfgDir, "run")) {
-			if matchesBlockedTarget(canonical, root) {
-				return "blitz runtime directory cannot be added", true
-			}
-		}
+		runtimeDirs = append(runtimeDirs, filepath.Join(cfgDir, "run"))
 	}
 	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
-		for _, root := range expandedTargets(filepath.Join(xdg, "blitz")) {
-			if matchesBlockedTarget(canonical, root) {
-				return "blitz runtime directory cannot be added", true
-			}
-		}
+		runtimeDirs = append(runtimeDirs, filepath.Join(xdg, "blitz"))
 	}
-	tmpRun := filepath.Join(os.TempDir(), fmt.Sprintf("blitz-%d", os.Getuid()))
-	for _, root := range expandedTargets(tmpRun) {
-		if matchesBlockedTarget(canonical, root) {
+	runtimeDirs = append(runtimeDirs, filepath.Join(os.TempDir(), fmt.Sprintf("blitz-%d", os.Getuid())))
+	for _, dir := range runtimeDirs {
+		if matchesExpanded(dir, matchBlocked) {
 			return "blitz runtime directory cannot be added", true
 		}
 	}
 	return "", false
+}
+
+func matchesExpanded(raw string, pred func(root string) bool) bool {
+	return slices.ContainsFunc(expandedTargets(raw), pred)
 }
 
 func matchesBlockedTarget(canonical, target string) bool {
@@ -284,10 +308,7 @@ func withinSandboxPath(parent, child string) bool {
 		return true
 	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		lp := strings.ToLower(cp)
-		lc := strings.ToLower(cc)
-		rel, err := filepath.Rel(lp, lc)
-		return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
+		cp, cc = strings.ToLower(cp), strings.ToLower(cc)
 	}
 	rel, err := filepath.Rel(cp, cc)
 	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
@@ -358,18 +379,8 @@ func EffectiveExternalDirs(prefixDir, workspace string) ([]ExternalDirEntry, err
 			return nil, err
 		}
 	}
-	globalKeys := map[string]bool{}
-	wsKeys := map[string]bool{}
-	for _, p := range append(slices.Clone(gAllowed), gRO...) {
-		if k := CanonicalSandboxKey(workspace, p); k != "" {
-			globalKeys[k] = true
-		}
-	}
-	for _, p := range append(slices.Clone(wAllowed), wRO...) {
-		if k := CanonicalSandboxKey(workspace, p); k != "" {
-			wsKeys[k] = true
-		}
-	}
+	globalKeys := sandboxKeySet(workspace, gAllowed, gRO)
+	wsKeys := sandboxKeySet(workspace, wAllowed, wRO)
 
 	mergedAllowed, mergedRO := MergeSandboxPaths(workspace, gAllowed, gRO, wAllowed, wRO)
 	var out []ExternalDirEntry

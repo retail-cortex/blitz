@@ -7,6 +7,7 @@ import type { MutableRefObject } from "react";
 import {
   mdiArrowCollapseUp,
   mdiAt,
+  mdiAutoFix,
   mdiBrushVariant,
   mdiConsole,
   mdiContentCopy,
@@ -14,6 +15,10 @@ import {
   mdiContentDuplicate,
   mdiContentPaste,
   mdiDeleteOutline,
+  mdiDockBottom,
+  mdiDockLeft,
+  mdiDockRight,
+  mdiDockTop,
   mdiFilePlusOutline,
   mdiFolderOpenOutline,
   mdiFolderPlusOutline,
@@ -31,12 +36,13 @@ import {
 import type { MenuEntry } from "@blitz/webui";
 import { canCall, openURL, revealPath, servePage } from "../desktop";
 import { message } from "../errors";
-import { addToContext, openWeb, searchWorkspace, showHistory, showView } from "../events";
+import { addToContext, openSiftConfig, openWeb, searchWorkspace, showHistory, showView } from "../events";
 import { GitAction, type FileEntry } from "../gen/blitz/v1/file_pb";
 import { t, tn } from "../i18n";
 import { includeAll } from "../includeAll";
 import type { Prefs } from "../prefs";
 import { gitActions, gitKeys } from "./gitMenu";
+import type { SplitDirection } from "./editorGroups";
 import { fileIcon } from "./icons";
 import { isAbsPath, isMountedExternalRoot, sameRoot, type ExternalRootInfo } from "./roots";
 import { findEntry, gitIcons, type Naming } from "./shelfTypes";
@@ -68,6 +74,8 @@ export interface ShelfMenuContext {
   setDiscarding: (entry: FileEntry | null) => void;
   runGit: (entry: FileEntry, action: GitAction) => Promise<void>;
   onOpen: (path: string) => void;
+  /** Opens a file directly into a new split Content group (Implements: DESK-14). */
+  onOpenTo?: (path: string, direction: SplitDirection) => void;
   onChanged: () => void;
   onCommit?: () => void;
   onTerminal?: (folder: string) => void;
@@ -106,6 +114,7 @@ export function buildShelfMenuItems(e: FileEntry | null, ctx: ShelfMenuContext):
     setDiscarding,
     runGit,
     onOpen,
+    onOpenTo,
     onChanged,
     onCommit,
     onTerminal,
@@ -163,6 +172,12 @@ export function buildShelfMenuItems(e: FileEntry | null, ctx: ShelfMenuContext):
       items.push(
         { label: tn("desktop.files.add_n_to_context", shared.length), icon: mdiAt, onSelect: () => contextPaths(shared).forEach((path) => addToContext({ dir, path })) },
       );
+      const siftPaths = shared
+        .filter((p) => !isAbsPath(p))
+        .map((p) => (isFolder(findEntry(treeRef.current, p, externalRoots) ?? { kind: 0 }) ? `${p}/**` : p));
+      if (advanced && siftPaths.length > 0) {
+        items.push({ label: t("desktop.sift.improve_with_sift"), icon: mdiAutoFix, onSelect: () => openSiftConfig({ dir, target: "code", mode: "code", allowPaths: siftPaths }) });
+      }
     }
     const clipEntries = clipItems(paths, null);
     if (clipEntries.length > 0) {
@@ -188,7 +203,17 @@ export function buildShelfMenuItems(e: FileEntry | null, ctx: ShelfMenuContext):
   const entryLocked = entryRO || Boolean(e && isPathLocked(e.path));
   const folderRO = Boolean(readOnly) || isPathReadOnly(folder);
   const items: MenuEntry[] = [];
-  if (e && !isFolder(e)) items.push({ label: t("desktop.files.open"), icon: fileIcon(e.name), onSelect: () => onOpen(e.path) });
+  if (e && !isFolder(e)) {
+    items.push({ label: t("desktop.files.open"), icon: fileIcon(e.name), onSelect: () => onOpen(e.path) });
+    if (onOpenTo) {
+      items.push(
+        { label: t("desktop.files.open_to_right"), icon: mdiDockRight, onSelect: () => onOpenTo(e.path, "right") },
+        { label: t("desktop.files.open_to_left"), icon: mdiDockLeft, onSelect: () => onOpenTo(e.path, "left") },
+        { label: t("desktop.files.open_to_bottom"), icon: mdiDockBottom, onSelect: () => onOpenTo(e.path, "bottom") },
+        { label: t("desktop.files.open_to_top"), icon: mdiDockTop, onSelect: () => onOpenTo(e.path, "top") },
+      );
+    }
+  }
   // A page also opens in a browser, where its scripts run (the preview runs none; EL-102).
   if (e && !isFolder(e) && !isExternal && /\.html?$/i.test(e.name) && canCall("ServePage")) {
     const served = (then: (url: string) => unknown) => () =>
@@ -225,6 +250,13 @@ export function buildShelfMenuItems(e: FileEntry | null, ctx: ShelfMenuContext):
       { label: t(isFolder(e) ? "desktop.files.add_folder_to_context" : "desktop.files.add_file_to_context"), icon: mdiAt, onSelect: () => addToContext({ dir, path }) },
       { label: t(isFolder(e) ? "desktop.files.new_chat_about_folder" : "desktop.files.new_chat_about"), icon: mdiMessagePlusOutline, onSelect: () => addToContext({ dir, path, fresh: true }) },
     );
+    if (advanced && !isExternal) {
+      items.push({
+        label: t("desktop.sift.improve_with_sift"),
+        icon: mdiAutoFix,
+        onSelect: () => openSiftConfig({ dir, target: "code", mode: "code", allowPaths: [isFolder(e) ? `${e.path}/**` : e.path] }),
+      });
+    }
   }
   // A terminal in the folder, or the file's folder (TRM-31).
   if (onTerminal) items.push({ label: t("desktop.terminal.open_here"), icon: mdiConsole, onSelect: () => onTerminal(folder) });

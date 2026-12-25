@@ -67,6 +67,27 @@ func MergeOf(s string) (string, error) {
 	return "", fmt.Errorf("merge %q: use \"main\" or \"never\"", s)
 }
 
+func catchUpOf(s string) (string, error) {
+	switch s {
+	case "", "none":
+		return "none", nil
+	case "once":
+		return "once", nil
+	}
+	return "", fmt.Errorf("catch_up %q: use \"none\" or \"once\"", s)
+}
+
+func parseTimeout(raw string) (time.Duration, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("limits.timeout %q isn't a duration like 20m", raw)
+	}
+	return d, nil
+}
+
 // Parse reads a WORKER.md's frontmatter, ignoring what it doesn't need,
 // and checks what it reads: a schedule it can't understand, an unknown
 // place to run, catch-up or timeout is an error.
@@ -89,25 +110,18 @@ func Parse(data []byte) (Spec, error) {
 	if err := yaml.Unmarshal(fm, &f); err != nil && !errors.Is(err, io.EOF) {
 		return Spec{}, err
 	}
-	s := Spec{Description: strings.TrimSpace(f.Description), Schedule: strings.TrimSpace(f.Schedule), Timezone: f.Timezone,
-		RunsOn: f.RunsOn, CatchUp: f.CatchUp}
+	s := Spec{Description: strings.TrimSpace(f.Description), Schedule: strings.TrimSpace(f.Schedule), Timezone: f.Timezone}
 	if s.RunsOn, err = RunsOn(f.RunsOn); err != nil {
 		return s, err
 	}
 	if s.Merge, err = MergeOf(f.Merge); err != nil {
 		return s, err
 	}
-	switch s.CatchUp {
-	case "":
-		s.CatchUp = "none"
-	case "none", "once":
-	default:
-		return s, fmt.Errorf("catch_up %q: use \"none\" or \"once\"", s.CatchUp)
+	if s.CatchUp, err = catchUpOf(f.CatchUp); err != nil {
+		return s, err
 	}
-	if f.Limits.Timeout != "" {
-		if s.Timeout, err = time.ParseDuration(f.Limits.Timeout); err != nil || s.Timeout <= 0 {
-			return s, fmt.Errorf("limits.timeout %q isn't a duration like 20m", f.Limits.Timeout)
-		}
+	if s.Timeout, err = parseTimeout(f.Limits.Timeout); err != nil {
+		return s, err
 	}
 	if s.Schedule != "" {
 		if _, err := ParseSchedule(s.Schedule, s.Timezone); err != nil {

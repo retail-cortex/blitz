@@ -582,6 +582,30 @@ func (w *Workspace) ApplySelfImproveNode(ctx context.Context, runID string, node
 	}, nil
 }
 
+// DeleteSelfImproveRun cleans up any git worktrees and candidate branches
+// associated with runID and removes its persisted checkpoint directory. It
+// returns os.ErrNotExist when the run does not exist and sift.ErrInvalidRunID
+// when runID is empty or unsafe.
+func (w *Workspace) DeleteSelfImproveRun(ctx context.Context, runID string) error {
+	if err := sift.ValidateRunID(runID); err != nil {
+		return err
+	}
+	runDir := filepath.Join(w.siftCheckpointDir(), runID)
+	info, err := os.Lstat(runDir)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("%w %q: not a checkpoint directory", sift.ErrInvalidRunID, runID)
+	}
+	cp, err := sift.LoadCheckpoint(w.siftCheckpointDir(), runID)
+	if err != nil {
+		cp = sift.Checkpoint{}
+	}
+	w.siftCleanupRun(ctx, runID, cp.Nodes)
+	return sift.DeleteCheckpoint(w.StorageDir(), w.storeID(), runID)
+}
+
 func (w *Workspace) findSiftNode(runID string, nodeID int) (sift.Checkpoint, sift.Node, error) {
 	if runID == "" {
 		cps, err := sift.ListCheckpoints(w.siftCheckpointDir())

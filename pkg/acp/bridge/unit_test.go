@@ -307,10 +307,9 @@ func TestStopReasonPlanAndUsageMapping(t *testing.T) {
 	assert.Equal(t, int64(10), *acpU.ThoughtTokens)
 }
 
-// TestElicitationPermissionAndErrorMapping covers elicitation schemas/answers,
-// permission request building, error code mapping, and blob image prompt input
-// (Implements: ACP-04, ACP-06, ACP-07).
-func TestElicitationPermissionAndErrorMapping(t *testing.T) {
+// TestElicitationRequestAndAnswers covers elicitation schemas and answer
+// extraction (Implements: ACP-06).
+func TestElicitationRequestAndAnswers(t *testing.T) {
 	req1 := buildElicitationRequest("s1", QuestionEvent{
 		Question: "Pick stack",
 		Choices:  []QuestionChoice{{Label: "Go", Summary: "Fast compiled"}},
@@ -349,7 +348,11 @@ func TestElicitationPermissionAndErrorMapping(t *testing.T) {
 			assert.Equal(t, tc.want, extractElicitationAnswer(tc.resp))
 		})
 	}
+}
 
+// TestPermissionErrorAndBlobMapping covers permission request building, error
+// code mapping, and blob image prompt input (Implements: ACP-04, ACP-06, ACP-07).
+func TestPermissionErrorAndBlobMapping(t *testing.T) {
 	permReq := buildPermissionRequest("s1", "/repo", ApprovalEvent{
 		RequestID: "req-1", Tool: "replace_in_file", ToolCallID: "tc-1",
 		Kind: pb.ActionKind_ACTION_KIND_WRITE, Detail: "edit a.go", Diff: "-old\n+new",
@@ -505,9 +508,9 @@ func TestAuthCapabilityAndReadiness(t *testing.T) {
 	}
 }
 
-// TestCheckAuthAndEnterpriseSignIn covers CheckAuth fail-open, workspace scope,
-// and EnterpriseSignIn streaming paths (Implements: ACP-02).
-func TestCheckAuthAndEnterpriseSignIn(t *testing.T) {
+// TestCheckAuthAndEnterpriseState covers CheckAuth fail-open, workspace scope,
+// and non-streaming enterprise state checks (Implements: ACP-02).
+func TestCheckAuthAndEnterpriseState(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
@@ -555,8 +558,14 @@ func TestCheckAuthAndEnterpriseSignIn(t *testing.T) {
 
 	entCfg.enterpriseErr = errors.New("enterprise rpc fail")
 	assert.Error(t, entCore.AuthenticateEnterprise(ctx))
+}
 
-	// Exercise AuthenticateEnterprise over a real Connect streaming handler.
+// TestAuthenticateEnterpriseStream exercises AuthenticateEnterprise over a real
+// Connect streaming handler (Implements: ACP-02).
+func TestAuthenticateEnterpriseStream(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
 	streamCases := []struct {
 		name      string
 		signInFn  func(context.Context, *connect.Request[pb.EnterpriseSignInRequest], *connect.ServerStream[pb.EnterpriseSignInResponse]) error

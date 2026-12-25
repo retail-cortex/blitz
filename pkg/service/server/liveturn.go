@@ -161,6 +161,39 @@ func (t *liveTurn) watch(ctx context.Context, b *broker, after uint64, send func
 	}
 }
 
+// findLiveTurn looks up m.TurnId in w. Caller holds s.turns.mu.
+func (s *Server) findLiveTurn(dir string, m *pb.RunTurnRequest) (*liveTurn, error) {
+	t, ok := s.turns.byID[m.TurnId]
+	switch {
+	case ok && t.workspace == dir:
+		return t, nil
+	case ok, m.Turn == nil, m.AfterSeq > 0:
+		return nil, apiError(connect.CodeNotFound, "UNKNOWN_TURN", fmt.Errorf("%w: %q", errUnknownTurn, m.TurnId), "turn_id", m.TurnId)
+	}
+	return nil, nil
+}
+
+func liveTurnThreadSpec(w *workspace, m *pb.RunTurnRequest, prompt string, cancel context.CancelCauseFunc) threadProcSpec {
+	sid, title, wt, prNum := sessionMeta(w, m.SessionId)
+	kind := threadKindLive
+	if strings.HasPrefix(m.TurnId, "prwatch-") {
+		kind = threadKindPRWatch
+		if prNum == 0 {
+			prNum = parsePRNumber(prompt)
+		}
+	}
+	return threadProcSpec{
+		workspace: w.Dir(),
+		sessionID: sid,
+		prompt:    prompt,
+		title:     title,
+		worktree:  wt,
+		prNumber:  prNum,
+		kind:      kind,
+		cancel:    func() { cancel(errTurnStopped) },
+	}
+}
+
 // liveTurn finds the turn a RunTurn names in w, or starts it: started
 // only by a request that has seen none of it (after_seq 0) and says what
 // to run. ctx's values go with the turn; its end doesn't.
@@ -168,18 +201,8 @@ func (s *Server) liveTurn(ctx context.Context, w *workspace, m *pb.RunTurnReques
 	if !turnIDs.MatchString(m.TurnId) {
 		return nil, apiError(connect.CodeInvalidArgument, "INVALID_TURN", errors.New("turn_id takes letters, digits, - and _, up to 64"))
 	}
-	find := func() (*liveTurn, error) {
-		t, ok := s.turns.byID[m.TurnId]
-		switch {
-		case ok && t.workspace == w.Dir():
-			return t, nil
-		case ok, m.Turn == nil, m.AfterSeq > 0:
-			return nil, apiError(connect.CodeNotFound, "UNKNOWN_TURN", fmt.Errorf("%w: %q", errUnknownTurn, m.TurnId), "turn_id", m.TurnId)
-		}
-		return nil, nil
-	}
 	s.turns.mu.Lock()
-	t, err := find()
+	t, err := s.findLiveTurn(w.Dir(), m)
 	s.turns.mu.Unlock()
 	if t != nil || err != nil {
 		return t, err
@@ -187,14 +210,6 @@ func (s *Server) liveTurn(ctx context.Context, w *workspace, m *pb.RunTurnReques
 	turn, err := s.turn(w, m.Workspace, m.Turn)
 	if err != nil {
 		return nil, err
-	}
-	sid, title, wt, prNum := sessionMeta(w, m.SessionId)
-	kind := threadKindLive
-	if strings.HasPrefix(m.TurnId, "prwatch-") {
-		kind = threadKindPRWatch
-		if prNum == 0 {
-			prNum = parsePRNumber(turn.Text)
-		}
 	}
 
 	// Checked and added in one step, as a background run is: Close's
@@ -206,79 +221,87 @@ func (s *Server) liveTurn(ctx context.Context, w *workspace, m *pb.RunTurnReques
 	}
 	s.turns.mu.Lock()
 	defer s.turns.mu.Unlock()
-	if t, err := find(); t != nil || err != nil {
+	if t, err := s.findLiveTurn(w.Dir(), m); t != nil || err != nil {
 		return t, err // the same request, sent twice at once
 	}
 	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
-	tp := s.threads.start(threadProcSpec{
-		workspace: w.Dir(),
-		sessionID: sid,
-		prompt:    turn.Text,
-		title:     title,
-		worktree:  wt,
-		prNumber:  prNum,
-		kind:      kind,
-		cancel:    func() { cancel(errTurnStopped) },
-	})
+	tp := s.threads.start(liveTurnThreadSpec(w, m, turn.Text, cancel))
 	t = &liveTurn{id: m.TurnId, workspace: w.Dir(), cancel: cancel, done: make(chan struct{}), notify: map[chan struct{}]struct{}{}, proc: tp}
 	if s.turns.byID == nil {
 		s.turns.byID = map[string]*liveTurn{}
 	}
 	s.turns.byID[t.id] = t
 	s.notifyProcWatchers()
-	s.turns.wg.Go("live-turn:"+t.id, func() {
-		var res api.TurnResult
-		var runErr error
-		completed := false
-		defer func() {
-			cancel(nil) // its context's done with
-			if !completed {
-				runErr = errors.New("turn failed unexpectedly")
-			}
-			status := "done"
-			if runCtx.Err() != nil {
-				status = "stopped"
-			} else if runErr != nil {
-				status = "failed"
-			}
-			t.mu.Lock()
-			t.ended = true
-			if t.lease != nil {
-				t.lease.Stop()
-				t.lease = nil
-			}
-			t.mu.Unlock()
-			t.add(&pb.TurnEvent{Kind: &pb.TurnEvent_Finished{Finished: &pb.TurnFinished{
-				Output: res.Output, Before: usageMsg(res.Before), After: usageMsg(res.After), Leftover: res.Leftover, Error: errorInfo(runErr),
-			}}})
-			if s.threads.finish(tp, status, runErr) {
-				s.notifyProcWatchers()
-			}
-			close(t.done)
-			s.turns.mu.Lock()
-			if !s.turns.stopped && s.turns.byID[t.id] == t {
-				t.cleanup = time.AfterFunc(keptTurnEnd, func() {
-					s.turns.mu.Lock()
-					defer s.turns.mu.Unlock()
-					if s.turns.byID[t.id] == t {
-						delete(s.turns.byID, t.id)
-					}
-				})
-			}
-			s.turns.mu.Unlock()
-		}()
-		sinkCtx := withSink(runCtx, func(ev *pb.TurnEvent) {
-			// Auto-wake a snoozed session when a live turn raises a pending approval or question (Implements: DESK-10, SES-62).
-			if requestID(ev) != "" {
-				w.WakeSnoozedSession(m.SessionId)
-			}
-			t.add(ev)
-		})
-		turn.OnAccepted = func() { t.add(&pb.TurnEvent{Kind: &pb.TurnEvent_Accepted{Accepted: &pb.Accepted{}}}) }
-		res, runErr = w.Run(sinkCtx, m.SessionId, turn, func(e api.Event) { t.add(eventMsg(e)) })
-		completed = true
-	})
+	s.turns.wg.Go("live-turn:"+t.id, func() { s.runLiveTurn(runCtx, cancel, w, m.SessionId, turn, t, tp) })
 	return t, nil
+}
+
+func (s *Server) runLiveTurn(
+	runCtx context.Context, cancel context.CancelCauseFunc, w *workspace, sessionID string,
+	turn api.Turn, t *liveTurn, tp *threadProc,
+) {
+	var res api.TurnResult
+	var runErr error
+	completed := false
+	defer func() {
+		s.finishLiveTurn(runCtx, cancel, t, tp, res, runErr, completed)
+	}()
+	sinkCtx := withSink(runCtx, func(ev *pb.TurnEvent) {
+		// Auto-wake a snoozed session when a live turn raises a pending approval or question (Implements: DESK-10, SES-62).
+		if requestID(ev) != "" {
+			w.WakeSnoozedSession(sessionID)
+		}
+		t.add(ev)
+	})
+	turn.OnAccepted = func() { t.add(&pb.TurnEvent{Kind: &pb.TurnEvent_Accepted{Accepted: &pb.Accepted{}}}) }
+	res, runErr = w.Run(sinkCtx, sessionID, turn, func(e api.Event) { t.add(eventMsg(e)) })
+	completed = true
+}
+
+func (s *Server) finishLiveTurn(
+	runCtx context.Context, cancel context.CancelCauseFunc, t *liveTurn, tp *threadProc,
+	res api.TurnResult, runErr error, completed bool,
+) {
+	cancel(nil) // its context's done with
+	if !completed {
+		runErr = errors.New("turn failed unexpectedly")
+	}
+	status := "done"
+	if runCtx.Err() != nil {
+		status = "stopped"
+	} else if runErr != nil {
+		status = "failed"
+	}
+	t.mu.Lock()
+	t.ended = true
+	if t.lease != nil {
+		t.lease.Stop()
+		t.lease = nil
+	}
+	t.mu.Unlock()
+	t.add(&pb.TurnEvent{Kind: &pb.TurnEvent_Finished{Finished: &pb.TurnFinished{
+		Output: res.Output, Before: usageMsg(res.Before), After: usageMsg(res.After), Leftover: res.Leftover, Error: errorInfo(runErr),
+	}}})
+	if s.threads.finish(tp, status, runErr) {
+		s.notifyProcWatchers()
+	}
+	close(t.done)
+	s.scheduleTurnCleanup(t)
+}
+
+func (s *Server) scheduleTurnCleanup(t *liveTurn) {
+	s.turns.mu.Lock()
+	defer s.turns.mu.Unlock()
+	if s.turns.stopped || s.turns.byID[t.id] != t {
+		return
+	}
+	t.cleanup = time.AfterFunc(keptTurnEnd, func() {
+		s.turns.mu.Lock()
+		defer s.turns.mu.Unlock()
+		if s.turns.byID[t.id] == t {
+			delete(s.turns.byID, t.id)
+		}
+	})
 }
 
 // stopTurns stops every turn with an ID, cancels pending cleanup timers, and

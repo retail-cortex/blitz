@@ -20,18 +20,33 @@ import (
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 )
 
-// Studio's connectors over the API: the catalog (categories and kinds),
-// a SQLite connection saved, listed, tested, tried and its schema read; a
-// Postgres one with its password kept as a secret; renamed, deleted; the
-// query builder's refusals (spec_047_connectors).
-func TestConnectorsOverTheAPI(t *testing.T) {
-	c, _ := serve(t, nil)
-	secrets.SetDefault(&secrets.Memory{})
-	w := c.workspaces
-	ctx := context.Background()
-	dir, _ := filepath.EvalSymlinks(t.TempDir())
+func newRecipesSQLiteConnector(t *testing.T) *pb.Connector {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "kitchen.db")
+	conn, err := sql.Open("sqlite3", file)
+	require.NoError(t, err)
+	_, err = conn.Exec(`CREATE TABLE recipes(name TEXT); INSERT INTO recipes VALUES ('soup'), ('bread')`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	return &pb.Connector{
+		Name:     "kitchen",
+		Category: "databases",
+		Scope:    "workspace",
+		Kind:     "sqlite",
+		Settings: map[string]string{"database": file},
+		ReadOnly: true,
+		Tools:    []string{"list_tables"},
+		Queries: []*pb.ConnectorQuery{{
+			Name:        "count",
+			Description: "How many recipes",
+			Statement:   "SELECT count(*) AS n FROM recipes",
+		}},
+	}
+}
 
-	list, err := w.ListConnectors(ctx, connect.NewRequest(&pb.ListConnectorsRequest{Workspace: dir}))
+func assertConnectorsCatalog(t *testing.T, w pb.WorkspaceServiceClient, dir string) {
+	t.Helper()
+	list, err := w.ListConnectors(context.Background(), connect.NewRequest(&pb.ListConnectorsRequest{Workspace: dir}))
 	require.NoError(t, err)
 	assert.Empty(t, list.Msg.Connections)
 	assert.Equal(t, filepath.Join(dir, ".agents", "connectors"), list.Msg.WorkspaceDir)
@@ -54,39 +69,11 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	assert.Equal(t, "password", pg.Fields[4].Key)
 	assert.Equal(t, "secret", pg.Fields[4].Type)
 	assert.NotEmpty(t, pg.Tools[0].About["en"])
+}
 
-	file := filepath.Join(t.TempDir(), "kitchen.db")
-	conn, err := sql.Open("sqlite3", file)
-	require.NoError(t, err)
-	_, err = conn.Exec(`CREATE TABLE recipes(name TEXT); INSERT INTO recipes VALUES ('soup'), ('bread')`)
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-
-	kitchen := &pb.Connector{Name: "kitchen", Category: "databases", Scope: "workspace", Kind: "sqlite", Settings: map[string]string{"database": file}, ReadOnly: true, Tools: []string{"list_tables"},
-		Queries: []*pb.ConnectorQuery{{Name: "count", Description: "How many recipes", Statement: "SELECT count(*) AS n FROM recipes"}}}
-	tested, err := w.TestConnector(ctx, connect.NewRequest(&pb.TestConnectorRequest{Workspace: dir, Connection: kitchen}))
-	require.NoError(t, err)
-	require.Empty(t, tested.Msg.Problem)
-	require.Len(t, tested.Msg.Tools, 2)
-	assert.True(t, tested.Msg.Tools[0].ReadOnly)
-
-	tried, err := w.TryConnectorTool(ctx, connect.NewRequest(&pb.TryConnectorToolRequest{Workspace: dir, Connection: kitchen, Tool: "count", ArgsJson: "{}"}))
-	require.NoError(t, err)
-	assert.Empty(t, tried.Msg.Problem)
-	assert.False(t, tried.Msg.IsError)
-	assert.JSONEq(t, `{"n":2}`, tried.Msg.Output)
-	tried, err = w.TryConnectorTool(ctx, connect.NewRequest(&pb.TryConnectorToolRequest{Workspace: dir, Connection: kitchen, Tool: "count", ArgsJson: "["}))
-	require.NoError(t, err)
-	assert.Contains(t, tried.Msg.Problem, "JSON")
-
-	schema, err := w.ReadConnectorSchema(ctx, connect.NewRequest(&pb.ReadConnectorSchemaRequest{Workspace: dir, Connection: kitchen}))
-	require.NoError(t, err)
-	require.Empty(t, schema.Msg.Problem)
-	require.Len(t, schema.Msg.Tables, 1)
-	assert.Equal(t, "recipes", schema.Msg.Tables[0].Name)
-	assert.Equal(t, "name", schema.Msg.Tables[0].Columns[0].Name)
-
-	// A statement's result as a table (spec_059_data DAT-50).
+func assertSQLiteConnectorQueries(t *testing.T, w pb.WorkspaceServiceClient, dir string, kitchen *pb.Connector) {
+	t.Helper()
+	ctx := context.Background()
 	run, err := w.RunConnectorQuery(ctx, connect.NewRequest(&pb.RunConnectorQueryRequest{Workspace: dir, Connection: kitchen, Statement: "SELECT name, length(name) AS n FROM recipes WHERE name <> ? ORDER BY name", ParamsJson: `["x"]`}))
 	require.NoError(t, err)
 	require.Empty(t, run.Msg.Problem)
@@ -97,6 +84,7 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	assert.JSONEq(t, `[["bread",5],["soup",4]]`, tab.RowsJson)
 	assert.EqualValues(t, 2, tab.Total)
 	assert.Contains(t, tab.Markdown, "| bread | 5 |")
+
 	run, err = w.RunConnectorQuery(ctx, connect.NewRequest(&pb.RunConnectorQueryRequest{Workspace: dir, Connection: kitchen, Query: "count"}))
 	require.NoError(t, err)
 	require.Empty(t, run.Msg.Problem)
@@ -104,6 +92,7 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	run, err = w.RunConnectorQuery(ctx, connect.NewRequest(&pb.RunConnectorQueryRequest{Workspace: dir, Connection: kitchen, Statement: "SELECT name FROM recipes", MaxRows: 1}))
 	require.NoError(t, err)
 	assert.True(t, run.Msg.Table.Truncated)
+
 	for _, bad := range []struct {
 		req  *pb.RunConnectorQueryRequest
 		want string
@@ -122,7 +111,11 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	}
 	_, err = w.RunConnectorQuery(ctx, connect.NewRequest(&pb.RunConnectorQueryRequest{Workspace: dir}))
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+}
 
+func assertSavedDataConnectionByName(t *testing.T, w pb.WorkspaceServiceClient, dir string, kitchen *pb.Connector) {
+	t.Helper()
+	ctx := context.Background()
 	saved, err := w.SaveConnector(ctx, connect.NewRequest(&pb.SaveConnectorRequest{Workspace: dir, Connection: kitchen}))
 	require.NoError(t, err)
 	require.Empty(t, saved.Msg.Problems)
@@ -130,8 +123,7 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	assert.True(t, saved.Msg.Connection.Queries[0].ReadsOnly)
 	assert.True(t, saved.Msg.Connection.Trusted)
 
-	// The CLI's: the workspace's databases, and a query on one by name,
-	// read-only (spec_059_data DAT-45).
+	// The CLI's: the workspace's databases, and a query on one by name, read-only (spec_059_data DAT-45).
 	data, err := w.ListDataConnections(ctx, connect.NewRequest(&pb.ListDataConnectionsRequest{Workspace: dir}))
 	require.NoError(t, err)
 	require.Len(t, data.Msg.Connections, 1)
@@ -141,6 +133,7 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	assert.True(t, dc.On && dc.Trusted && dc.ReadOnly)
 	require.Len(t, dc.Queries, 1)
 	assert.Equal(t, "count", dc.Queries[0].Name)
+
 	byName, err := w.RunConnectorQuery(ctx, connect.NewRequest(&pb.RunConnectorQueryRequest{Workspace: dir, ConnectionName: "kitchen", Statement: "SELECT name FROM recipes WHERE name <> ? ORDER BY name", ParamsJson: `["x"]`}))
 	require.NoError(t, err)
 	require.Empty(t, byName.Msg.Problem)
@@ -154,12 +147,16 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, byName.Msg.Problem, `no database connection "gone"`)
 	assert.Nil(t, byName.Msg.Table)
+}
 
+func assertPostgresConnectorLifecycle(t *testing.T, w pb.WorkspaceServiceClient, dir string) {
+	t.Helper()
+	ctx := context.Background()
 	shop := &pb.Connector{Name: "shop", Category: "databases", Scope: "workspace", Kind: "postgres", Settings: map[string]string{"host": "127.0.0.1", "port": "1", "database": "shop", "user": "reader"}, ReadOnly: true, Tools: []string{"execute_sql"}}
 	bad, err := w.SaveConnector(ctx, connect.NewRequest(&pb.SaveConnectorRequest{Workspace: dir, Connection: shop}))
 	require.NoError(t, err)
 	assert.Contains(t, bad.Msg.Problems, "password is required")
-	saved, err = w.SaveConnector(ctx, connect.NewRequest(&pb.SaveConnectorRequest{Workspace: dir, Connection: shop, SecretValues: map[string]string{"password": "pg-secret-pw"}}))
+	saved, err := w.SaveConnector(ctx, connect.NewRequest(&pb.SaveConnectorRequest{Workspace: dir, Connection: shop, SecretValues: map[string]string{"password": "pg-secret-pw"}}))
 	require.NoError(t, err)
 	require.Empty(t, saved.Msg.Problems)
 	assert.Equal(t, []string{"password"}, saved.Msg.Connection.SecretsSet)
@@ -168,11 +165,11 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(text), "pg-secret-pw")
 
-	tested, err = w.TestConnector(ctx, connect.NewRequest(&pb.TestConnectorRequest{Workspace: dir, Connection: shop}))
+	tested, err := w.TestConnector(ctx, connect.NewRequest(&pb.TestConnectorRequest{Workspace: dir, Connection: shop}))
 	require.NoError(t, err)
 	assert.NotEmpty(t, tested.Msg.Problem, "nothing listens on port 1")
 	assert.NotContains(t, tested.Msg.Problem, "pg-secret-pw")
-	schema, err = w.ReadConnectorSchema(ctx, connect.NewRequest(&pb.ReadConnectorSchemaRequest{Workspace: dir, Connection: shop}))
+	schema, err := w.ReadConnectorSchema(ctx, connect.NewRequest(&pb.ReadConnectorSchemaRequest{Workspace: dir, Connection: shop}))
 	require.NoError(t, err)
 	assert.Contains(t, schema.Msg.Problem, "no tables")
 	drafted, err := w.DraftConnectorQuery(ctx, connect.NewRequest(&pb.DraftConnectorQueryRequest{Workspace: dir, Connection: shop, Request: "the top customers"}))
@@ -184,7 +181,7 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	_, err = w.DraftConnectorQuery(ctx, connect.NewRequest(&pb.DraftConnectorQueryRequest{Workspace: dir}))
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 
-	list, err = w.ListConnectors(ctx, connect.NewRequest(&pb.ListConnectorsRequest{Workspace: dir}))
+	list, err := w.ListConnectors(ctx, connect.NewRequest(&pb.ListConnectorsRequest{Workspace: dir}))
 	require.NoError(t, err)
 	require.Len(t, list.Msg.Connections, 2)
 	assert.Equal(t, "idle", list.Msg.Categories[0].State)
@@ -216,6 +213,48 @@ func TestConnectorsOverTheAPI(t *testing.T) {
 	custom, err := w.SaveConnector(ctx, connect.NewRequest(&pb.SaveConnectorRequest{Workspace: dir, Connection: &pb.Connector{Name: "raw", Category: "databases", Custom: true, Text: "kind: ["}}))
 	require.NoError(t, err)
 	assert.True(t, strings.Contains(strings.Join(custom.Msg.Problems, " "), "YAML"))
+}
+
+// Studio's connectors over the API: the catalog (categories and kinds),
+// a SQLite connection saved, listed, tested, tried and its schema read; a
+// Postgres one with its password kept as a secret; renamed, deleted; the
+// query builder's refusals (spec_047_connectors).
+func TestConnectorsOverTheAPI(t *testing.T) {
+	c, _ := serve(t, nil)
+	secrets.SetDefault(&secrets.Memory{})
+	w := c.workspaces
+	ctx := context.Background()
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+
+	assertConnectorsCatalog(t, w, dir)
+	kitchen := newRecipesSQLiteConnector(t)
+
+	tested, err := w.TestConnector(ctx, connect.NewRequest(&pb.TestConnectorRequest{Workspace: dir, Connection: kitchen}))
+	require.NoError(t, err)
+	require.Empty(t, tested.Msg.Problem)
+	require.Len(t, tested.Msg.Tools, 2)
+	assert.True(t, tested.Msg.Tools[0].ReadOnly)
+
+	tried, err := w.TryConnectorTool(ctx, connect.NewRequest(&pb.TryConnectorToolRequest{Workspace: dir, Connection: kitchen, Tool: "count", ArgsJson: "{}"}))
+	require.NoError(t, err)
+	assert.Empty(t, tried.Msg.Problem)
+	assert.False(t, tried.Msg.IsError)
+	assert.JSONEq(t, `{"n":2}`, tried.Msg.Output)
+	tried, err = w.TryConnectorTool(ctx, connect.NewRequest(&pb.TryConnectorToolRequest{Workspace: dir, Connection: kitchen, Tool: "count", ArgsJson: "["}))
+	require.NoError(t, err)
+	assert.Contains(t, tried.Msg.Problem, "JSON")
+
+	schema, err := w.ReadConnectorSchema(ctx, connect.NewRequest(&pb.ReadConnectorSchemaRequest{Workspace: dir, Connection: kitchen}))
+	require.NoError(t, err)
+	require.Empty(t, schema.Msg.Problem)
+	require.Len(t, schema.Msg.Tables, 1)
+	assert.Equal(t, "recipes", schema.Msg.Tables[0].Name)
+	assert.Equal(t, "name", schema.Msg.Tables[0].Columns[0].Name)
+
+	// A statement's result as a table (spec_059_data DAT-50).
+	assertSQLiteConnectorQueries(t, w, dir, kitchen)
+	assertSavedDataConnectionByName(t, w, dir, kitchen)
+	assertPostgresConnectorLifecycle(t, w, dir)
 }
 
 // blitz do over the API: help, a change answered first with what to

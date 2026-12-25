@@ -66,3 +66,5 @@ blitz eval returns --json       # the whole run as JSON
 ```
 
 `blitz eval` exits 0 when the eval passes, 1 when a Fail case fails, and 2 when there's no such eval or it has a problem. Runs are kept in `~/.blitz/eval-runs/`, never in the project.
+
+For contributors modifying Blitz's built-in agents, progressive skills, or compiled `skillaudit` analyzers, see [Validating agent execution trees and skills](../development/building.md#validating-agent-execution-trees-and-skills) for running full multi-agent trajectory and write/audit tests (`//pkg/engine/treeeval:treeeval_test`) hermetic or live against `gemini/gemini-3.8-flash` and local models.

@@ -19,7 +19,10 @@ go_library(
 
 go_test(
     name = "jobspec_test",
-    srcs = ["jobspec_test.go"],
+    srcs = [
+        "jobspec_test.go",
+        "schedule_test.go",
+    ],
     embed = [":jobspec"],
     deps = [
         "@com_github_stretchr_testify//assert",

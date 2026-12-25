@@ -23,11 +23,11 @@ import {
   mdiInformationOutline,
   mdiLightningBolt,
   mdiNotePlusOutline,
-  mdiPencilOutline,
   mdiSourceBranch,
   mdiPlusBoxMultipleOutline,
   mdiShieldKeyOutline,
   mdiSourceCommit,
+  mdiTuneVariant,
   mdiWebPlus,
 } from "@mdi/js";
 import type { ChangesSource } from "./Changes";
@@ -38,9 +38,7 @@ import { docSections } from "./docs/sections";
 import { t, tn } from "./i18n";
 import { displayName, forgetWorkspace, openWorkspace, openWorkspaces, recentWorkspaces } from "./prefs";
 import type { Section } from "./SettingsDrawer";
-import { studioEntryOf, studioGroups, studioIcons, type StudioKind } from "./studio/StudioDrawer";
 import { useApp } from "./state";
-import { menuIds } from "./simpleMode";
 import { workspaceColor } from "./palette";
 import { Icon, IconButton, Menu, ToolbarSearch, useSnackbar, type MenuEntry } from "@blitz/webui";
 import { config } from "./api";
@@ -63,14 +61,14 @@ export function Brand() {
 }
 
 /**
- * The top bar's menus, from the left edge of the center panel: Workspaces
- * (open one, switch, edit its settings, close), Changes (the session's or
- * git's) and Studio (everything that is the workspace's, in one
- * drawer); then the search (the command palette), filling the room up to
- * the icons at the right: a web page, Help (a menu) and Settings (every
- * workspace's). What they open shows over the editor, in a dialog.
- * Without a workspace (the welcome screen) only Workspaces, the search,
- * Help and Settings remain.
+ * The top bar's menus, from the left edge of the center panel: the active
+ * workspace's name (or Workspaces on the welcome screen, to open, switch,
+ * edit settings, or close), and Changes (the session's or git's); then the
+ * search (the command palette), filling the room up to the icons at the
+ * right: a web page, Help (a menu), the workspace settings icon button that
+ * opens Studio, and Settings (every workspace's). What they open shows over
+ * the editor, in a dialog. Without a workspace (the welcome screen) only
+ * Workspaces, the search, Help and Settings remain.
  */
 export function MenuBar({
   dir = "",
@@ -80,8 +78,7 @@ export function MenuBar({
   onProtect,
   onHistory,
   onWorktrees,
-  onStudio,
-  studioKind = null,
+  studioOpen = false,
   onCloseStudio,
   onSearch,
   onSettings,
@@ -100,10 +97,8 @@ export function MenuBar({
   onHistory?: () => void;
   /** Opens the Worktrees management drawer (advanced mode). */
   onWorktrees?: () => void;
-  /** Opens Studio on a kind, or shows that kind when it's open. */
-  onStudio?: (kind: StudioKind) => void;
-  /** The kind Studio shows, null when it's closed: the menu ticks it, and offers Close Studio. */
-  studioKind?: StudioKind | null;
+  /** Whether Studio is currently open, so the workspace settings icon toggles it. */
+  studioOpen?: boolean;
   /** Closes Studio, as its ✕ does. */
   onCloseStudio?: () => void;
   onSearch: () => void;
@@ -113,28 +108,9 @@ export function MenuBar({
 }) {
   const { prefs, update, activity, theme } = useApp();
   const snack = useSnackbar();
-  // Simple mode keeps Workspaces, Changes and Help (simpleMode.ts).
   const advanced = prefs.advanced;
-  const menus = menuIds(advanced);
   const failures = useWorkerFailures();
   const failed = dir ? (failures[dir] ?? 0) : 0;
-
-  // Studio: its entries, as the drawer lists them, a failed job run
-  // noted on Jobs; Close Studio while it's open.
-  const studioOn = studioKind ? studioEntryOf(studioKind) : null;
-  const studio: MenuEntry[] = [
-    ...studioGroups.flatMap((group, i): MenuEntry[] => [
-      ...(i > 0 ? (["divider"] as MenuEntry[]) : []),
-      ...group.map((k) => ({
-        label: t(`desktop.studio.${k}`),
-        icon: studioIcons[k],
-        on: studioOn === k,
-        detail: k === "workers" && failed > 0 ? tn("desktop.switcher.failed_runs", failed) : undefined,
-        onSelect: () => onStudio?.(k),
-      })),
-    ]),
-    ...(studioKind ? (["divider", { label: t("desktop.studio.close"), icon: mdiClose, onSelect: () => onCloseStudio?.() }] as MenuEntry[]) : []),
-  ];
 
   const orgWs = useOrgWorkspaces();
   // A workspace kept in step with the organization saves itself: its
@@ -206,7 +182,7 @@ export function MenuBar({
         onSelect: () => update((p) => openWorkspace(p, w.dir)),
         actions: [
           // Its settings: its Studio › Settings (App opens it there).
-          { icon: mdiPencilOutline, label: t("desktop.menu.workspaces.edit", { name: displayName(w) }), onSelect: () => onSettings("workspaces", w.dir) },
+          { icon: mdiTuneVariant, label: t("desktop.menu.workspaces.edit", { name: displayName(w) }), onSelect: () => onSettings("workspaces", w.dir) },
           { icon: mdiClose, label: t("desktop.switcher.close", { name: displayName(w) }), onSelect: () => onCloseWorkspace(w.dir) },
         ],
       }),
@@ -249,6 +225,7 @@ export function MenuBar({
     );
   }
   const othersWaiting = openWorkspaces(prefs).some((w) => w.dir !== prefs.active && activity[w.dir]?.waiting);
+  const activeLabel = dir ? displayName(current ?? { dir }) : t("desktop.menu.workspaces");
 
   const help: MenuEntry[] = [
     // The docs of this release, in the app (DSK-103).
@@ -266,7 +243,11 @@ export function MenuBar({
       {orgDialog &&
         org &&
         createPortal(<OrgWorkspaceDialog org={org.organization} share={orgDialog.share} onClose={() => setOrgDialog(null)} onDone={(w, notes) => void orgDone(w, notes)} />, document.body)}
-      <Menu className="menubar-menu wide-menu" trigger={(p) => <MenuButton label={t("desktop.menu.workspaces")} dot={othersWaiting} {...p} />} items={workspaceItems} />
+      <Menu
+        className="menubar-menu wide-menu"
+        trigger={(p) => <MenuButton label={activeLabel} labelClassName={dir ? "menubar-ws-label" : undefined} title={dir ? activeLabel : undefined} dot={othersWaiting} {...p} />}
+        items={workspaceItems}
+      />
       {dir && (
         <>
           {/* Simple mode: Changes is this session's, a button; Git is advanced. */}
@@ -277,8 +258,6 @@ export function MenuBar({
               {t("desktop.view.changes")}
             </button>
           )}
-          {/* Studio: everything the workspace's .agents folder holds, in one drawer; a dot when a worker failed. */}
-          {menus.includes("studio") && <Menu className="menubar-menu" trigger={(p) => <MenuButton label={t("desktop.studio")} dot={failed > 0} {...p} />} items={studio} />}
         </>
       )}
       {/* The search fills the room from the menus to the icons. */}
@@ -287,6 +266,17 @@ export function MenuBar({
       {dir && canPreview() && <IconButton icon={mdiWebPlus} label={t("desktop.web.open")} onClick={() => openWeb({ dir, url: "" })} />}
       {/* Help: the guide, its sections, setup and About, behind an icon between the browser's and Settings'. */}
       <Menu className="menubar-menu menubar-help" trigger={(p) => <IconButton icon={mdiHelpCircleOutline} label={t("desktop.menu.help")} {...p} />} items={help} />
+      {dir && (
+        <span className="menubar-ws-settings">
+          <IconButton
+            icon={mdiTuneVariant}
+            label={t("desktop.menu.workspaces.edit", { name: activeLabel })}
+            selected={studioOpen}
+            onClick={() => (studioOpen ? onCloseStudio?.() : onSettings("workspaces", dir))}
+          />
+          {failed > 0 && <span className="dot menubar-dot" aria-label={tn("desktop.switcher.failed_runs", failed)} />}
+        </span>
+      )}
       <IconButton icon={mdiCogOutline} label={t("desktop.menu.settings_hint")} onClick={() => onSettings("providers")} />
     </nav>
   );
@@ -295,11 +285,15 @@ export function MenuBar({
 /** A menu's button in the bar: its name, a badge or dot for what waits there, and a chevron. */
 function MenuButton({
   label,
+  labelClassName,
+  title,
   badge,
   dot,
   ...rest
 }: {
   label: string;
+  labelClassName?: string;
+  title?: string;
   badge?: { n: number; waiting: boolean };
   dot?: boolean;
   onClick: () => void;
@@ -307,8 +301,8 @@ function MenuButton({
   "aria-haspopup": "menu";
 }) {
   return (
-    <button type="button" className="menubar-item" {...rest}>
-      {label}
+    <button type="button" className="menubar-item" title={title} {...rest}>
+      {labelClassName ? <span className={labelClassName}>{label}</span> : label}
       {badge && <span className={`badge menubar-badge ${badge.waiting ? "waiting" : ""}`}>{badge.n}</span>}
       {!badge && dot && <span className="dot menubar-dot" />}
       <Icon path={mdiChevronDown} size="sm" className="menubar-chevron" />

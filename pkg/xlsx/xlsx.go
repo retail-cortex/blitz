@@ -170,90 +170,124 @@ func newWorkbookStyles(f *excelize.File) (workbookStyles, error) {
 func strPtr(s string) *string { return &s }
 
 func writeSheet(f *excelize.File, sheetName string, s Sheet, styles workbookStyles) error {
-	useStream := len(s.Rows) > streamRowThreshold && len(s.Charts) == 0
 	widths := computeColWidths(s.Columns, s.Rows)
+	if len(s.Rows) > streamRowThreshold && len(s.Charts) == 0 {
+		if err := writeSheetStream(f, sheetName, s, widths, styles); err != nil {
+			return err
+		}
+	} else if err := writeSheetCells(f, sheetName, s, widths, styles); err != nil {
+		return err
+	}
+	applySheetViewOptions(f, sheetName, s)
+	if len(s.Charts) > 0 {
+		return attachCharts(f, sheetName, s)
+	}
+	return nil
+}
 
-	if useStream {
-		sw, err := f.NewStreamWriter(sheetName)
+func sheetDataStartRow(cols []Column) int {
+	if len(cols) > 0 {
+		return 2
+	}
+	return 1
+}
+
+func columnTypeAt(cols []Column, idx int) ColumnType {
+	if idx < len(cols) {
+		return cols[idx].Type
+	}
+	return ""
+}
+
+func writeSheetStream(f *excelize.File, sheetName string, s Sheet, widths []float64, styles workbookStyles) error {
+	sw, err := f.NewStreamWriter(sheetName)
+	if err != nil {
+		return err
+	}
+	for i, w := range widths {
+		_ = sw.SetColWidth(i+1, i+1, w)
+	}
+	if err := writeStreamHeader(sw, s.Columns, styles); err != nil {
+		return err
+	}
+	startRow := sheetDataStartRow(s.Columns)
+	for rIdx, row := range s.Rows {
+		cell, err := excelize.CoordinatesToCellName(1, startRow+rIdx)
 		if err != nil {
 			return err
 		}
-		for i, w := range widths {
-			_ = sw.SetColWidth(i+1, i+1, w)
-		}
-		if len(s.Columns) > 0 {
-			hdr := make([]any, len(s.Columns))
-			for i, c := range s.Columns {
-				hdr[i] = excelize.Cell{StyleID: styles.header, Value: c.Name}
-			}
-			if err := sw.SetRow("A1", hdr); err != nil {
-				return err
-			}
-		}
-		startRow := 1
-		if len(s.Columns) > 0 {
-			startRow = 2
-		}
-		for rIdx, row := range s.Rows {
-			vals := make([]any, len(row))
-			for cIdx, v := range row {
-				var ct ColumnType
-				if cIdx < len(s.Columns) {
-					ct = s.Columns[cIdx].Type
-				}
-				vals[cIdx] = toStreamCell(v, ct, styles)
-			}
-			cell, err := excelize.CoordinatesToCellName(1, startRow+rIdx)
-			if err != nil {
-				return err
-			}
-			if err := sw.SetRow(cell, vals); err != nil {
-				return err
-			}
-		}
-		if err := sw.Flush(); err != nil {
+		if err := sw.SetRow(cell, buildStreamRow(row, s.Columns, styles)); err != nil {
 			return err
 		}
-	} else {
-		for i, w := range widths {
-			colName, err := excelize.ColumnNumberToName(i + 1)
-			if err == nil {
-				_ = f.SetColWidth(sheetName, colName, colName, w)
-			}
-		}
-		if len(s.Columns) > 0 {
-			for cIdx, col := range s.Columns {
-				cell, err := excelize.CoordinatesToCellName(cIdx+1, 1)
-				if err != nil {
-					return err
-				}
-				if err := f.SetCellStr(sheetName, cell, col.Name); err != nil {
-					return err
-				}
-				_ = f.SetCellStyle(sheetName, cell, cell, styles.header)
-			}
-		}
-		startRow := 1
-		if len(s.Columns) > 0 {
-			startRow = 2
-		}
-		for rIdx, row := range s.Rows {
-			for cIdx, v := range row {
-				cell, err := excelize.CoordinatesToCellName(cIdx+1, startRow+rIdx)
-				if err != nil {
-					return err
-				}
-				var ct ColumnType
-				if cIdx < len(s.Columns) {
-					ct = s.Columns[cIdx].Type
-				}
-				if err := writeTypedCell(f, sheetName, cell, v, ct, styles); err != nil {
-					return err
-				}
-			}
+	}
+	return sw.Flush()
+}
+
+func writeStreamHeader(sw *excelize.StreamWriter, cols []Column, styles workbookStyles) error {
+	if len(cols) == 0 {
+		return nil
+	}
+	hdr := make([]any, len(cols))
+	for i, c := range cols {
+		hdr[i] = excelize.Cell{StyleID: styles.header, Value: c.Name}
+	}
+	return sw.SetRow("A1", hdr)
+}
+
+func buildStreamRow(row []any, cols []Column, styles workbookStyles) []any {
+	vals := make([]any, len(row))
+	for cIdx, v := range row {
+		vals[cIdx] = toStreamCell(v, columnTypeAt(cols, cIdx), styles)
+	}
+	return vals
+}
+
+func writeSheetCells(f *excelize.File, sheetName string, s Sheet, widths []float64, styles workbookStyles) error {
+	for i, w := range widths {
+		if colName, err := excelize.ColumnNumberToName(i + 1); err == nil {
+			_ = f.SetColWidth(sheetName, colName, colName, w)
 		}
 	}
+	if err := writeSheetHeader(f, sheetName, s.Columns, styles); err != nil {
+		return err
+	}
+	startRow := sheetDataStartRow(s.Columns)
+	for rIdx, row := range s.Rows {
+		if err := writeSheetRow(f, sheetName, startRow+rIdx, row, s.Columns, styles); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
+func writeSheetHeader(f *excelize.File, sheetName string, cols []Column, styles workbookStyles) error {
+	for cIdx, col := range cols {
+		cell, err := excelize.CoordinatesToCellName(cIdx+1, 1)
+		if err != nil {
+			return err
+		}
+		if err := f.SetCellStr(sheetName, cell, col.Name); err != nil {
+			return err
+		}
+		_ = f.SetCellStyle(sheetName, cell, cell, styles.header)
+	}
+	return nil
+}
+
+func writeSheetRow(f *excelize.File, sheetName string, excelRow int, row []any, cols []Column, styles workbookStyles) error {
+	for cIdx, v := range row {
+		cell, err := excelize.CoordinatesToCellName(cIdx+1, excelRow)
+		if err != nil {
+			return err
+		}
+		if err := writeTypedCell(f, sheetName, cell, v, columnTypeAt(cols, cIdx), styles); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applySheetViewOptions(f *excelize.File, sheetName string, s Sheet) {
 	if s.FreezeHeader && len(s.Columns) > 0 {
 		_ = f.SetPanes(sheetName, &excelize.Panes{
 			Freeze:      true,
@@ -263,17 +297,9 @@ func writeSheet(f *excelize.File, sheetName string, s Sheet, styles workbookStyl
 		})
 	}
 	if s.AutoFilter && len(s.Columns) > 0 {
-		lastCol, err := excelize.ColumnNumberToName(len(s.Columns))
-		if err == nil {
+		if lastCol, err := excelize.ColumnNumberToName(len(s.Columns)); err == nil {
 			lastRow := 1 + len(s.Rows)
 			_ = f.AutoFilter(sheetName, fmt.Sprintf("A1:%s%d", lastCol, lastRow), nil)
 		}
 	}
-
-	if len(s.Charts) > 0 {
-		if err := attachCharts(f, sheetName, s); err != nil {
-			return err
-		}
-	}
-	return nil
 }

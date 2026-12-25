@@ -370,6 +370,14 @@ service ConfigService {
   // Forgets a plugin marketplace by name (SRV-09, PLG-31, PLG-55;
   // PLUGIN_NOT_FOUND).
   rpc RemovePluginMarketplace(RemovePluginMarketplaceRequest) returns (RemovePluginMarketplaceResponse);
+  // Returns dynamic configuration parameters, effective/inherited values, and
+  // enable state for an installed plugin in global or workspace scope (SRV-09,
+  // PLG-55; PLUGIN_NOT_FOUND).
+  rpc GetPluginConfig(GetPluginConfigRequest) returns (GetPluginConfigResponse);
+  // Updates dynamic configuration parameters and/or workspace enable state for
+  // an installed plugin in global or workspace scope (SRV-09, PLG-55;
+  // PLUGIN_NOT_FOUND).
+  rpc SetPluginConfig(SetPluginConfigRequest) returns (SetPluginConfigResponse);
 }
 
 // Request message for ConfigService.GetInterfaceLanguage.
@@ -794,6 +802,10 @@ message ListedModel {
   // What the organization says its model can do (EN-21); unset when it
   // says nothing, and for every other provider's models.
   ModelCapabilities capabilities = 7;
+  // Announced deprecation or shutdown date (ISO YYYY-MM-DD, UTC); "" when none.
+  string deprecation_date = 8;
+  // Suggested replacement model ID; "" when none.
+  string replacement_model = 9;
 }
 
 // What a model can do.
@@ -2369,6 +2381,23 @@ message InstalledPlugin {
   PluginCLI cli = 23;
   // Non-empty when the installed plugin's manifest or files could not be read.
   string problem = 24;
+  // Dynamic configuration parameters declared in config-parameters.json with
+  // resolved global values.
+  repeated PluginConfigParam config_params = 25;
+}
+
+// Dynamic configuration parameter declared in a plugin's config-parameters.json
+// with resolved effective and inherited values.
+message PluginConfigParam {
+  string key = 1;
+  string display_name = 2;
+  string description = 3;
+  string type = 4;
+  string default_value_json = 5;
+  repeated string list_values = 6;
+  string value_json = 7;
+  string inherited_value_json = 8;
+  bool is_overridden = 9;
 }
 
 // A plugin entry offered by a marketplace index (PLG-30).
@@ -2524,3 +2553,42 @@ message RemovePluginMarketplaceRequest {
 
 // Response message for ConfigService.RemovePluginMarketplace.
 message RemovePluginMarketplaceResponse {}
+
+// Request message for ConfigService.GetPluginConfig.
+message GetPluginConfigRequest {
+  string name = 1;
+  // Optional workspace directory; empty inspects global settings.
+  string workspace = 2;
+}
+
+// Response message for ConfigService.GetPluginConfig.
+message GetPluginConfigResponse {
+  string name = 1;
+  repeated PluginConfigParam params = 2;
+  // Workspace override state ("inherit", "enable", or "disable").
+  string workspace_enabled = 3;
+  bool global_enabled = 4;
+}
+
+// Request message for ConfigService.SetPluginConfig.
+message SetPluginConfigRequest {
+  string name = 1;
+  // Optional workspace directory; empty writes global settings.
+  string workspace = 2;
+  // Parameter key to JSON-encoded value to write in the target scope.
+  map<string, string> values_json = 3;
+  // Parameter keys to unset from the target scope (reverting to inherited/default).
+  repeated string reset_keys = 4;
+  // Optional workspace enable override ("inherit", "enable", or "disable"); valid
+  // only when workspace is non-empty.
+  string workspace_enabled = 5;
+}
+
+// Response message for ConfigService.SetPluginConfig.
+message SetPluginConfigResponse {
+  string name = 1;
+  repeated PluginConfigParam params = 2;
+  // Workspace override state ("inherit", "enable", or "disable").
+  string workspace_enabled = 3;
+  bool global_enabled = 4;
+}

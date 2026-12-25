@@ -218,6 +218,30 @@ func SettleBranch(dir, name string, deleteBranch, forceDeleteBranch bool) error 
 	})
 }
 
+func findWorktree(list []Worktree, name string) *Worktree {
+	for i := range list {
+		if list[i].Name == name {
+			return &list[i]
+		}
+	}
+	return nil
+}
+
+func deleteWorktreeBranch(root, branch string, force bool) error {
+	if !strings.HasPrefix(branch, BranchPrefix) {
+		return nil
+	}
+	if _, err := git(root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		return nil
+	}
+	flag := "-d"
+	if force {
+		flag = "-D"
+	}
+	_, err := git(root, "branch", flag, branch)
+	return err
+}
+
 // SettleWithOptions cleans up and removes a Blitz worktree, prunes stale
 // worktree registrations, and optionally deletes its blitz/<name> branch
 // (Implements: DESK-07, SRV-06, SES-60, SES-61).
@@ -230,13 +254,7 @@ func SettleWithOptions(dir, name string, opts SettleOptions) error {
 	if err != nil {
 		return err
 	}
-	var target *Worktree
-	for i := range list {
-		if list[i].Name == name {
-			target = &list[i]
-			break
-		}
-	}
+	target := findWorktree(list, name)
 	if target == nil {
 		return fmt.Errorf("%w %q", ErrNotFound, name)
 	}
@@ -251,16 +269,8 @@ func SettleWithOptions(dir, name string, opts SettleOptions) error {
 	if err := Prune(root); err != nil {
 		return err
 	}
-	if opts.DeleteBranch && strings.HasPrefix(target.Branch, BranchPrefix) {
-		if _, err := git(root, "show-ref", "--verify", "--quiet", "refs/heads/"+target.Branch); err == nil {
-			flag := "-d"
-			if opts.ForceDeleteBranch {
-				flag = "-D"
-			}
-			if _, err := git(root, "branch", flag, target.Branch); err != nil {
-				return err
-			}
-		}
+	if opts.DeleteBranch {
+		return deleteWorktreeBranch(root, target.Branch, opts.ForceDeleteBranch)
 	}
 	return nil
 }
@@ -345,6 +355,27 @@ func excludeWorktrees(root string) error {
 	return err
 }
 
+func copyPatternMatches(root, to, pattern string) error {
+	matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
+	if err != nil {
+		return fmt.Errorf("%s: %w", pattern, err)
+	}
+	for _, src := range matches {
+		rel, err := filepath.Rel(root, src)
+		if err != nil || outside(filepath.ToSlash(rel)) {
+			continue
+		}
+		info, err := os.Lstat(src)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if err := copyFile(src, filepath.Join(to, rel), info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // copyIncluded copies the files matching .worktreeinclude's patterns from
 // root to the new worktree, keeping their paths.
 func copyIncluded(root, to string) error {
@@ -362,22 +393,8 @@ func copyIncluded(root, to string) error {
 		if pattern == "" || strings.HasPrefix(pattern, "#") {
 			continue
 		}
-		matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
-		if err != nil {
-			return fmt.Errorf("%s: %w", pattern, err)
-		}
-		for _, src := range matches {
-			rel, err := filepath.Rel(root, src)
-			if err != nil || outside(filepath.ToSlash(rel)) {
-				continue
-			}
-			info, err := os.Lstat(src)
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			if err := copyFile(src, filepath.Join(to, rel), info.Mode().Perm()); err != nil {
-				return err
-			}
+		if err := copyPatternMatches(root, to, pattern); err != nil {
+			return err
 		}
 	}
 	return sc.Err()

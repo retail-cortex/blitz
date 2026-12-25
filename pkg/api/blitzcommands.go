@@ -138,7 +138,7 @@ var BlitzCommands = []BlitzCommand{
 	{Name: "open studio", Summary: "Open a section of Studio", Effect: EffectOpens, Phase: 2,
 		Args: []CommandArg{{Name: "section", Type: "string", Description: "Which section", Required: true, Values: []string{"overview", "settings", "specs", "resources", "agents", "skills", "evals", "jobs", "connectors", "secrets", "workflows", "rules", "guardrails"}}}},
 	{Name: "open settings", Summary: "Open a section of Settings", Effect: EffectOpens, Phase: 2,
-		Args: []CommandArg{{Name: "section", Type: "string", Description: "Which section", Required: true, Values: []string{"providers", "organization", "personality", "voice", "appearance", "agents", "skills", "evals", "connectors", "secrets", "browser", "workspaces", "permissions", "updates"}}}},
+		Args: []CommandArg{{Name: "section", Type: "string", Description: "Which section", Required: true, Values: []string{"providers", "organization", "personality", "voice", "appearance", "agents", "skills", "evals", "connectors", "plugins", "browser", "permissions", "secrets", "about"}}}},
 	{Name: "open view", Summary: "Open one of Blitz's views", Effect: EffectOpens, Phase: 2,
 		Args: []CommandArg{{Name: "view", Type: "string", Description: "Which view", Required: true, Values: []string{"changes", "processes", "pictures"}}}},
 	{Name: "picture", Summary: "Open Pictures with a prompt for the person to make it there (its cost shown first); without a Blitz window, use generate_image instead", Effect: EffectOpens, Phase: 2,

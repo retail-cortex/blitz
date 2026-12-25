@@ -9,8 +9,9 @@ import { refreshRuns } from "../backgroundRuns";
 import { message } from "../errors";
 import { filesTouched, usageUpdated } from "../events";
 import type { RunTurnResponse, SessionInfo, WatchBackgroundResponse } from "../gen/blitz/v1/session_pb";
-import type { TurnEvent } from "../gen/blitz/v1/turn_pb";
+import type { Task, TurnEvent } from "../gen/blitz/v1/turn_pb";
 import { t } from "../i18n";
+import { taskTimes, type TaskTime } from "../taskTimes";
 import { applyEvent, assignPromptIndices, shouldRefreshUsage, tasksOf } from "../turns";
 import { addWait } from "../waits";
 import { usageLine, type TurnOptions } from "./executeSlashCommand";
@@ -80,7 +81,11 @@ function reduceTurnEvent(st: SessionRunState, ev: TurnEvent, ctx: RunStreamConte
   const taskList = tasksOf(ev);
   if (taskList) {
     st.tasks = taskList;
-    if (ctx.isShown(sid)) ctx.setTasks(taskList);
+    st.taskTimes = taskTimes(st.taskTimes, taskList, Date.now());
+    if (ctx.isShown(sid)) {
+      ctx.setTasks(taskList);
+      ctx.setTaskTimes(st.taskTimes);
+    }
     return;
   }
   if (ev.kind.case === "approvalRequest") {
@@ -215,6 +220,11 @@ async function completeFinishedRun(
   }
   if (!ctx.isMounted()) return;
   if (ctx.runs.get(st.sessionId) === st && !st.running) {
+    if (st.tasks.length > 0) {
+      ctx.completedTasks.set(st.sessionId, { tasks: st.tasks, taskTimes: st.taskTimes });
+    } else {
+      ctx.completedTasks.delete(st.sessionId);
+    }
     ctx.runs.delete(st.sessionId);
     ctx.publishSummary();
   }
@@ -270,6 +280,7 @@ export async function consumeTurnStream(
 function buildStreamContext(
   optsRef: MutableRefObject<UseConversationRunOptions>,
   runs: MutableRefObject<Map<string, SessionRunState>>,
+  completedTasks: MutableRefObject<Map<string, { tasks: Task[]; taskTimes: ReadonlyMap<string, TaskTime> }>>,
   mounted: MutableRefObject<boolean>,
   latestRunning: MutableRefObject<boolean>,
   started: MutableRefObject<number>,
@@ -285,6 +296,7 @@ function buildStreamContext(
     isMounted: () => mounted.current,
     setEntries: (v) => optsRef.current.setEntries(v),
     setTasks: (v) => optsRef.current.setTasks(v),
+    setTaskTimes: (v) => optsRef.current.setTaskTimes?.(v),
     setWaits: (v) => optsRef.current.setWaits(v),
     setRunning: (v) => optsRef.current.setRunning(v),
     setTurnUsage: (u) => optsRef.current.setTurnUsage(u),
@@ -304,6 +316,7 @@ function buildStreamContext(
     tell: (kind, title, body) => optsRef.current.tell(kind, title, body),
     snack: (msg) => optsRef.current.snack(msg),
     runs: runs.current,
+    completedTasks: completedTasks.current,
     onTurnFinished: () => optsRef.current.onTurnFinished,
     runNext: (target, text, turnOpts) => runForSessionRef.current(target, text, turnOpts),
   };
@@ -312,6 +325,7 @@ function buildStreamContext(
 /** Manages per-session live run state, turn stream execution, and liveTurn re-attachment (Implements: DESK-07, DSK-111). */
 export function useTurnStream(opts: UseConversationRunOptions) {
   const runs = useRef(new Map<string, SessionRunState>());
+  const completedTasks = useRef(new Map<string, { tasks: Task[]; taskTimes: ReadonlyMap<string, TaskTime> }>());
   const activeSessionId = useRef(opts.session?.id ?? "");
   activeSessionId.current = opts.session?.id ?? "";
   const latestRunning = useRef(false);
@@ -338,7 +352,7 @@ export function useTurnStream(opts: UseConversationRunOptions) {
 
   const isShown = useCallback((sid: string) => mounted.current && activeSessionId.current === sid, []);
   const ctx = useMemo(
-    () => buildStreamContext(optsRef, runs, mounted, latestRunning, started, isShown, publishSummary, runForSessionRef),
+    () => buildStreamContext(optsRef, runs, completedTasks, mounted, latestRunning, started, isShown, publishSummary, runForSessionRef),
     [isShown, publishSummary],
   );
   const mirrorToView = useCallback((st: SessionRunState) => mirrorStateToView(st, ctx), [ctx]);
@@ -348,6 +362,7 @@ export function useTurnStream(opts: UseConversationRunOptions) {
       const o = optsRef.current;
       const runDir = target.worktreePath || o.dir;
       const existing = runs.current.get(target.id);
+      if (!existing) completedTasks.current.delete(target.id);
       const baseEntries = existing ? existing.entries : isShown(target.id) ? o.entriesRef.current : [];
       const st = createSessionRunState(target, runDir, buildInitialEntries(baseEntries, text, turnOpts), existing, turnOpts);
       runs.current.set(target.id, st);
@@ -383,5 +398,5 @@ export function useTurnStream(opts: UseConversationRunOptions) {
     [ctx],
   );
 
-  return { runs, activeSessionId, latestRunning, started, summary, publishSummary, isShown, mirrorToView, runForSession, reattach };
+  return { runs, completedTasks, activeSessionId, latestRunning, started, summary, publishSummary, isShown, mirrorToView, runForSession, reattach };
 }

@@ -15,6 +15,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { SnackbarProvider } from "@blitz/webui";
+import { FileKind } from "../gen/blitz/v1/file_pb";
 import {
   RecommendSelfImproveResponseSchema,
   SelfImproveCostSchema,
@@ -29,9 +30,12 @@ const startMock = vi.fn();
 const listRunsMock = vi.fn();
 const watchRunMock = vi.fn();
 const stopRunMock = vi.fn();
+const deleteRunMock = vi.fn();
 const diffMock = vi.fn();
 const applyMock = vi.fn();
 const reloadMock = vi.fn();
+const listDirMock = vi.fn();
+const findFilesMock = vi.fn();
 const copyTextMock = vi.fn<(...args: unknown[]) => Promise<void>>(async () => {});
 
 vi.mock("../clipboard", () => ({
@@ -48,12 +52,16 @@ vi.mock("../api", () => ({
     listSelfImproveRuns: (...a: unknown[]) => listRunsMock(...a),
     watchSelfImproveRun: (...a: unknown[]) => watchRunMock(...a),
     stopSelfImprove: (...a: unknown[]) => stopRunMock(...a),
+    deleteSelfImproveRun: (...a: unknown[]) => deleteRunMock(...a),
     getSelfImproveDiff: (...a: unknown[]) => diffMock(...a),
     applySelfImproveNode: (...a: unknown[]) => applyMock(...a),
     reloadAgentFiles: (...a: unknown[]) => reloadMock(...a),
   },
   sessions: {},
-  files: {},
+  files: {
+    listDir: (...a: unknown[]) => listDirMock(...a),
+    findFiles: (...a: unknown[]) => findFilesMock(...a),
+  },
   workers: {},
 }));
 
@@ -207,7 +215,13 @@ describe("SiftConfigPanel (SIFTU-08, SIFTU-09)", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("switches between Workspace (.agents/*) and Improve Code wizards cleanly", async () => {
+  it("switches between Code & Harnesses and Workspace (.agents/*) wizards and selects paths via the workspace tree", async () => {
+    listDirMock.mockResolvedValue({
+      entries: [
+        { name: "pkg", path: "pkg", kind: FileKind.FOLDER },
+        { name: "README.md", path: "README.md", kind: FileKind.FILE },
+      ],
+    });
     recommendMock.mockResolvedValue(
       create(RecommendSelfImproveResponseSchema, {
         target: "habits",
@@ -238,21 +252,28 @@ describe("SiftConfigPanel (SIFTU-08, SIFTU-09)", () => {
     });
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("Workspace (.agents/*)"));
-    expect(document.body.textContent).toContain("Improve Code");
+    expect(document.body.textContent).toContain("Code & Harnesses");
     expect(document.body.querySelector('input[placeholder*="pytest"]')).toBeNull();
 
-    const codeBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>(".dialog button")).find((b) => b.textContent?.includes("Improve Code"))!;
+    const codeBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>(".dialog button")).find((b) => b.textContent?.includes("Code & Harnesses"))!;
     await act(async () => {
       codeBtn.click();
     });
 
     expect(document.body.querySelector('input[placeholder*="pytest"]')).not.toBeNull();
-    expect(document.body.textContent).toContain("Optimizes source code");
+    expect(document.body.textContent).toContain("executable coding agent harnesses");
+    await vi.waitFor(() => expect(document.body.querySelector(".sift-tree-picker")).not.toBeNull());
+
+    const pkgCheckbox = Array.from(document.body.querySelectorAll<HTMLInputElement>('.sift-tree-picker input[type="checkbox"]'))[0]!;
+    await act(async () => {
+      pkgCheckbox.click();
+    });
+    expect(document.body.textContent).toContain("pkg/**");
   });
 });
 
 describe("SiftRunsPane monitor, diff review & human-gated apply (SIFTU-10, SIFTU-11)", () => {
-  it("displays active/past runs, highlights Best Accuracy vs Judge #1, stops runs, and applies with confirmation + reloadAgentFiles", async () => {
+  it("displays active/past runs, highlights Best Accuracy vs Judge #1, stops runs, deletes runs, and applies with confirmation + reloadAgentFiles", async () => {
     const run = create(SelfImproveRunSchema, {
       runId: "si-run-7",
       workspace: "/ws",
@@ -275,6 +296,7 @@ describe("SiftRunsPane monitor, diff review & human-gated apply (SIFTU-10, SIFTU
       yield { run, done: false };
     });
     stopRunMock.mockResolvedValue({ run: create(SelfImproveRunSchema, { ...run, status: "stopped", active: false }) });
+    deleteRunMock.mockResolvedValue({ stopped: true });
     diffMock.mockResolvedValue({
       runId: "si-run-7",
       nodeId: 2,
@@ -322,5 +344,15 @@ describe("SiftRunsPane monitor, diff review & human-gated apply (SIFTU-10, SIFTU
     expect(applyMock).toHaveBeenCalledWith({ workspace: "/ws", runId: "si-run-7", nodeId: 2 });
     expect(reloadMock).toHaveBeenCalledWith({ workspace: "/ws" });
     expect(onApplied).toHaveBeenCalled();
+
+    // Delete run via confirmation dialog (listRunsMock returned active run after refresh, so it confirms Stop & delete with force=true).
+    const deleteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete run"]')!;
+    act(() => deleteBtn.click());
+    expect(deleteRunMock).not.toHaveBeenCalled();
+    const confirmDeleteBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>(".dialog button")).find((b) => b.textContent?.includes("Stop & delete"))!;
+    await act(async () => {
+      confirmDeleteBtn.click();
+    });
+    expect(deleteRunMock).toHaveBeenCalledWith({ workspace: "/ws", runId: "si-run-7", force: true });
   });
 });

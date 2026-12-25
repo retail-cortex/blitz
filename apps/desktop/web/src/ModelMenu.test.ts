@@ -4,8 +4,9 @@
  */
 
 import { create } from "@bufbuild/protobuf";
+import { mdiAlertOutline } from "@mdi/js";
 import { describe, expect, it } from "vitest";
-import type { MenuEntry } from "@blitz/webui";
+import type { MenuEntry, MenuItem } from "@blitz/webui";
 import { ListModelsResponseSchema, ListedModelSchema } from "./gen/blitz/v1/config_pb";
 import { dynamicDetail, modelDetail, modelEntries, providerName } from "./ModelMenu";
 import { tiersOf } from "./status";
@@ -120,5 +121,34 @@ describe("the model menu (spec_061 MOD-12)", () => {
     expect(dynamicDetail(tiersOf({ enabled: true }))).toBe("Routes each step by complexity tier");
     expect(dynamicDetail(tiersOf({ enabled: true, lightweight: "gpt-5-mini" }))).toBe("gpt-5-mini / auto / auto");
     expect(dynamicDetail(tiersOf({ enabled: true, lightweight: "haiku", mid: "sonnet", frontier: "opus" }))).toBe("haiku / sonnet / opus");
+  });
+
+  it("includes deprecation dates in modelDetail and sets warn/danger tone & alert icon in modelEntries", () => {
+    const now = new Date("2026-12-23T12:00:00Z");
+    const depList = create(ListModelsResponseSchema, {
+      providers: [
+        {
+          provider: "gemini",
+          models: [
+            { id: "gemini-helium", hasPrice: true, inputPerMtok: 1.5, outputPerMtok: 7.5, capabilities: { tools: true, context: 1_048_576 } },
+            { id: "gemini-3.1-flash-lite", deprecationDate: "2027-05-07", replacementModel: "gemini-helium" },
+            { id: "gemini-2.5-pro", deprecationDate: "2026-12-01", replacementModel: "gemini-3.1-pro-preview" },
+          ],
+        },
+      ],
+    });
+    const es = modelEntries(depList, "gemini/gemini-helium", null, noop, undefined, now);
+    const items = es.filter((e): e is MenuItem => e !== "divider" && !("heading" in e));
+    const helium = items.find((i) => i.label === "gemini-helium")!;
+    const upcoming = items.find((i) => i.label === "gemini-3.1-flash-lite")!;
+    const retired = items.find((i) => i.label === "gemini-2.5-pro")!;
+
+    expect(helium.tone).toBeUndefined();
+    expect(upcoming.tone).toBe("warn");
+    expect(upcoming.icon).toBe(mdiAlertOutline);
+    expect(upcoming.detail).toContain("deprecated 2027-05-07 → gemini-helium");
+    expect(retired.tone).toBe("danger");
+    expect(retired.icon).toBe(mdiAlertOutline);
+    expect(retired.detail).toContain("retired 2026-12-01 → gemini-3.1-pro-preview");
   });
 });

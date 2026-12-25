@@ -6,7 +6,7 @@
 // Shared SIFT Configuration Panel launchable for any artifact target (Implements: SIFTU-08).
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { mdiAlertOutline, mdiAutoFix, mdiClose, mdiContentCopy, mdiLoading, mdiPlay, mdiPlus, mdiShieldLockOutline } from "@mdi/js";
+import { mdiAlertOutline, mdiAutoFix, mdiClose, mdiContentCopy, mdiFolderOpenOutline, mdiLoading, mdiPlay, mdiPlus, mdiShieldLockOutline } from "@mdi/js";
 import { Button, Chip, Dialog, Field, Icon, Segmented, Switch, useSnackbar } from "@blitz/webui";
 import { workspaces } from "../api";
 import { copyText } from "../clipboard";
@@ -17,6 +17,7 @@ import { useModelCatalog } from "../ModelInput";
 import { modelOptions } from "../models";
 import { siOf } from "../siftCommands";
 import { startSiftRun } from "../siftRuns";
+import { WorkspacePathPicker } from "./WorkspacePathPicker";
 
 /** Tier alias suggestions offered alongside explicit provider/model names (Implements: SIFTU-08). */
 export const siftTierAliases = ["lightweight", "mid", "frontier"] as const;
@@ -72,11 +73,11 @@ export function buildSICommand(cfg: SiftConfigState): string {
   return parts.join(" ");
 }
 
-function initialConfig(target: string, mode = ""): SiftConfigState {
+function initialConfig(target: string, mode = "", allowPaths: string[] = []): SiftConfigState {
   return {
     target: target || "habits",
     mode,
-    allowPaths: [],
+    allowPaths: [...allowPaths],
     evalCmd: "",
     easyCmd: "",
     scoreFormat: "auto",
@@ -103,6 +104,7 @@ export function SiftConfigPanel({
   sessionId = "",
   target: initialTarget,
   mode: initialMode = "",
+  allowPaths: initialAllowPaths = [],
   onClose,
   onStarted,
 }: {
@@ -110,19 +112,21 @@ export function SiftConfigPanel({
   sessionId?: string;
   target: string;
   mode?: string;
+  allowPaths?: string[];
   onClose: () => void;
   onStarted?: (run: SelfImproveRun) => void;
 }) {
   const snack = useSnackbar();
   const catalog = useModelCatalog(workspace);
-  const [cfg, setCfg] = useState<SiftConfigState>(() => initialConfig(initialTarget, initialMode));
+  const [cfg, setCfg] = useState<SiftConfigState>(() => initialConfig(initialTarget, initialMode, initialAllowPaths));
   const [newPath, setNewPath] = useState("");
   const [rec, setRec] = useState<RecommendSelfImproveResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
-  const [pathsTouched, setPathsTouched] = useState(false);
+  const [pathsTouched, setPathsTouched] = useState(initialAllowPaths.length > 0);
   const [modelsTouched, setModelsTouched] = useState(false);
+  const [treeOpen, setTreeOpen] = useState(initialMode === "code" || initialTarget === "code");
 
   const set = <K extends keyof SiftConfigState>(k: K, v: SiftConfigState[K]) => setCfg((c) => ({ ...c, [k]: v }));
 
@@ -232,6 +236,8 @@ export function SiftConfigPanel({
     [catalog, cfg.codingModel, cfg.expandModel, cfg.judgeModel, cfg.frontierJudgeModel],
   );
   const missingRequiredEval = Boolean(rec?.requiresEvalCmd) && !cfg.evalCmd.trim();
+  const missingCodePaths = wizardType === "code" && cfg.allowPaths.length === 0;
+  const startDisabled = starting || missingRequiredEval || missingCodePaths;
 
   const addAllowPath = () => {
     const clean = newPath.trim();
@@ -258,7 +264,7 @@ export function SiftConfigPanel({
   };
 
   const start = async () => {
-    if (starting || missingRequiredEval) return;
+    if (startDisabled) return;
     setStarting(true);
     setError("");
     try {
@@ -311,7 +317,7 @@ export function SiftConfigPanel({
           </Button>
           <span className="spacer" />
           <Button onClick={onClose}>{t("desktop.cancel")}</Button>
-          <Button variant="filled" icon={starting ? mdiLoading : mdiPlay} iconSpin={starting} disabled={starting || missingRequiredEval} onClick={() => void start()}>
+          <Button variant="filled" icon={starting ? mdiLoading : mdiPlay} iconSpin={starting} disabled={startDisabled} onClick={() => void start()}>
             {starting ? t("desktop.sift.starting") : t("desktop.sift.start_run")}
           </Button>
         </>
@@ -329,10 +335,13 @@ export function SiftConfigPanel({
             label={t("desktop.sift.wizard_type")}
             value={wizardType}
             options={[
-              { value: "workspace", label: t("desktop.sift.wizard_workspace") },
               { value: "code", label: t("desktop.sift.wizard_code") },
+              { value: "workspace", label: t("desktop.sift.wizard_workspace") },
             ]}
-            onChange={switchWizard}
+            onChange={(v) => {
+              if (v === "code") setTreeOpen(true);
+              switchWizard(v);
+            }}
           />
           <span className="t-body-sm muted">
             {t(wizardType === "code" ? "desktop.sift.wizard_code_hint" : "desktop.sift.wizard_workspace_hint")}
@@ -397,8 +406,24 @@ export function SiftConfigPanel({
         )}
 
         <div className="stack" style={{ gap: 6 }}>
-          <span className="t-label">{t("desktop.sift.allow_paths")}</span>
+          <div className="row wrap" style={{ gap: 8, justifyContent: "space-between" }}>
+            <span className="t-label">{t("desktop.sift.allow_paths")}</span>
+            <Button small variant={treeOpen ? "tonal" : "outlined"} icon={mdiFolderOpenOutline} onClick={() => setTreeOpen((o) => !o)}>
+              {t("desktop.sift.tree_toggle")}
+            </Button>
+          </div>
           <span className="t-body-sm muted">{t("desktop.sift.allow_paths_hint")}</span>
+          {treeOpen && (
+            <WorkspacePathPicker
+              workspace={workspace}
+              selected={cfg.allowPaths}
+              denyGlobs={[".agents/specs/**", ".git/**", ".blitz/**"]}
+              onChange={(next) => {
+                setPathsTouched(true);
+                set("allowPaths", next);
+              }}
+            />
+          )}
           <div className="row wrap" style={{ gap: 6 }}>
             {cfg.allowPaths.map((p) => (
               <Chip
@@ -430,6 +455,7 @@ export function SiftConfigPanel({
               {t("desktop.sift.allow_paths_add")}
             </Button>
           </div>
+          {missingCodePaths && <p className="t-body-sm warn-text">{t("desktop.sift.allow_paths_required")}</p>}
           <div className="row t-body-sm muted" style={{ gap: 6 }}>
             <Icon path={mdiShieldLockOutline} size="sm" />
             <span>{t("desktop.sift.deny_notice")}</span>

@@ -134,6 +134,26 @@ func (s Set) Input(text string) (string, bool, []Finding) {
 	return text, false, fs
 }
 
+func (s Set) evalToolResult(ctx context.Context, g Guardrail, out string) (Finding, bool) {
+	if g.Builtin == Injection {
+		phrase := gates.Injection(out)
+		if phrase == "" {
+			return Finding{}, false
+		}
+		if g.Judge && s.Ask != nil {
+			if v, err := gates.ConfirmInjection(ctx, s.Ask, s.Redactor.String(out)); err == nil && v.Pass {
+				return Finding{Guardrail: g.Name, Action: "pass", Reason: v.Reason}, true
+			}
+		}
+		return Finding{Guardrail: g.Name, Reason: fmt.Sprintf("instructions aimed at the agent: %q", phrase)}, true
+	}
+	v := s.judge(ctx, g, out)
+	if v.Pass {
+		return Finding{}, false
+	}
+	return Finding{Guardrail: g.Name, Reason: v.Reason, Score: v.Score, Check: v.Check}, true
+}
+
 // ToolResult checks a tool's result going back to the model. external is
 // whether the tool brings in outside content (the web, a browser, an MCP
 // server), which the injection guardrail checks. It returns the result
@@ -145,36 +165,26 @@ func (s Set) ToolResult(ctx context.Context, tool string, external bool, text st
 		if !g.Checks(tool, external) {
 			continue
 		}
-		var reason, check string
-		var score float64
-		if g.Builtin == Injection {
-			phrase := gates.Injection(out)
-			if phrase == "" {
-				continue
-			}
-			if g.Judge && s.Ask != nil {
-				if v, err := gates.ConfirmInjection(ctx, s.Ask, s.Redactor.String(out)); err == nil && v.Pass {
-					fs = append(fs, Finding{Guardrail: g.Name, Action: "pass", Reason: v.Reason})
-					continue // quoted, not aimed at the agent
-				}
-			}
-			reason = fmt.Sprintf("instructions aimed at the agent: %q", phrase)
-		} else {
-			v := s.judge(ctx, g, out)
-			if v.Pass {
-				continue
-			}
-			reason, score, check = v.Reason, v.Score, v.Check
+		f, triggered := s.evalToolResult(ctx, g, out)
+		if !triggered {
+			continue
+		}
+		if f.Action == "pass" {
+			fs = append(fs, f)
+			continue // quoted, not aimed at the agent
 		}
 		switch {
 		case g.Action == Redact && g.Builtin == Injection:
 			out, _ = gates.RedactInjection(out)
-			fs = append(fs, Finding{g.Name, Redact, reason, score, check})
+			f.Action = Redact
+			fs = append(fs, f)
 		case g.Action == Block:
-			fs = append(fs, Finding{g.Name, Block, reason, score, check})
-			return fmt.Sprintf("[withheld by the %s guardrail: %s]", g.Name, reason), true, fs
+			f.Action = Block
+			fs = append(fs, f)
+			return fmt.Sprintf("[withheld by the %s guardrail: %s]", g.Name, f.Reason), true, fs
 		default:
-			fs = append(fs, Finding{g.Name, Warn, reason, score, check})
+			f.Action = Warn
+			fs = append(fs, f)
 		}
 	}
 	return out, false, fs
@@ -228,36 +238,42 @@ func (s Set) Answer(ctx context.Context, text string, streamed bool) (refusal st
 	return s.custom(ctx, StageOutput, text, streamed)
 }
 
+func checkLimitsToolCall(l Limits, tool string, args map[string]any) string {
+	str := func(k string) string { v, _ := args[k].(string); return v }
+	switch {
+	case tool == "web_fetch" || (tool == "browser" && str("action") == "navigate"):
+		if u := str("url"); !gates.DomainAllowed(u, l.AllowedDomains) {
+			return fmt.Sprintf("%s isn't in the allowed domains (%s)", u, strings.Join(l.AllowedDomains, ", "))
+		}
+	case tool == "run_shell_command":
+		if glob := gates.CommandDenied(str("command"), gates.ExpandCommands(l.Commands)); glob != "" {
+			return fmt.Sprintf("the command matches %q, which isn't allowed", glob)
+		}
+	}
+	return ""
+}
+
+func (s Set) evalToolCall(ctx context.Context, g Guardrail, tool string, args map[string]any) (why, check string, score float64) {
+	if g.Builtin == LimitsID {
+		return checkLimitsToolCall(g.Limits, tool, args), "", 0
+	}
+	data, _ := json.Marshal(args)
+	if v := s.judge(ctx, g, fmt.Sprintf("Tool %s with arguments %s", tool, data)); !v.Pass {
+		return v.Reason, v.Check, v.Score
+	}
+	return "", "", 0
+}
+
 // ToolCall checks a tool call the model makes before the client sees it:
 // the limits guardrail's domains (web_fetch, a browser's navigate) and
 // commands (run_shell_command), and custom action guardrails. A refusal
 // is what to tell the agent instead of the call.
 func (s Set) ToolCall(ctx context.Context, tool string, args map[string]any, external bool) (refusal string, fs []Finding) {
-	str := func(k string) string { v, _ := args[k].(string); return v }
 	for _, g := range s.active(StageAction) {
 		if !g.Checks(tool, external) {
 			continue
 		}
-		var why, check string
-		var score float64
-		if g.Builtin == LimitsID {
-			l := g.Limits
-			switch {
-			case tool == "web_fetch" || (tool == "browser" && str("action") == "navigate"):
-				if u := str("url"); !gates.DomainAllowed(u, l.AllowedDomains) {
-					why = fmt.Sprintf("%s isn't in the allowed domains (%s)", u, strings.Join(l.AllowedDomains, ", "))
-				}
-			case tool == "run_shell_command":
-				if glob := gates.CommandDenied(str("command"), gates.ExpandCommands(l.Commands)); glob != "" {
-					why = fmt.Sprintf("the command matches %q, which isn't allowed", glob)
-				}
-			}
-		} else {
-			data, _ := json.Marshal(args)
-			if v := s.judge(ctx, g, fmt.Sprintf("Tool %s with arguments %s", tool, data)); !v.Pass {
-				why, score, check = v.Reason, v.Score, v.Check
-			}
-		}
+		why, check, score := s.evalToolCall(ctx, g, tool, args)
 		if why == "" {
 			continue
 		}

@@ -43,23 +43,24 @@ const maxProjectFileSize = 256 << 10
 
 // The kinds of project settings, in ProjectItem.Kind.
 const (
-	ProjectDeny        = "deny"         // a deny rule (A)
-	ProjectAsk         = "ask"          // an ask rule (A)
-	ProjectBlockedPath = "blocked_path" // a blocked path (A)
-	ProjectHiddenPath  = "hidden_path"  // a path kept from the model (A)
-	ProjectLimit       = "limit"        // a lower limit (A)
-	ProjectSkillPolicy = "skill_policy" // a stricter skill policy value (A)
-	ProjectWorkerLimit = "worker_limit" // a stricter worker policy value (A)
-	ProjectHook        = "hook"         // a hook (B)
-	ProjectMCP         = "mcp"          // an MCP server (B)
-	ProjectAllow       = "allow"        // an allow rule (B)
-	ProjectWritable    = "writable"     // a shell-writable path (B)
-	ProjectModel       = "model"        // the default model (B)
-	ProjectAgentModel  = "agent_model"  // an agent's model (B)
-	ProjectWorkerAllow = "worker_allow" // a permission kind workers may get (B)
-	ProjectPlugin      = "plugin"       // an installed plugin to enable (B)
-	ProjectPluginOff   = "plugin_off"   // an installed plugin to disable (A)
-	ProjectSetting     = "setting"      // any other key (ignored)
+	ProjectDeny          = "deny"           // a deny rule (A)
+	ProjectAsk           = "ask"            // an ask rule (A)
+	ProjectBlockedPath   = "blocked_path"   // a blocked path (A)
+	ProjectHiddenPath    = "hidden_path"    // a path kept from the model (A)
+	ProjectLimit         = "limit"          // a lower limit (A)
+	ProjectSkillPolicy   = "skill_policy"   // a stricter skill policy value (A)
+	ProjectWorkerLimit   = "worker_limit"   // a stricter worker policy value (A)
+	ProjectHook          = "hook"           // a hook (B)
+	ProjectMCP           = "mcp"            // an MCP server (B)
+	ProjectAllow         = "allow"          // an allow rule (B)
+	ProjectWritable      = "writable"       // a shell-writable path (B)
+	ProjectModel         = "model"          // the default model (B)
+	ProjectAgentModel    = "agent_model"    // an agent's model (B)
+	ProjectWorkerAllow   = "worker_allow"   // a permission kind workers may get (B)
+	ProjectPlugin        = "plugin"         // an installed plugin to enable (B)
+	ProjectPluginOff     = "plugin_off"     // an installed plugin to disable (A)
+	ProjectPluginSetting = "plugin_setting" // a per-plugin dynamic setting override (B)
+	ProjectSetting       = "setting"        // any other key (ignored)
 )
 
 // Why a project setting was ignored, in ProjectItem.Reason.
@@ -142,8 +143,9 @@ type projectFile struct {
 	} `toml:"blitz" json:"blitz"`
 	AgentModels map[string]string `toml:"agent_models" json:"agent_models,omitempty"`
 	Plugins     struct {
-		Enable  []string `toml:"enable" json:"enable,omitempty"`
-		Disable []string `toml:"disable" json:"-"`
+		Enable   []string                  `toml:"enable" json:"enable,omitempty"`
+		Disable  []string                  `toml:"disable" json:"-"`
+		Settings map[string]map[string]any `toml:"-" json:"settings,omitempty"`
 	} `toml:"plugins" json:"plugins"`
 	Hooks HooksConfig `toml:"hooks" json:"hooks"`
 	// Worktree holds optional worktree lifecycle hooks gated by project trust
@@ -322,8 +324,14 @@ func readProjectFile(workspace, name string) (*projectFile, []ProjectItem, error
 	if err != nil {
 		return nil, nil, err
 	}
+	if extracted := extractProjectPluginSettings(string(data), md); len(extracted) > 0 {
+		pf.Plugins.Settings = extracted
+	}
 	var ignored []ProjectItem
 	for _, k := range md.Undecoded() {
+		if isProjectPluginSettingsKey(md, k) {
+			continue
+		}
 		key := k.String()
 		if md.Type(k...) == "Hash" || md.Type(k...) == "ArrayHash" {
 			continue // a table: its keys are reported

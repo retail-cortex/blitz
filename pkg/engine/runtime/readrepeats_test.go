@@ -85,13 +85,13 @@ func TestReadFileRepeatsThroughTheEngine(t *testing.T) {
 func TestReadFileRepeatsAcrossAHandoff(t *testing.T) {
 	f := newEngineWith(t, fixtureOpts{},
 		readCall("notes.txt"),
-		toolCall("transfer_to_agent", map[string]any{"agent_name": "qa"}),
-		readCall("notes.txt"), textContent("qa has it"))
+		toolCall("transfer_to_agent", map[string]any{"agent_name": "sentinel"}),
+		readCall("notes.txt"), textContent("sentinel has it"))
 	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Tools.WorkspaceDir, "notes.txt"), []byte("alpha\nbeta\n"), 0o644))
 
 	var reads []map[string]any
 	var authors []string
-	require.NoError(t, f.eng.Execute(context.Background(), "s", "read notes.txt, then let qa check it", func(ev *session.Event) error {
+	require.NoError(t, f.eng.Execute(context.Background(), "s", "read notes.txt, then let sentinel check it", func(ev *session.Event) error {
 		if ev.Content == nil {
 			return nil
 		}
@@ -104,7 +104,7 @@ func TestReadFileRepeatsAcrossAHandoff(t *testing.T) {
 		return nil
 	}))
 	require.Len(t, reads, 2, "authors %v", authors)
-	assert.Equal(t, []string{"blitz", "qa"}, authors)
+	assert.Equal(t, []string{"conductor", "sentinel"}, authors)
 	assert.Contains(t, reads[0]["content"], "alpha")
-	assert.Equal(t, true, reads[1]["unchanged"], "qa was handed blitz's read: %v", reads[1])
+	assert.Equal(t, true, reads[1]["unchanged"], "sentinel was handed conductor's read: %v", reads[1])
 }

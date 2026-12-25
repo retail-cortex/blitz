@@ -201,6 +201,13 @@ func structMsg(m map[string]any) *structpb.Struct {
 
 func eventMsg(e api.Event) *pb.TurnEvent {
 	out := &pb.TurnEvent{Author: e.Author}
+	if !setCoreEventKind(out, e) {
+		setMetaEventKind(out, e)
+	}
+	return out
+}
+
+func setCoreEventKind(out *pb.TurnEvent, e api.Event) bool {
 	switch {
 	case e.Text != nil:
 		out.Kind = &pb.TurnEvent_Text{Text: &pb.Text{Text: e.Text.Text, Partial: e.Text.Partial, Repeat: e.Text.Repeat, Thought: e.Text.Thought}}
@@ -217,6 +224,14 @@ func eventMsg(e api.Event) *pb.TurnEvent {
 	case e.File != nil:
 		f := e.File
 		out.Kind = &pb.TurnEvent_ModelFile{ModelFile: &pb.ModelFile{Uri: f.URI, Name: f.Name, MimeType: f.MIME, Path: f.Path, Size: f.Size}}
+	default:
+		return false
+	}
+	return true
+}
+
+func setMetaEventKind(out *pb.TurnEvent, e api.Event) {
+	switch {
 	case e.Reflect != nil:
 		out.Kind = &pb.TurnEvent_ReflectDue{ReflectDue: &pb.ReflectDue{Patterns: int32(e.Reflect.Patterns), Score: int32(e.Reflect.Score)}}
 	case e.SelfImprove != nil:
@@ -238,7 +253,6 @@ func eventMsg(e api.Event) *pb.TurnEvent {
 		s := e.Step
 		out.Kind = &pb.TurnEvent_FlowStep{FlowStep: &pb.FlowStep{Workflow: s.Workflow, Id: s.ID, Title: s.Title, Type: s.Type, Index: int32(s.Index), Count: int32(s.Count), Status: s.Status, Output: s.Output, Error: s.Error, Run: s.Run}}
 	}
-	return out
 }
 
 func actionKind(k api.ActionKind) pb.ActionKind {

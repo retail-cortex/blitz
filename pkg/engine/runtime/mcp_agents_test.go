@@ -35,18 +35,18 @@ func TestMCPToolsReachChosenSubAgentOnly(t *testing.T) {
 	ts, err := mcptoolset.New(*inMemoryServer(t, "run_e2e_tests"))
 	require.NoError(t, err)
 	f.tools.SetMCP(tools.NewMCPManagerFromToolsets([]tools.MCPToolset{{
-		Config: config.MCPServerConfig{Name: "qa", Agents: []string{"qa"}, Prefix: "qa"}, Toolset: ts,
+		Config: config.MCPServerConfig{Name: "sentinel", Agents: []string{"sentinel"}, Prefix: "sentinel"}, Toolset: ts,
 	}}, nil))
 	require.NoError(t, f.eng.Rebuild(context.Background()))
 
 	_, err = collect(t, f.eng, "s", "hello")
 	require.NoError(t, err)
-	_, ok := f.llm.Requests[0].Tools["qa__run_e2e_tests"]
-	assert.False(t, ok, "primary agent was offered a server scoped to qa")
-	_, err = f.eng.InvokeSubagent(context.Background(), "qa", "run the tests")
+	_, ok := f.llm.Requests[0].Tools["sentinel__run_e2e_tests"]
+	assert.False(t, ok, "primary agent was offered a server scoped to sentinel")
+	_, err = f.eng.InvokeSubagent(context.Background(), "sentinel", "run the tests")
 	require.NoError(t, err)
-	_, ok = f.llm.Requests[1].Tools["qa__run_e2e_tests"]
-	assert.True(t, ok, "qa not offered its MCP tool; tools: %v", keys(f.llm.Requests[1].Tools))
+	_, ok = f.llm.Requests[1].Tools["sentinel__run_e2e_tests"]
+	assert.True(t, ok, "sentinel not offered its MCP tool; tools: %v", keys(f.llm.Requests[1].Tools))
 }
 
 func keys(m map[string]any) []string {

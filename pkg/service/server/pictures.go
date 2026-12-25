@@ -46,6 +46,7 @@ func (h workspaceService) ListPictureModels(ctx context.Context, r req[pb.ListPi
 			Sizes: i.Sizes, Ratios: i.Ratios, Thinking: i.Thinking, ThinkingAlways: i.ThinkingAlways, Search: i.Search,
 			NegativePrompt: i.NegativePrompt, People: i.People, Seed: i.Seed, Enhance: i.Enhance, Formats: i.Formats,
 			InputPerMtok: m.InputPerMTok, OutputPerMtok: m.OutputPerMTok, PerPicture: i.PerPicture, SizeTokens: sizes,
+			DeprecationDate: i.DeprecationDate, ReplacementModel: i.ReplacementModel,
 		})
 	}
 	return ok(out)

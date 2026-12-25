@@ -33,6 +33,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/observability"
 	"github.com/retail-cortex/blitz/pkg/plugins"
 	"github.com/retail-cortex/blitz/pkg/terminal"
+	"github.com/retail-cortex/blitz/pkg/toolchain"
 	"google.golang.org/adk/v2/model"
 )
 
@@ -66,6 +67,9 @@ type Options struct {
 	// PluginBox optionally replaces the ScriptBox used to run plugin
 	// micro-CLIs (for tests running inside a nested sandbox).
 	PluginBox tools.ScriptBox
+	// Toolchain optionally replaces the toolchain manager used by environment
+	// checks and sandbox tool installations (Implements: ENV-02, ENV-04).
+	Toolchain *toolchain.Manager
 }
 
 // Workspace is a folder opened in Blitz: everything a session needs.
@@ -265,6 +269,8 @@ type Workspace struct {
 	userEdits []userEdit
 	// index is the workspace's file list, for FindFiles.
 	index fileIndex
+	// toolchain manages ~/.blitz sandbox checks and installations (Implements: ENV-02, ENV-04).
+	toolchain *toolchain.Manager
 }
 
 // Open wires registries, tools, the model and the engine for the workspace
@@ -282,6 +288,9 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 	w.newCloudVoice = o.NewCloudVoice
 	if w.newModel = o.NewModel; w.newModel == nil {
 		w.newModel = runtime.NewModel
+	}
+	if w.toolchain = o.Toolchain; w.toolchain == nil {
+		w.toolchain = toolchain.NewManager()
 	}
 	w.runLog = workers.OpenRunLog(config.ExpandHome("~/.blitz/worker-runs"))
 	w.evalRuns = evals.OpenRunLog(config.ExpandHome("~/.blitz/eval-runs"))

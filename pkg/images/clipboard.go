@@ -25,7 +25,11 @@ var ErrNoClipboardImage = errors.New("no image on the clipboard")
 var ReadClipboard = readClipboard
 
 func readClipboard(ctx context.Context) ([]byte, error) {
-	switch runtime.GOOS {
+	return readClipboardForOS(ctx, runtime.GOOS)
+}
+
+func readClipboardForOS(ctx context.Context, goos string) ([]byte, error) {
+	switch goos {
 	case "darwin":
 		return viaTempFile(ctx, func(p string) *exec.Cmd {
 			script := fmt.Sprintf(`set f to open for access POSIX file %q with write permission

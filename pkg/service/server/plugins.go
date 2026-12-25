@@ -75,6 +75,21 @@ func (s *Server) refreshOpenWorkspacesPlugins(ctx context.Context) {
 	}
 }
 
+// refreshOpenWorkspacesPluginConfig reloads PluginsConfig from disk and reloads
+// plugins on every open workspace affected by a config change in scope dir.
+func (s *Server) refreshOpenWorkspacesPluginConfig(ctx context.Context, dir string) {
+	if s == nil {
+		return
+	}
+	for _, w := range s.openWorkspacesForScope(dir) {
+		cfg, err := config.LoadWorkspace(s.configDir, w.Dir())
+		if err != nil {
+			continue
+		}
+		w.ReloadPluginsConfig(ctx, cfg)
+	}
+}
+
 // pluginError maps plugin store, sandbox, and engine errors to the registered
 // Connect codes and reasons (spec_021_service SVC-30a).
 // Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54

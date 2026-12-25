@@ -26,11 +26,17 @@ import (
 type Server struct {
 	Language   string
 	Command    []string
-	Extensions []string // with the dot: .go
+	Extensions []string // with the dot (.go), or exact base filenames (BUILD, WORKSPACE)
 }
 
 // ErrNoServer means no language server is configured for the file.
 var ErrNoServer = errors.New("no language server for this kind of file")
+
+// BinaryResolver locates the executable for a configured language server,
+// returning its resolved path and origin (such as "blitz_sandbox",
+// "system_path", or "none") or an error (such as *NotInstalledError) when
+// unavailable (Implements: ENV-02, ENV-04).
+type BinaryResolver func(language string, command []string) (resolvedPath, source string, err error)
 
 // Manager starts language servers as files need them, one per language
 // and project root (FS-61a), and keeps the files it asks about in sync
@@ -61,6 +67,26 @@ type Manager struct {
 	// supplies (RepoCode): nil, or false, and they start without it
 	// (spec_037 VE-43a; security review tools#1, #2).
 	repoCode func() bool
+
+	// resolver proactively checks whether a configured server binary is
+	// installed and reports its resolved path and source (Implements: ENV-02, ENV-04).
+	resolver BinaryResolver
+}
+
+// SetResolver installs a proactive binary resolver used by Status and stateOf
+// to detect missing language server binaries and expose their resolved path
+// and source without waiting for a failed launch (Implements: ENV-02, ENV-04).
+func (m *Manager) SetResolver(r BinaryResolver) {
+	m.mu.Lock()
+	m.resolver = r
+	m.mu.Unlock()
+}
+
+func (m *Manager) resolverFunc() BinaryResolver {
+	m.mu.Lock()
+	r := m.resolver
+	m.mu.Unlock()
+	return r
 }
 
 // TrustRepoCode sets what says whether the servers may run code the
@@ -213,6 +239,15 @@ type publishedDiags struct {
 // startTimeout bounds starting a server (initialize).
 const startTimeout = 60 * time.Second
 
+// fileKind returns a short file-type label for ErrNoServer messages: the
+// lowercased extension when present, else the base filename.
+func fileKind(path string) string {
+	if ext := strings.ToLower(filepath.Ext(path)); ext != "" {
+		return ext
+	}
+	return filepath.Base(path)
+}
+
 // For finds the server for path, starting it if need be: its language's,
 // in path's project root. A start runs on its own (startTimeout, or until
 // Close), not on ctx: callers wait for it, each giving up with its own
@@ -220,7 +255,7 @@ const startTimeout = 60 * time.Second
 func (m *Manager) For(ctx context.Context, path string) (*server, error) {
 	cfg := m.config(path)
 	if cfg == nil {
-		return nil, fmt.Errorf("%w (%s)", ErrNoServer, strings.ToLower(filepath.Ext(path)))
+		return nil, fmt.Errorf("%w (%s)", ErrNoServer, fileKind(path))
 	}
 	key := serverKey{cfg.Language, m.projectRoot(cfg.Language, path)}
 	m.mu.Lock()
@@ -980,6 +1015,12 @@ func languageID(lang, path string) string {
 		return "r"
 	case ".rmd", ".qmd":
 		return "rmd"
+	case ".bzl", ".star", ".bazel":
+		return "starlark"
+	}
+	switch filepath.Base(path) {
+	case "BUILD", "WORKSPACE":
+		return "starlark"
 	}
 	return lang
 }

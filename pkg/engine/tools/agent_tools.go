@@ -59,7 +59,7 @@ func NewListAgentsTool(registry *agents.Registry) (tool.Tool, error) {
 
 // InvokeAgentInput defines arguments for invoke_agent.
 type InvokeAgentInput struct {
-	AgentName string `json:"agent_name" jsonschema:"The name of the agent to invoke (e.g. qa, helios, planning-agent)"`
+	AgentName string `json:"agent_name" jsonschema:"The name of the agent to invoke (e.g. architect, sentinel, seeker, fabricator)"`
 	Prompt    string `json:"prompt" jsonschema:"The specific task instruction for the delegated agent"`
 	// Background runs it beside this turn as a task.
 	// Isolation runs a background task in its own git worktree.

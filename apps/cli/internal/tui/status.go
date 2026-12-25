@@ -42,7 +42,7 @@ func cmdStatus(app *App) {
 		row(i18n.T("status.session"), s.ID+" · "+sessionTitle(s))
 	}
 	st := app.Workspace.Settings()
-	row(i18n.T("status.agent"), st.Agent)
+	row(i18n.T("status.agent"), activeAgentLabel(app, st.Agent))
 	model := st.Model.Name
 	if st.Model.Provider != "" {
 		model = st.Model.Provider + "/" + model
@@ -161,7 +161,7 @@ func showSettings(app *App) {
 	fmt.Printf("\n%s%s:%s\n", Bold, i18n.T("settings.title"), Reset)
 	fmt.Printf("  %-14s %s\n", i18n.T("settings.agency")+":", st.Agency)
 	fmt.Printf("  %-14s %s\n", i18n.T("settings.model")+":", i18n.T("settings.model_value", "model", st.Model.Name, "provider", st.Model.Provider))
-	fmt.Printf("  %-14s %s\n", i18n.T("settings.agent")+":", st.Agent)
+	fmt.Printf("  %-14s %s\n", i18n.T("settings.agent")+":", activeAgentLabel(app, st.Agent))
 	fmt.Printf("  %-14s %s\n", i18n.T("settings.locale")+":", st.Locale)
 	fmt.Printf("  %-14s %s\n", i18n.T("settings.mode")+":", st.PermissionMode)
 	effort := st.Effort

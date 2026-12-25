@@ -511,3 +511,70 @@ func TestDamagedActivityState(t *testing.T) {
 		})
 	}
 }
+
+func TestRecorderDefaultNow(t *testing.T) {
+	before := time.Now()
+	r := &Recorder{Dir: t.TempDir(), Version: "dev"}
+	got := r.now()
+	after := time.Now()
+	assert.False(t, got.Before(before))
+	assert.False(t, got.After(after))
+}
+
+func TestFlushSaveError(t *testing.T) {
+	now := start
+	r := newRecorder(t, "https://ping.example/active", &now)
+	due, err := r.Mark(CLI)
+	require.NoError(t, err)
+	require.True(t, due)
+
+	r.Send = func(_ context.Context, _ string, _ map[string]string) (int, error) {
+		p := filepath.Join(r.Dir, "activity.json")
+		require.NoError(t, os.Remove(p))
+		require.NoError(t, os.Mkdir(p, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(p, "blocker"), []byte("x"), 0o600))
+		return http.StatusNoContent, nil
+	}
+
+	err = r.Flush(context.Background())
+	require.Error(t, err)
+}
+
+func TestCAFileInvalidClearsCachedClient(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	validCA := filepath.Join(t.TempDir(), "valid.pem")
+	require.NoError(t, os.WriteFile(validCA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
+	invalidCA := filepath.Join(t.TempDir(), "invalid.pem")
+	require.NoError(t, os.WriteFile(invalidCA, []byte("not pem data"), 0o600))
+
+	now := start
+	r := newRecorder(t, srv.URL, &now)
+	caPath := validCA
+	r.CAFile = func() string { return caPath }
+
+	c1, err := r.client()
+	require.NoError(t, err)
+	require.NotNil(t, c1)
+
+	caPath = invalidCA
+	_, err = r.client()
+	require.ErrorContains(t, err, "no PEM certificates")
+	assert.Nil(t, r.cachedClient)
+}
+
+func TestUseAndSendFlushError(t *testing.T) {
+	now := start
+	r := newRecorder(t, "https://ping.example/active", &now)
+	r.Send = func(_ context.Context, _ string, _ map[string]string) (int, error) {
+		return 0, errors.New("network down")
+	}
+
+	<-r.UseAndSend(Desktop)
+	s := r.load()
+	require.Len(t, s.Pending, 1)
+	assert.Equal(t, Desktop, s.Pending[0].Front)
+}

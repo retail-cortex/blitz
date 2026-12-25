@@ -709,15 +709,15 @@ edges:
 		const step3Out = "FRONTIER-STEP3-FINAL"
 
 		w, llmMid := openTestWith(t, configtest.RunTools, text(step1Out))
-		// Pin planning-agent to a distinct Frontier mock model so coder (mid) ->
-		// planning-agent (frontier) is a heterogeneous (agent, modelKey) handoff.
+		// Pin sentinel to a distinct Frontier mock model so architect (mid) ->
+		// sentinel (frontier) is a heterogeneous (agent, modelKey) handoff.
 		llmFrontier := runtime.NewMockLLM("claude-opus-5", text(step2Out), text(step3Out))
-		require.NoError(t, w.engine.PinModel(context.Background(), "planning-agent", llmFrontier))
+		require.NoError(t, w.engine.PinModel(context.Background(), "sentinel", llmFrontier))
 
 		writeFlow(t, w, "hetero", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Implement, instructions: Implement the feature.}
-  - {id: s2, type: agent, agent: planning-agent, title: Review, instructions: Review the implementation.}
-  - {id: s3, type: refine, agent: planning-agent, title: Summarize, instructions: Condense the review.}
+  - {id: s1, type: agent, agent: architect, title: Implement, instructions: Implement the feature.}
+  - {id: s2, type: agent, agent: sentinel, title: Review, instructions: Review the implementation.}
+  - {id: s3, type: refine, agent: sentinel, title: Summarize, instructions: Condense the review.}
 edges:
   - {from: s1, to: s2}
   - {from: s2, to: s3}
@@ -739,7 +739,7 @@ edges:
 		assert.Contains(t, req2[0], "The input:\n\n"+step1Out)
 		assert.NotContains(t, req2[0], "Implement the feature.", "must not leak step 1 raw prompt")
 
-		// Step 3 uses the same (planning-agent, claude-opus-5) as Step 2: reuses
+		// Step 3 uses the same (qa, claude-opus-5) as Step 2: reuses
 		// Step 2's ephemeral session (hot cache) and deduplicates Step 2's output.
 		req3 := requestTexts(llmFrontier.Requests[1])
 		require.Len(t, req3, 3, "consecutive same-model step after isolated step reuses its session")
@@ -766,28 +766,28 @@ edges:
 		// Run Turn 1 as coder on gemini-3.8-flash so coder's read_file response
 		// stays in s.ID; then pin coder to claude-sonnet-5 so the next coder turn
 		// crosses a model switch on s.ID and archives read_file into s.ID's
-		// obsArchive. Finally run a heterogeneous workflow (coder -> planning-agent)
-		// where planning-agent runs in an isolated ephemeral step session with
+		// obsArchive. Finally run a heterogeneous workflow (coder -> qa)
+		// where qa runs in an isolated ephemeral step session with
 		// WithOwnerSession(s.ID) and recalls the parent's obs_<sha256>.
 		w, llmBase := openTestWith(t, configtest.RunTools,
 			&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "read_file", Args: map[string]any{"path": "big.txt"}}}}},
 			text("INITIAL-READ-DONE"),
 		)
 		require.NoError(t, os.WriteFile(filepath.Join(w.Dir(), "big.txt"), []byte(bigContent), 0o644))
-		require.NoError(t, w.engine.SetActiveAgent(context.Background(), "coder"))
+		require.NoError(t, w.engine.SetActiveAgent(context.Background(), "architect"))
 
 		s := newSession(t, w)
 		_, err := w.Run(context.Background(), s.ID, api.Turn{Text: "read big.txt"}, func(api.Event) {})
 		require.NoError(t, err)
 		require.Len(t, llmBase.Requests, 2)
 
-		// Switch coder to claude-sonnet-5 and run a workflow step on s.ID so the
+		// Switch architect to claude-sonnet-5 and run a workflow step on s.ID so the
 		// cross-model switch archives big.txt's read_file payload into s.ID's obsArchive.
 		llmMid := runtime.NewMockLLM("claude-sonnet-5", text("STEP1-MID-SUMMARY"))
-		require.NoError(t, w.engine.PinModel(context.Background(), "coder", llmMid))
+		require.NoError(t, w.engine.PinModel(context.Background(), "architect", llmMid))
 		var archivedObsID string
 		writeFlow(t, w, "archive-step", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Summarize, instructions: Summarize what was read.}
+  - {id: s1, type: agent, agent: architect, title: Summarize, instructions: Summarize what was read.}
 `)
 		_, err = w.Run(context.Background(), s.ID, api.Turn{Text: "/archive-step", Command: true}, func(api.Event) {})
 		require.NoError(t, err)
@@ -801,11 +801,11 @@ edges:
 		}
 		require.Regexp(t, `^obs_[0-9a-f]{64}$`, archivedObsID, "parent session should have archived read_file payload")
 
-		// Now run a heterogeneous workflow (coder -> planning-agent): Step 2 runs
+		// Now run a heterogeneous workflow (architect -> sentinel): Step 2 runs
 		// in an isolated ephemeral step session with WithOwnerSession(s.ID) and
 		// invokes recall_observation to retrieve archivedObsID from parent s.ID.
 		llmMid2 := runtime.NewMockLLM("claude-sonnet-5", text("STEP1-HANDOFF-SUMMARY"))
-		require.NoError(t, w.engine.PinModel(context.Background(), "coder", llmMid2))
+		require.NoError(t, w.engine.PinModel(context.Background(), "architect", llmMid2))
 		llmFrontier := runtime.NewMockLLM("claude-opus-5",
 			&genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
 				ID:   "r1",
@@ -814,11 +814,11 @@ edges:
 			}}}},
 			text("FRONTIER-RECALLED-OK"),
 		)
-		require.NoError(t, w.engine.PinModel(context.Background(), "planning-agent", llmFrontier))
+		require.NoError(t, w.engine.PinModel(context.Background(), "sentinel", llmFrontier))
 
 		writeFlow(t, w, "recall-check", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Prepare, instructions: Prepare summary.}
-  - {id: s2, type: agent, agent: planning-agent, title: Review, instructions: Recall parent observation and review.}
+  - {id: s1, type: agent, agent: architect, title: Prepare, instructions: Prepare summary.}
+  - {id: s2, type: agent, agent: sentinel, title: Review, instructions: Recall parent observation and review.}
 edges:
   - {from: s1, to: s2}
 `)
@@ -851,11 +851,11 @@ edges:
 		const step1Out = "MID-SHARED-OUTPUT"
 		w, llmMid := openTestWith(t, configtest.RunTools, text(step1Out))
 		llmFrontier := runtime.NewMockLLM("claude-opus-5", text("FRONTIER-WITH-HISTORY"))
-		require.NoError(t, w.engine.PinModel(context.Background(), "planning-agent", llmFrontier))
+		require.NoError(t, w.engine.PinModel(context.Background(), "sentinel", llmFrontier))
 
 		writeFlow(t, w, "shared-opt-in", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Draft, instructions: Draft the plan.}
-  - {id: s2, type: agent, agent: planning-agent, share_history: true, title: Audit, instructions: Audit everything above.}
+  - {id: s1, type: agent, agent: architect, title: Draft, instructions: Draft the plan.}
+  - {id: s2, type: agent, agent: sentinel, share_history: true, title: Audit, instructions: Audit everything above.}
 edges:
   - {from: s1, to: s2}
 `)
@@ -880,12 +880,12 @@ edges:
 
 		w, llmMid := openTestWith(t, configtest.RunTools, text(step1Out), text(step3Out))
 		llmFrontier := runtime.NewMockLLM("claude-opus-5", text(step2Out))
-		require.NoError(t, w.engine.PinModel(context.Background(), "planning-agent", llmFrontier))
+		require.NoError(t, w.engine.PinModel(context.Background(), "sentinel", llmFrontier))
 
 		writeFlow(t, w, "mid-frontier-mid", `nodes:
-  - {id: s1, type: agent, agent: coder, title: Implement, instructions: Implement the widget.}
-  - {id: s2, type: agent, agent: planning-agent, title: Review, instructions: Review the widget diff.}
-  - {id: s3, type: agent, agent: coder, title: Fix, instructions: Apply the review feedback.}
+  - {id: s1, type: agent, agent: architect, title: Implement, instructions: Implement the widget.}
+  - {id: s2, type: agent, agent: sentinel, title: Review, instructions: Review the widget diff.}
+  - {id: s3, type: agent, agent: architect, title: Fix, instructions: Apply the review feedback.}
 edges:
   - {from: s1, to: s2}
   - {from: s2, to: s3}
@@ -930,11 +930,11 @@ edges:
 		assert.False(t, dedup1)
 		tr.record("coder", "mid-model", sess1, step1Out)
 
-		sess2, iso2, dedup2 := tr.plan("shared", "planning-agent", "frontier-model", step1Out, false)
+		sess2, iso2, dedup2 := tr.plan("shared", "qa", "frontier-model", step1Out, false)
 		assert.Equal(t, "flowstep-run-mfm-1", sess2)
 		assert.True(t, iso2)
 		assert.False(t, dedup2)
-		tr.record("planning-agent", "frontier-model", sess2, step2Out)
+		tr.record("qa", "frontier-model", sess2, step2Out)
 
 		sess3, iso3, dedup3 := tr.plan("shared", "coder", "mid-model", step2Out, false)
 		assert.Equal(t, "shared", sess3)
@@ -942,7 +942,7 @@ edges:
 		assert.False(t, dedup3)
 		tr.record("coder", "mid-model", sess3, step3Out)
 
-		sess4, iso4, dedup4 := tr.plan("shared", "planning-agent", "frontier-model", step3Out, false)
+		sess4, iso4, dedup4 := tr.plan("shared", "qa", "frontier-model", step3Out, false)
 		assert.Equal(t, "flowstep-run-mfm-1", sess4)
 		assert.True(t, iso4)
 		assert.False(t, dedup4)

@@ -238,6 +238,7 @@ func (w *Workspace) settings() *config.Config {
 	w.cfgMu.RLock()
 	defer w.cfgMu.RUnlock()
 	c := *w.cfg
+	c.Toolchain = c.Toolchain.Merge(config.ToolchainConfig{})
 	if w.mcpLive != nil {
 		c.MCP.Servers = w.mcpLive // their secrets, for a redactor
 	}

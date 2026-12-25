@@ -9,6 +9,7 @@ import { readyIds } from "../attachments";
 import type { RunTurnResponse, SessionInfo, WatchBackgroundResponse } from "../gen/blitz/v1/session_pb";
 import type { Task, Usage } from "../gen/blitz/v1/turn_pb";
 import type { NotifyKind } from "../notify";
+import type { TaskTime } from "../taskTimes";
 import type { Entry } from "../turns";
 import { newTurnId, resumableTurn } from "../turnStream";
 import { dropWait, type Pending } from "../waits";
@@ -34,6 +35,7 @@ export interface SessionRunState {
   started: number;
   entries: Entry[];
   tasks: Task[];
+  taskTimes: Map<string, TaskTime>;
   waits: Pending[];
   turnUsage: string;
   total?: Usage;
@@ -63,6 +65,7 @@ export interface UseConversationRunOptions {
   setRunning: Dispatch<SetStateAction<boolean>>;
   setEntries: Dispatch<SetStateAction<Entry[]>>;
   setTasks: Dispatch<SetStateAction<Task[]>>;
+  setTaskTimes?: Dispatch<SetStateAction<ReadonlyMap<string, TaskTime>>>;
   setWaits: Dispatch<SetStateAction<Pending[]>>;
   setTurnUsage: (u: string) => void;
   setTotal: (u: Usage | undefined) => void;
@@ -86,6 +89,7 @@ export interface RunStreamContext {
   isMounted: () => boolean;
   setEntries: Dispatch<SetStateAction<Entry[]>>;
   setTasks: Dispatch<SetStateAction<Task[]>>;
+  setTaskTimes: (times: ReadonlyMap<string, TaskTime>) => void;
   setWaits: Dispatch<SetStateAction<Pending[]>>;
   setRunning: Dispatch<SetStateAction<boolean>>;
   setTurnUsage: (u: string) => void;
@@ -101,6 +105,7 @@ export interface RunStreamContext {
   tell: (kind: NotifyKind, title: string, body: string) => void;
   snack: (msg: string) => void;
   runs: Map<string, SessionRunState>;
+  completedTasks: Map<string, { tasks: Task[]; taskTimes: ReadonlyMap<string, TaskTime> }>;
   onTurnFinished: () => UseConversationRunOptions["onTurnFinished"];
   runNext: (target: SessionInfo, text: string, opts?: TurnOptions) => Promise<void>;
 }
@@ -133,6 +138,7 @@ export function mirrorStateToView(st: SessionRunState, ctx: RunStreamContext): v
   if (!ctx.isShown(st.sessionId)) return;
   ctx.setEntries(st.entries);
   ctx.setTasks(st.tasks);
+  ctx.setTaskTimes(st.taskTimes);
   ctx.setWaits(st.waits);
   ctx.setRunning(st.running);
   ctx.setTurnUsage(st.turnUsage);
@@ -187,6 +193,7 @@ export function createSessionRunState(
     started: Date.now(),
     entries,
     tasks: existing?.tasks ?? [],
+    taskTimes: existing?.taskTimes ?? new Map(),
     waits: [],
     turnUsage: "",
     total: existing?.total,

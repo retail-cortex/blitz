@@ -180,6 +180,8 @@ func TestFeatureAccessors(t *testing.T) {
 	assert.Equal(t, []string{"my-gopls"}, got["go"].Command)
 	assert.Equal(t, DefaultLSPServers["go"].Extensions, got["go"].Extensions)
 	assert.Equal(t, DefaultLSPServers["r"], got["r"])
+	assert.Equal(t, DefaultLSPServers["starlark"], got["starlark"])
+	assert.Equal(t, []string{"starpls"}, got["starlark"].Command)
 	assert.NotContains(t, got, "python")
 	assert.NotContains(t, got, "empty", "no extensions")
 	assert.Equal(t, []string{".zig"}, got["zig"].Extensions)

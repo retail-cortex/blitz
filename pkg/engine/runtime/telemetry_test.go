@@ -129,7 +129,7 @@ func TestTurnsChainAcrossResume(t *testing.T) {
 	dir := t.TempDir()
 
 	store, _ := session.NewStorage(dir)
-	rec, _ := store.CreateSession("", "chain", "blitz")
+	rec, _ := store.CreateSession("", "chain", "conductor")
 	f := newEngineWith(t, fixtureOpts{opts: []Option{WithTurnStore(store)}}, textContent("one"), textContent("two"))
 	for _, p := range []string{"first", "second"} {
 		t.Run(p, func(t *testing.T) {
@@ -421,7 +421,7 @@ func TestAfterToolRecordsSkillUsage(t *testing.T) {
 	store, err := session.NewStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { store.Release() })
-	rec, err := store.CreateSession("s-skill-tools", "Skill tools", "blitz")
+	rec, err := store.CreateSession("s-skill-tools", "Skill tools", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, store.AddMessage("user", "use refskill"))
 
@@ -460,7 +460,7 @@ func TestRecordSkillToolUnit(t *testing.T) {
 	st := &runState{sessionID: "s-unit"}
 	st.promotedToFrontier.Store(true)
 	baseCtx := withActiveTier(context.WithValue(context.Background(), runStateKey{}, st), tiers.Mid)
-	actx := fakeAgentCtx{ctx: baseCtx, agentName: "coder", sessionID: "s-unit"}
+	actx := fakeAgentCtx{ctx: baseCtx, agentName: "architect", sessionID: "s-unit"}
 
 	tests := []struct {
 		name      string

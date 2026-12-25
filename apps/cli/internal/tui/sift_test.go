@@ -32,6 +32,7 @@ type siBackend struct {
 	stopErr      error
 	diffErr      error
 	applyErr     error
+	deleteErr    error
 
 	sets            int
 	applied         int
@@ -42,6 +43,7 @@ type siBackend struct {
 	lastDiffNodeID  int
 	lastApplyRunID  string
 	lastApplyNodeID int
+	lastDeleteRunID string
 }
 
 func (b *siBackend) ActiveSession() (api.SessionInfo, bool) {
@@ -165,6 +167,11 @@ func (b *siBackend) ApplySelfImproveNode(_ context.Context, runID string, nodeID
 		return *b.applyDiff, nil
 	}
 	return api.SelfImproveDiff{RunID: "si-1", NodeID: nodeID, ChangedFiles: []string{".agents/AGENTS.md"}}, nil
+}
+
+func (b *siBackend) DeleteSelfImproveRun(_ context.Context, runID string) error {
+	b.lastDeleteRunID = runID
+	return b.deleteErr
 }
 
 func defaultSISettings() api.SelfImproveSettings {

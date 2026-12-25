@@ -104,42 +104,41 @@ func DeleteLogDay(dir, day string, now time.Time) error {
 
 var levelRank = map[string]slog.Level{"DEBUG": slog.LevelDebug, "INFO": slog.LevelInfo, "WARN": slog.LevelWarn, "ERROR": slog.LevelError}
 
-// ReadLog reads the records of a day's log in dir that match q, newest
-// first. Lines that aren't records (a torn last line) are skipped.
-func ReadLog(dir string, q LogQuery) (LogPage, error) {
-	day := q.Day
-	if day == "" {
-		days, err := LogDays(dir)
-		if err != nil {
-			return LogPage{}, err
+func resolveLogDay(dir, day string) (string, error) {
+	if day != "" {
+		if _, err := time.Parse(time.DateOnly, day); err != nil {
+			return "", fmt.Errorf("log day %q: use YYYY-MM-DD", day)
 		}
-		if len(days) == 0 {
-			return LogPage{}, nil
-		}
-		day = days[0]
+		return day, nil
 	}
-	if _, err := time.Parse(time.DateOnly, day); err != nil {
-		return LogPage{}, fmt.Errorf("log day %q: use YYYY-MM-DD", day)
+	days, err := LogDays(dir)
+	if err != nil {
+		return "", err
 	}
-	min, ok := levelRank[strings.ToUpper(q.MinLevel)]
-	if q.MinLevel == "" {
-		min, ok = slog.LevelDebug, true
+	if len(days) == 0 {
+		return "", nil
 	}
+	return days[0], nil
+}
+
+func resolveLogLevel(minLevel string) (slog.Level, error) {
+	if minLevel == "" {
+		return slog.LevelDebug, nil
+	}
+	min, ok := levelRank[strings.ToUpper(minLevel)]
 	if !ok {
-		return LogPage{}, fmt.Errorf("log level %q: use debug, info, warn or error", q.MinLevel)
+		return 0, fmt.Errorf("log level %q: use debug, info, warn or error", minLevel)
 	}
-	limit := q.Limit
-	if limit <= 0 {
-		limit = 500
-	}
-	words := strings.Fields(strings.ToLower(q.Text))
-	page := LogPage{Day: day, Path: filepath.Join(dir, logPrefix+day+logSuffix)}
-	f, err := os.Open(page.Path)
+	return min, nil
+}
+
+func readLogEntries(path string, min slog.Level, words []string) ([]LogEntry, error) {
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return page, nil
+		return nil, nil
 	}
 	if err != nil {
-		return page, err
+		return nil, err
 	}
 	defer f.Close()
 	var all []LogEntry
@@ -150,6 +149,26 @@ func ReadLog(dir string, q LogQuery) (LogPage, error) {
 		}
 		all = append(all, e)
 	})
+	return all, err
+}
+
+// ReadLog reads the records of a day's log in dir that match q, newest
+// first. Lines that aren't records (a torn last line) are skipped.
+func ReadLog(dir string, q LogQuery) (LogPage, error) {
+	day, err := resolveLogDay(dir, q.Day)
+	if err != nil || day == "" {
+		return LogPage{}, err
+	}
+	min, err := resolveLogLevel(q.MinLevel)
+	if err != nil {
+		return LogPage{}, err
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 500
+	}
+	page := LogPage{Day: day, Path: filepath.Join(dir, logPrefix+day+logSuffix)}
+	all, err := readLogEntries(page.Path, min, strings.Fields(strings.ToLower(q.Text)))
 	if err != nil {
 		return page, err
 	}
@@ -198,6 +217,24 @@ func containsAll(s string, words []string) bool {
 	return true
 }
 
+func applyRecordField(e *LogEntry, key string, raw json.RawMessage) {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		e.Attrs = append(e.Attrs, LogAttr{key, string(raw)})
+		return
+	}
+	switch key {
+	case slog.TimeKey:
+		e.Time, _ = time.Parse(time.RFC3339Nano, s)
+	case slog.LevelKey:
+		e.Level = s
+	case slog.MessageKey:
+		e.Msg = s
+	default:
+		e.Attrs = append(e.Attrs, LogAttr{key, s})
+	}
+}
+
 // parseRecord reads one line of slog's JSON, keeping its fields' order.
 func parseRecord(line string) (LogEntry, bool) {
 	dec := json.NewDecoder(strings.NewReader(line))
@@ -216,20 +253,7 @@ func parseRecord(line string) (LogEntry, bool) {
 		if err := dec.Decode(&raw); err != nil {
 			return LogEntry{}, false
 		}
-		var s string
-		isString := json.Unmarshal(raw, &s) == nil
-		switch {
-		case key == slog.TimeKey && isString:
-			e.Time, _ = time.Parse(time.RFC3339Nano, s)
-		case key == slog.LevelKey && isString:
-			e.Level = s
-		case key == slog.MessageKey && isString:
-			e.Msg = s
-		case isString:
-			e.Attrs = append(e.Attrs, LogAttr{key, s})
-		default:
-			e.Attrs = append(e.Attrs, LogAttr{key, string(raw)})
-		}
+		applyRecordField(&e, key, raw)
 	}
 	return e, e.Level != "" && !e.Time.IsZero()
 }

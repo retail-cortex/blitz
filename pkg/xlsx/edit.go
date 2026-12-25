@@ -72,43 +72,12 @@ func ApplyEdits(data []byte, sheet string, edits []Edit) ([]byte, error) {
 
 	hasFormula := false
 	for _, e := range edits {
-		switch e.Op {
-		case EditUpdateCell:
-			wroteFormula, err := applyUpdateCell(f, target, e)
-			if err != nil {
-				return nil, err
-			}
-			hasFormula = hasFormula || wroteFormula
-
-		case EditInsertRow:
-			wroteFormula, err := applyInsertRow(f, target, e)
-			if err != nil {
-				return nil, err
-			}
-			hasFormula = hasFormula || wroteFormula
-
-		case EditDeleteRows:
-			if err := applyDeleteRows(f, target, e.Rows); err != nil {
-				return nil, err
-			}
-
-		case EditAddColumn:
-			if err := applyAddColumn(f, target, &cols, e.Name); err != nil {
-				return nil, err
-			}
-
-		case EditRenameColumn:
-			if err := applyRenameColumn(f, target, cols, e.Col, e.Name); err != nil {
-				return nil, err
-			}
-
-		case EditFormatCells:
-			if err := applyFormatCells(f, target, e); err != nil {
-				return nil, err
-			}
-
-		default:
-			return nil, fmt.Errorf("unknown edit op %q", e.Op)
+		wroteFormula, err := applyEdit(f, target, &cols, e)
+		if err != nil {
+			return nil, err
+		}
+		if wroteFormula {
+			hasFormula = true
 		}
 	}
 
@@ -121,6 +90,25 @@ func ApplyEdits(data []byte, sheet string, edits []Edit) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+func applyEdit(f *excelize.File, target string, cols *[]string, e Edit) (bool, error) {
+	switch e.Op {
+	case EditUpdateCell:
+		return applyUpdateCell(f, target, e)
+	case EditInsertRow:
+		return applyInsertRow(f, target, e)
+	case EditDeleteRows:
+		return false, applyDeleteRows(f, target, e.Rows)
+	case EditAddColumn:
+		return false, applyAddColumn(f, target, cols, e.Name)
+	case EditRenameColumn:
+		return false, applyRenameColumn(f, target, *cols, e.Col, e.Name)
+	case EditFormatCells:
+		return false, applyFormatCells(f, target, e)
+	default:
+		return false, fmt.Errorf("unknown edit op %q", e.Op)
+	}
 }
 
 func applyUpdateCell(f *excelize.File, target string, e Edit) (bool, error) {
@@ -224,14 +212,8 @@ func applyFormatCells(f *excelize.File, target string, e Edit) error {
 	if err != nil {
 		return fmt.Errorf("invalid cell format: %w", err)
 	}
-	rowList := e.Rows
-	if len(rowList) == 0 && e.Row >= 1 {
-		rowList = []int{e.Row}
-	}
-	colList := e.Columns
-	if len(colList) == 0 && e.Col >= 0 {
-		colList = []int{e.Col}
-	}
+	rowList := resolveIndices(e.Rows, e.Row, 1)
+	colList := resolveIndices(e.Columns, e.Col, 0)
 	styleMap := map[int]int{}
 	for _, r := range rowList {
 		if r < 1 {
@@ -241,29 +223,40 @@ func applyFormatCells(f *excelize.File, target string, e Edit) error {
 			if c < 0 {
 				continue
 			}
-			cell, err := excelize.CoordinatesToCellName(c+1, r+1)
-			if err != nil {
-				return err
-			}
-			baseID, err := f.GetCellStyle(target, cell)
-			if err != nil {
-				return err
-			}
-			newID, cached := styleMap[baseID]
-			if !cached {
-				baseStyle, _ := f.GetStyle(baseID)
-				newID, err = f.NewStyle(applyFormatPatch(baseStyle, patch))
-				if err != nil {
-					return err
-				}
-				styleMap[baseID] = newID
-			}
-			if err := f.SetCellStyle(target, cell, cell, newID); err != nil {
+			if err := applyFormatToCell(f, target, r, c, patch, styleMap); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func resolveIndices(list []int, single, minVal int) []int {
+	if len(list) == 0 && single >= minVal {
+		return []int{single}
+	}
+	return list
+}
+
+func applyFormatToCell(f *excelize.File, target string, row, col int, patch CellFormat, styleMap map[int]int) error {
+	cell, err := excelize.CoordinatesToCellName(col+1, row+1)
+	if err != nil {
+		return err
+	}
+	baseID, err := f.GetCellStyle(target, cell)
+	if err != nil {
+		return err
+	}
+	newID, cached := styleMap[baseID]
+	if !cached {
+		baseStyle, _ := f.GetStyle(baseID)
+		newID, err = f.NewStyle(applyFormatPatch(baseStyle, patch))
+		if err != nil {
+			return err
+		}
+		styleMap[baseID] = newID
+	}
+	return f.SetCellStyle(target, cell, cell, newID)
 }
 
 func countSheetRows(f *excelize.File, sheet string) (int, error) {

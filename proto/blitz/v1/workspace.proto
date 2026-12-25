@@ -720,6 +720,10 @@ service WorkspaceService {
   // Applies a reviewed candidate node's allow-listed changes into the
   // workspace upon explicit user approval (SIFT-15).
   rpc ApplySelfImproveNode(ApplySelfImproveNodeRequest) returns (ApplySelfImproveNodeResponse);
+  // Deletes a SIFT run's checkpoint and cleans up its git worktrees and
+  // candidate branches. Active runs require force=true (otherwise
+  // FAILED_PRECONDITION); unknown runs return NOT_FOUND.
+  rpc DeleteSelfImproveRun(DeleteSelfImproveRunRequest) returns (DeleteSelfImproveRunResponse);
 }
 
 // Saved reports where a change was written in the config file. The change
@@ -3624,6 +3628,10 @@ message PictureModel {
   double per_picture = 24;
   // A picture's output tokens by size (Gemini).
   map<string, int32> size_tokens = 25;
+  // Announced deprecation or shutdown date (ISO YYYY-MM-DD, UTC); "" when none.
+  string deprecation_date = 26;
+  // Suggested replacement model ID; "" when none.
+  string replacement_model = 27;
 }
 
 // Request message for WorkspaceService.ListPictureModels.
@@ -6007,4 +6015,16 @@ message ApplySelfImproveNodeResponse {
   string summary = 4;
   repeated string changed_files = 5;
   string diff = 6;
+}
+
+// Request message for WorkspaceService.DeleteSelfImproveRun.
+message DeleteSelfImproveRunRequest {
+  string workspace = 1;
+  string run_id = 2;
+  bool force = 3;
+}
+
+// Response message for WorkspaceService.DeleteSelfImproveRun.
+message DeleteSelfImproveRunResponse {
+  bool stopped = 1;
 }

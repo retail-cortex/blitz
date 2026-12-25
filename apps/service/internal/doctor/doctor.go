@@ -32,6 +32,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/observability"
 	"github.com/retail-cortex/blitz/pkg/plugins"
 	"github.com/retail-cortex/blitz/pkg/secrets"
+	"github.com/retail-cortex/blitz/pkg/toolchain"
 	"google.golang.org/adk/v2/model"
 	adksession "google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
@@ -245,6 +246,7 @@ func Run(ctx context.Context, o Options) []Check {
 			add(bin, statusOK, "%s", p)
 		}
 	}
+	checkToolchain(cfg, add)
 
 	reg, err := tools.NewRegistry(cfg, nil, nil)
 	if err != nil {
@@ -702,6 +704,82 @@ func (o Options) load() (*config.Config, error) {
 		cfg.Sandbox.AllowedPaths = append(cfg.Sandbox.AllowedPaths, abs)
 	}
 	return cfg, nil
+}
+
+// checkWorkspace inspects the workspace's toolchains (a seam for tests;
+// Implements: ENV-08).
+var checkWorkspace = toolchain.CheckWorkspace
+
+// checkToolchain reports each workspace-detected language server and runtime
+// via pkg/toolchain (.agents/specs/021-environment-toolchain.md;
+// Implements: ENV-08).
+func checkToolchain(cfg *config.Config, add func(string, checkStatus, string, ...any)) {
+	dir := config.ExpandHome(cfg.Tools.WorkspaceDir)
+	if !filepath.IsAbs(dir) {
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+	}
+	states, err := checkWorkspace(dir, cfg)
+	if err != nil {
+		add("toolchain", statusWarn, "%v", err)
+		return
+	}
+	for _, st := range states {
+		if !st.Detected {
+			continue
+		}
+		status, detail := formatToolchainCheck(st)
+		add("env "+string(st.Spec.ID), status, "%s", detail)
+	}
+}
+
+// formatToolchainCheck maps a detected toolchain.ToolState to a doctor status
+// and human-readable detail line (Implements: ENV-08).
+func formatToolchainCheck(st toolchain.ToolState) (checkStatus, string) {
+	src := toolchainSourceLabel(st.Source)
+	switch st.Status {
+	case toolchain.StatusReady:
+		return statusOK, formatReadyToolchainDetail(src, st)
+	case toolchain.StatusVersionMismatch:
+		active := cmp.Or(st.ActiveVersion, "unknown")
+		return statusWarn, fmt.Sprintf("%s (%s) does not match pinned %s; run 'blitz env install %s@%s'",
+			src, active, st.PinnedVersion, st.Spec.ID, st.PinnedVersion)
+	default:
+		hint := "blitz env install " + string(st.Spec.ID)
+		if st.PinnedVersion != "" {
+			hint += "@" + st.PinnedVersion
+		}
+		detail := fmt.Sprintf("missing; run '%s'", hint)
+		if st.PrerequisiteMissing != "" {
+			detail += fmt.Sprintf(" (requires %s)", st.PrerequisiteMissing)
+		}
+		return statusWarn, detail
+	}
+}
+
+func toolchainSourceLabel(src toolchain.ToolSource) string {
+	switch src {
+	case toolchain.SourceBlitzSandbox:
+		return "~/.blitz/bin"
+	case toolchain.SourceSystemPath:
+		return "system"
+	default:
+		return "missing"
+	}
+}
+
+func formatReadyToolchainDetail(src string, st toolchain.ToolState) string {
+	if st.ActiveVersion != "" {
+		if st.PinnedVersion != "" {
+			return fmt.Sprintf("%s (%s, pinned %s)", src, st.ActiveVersion, st.PinnedVersion)
+		}
+		return fmt.Sprintf("%s (%s)", src, st.ActiveVersion)
+	}
+	if st.BinaryPath != "" {
+		return fmt.Sprintf("%s (%s)", src, st.BinaryPath)
+	}
+	return src
 }
 
 // headerList names headers for a check's detail ("headers A, B"), never

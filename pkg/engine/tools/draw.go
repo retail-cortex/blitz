@@ -38,7 +38,7 @@ type PaintRequest struct {
 	Prompt      string
 	References  []Reference
 	AspectRatio string // "1:1", "16:9", …
-	Size        string // "1K", "2K" or "4K"
+	Size        string // "1K", "2K", "4K" or "8K"
 	Count       int
 }
 
@@ -154,7 +154,7 @@ type GenerateImageInput struct {
 	Path        string   `json:"path" jsonschema:"Where to write the picture, e.g. images/poster.png; the extension follows what the model makes"`
 	Images      []string `json:"images,omitempty" jsonschema:"Workspace pictures (PNG, JPEG, WebP) to edit or to match in style or subject, up to the image model's limit (14 for Gemini's larger models, 16 for OpenAI's, none for Imagen)"`
 	AspectRatio string   `json:"aspect_ratio,omitempty" jsonschema:"The shape: 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9, or what else the image model takes (panoramic 1:4, 4:1, 1:8, 8:1 on some); the model's default when empty"`
-	Size        string   `json:"size,omitempty" jsonschema:"0.5K, 1K (the default), 2K or 4K, as the image model takes; larger costs more"`
+	Size        string   `json:"size,omitempty" jsonschema:"0.5K, 1K (the default), 2K, 4K or 8K, as the image model takes; larger costs more"`
 	Count       int      `json:"count,omitempty" jsonschema:"How many pictures, 1 to 4, for an image model that makes several at once (Imagen, OpenAI's); 1 when empty. Each after the first is written beside path, numbered (poster-2.png)"`
 	Overwrite   bool     `json:"overwrite,omitempty" jsonschema:"Replace the file if it already exists"`
 }
@@ -232,8 +232,8 @@ func NewGenerateImageTool(ws *Workspace, hooks *Hooks, p *paint, allowNetwork bo
 				}
 			case input.AspectRatio != "" && !aspectRatios[input.AspectRatio]:
 				return fail("aspect_ratio is one of 1:1, 2:3, 3:2, 3:4, 4:3, 9:16, 16:9, 21:9")
-			case size != "" && size != "1K" && size != "2K" && size != "4K":
-				return fail("size is 1K, 2K or 4K")
+			case size != "" && size != "1K" && size != "2K" && size != "4K" && size != "8K":
+				return fail("size is 1K, 2K, 4K or 8K")
 			case len(input.Images) > maxReferences:
 				return fail(fmt.Sprintf("at most %d pictures to start from", maxReferences))
 			case count > 1:

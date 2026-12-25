@@ -8,6 +8,10 @@ import { describe, expect, it } from "vitest";
 import { PictureModelSchema, PictureTurnSchema } from "../gen/blitz/v1/workspace_pb";
 import { againRequest, controls, defaultSettings, newSeed, standsAlone, extensionOf, fitSettings, loadSettings, keepSettings, ratioShape, refProblem, type Ref } from "./pictures";
 
+const nano3 = create(PictureModelSchema, {
+  ref: "gemini/gemini-nano-banana-3", name: "Gemini Nano Banana 3", kind: "gemini", maxReferences: 14, maxCharacters: 4, maxObjects: 10, maxPictures: 1,
+  sizes: ["1K", "2K", "4K", "8K"], ratios: ["1:1", "16:9", "4:1"], thinking: ["MINIMAL", "MEDIUM", "HIGH"], search: "image", formats: ["image/png", "image/jpeg"],
+});
 const nano = create(PictureModelSchema, {
   ref: "gemini/gemini-nano-banana-2.1", name: "Nano", kind: "gemini", maxReferences: 14, maxCharacters: 4, maxObjects: 10, maxPictures: 1,
   sizes: ["1K", "2K", "4K"], ratios: ["1:1", "16:9", "4:1"], thinking: ["MINIMAL", "MEDIUM", "HIGH"], search: "image", formats: ["image/png", "image/jpeg"],
@@ -42,6 +46,8 @@ describe("changing the model", () => {
     expect(back.settings).toMatchObject({ count: 1, avoid: "", people: "", seed: "", enhance: false, thinking: "MEDIUM" });
     expect(back.resets.map((r) => r.setting)).toEqual(["count", "avoid", "people", "seed", "enhance"]);
     expect(fitSettings({ ...defaultSettings, format: "image/webp" }, lite).settings).toMatchObject({ size: "", format: "image/png" });
+    expect(fitSettings({ ...defaultSettings, size: "8K", format: "image/png" }, nano3).settings).toMatchObject({ size: "8K", format: "image/png" });
+    expect(fitSettings({ ...defaultSettings, size: "8K", format: "image/png" }, nano).settings).toMatchObject({ size: "1K", format: "image/png" });
   });
 });
 

@@ -37,12 +37,8 @@ func TestRemoteSelfImprove(t *testing.T) {
 	require.NoError(t, err)
 
 	si, err := r.SetSessionSelfImprove(ctx, s.ID, api.SelfImproveSettings{
-		Enabled:     true,
-		Nudge:       true,
-		CodingModel: "claude-haiku-4-5",
-		ExpandModel: "claude-sonnet-5",
-		JudgeModel:  "claude-opus-5",
-		MaxCostUSD:  4.25,
+		Enabled: true, Nudge: true, CodingModel: "claude-haiku-4-5",
+		ExpandModel: "claude-sonnet-5", JudgeModel: "claude-opus-5", MaxCostUSD: 4.25,
 	})
 	require.NoError(t, err)
 	assert.True(t, si.Enabled)
@@ -82,24 +78,15 @@ func TestRemoteSelfImprove(t *testing.T) {
 	assert.Error(t, err)
 	_, err = r.ApplySelfImproveNode(ctx, "missing", 1)
 	assert.Error(t, err)
+}
 
+func TestSelfImproveEventAndRunConversion(t *testing.T) {
 	converted := siftRunFromPB(&pb.SelfImproveRun{
-		RunId:       "si-1",
-		Workspace:   "/ws",
-		Target:      "habits",
-		Mode:        "harness",
-		Status:      "completed",
-		BestNodeId:  1,
-		JudgeBestId: 1,
+		RunId: "si-1", Workspace: "/ws", Target: "habits", Mode: "harness", Status: "completed",
+		BestNodeId: 1, JudgeBestId: 1,
 		Nodes: []*pb.SelfImproveNode{{
-			Id:           1,
-			ParentId:     0,
-			Branch:       "blitz/si-1",
-			Summary:      "better",
-			ChangedFiles: []string{".agents/AGENTS.md"},
-			BtScore:      1.8,
-			Accuracy:     0.9,
-			EvalDone:     true,
+			Id: 1, ParentId: 0, Branch: "blitz/si-1", Summary: "better",
+			ChangedFiles: []string{".agents/AGENTS.md"}, BtScore: 1.8, Accuracy: 0.9, EvalDone: true,
 		}},
 		Cost: &pb.SelfImproveCost{MaxCostUsd: 5.0, TotalUsd: 0.42, ExpandUsd: 0.2, JudgeUsd: 0.1, EvalUsd: 0.12, ExpandCalls: 1, JudgeCalls: 2, EvalCalls: 1},
 	})
@@ -109,12 +96,8 @@ func TestRemoteSelfImprove(t *testing.T) {
 	assert.Equal(t, api.SelfImproveRun{}, siftRunFromPB(nil))
 
 	ev, ok := event(&pb.TurnEvent{Kind: &pb.TurnEvent_SelfImproveDue{SelfImproveDue: &pb.SelfImproveDue{
-		Target:     "habits",
-		Reason:     "2 patterns",
-		Patterns:   2,
-		EstCostUsd: 1.25,
-		MaxCostUsd: 5.00,
-		Command:    "/si run habits",
+		Target: "habits", Reason: "2 patterns", Patterns: 2,
+		EstCostUsd: 1.25, MaxCostUsd: 5.00, Command: "/si run habits",
 	}}})
 	require.True(t, ok)
 	require.NotNil(t, ev.SelfImprove)
@@ -137,72 +120,29 @@ func TestRemoteSelfImproveErrors(t *testing.T) {
 		name string
 		call func() error
 	}{
-		{
-			name: "SessionSelfImprove missing session",
-			call: func() error {
-				_, err := r.SessionSelfImprove(ctx, "no-such-session")
-				return err
-			},
-		},
-		{
-			name: "SetSessionSelfImprove invalid setting",
-			call: func() error {
-				_, err := r.SetSessionSelfImprove(ctx, s.ID, api.SelfImproveSettings{MaxComparisons: 99})
-				return err
-			},
-		},
-		{
-			name: "RecommendSelfImprove canceled context",
-			call: func() error {
-				_, err := r.RecommendSelfImprove(canceledCtx, api.SelfImproveRecommendRequest{SessionID: s.ID, Target: "habits"})
-				return err
-			},
-		},
-		{
-			name: "StartSelfImprove canceled context stream open error",
-			call: func() error {
-				_, err := r.StartSelfImprove(canceledCtx, api.SelfImproveStartRequest{Target: "habits"}, nil)
-				return err
-			},
-		},
-		{
-			name: "StartSelfImprove server stream error missing eval_cmd",
-			call: func() error {
-				_, err := r.StartSelfImprove(ctx, api.SelfImproveStartRequest{
-					Target: "bench",
-					Mode:   "code",
-				}, nil)
-				return err
-			},
-		},
-		{
-			name: "StopSelfImprove canceled context",
-			call: func() error {
-				_, err := r.StopSelfImprove(canceledCtx, "r1")
-				return err
-			},
-		},
-		{
-			name: "ListSelfImproveRuns canceled context",
-			call: func() error {
-				_, err := r.ListSelfImproveRuns(canceledCtx, 5)
-				return err
-			},
-		},
-		{
-			name: "GetSelfImproveDiff missing run",
-			call: func() error {
-				_, err := r.GetSelfImproveDiff(ctx, "missing", 1)
-				return err
-			},
-		},
-		{
-			name: "ApplySelfImproveNode missing run",
-			call: func() error {
-				_, err := r.ApplySelfImproveNode(ctx, "missing", 1)
-				return err
-			},
-		},
+		{"SessionSelfImprove missing session", func() error { _, err := r.SessionSelfImprove(ctx, "no-such-session"); return err }},
+		{"SetSessionSelfImprove invalid setting", func() error {
+			_, err := r.SetSessionSelfImprove(ctx, s.ID, api.SelfImproveSettings{MaxComparisons: 99})
+			return err
+		}},
+		{"RecommendSelfImprove canceled context", func() error {
+			_, err := r.RecommendSelfImprove(canceledCtx, api.SelfImproveRecommendRequest{SessionID: s.ID, Target: "habits"})
+			return err
+		}},
+		{"StartSelfImprove canceled context stream open error", func() error {
+			_, err := r.StartSelfImprove(canceledCtx, api.SelfImproveStartRequest{Target: "habits"}, nil)
+			return err
+		}},
+		{"StartSelfImprove server stream error missing eval_cmd", func() error {
+			_, err := r.StartSelfImprove(ctx, api.SelfImproveStartRequest{Target: "bench", Mode: "code"}, nil)
+			return err
+		}},
+		{"StopSelfImprove canceled context", func() error { _, err := r.StopSelfImprove(canceledCtx, "r1"); return err }},
+		{"ListSelfImproveRuns canceled context", func() error { _, err := r.ListSelfImproveRuns(canceledCtx, 5); return err }},
+		{"GetSelfImproveDiff missing run", func() error { _, err := r.GetSelfImproveDiff(ctx, "missing", 1); return err }},
+		{"ApplySelfImproveNode missing run", func() error { _, err := r.ApplySelfImproveNode(ctx, "missing", 1); return err }},
+		{"DeleteSelfImproveRun missing run", func() error { return r.DeleteSelfImproveRun(ctx, "missing") }},
+		{"DeleteSelfImproveRun canceled context", func() error { return r.DeleteSelfImproveRun(canceledCtx, "r1") }},
 	}
 
 	for _, tc := range cases {
@@ -212,7 +152,8 @@ func TestRemoteSelfImproveErrors(t *testing.T) {
 	}
 }
 
-func TestRemoteStartSelfImproveE2E(t *testing.T) {
+func initSiftGitRepo(t *testing.T) string {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -237,14 +178,11 @@ func TestRemoteStartSelfImproveE2E(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.txt"), []byte("baseline\n"), 0o644))
 	runGit("add", "app.txt")
 	runGit("commit", "-m", "initial")
+	return dir
+}
 
-	editCall := &genai.Content{
-		Role: genai.RoleModel,
-		Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
-			Name: "create_file",
-			Args: map[string]any{"path": "app.txt", "content": "improved\n", "overwrite": true},
-		}}},
-	}
+func startSiftTestRemote(t *testing.T, dir string, newModel func(context.Context, *config.Config, string) (model.LLM, error)) *Remote {
+	t.Helper()
 	s := servicetest.New(func(ctx context.Context, wsDir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()
 		cfg.Tools.WorkspaceDir = wsDir
@@ -258,43 +196,49 @@ func TestRemoteStartSelfImproveE2E(t *testing.T) {
 		cfg.SelfImprove.ExpandModel = "claude-sonnet-5"
 		cfg.SelfImprove.JudgeModel = "claude-opus-5"
 		return engine.Open(ctx, cfg, engine.Options{
-			Model: runtime.NewMockLLM("claude-opus-5"),
-			NewModel: func(_ context.Context, c *config.Config, ref string) (model.LLM, error) {
-				name := ref
-				if name == "" {
-					name = c.ModelName()
-				}
-				var m *runtime.MockLLM
-				if name == "claude-sonnet-5" {
-					m = runtime.NewMockLLM(name, editCall, text("Updated app.txt"))
-				} else {
-					m = runtime.NewMockLLM(name, text(`{"winner": "A", "reason": "passes benchmark"}`))
-				}
-				m.Usage = &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 100, CandidatesTokenCount: 25}
-				return m, nil
-			},
+			Model:    runtime.NewMockLLM("claude-opus-5"),
+			NewModel: newModel,
 		})
 	})
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { srv.Close(); s.Close() })
 
-	ctx := context.Background()
-	r, err := AttachHTTP(ctx, http.DefaultClient, srv.URL, dir, nil)
+	r, err := AttachHTTP(context.Background(), http.DefaultClient, srv.URL, dir, nil)
 	require.NoError(t, err)
+	return r
+}
 
+func TestRemoteStartSelfImproveE2E(t *testing.T) {
+	dir := initSiftGitRepo(t)
+	editCall := &genai.Content{
+		Role: genai.RoleModel,
+		Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{
+			Name: "create_file",
+			Args: map[string]any{"path": "app.txt", "content": "improved\n", "overwrite": true},
+		}}},
+	}
+	r := startSiftTestRemote(t, dir, func(_ context.Context, c *config.Config, ref string) (model.LLM, error) {
+		name := ref
+		if name == "" {
+			name = c.ModelName()
+		}
+		var m *runtime.MockLLM
+		if name == "claude-sonnet-5" {
+			m = runtime.NewMockLLM(name, editCall, text("Updated app.txt"))
+		} else {
+			m = runtime.NewMockLLM(name, text(`{"winner": "A", "reason": "passes benchmark"}`))
+		}
+		m.Usage = &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 100, CandidatesTokenCount: 25}
+		return m, nil
+	})
+
+	ctx := context.Background()
 	var updates []api.SelfImproveRun
 	res, err := r.StartSelfImprove(ctx, api.SelfImproveStartRequest{
-		Target:     "app-bench",
-		Mode:       "code",
-		AllowPaths: []string{"app.txt"},
-		EasyCmd:    "test -f app.txt",
-		EvalCmd:    `grep -q improved app.txt && echo '{"score": 1.0}' || echo '{"score": 0.2}'`,
-		Settings: api.SelfImproveSettings{
-			MaxCostUSD:     5.0,
-			MaxNodes:       2,
-			MaxComparisons: 1,
-			MaxWallTime:    "2m",
-		},
+		Target: "app-bench", Mode: "code", AllowPaths: []string{"app.txt"},
+		EasyCmd:  "test -f app.txt",
+		EvalCmd:  `grep -q improved app.txt && echo '{"score": 1.0}' || echo '{"score": 0.2}'`,
+		Settings: api.SelfImproveSettings{MaxCostUSD: 5.0, MaxNodes: 2, MaxComparisons: 1, MaxWallTime: "2m"},
 	}, func(update api.SelfImproveRun) {
 		updates = append(updates, update)
 	})
@@ -324,77 +268,51 @@ func TestRemoteStartSelfImproveE2E(t *testing.T) {
 	assert.Equal(t, "improved\n", string(raw))
 }
 
+func sampleSiftSettings() api.SelfImproveSettings {
+	return api.SelfImproveSettings{
+		Enabled: true, Nudge: true, UseSkillRubrics: true,
+		CodingModel: "claude-haiku-4-5", ExpandModel: "claude-sonnet-5",
+		JudgeModel: "claude-opus-5", FrontierJudgeModel: "claude-opus-5",
+		MaxCostUSD: 6.5, AllowUnpriced: true, MaxNodes: 10,
+		MaxComparisons: 4, ConsistencyTrials: 2, MaxWallTime: "15m",
+	}
+}
+
+func sampleSiftRunPB(settings api.SelfImproveSettings, created, updated time.Time) *pb.SelfImproveRun {
+	return &pb.SelfImproveRun{
+		RunId: "si-conv", Workspace: "/ws", Target: "habits", Mode: "harness",
+		Status: "completed", StopReason: "nodes", Settings: siftSettingsToPB(settings),
+		AllowPaths: []string{".agents/AGENTS.md"}, BestNodeId: 1, JudgeBestId: 1,
+		Nodes: []*pb.SelfImproveNode{{
+			Id: 1, ParentId: 0, Branch: "blitz/si-conv", Summary: "summary",
+			ChangedFiles: []string{".agents/AGENTS.md"}, BtScore: 1.5, Accuracy: 0.95,
+			RawAccuracies: []float64{0.9, 1.0}, EvalDone: true, FailedGate: false,
+			Visits: 2, BtRank: 1, AccRank: 1,
+		}},
+		Cost: &pb.SelfImproveCost{
+			MaxCostUsd: 6.5, TotalUsd: 0.5, ReservedUsd: 0.05,
+			ExpandUsd: 0.2, JudgeUsd: 0.15, EvalUsd: 0.15,
+			ExpandCalls: 1, JudgeCalls: 2, EvalCalls: 3, UnpricedCalls: 1,
+		},
+		CreatedAt: timestamppb.New(created), UpdatedAt: timestamppb.New(updated),
+		Active: true, Background: true,
+		Progress: &pb.SelfImproveEvent{
+			Phase: "judging", ActiveNodes: 2, ElapsedSeconds: 12.5, LatestNodeSummary: "summary",
+		},
+	}
+}
+
 func TestSiftPBConversions(t *testing.T) {
 	created := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	updated := created.Add(2 * time.Minute)
-	settings := api.SelfImproveSettings{
-		Enabled:            true,
-		Nudge:              true,
-		UseSkillRubrics:    true,
-		CodingModel:        "claude-haiku-4-5",
-		ExpandModel:        "claude-sonnet-5",
-		JudgeModel:         "claude-opus-5",
-		FrontierJudgeModel: "claude-opus-5",
-		MaxCostUSD:         6.5,
-		AllowUnpriced:      true,
-		MaxNodes:           10,
-		MaxComparisons:     4,
-		ConsistencyTrials:  2,
-		MaxWallTime:        "15m",
-	}
+	settings := sampleSiftSettings()
+
 	assert.Equal(t, settings, siftSettingsFromPB(siftSettingsToPB(settings)))
 	assert.Equal(t, api.SelfImproveSettings{}, siftSettingsFromPB(nil))
 	assert.Equal(t, api.SelfImproveDiff{}, siftDiffFromPB(nil))
+	assert.Nil(t, siftEventFromPB(nil))
 
-	got := siftRunFromPB(&pb.SelfImproveRun{
-		RunId:       "si-conv",
-		Workspace:   "/ws",
-		Target:      "habits",
-		Mode:        "harness",
-		Status:      "completed",
-		StopReason:  "nodes",
-		Settings:    siftSettingsToPB(settings),
-		AllowPaths:  []string{".agents/AGENTS.md"},
-		BestNodeId:  1,
-		JudgeBestId: 1,
-		Nodes: []*pb.SelfImproveNode{{
-			Id:            1,
-			ParentId:      0,
-			Branch:        "blitz/si-conv",
-			Summary:       "summary",
-			ChangedFiles:  []string{".agents/AGENTS.md"},
-			BtScore:       1.5,
-			Accuracy:      0.95,
-			RawAccuracies: []float64{0.9, 1.0},
-			EvalDone:      true,
-			FailedGate:    false,
-			Visits:        2,
-			BtRank:        1,
-			AccRank:       1,
-		}},
-		Cost: &pb.SelfImproveCost{
-			MaxCostUsd:    6.5,
-			TotalUsd:      0.5,
-			ReservedUsd:   0.05,
-			ExpandUsd:     0.2,
-			JudgeUsd:      0.15,
-			EvalUsd:       0.15,
-			ExpandCalls:   1,
-			JudgeCalls:    2,
-			EvalCalls:     3,
-			UnpricedCalls: 1,
-		},
-		CreatedAt:  timestamppb.New(created),
-		UpdatedAt:  timestamppb.New(updated),
-		Active:     true,
-		Background: true,
-		Progress: &pb.SelfImproveEvent{
-			Phase:             "judging",
-			ActiveNodes:       2,
-			ElapsedSeconds:    12.5,
-			LatestNodeSummary: "summary",
-		},
-	})
+	got := siftRunFromPB(sampleSiftRunPB(settings, created, updated))
 	assert.Equal(t, "si-conv", got.RunID)
 	assert.Equal(t, settings, got.Settings)
 	assert.Equal(t, created, got.CreatedAt)
@@ -406,7 +324,6 @@ func TestSiftPBConversions(t *testing.T) {
 	assert.Equal(t, 2, got.Progress.ActiveNodes)
 	assert.InDelta(t, 12.5, got.Progress.ElapsedSeconds, 1e-6)
 	assert.Equal(t, "summary", got.Progress.LatestNodeSummary)
-	assert.Nil(t, siftEventFromPB(nil))
 	require.Len(t, got.Nodes, 1)
 	assert.Equal(t, []float64{0.9, 1.0}, got.Nodes[0].RawAccuracies)
 	assert.Equal(t, 1, got.Cost.UnpricedCalls)
@@ -430,76 +347,78 @@ func (b blockingSiftLLM) GenerateContent(ctx context.Context, _ *model.LLMReques
 	}
 }
 
+type siftWatchRes struct {
+	run     api.SelfImproveRun
+	updates []api.SelfImproveRun
+	err     error
+}
+
+func watchSelfImproveAsync(ctx context.Context, r *Remote, runID string) (<-chan struct{}, <-chan siftWatchRes) {
+	attached := make(chan struct{})
+	watched := make(chan siftWatchRes, 1)
+	go func() {
+		var out siftWatchRes
+		first := true
+		out.run, out.err = r.WatchSelfImproveRun(ctx, runID, func(u api.SelfImproveRun) {
+			out.updates = append(out.updates, u)
+			if first {
+				first = false
+				close(attached)
+			}
+		})
+		if first {
+			close(attached)
+		}
+		watched <- out
+	}()
+	return attached, watched
+}
+
+func assertStoppedSelfImproveWatch(t *testing.T, ctx context.Context, r *Remote, runID string, wRes siftWatchRes) {
+	t.Helper()
+	require.NoError(t, wRes.err)
+	assert.NotEmpty(t, wRes.updates)
+	assert.Equal(t, runID, wRes.run.RunID)
+	assert.Equal(t, "stopped", wRes.run.Status)
+	assert.False(t, wRes.run.Active)
+	require.NotNil(t, wRes.run.Progress)
+	assert.Equal(t, "stopped", wRes.run.Progress.Phase)
+
+	// WatchSelfImproveRun on a completed run immediately returns final snapshot.
+	doneRun, err := r.WatchSelfImproveRun(ctx, runID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, runID, doneRun.RunID)
+	assert.Equal(t, "stopped", doneRun.Status)
+	assert.False(t, doneRun.Active)
+
+	// WatchSelfImproveRun on unknown run or canceled context returns error.
+	_, err = r.WatchSelfImproveRun(ctx, "no-such-run", nil)
+	assert.Error(t, err)
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = r.WatchSelfImproveRun(cctx, runID, nil)
+	assert.Error(t, err)
+}
+
 // TestRemoteSelfImproveBackgroundWatchAndStop proves SIFTU-01 (background run
 // survives starter disconnect, WatchSelfImproveRun attaches, ListSelfImproveRuns
 // merges active run), SIFTU-02 (structured Progress events), and SIFTU-03
 // (idempotent StopSelfImprove) through the Remote client.
 func TestRemoteSelfImproveBackgroundWatchAndStop(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("MODENV_PREFIX", "")
-
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	runGit := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=Blitz Test",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Blitz Test",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "git %v: %s", args, string(out))
-	}
-	runGit("init")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.txt"), []byte("baseline\n"), 0o644))
-	runGit("add", "app.txt")
-	runGit("commit", "-m", "initial")
-
+	dir := initSiftGitRepo(t)
 	llm := blockingSiftLLM{calls: make(chan struct{}, 8)}
-	s := servicetest.New(func(ctx context.Context, wsDir string) (*engine.Workspace, error) {
-		cfg := config.DefaultConfig()
-		cfg.Tools.WorkspaceDir = wsDir
-		cfg.Session.StorageDir = t.TempDir()
-		cfg.Images.Dir = t.TempDir()
-		cfg.LLM.Provider = "anthropic"
-		cfg.LLM.Anthropic.Model = "claude-opus-5"
-		cfg.Sandbox.Shell = "off"
-		cfg.SelfImprove.Enabled = true
-		cfg.SelfImprove.CodingModel = "claude-haiku-4-5"
-		cfg.SelfImprove.ExpandModel = "claude-sonnet-5"
-		cfg.SelfImprove.JudgeModel = "claude-opus-5"
-		return engine.Open(ctx, cfg, engine.Options{
-			Model: runtime.NewMockLLM("claude-opus-5"),
-			NewModel: func(context.Context, *config.Config, string) (model.LLM, error) {
-				return llm, nil
-			},
-		})
+	r := startSiftTestRemote(t, dir, func(context.Context, *config.Config, string) (model.LLM, error) {
+		return llm, nil
 	})
-	srv := httptest.NewServer(s.Handler())
-	t.Cleanup(func() { srv.Close(); s.Close() })
-
 	ctx := context.Background()
-	r, err := AttachHTTP(ctx, http.DefaultClient, srv.URL, dir, nil)
-	require.NoError(t, err)
 
 	// SIFTU-01: Launch in background, disconnect starter upon receiving first event.
 	startCtx, disconnect := context.WithCancel(ctx)
 	var runID string
 	_, _ = r.StartSelfImprove(startCtx, api.SelfImproveStartRequest{
-		Target:     "app-bench",
-		Mode:       "code",
-		AllowPaths: []string{"app.txt"},
-		EasyCmd:    "test -f app.txt",
-		EvalCmd:    `echo '{"score": 0.5}'`,
-		Background: true,
-		Settings: api.SelfImproveSettings{
-			MaxCostUSD: 5.0, MaxNodes: 2, MaxComparisons: 1, MaxWallTime: "2m",
-		},
+		Target: "app-bench", Mode: "code", AllowPaths: []string{"app.txt"},
+		EasyCmd: "test -f app.txt", EvalCmd: `echo '{"score": 0.5}'`, Background: true,
+		Settings: api.SelfImproveSettings{MaxCostUSD: 5.0, MaxNodes: 2, MaxComparisons: 1, MaxWallTime: "2m"},
 	}, func(u api.SelfImproveRun) {
 		if runID == "" && u.RunID != "" {
 			runID = u.RunID
@@ -529,28 +448,7 @@ func TestRemoteSelfImproveBackgroundWatchAndStop(t *testing.T) {
 	assert.NotEmpty(t, listed[0].Progress.Phase)
 
 	// WatchSelfImproveRun re-attaches and streams updates until stopped.
-	attached := make(chan struct{})
-	type watchRes struct {
-		run     api.SelfImproveRun
-		updates []api.SelfImproveRun
-		err     error
-	}
-	watched := make(chan watchRes, 1)
-	go func() {
-		var out watchRes
-		first := true
-		out.run, out.err = r.WatchSelfImproveRun(ctx, runID, func(u api.SelfImproveRun) {
-			out.updates = append(out.updates, u)
-			if first {
-				first = false
-				close(attached)
-			}
-		})
-		if first {
-			close(attached)
-		}
-		watched <- out
-	}()
+	attached, watched := watchSelfImproveAsync(ctx, r, runID)
 	<-attached
 
 	// SIFTU-03: Idempotent StopSelfImprove cancels background run cleanly.
@@ -565,27 +463,12 @@ func TestRemoteSelfImproveBackgroundWatchAndStop(t *testing.T) {
 	assert.Equal(t, runID, stopped2.RunID)
 	assert.Equal(t, "stopped", stopped2.Status)
 
-	wRes := <-watched
-	require.NoError(t, wRes.err)
-	assert.NotEmpty(t, wRes.updates)
-	assert.Equal(t, runID, wRes.run.RunID)
-	assert.Equal(t, "stopped", wRes.run.Status)
-	assert.False(t, wRes.run.Active)
-	require.NotNil(t, wRes.run.Progress)
-	assert.Equal(t, "stopped", wRes.run.Progress.Phase)
+	assertStoppedSelfImproveWatch(t, ctx, r, runID, <-watched)
 
-	// WatchSelfImproveRun on a completed run immediately returns final snapshot.
-	doneRun, err := r.WatchSelfImproveRun(ctx, runID, nil)
+	// DeleteSelfImproveRun removes the stopped run and subsequent calls fail.
+	require.NoError(t, r.DeleteSelfImproveRun(ctx, runID))
+	afterDelete, err := r.ListSelfImproveRuns(ctx, 5)
 	require.NoError(t, err)
-	assert.Equal(t, runID, doneRun.RunID)
-	assert.Equal(t, "stopped", doneRun.Status)
-	assert.False(t, doneRun.Active)
-
-	// WatchSelfImproveRun on unknown run or canceled context returns error.
-	_, err = r.WatchSelfImproveRun(ctx, "no-such-run", nil)
-	assert.Error(t, err)
-	cctx, cancel := context.WithCancel(ctx)
-	cancel()
-	_, err = r.WatchSelfImproveRun(cctx, runID, nil)
-	assert.Error(t, err)
+	assert.Empty(t, afterDelete)
+	assert.Error(t, r.DeleteSelfImproveRun(ctx, runID))
 }

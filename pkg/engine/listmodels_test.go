@@ -30,6 +30,7 @@ func TestWorkspaceListModels(t *testing.T) {
 			{Provider: "gemini", Models: []runtime.ListedModel{
 				{ID: "gemini-3.8-flash", Price: &config.ModelPrice{InputPerMTok: 0.75, OutputPerMTok: 3.75}},
 				{ID: "imagen-4.0-generate-001"},
+				{ID: "gemini-4-argon", DeprecationDate: "2026-12-15", ReplacementModel: "gemini-4-carbon"},
 				{ID: "gemini-4-carbon"},
 			}},
 			{Provider: "anthropic", Err: errors.New("no API key")},
@@ -40,10 +41,13 @@ func TestWorkspaceListModels(t *testing.T) {
 	require.Len(t, list.Providers, 2)
 	g := list.Providers[0]
 	assert.Equal(t, "gemini", g.Provider)
-	require.Len(t, g.Models, 2, "chat models only")
-	assert.Equal(t, "gemini-4-carbon", g.Models[0].ID, "newest first")
-	assert.Equal(t, api.ListedModel{ID: "gemini-3.8-flash", HasPrice: true, InputPerMTok: 0.75, OutputPerMTok: 3.75}, g.Models[1])
-	assert.Equal(t, "gemini/gemini-3.8-flash", g.Models[1].Ref("gemini"))
+	require.Len(t, g.Models, 3, "chat models only")
+	assert.Equal(t, "gemini-4-argon", g.Models[0].ID, "newest first")
+	assert.Equal(t, "2026-12-15", g.Models[0].DeprecationDate)
+	assert.Equal(t, "gemini-4-carbon", g.Models[0].ReplacementModel)
+	assert.Equal(t, "gemini-4-carbon", g.Models[1].ID)
+	assert.Equal(t, api.ListedModel{ID: "gemini-3.8-flash", HasPrice: true, InputPerMTok: 0.75, OutputPerMTok: 3.75}, g.Models[2])
+	assert.Equal(t, "gemini/gemini-3.8-flash", g.Models[2].Ref("gemini"))
 	assert.Equal(t, "no API key", list.Providers[1].Error)
 	assert.Equal(t, []string{"openai", "ollama"}, list.NotSetUp)
 

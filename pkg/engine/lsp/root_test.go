@@ -478,3 +478,38 @@ func TestRStartupTrustAndEnv(t *testing.T) {
 	assert.Equal(t, []string{"R_LIBS_USER=" + wantLib + string(filepath.ListSeparator) + "/global/r/lib"}, envs[0])
 	assert.Equal(t, []string{"R_LIBS_USER=" + wantLib}, envs[1])
 }
+
+// Starlark project root detection covers MODULE.bazel, WORKSPACE.bazel,
+// WORKSPACE, REPO.bazel, nested Bazel workspaces, and workspace fallback.
+func TestStarlarkProjectRoot(t *testing.T) {
+	outer := t.TempDir()
+	tree(t, outer, "MODULE.bazel", "WORKSPACE") // above the workspace: never a root
+	root := filepath.Join(outer, "ws")
+	tree(t, root,
+		"bzlmod/MODULE.bazel", "bzlmod/pkg/BUILD.bazel",
+		"wsbazel/WORKSPACE.bazel", "wsbazel/defs/rules.bzl",
+		"legacy/WORKSPACE", "legacy/app/BUILD",
+		"repo/REPO.bazel", "repo/sub/defs.bzl",
+		"nested/MODULE.bazel", "nested/examples/WORKSPACE", "nested/examples/sub/BUILD.bazel",
+		"loose/script.star",
+	)
+	m := NewManager(root, nil, nil)
+	t.Cleanup(m.Close)
+	for _, tc := range []struct {
+		name, path, want string
+	}{
+		{"MODULE.bazel", "bzlmod/pkg/BUILD.bazel", "bzlmod"},
+		{"WORKSPACE.bazel", "wsbazel/defs/rules.bzl", "wsbazel"},
+		{"WORKSPACE", "legacy/app/BUILD", "legacy"},
+		{"REPO.bazel", "repo/sub/defs.bzl", "repo"},
+		{"nested workspace wins over parent module", "nested/examples/sub/BUILD.bazel", "nested/examples"},
+		{"fallback to workspace root", "loose/script.star", "."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t,
+				filepath.Join(root, filepath.FromSlash(tc.want)),
+				m.projectRoot("starlark", filepath.Join(root, filepath.FromSlash(tc.path))),
+			)
+		})
+	}
+}

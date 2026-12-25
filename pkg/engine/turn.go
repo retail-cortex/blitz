@@ -22,6 +22,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine/flows"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
 	"github.com/retail-cortex/blitz/pkg/engine/session"
+	"github.com/retail-cortex/blitz/pkg/engine/skills"
 	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/i18n"
@@ -291,6 +292,13 @@ func (w *Workspace) run(ctx context.Context, sessionID string, t turn, on func(a
 	// \skill-name in the prompt: those skills' instructions go with it.
 	turnAgent := w.turnAgent(ctx)
 	mentions := w.skillMentions(t.Text, turnAgent)
+	if (t.Plan || t.planMode) && w.skills != nil {
+		if s, ok := w.skills.Get("planning"); ok && s != nil &&
+			!strings.EqualFold(t.commandSkill, s.Name) &&
+			!slices.ContainsFunc(mentions, func(m *skills.Skill) bool { return strings.EqualFold(m.Name, s.Name) }) {
+			prompt += skillNote([]*skills.Skill{s})
+		}
+	}
 	prompt += skillNote(mentions)
 	// The databases and query results the user added, and @db: mentions,
 	// as the turn reads them (spec_059_data DAT-41, DAT-42).

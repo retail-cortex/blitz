@@ -141,12 +141,12 @@ func TestInvokeAgentTool(t *testing.T) {
 	rt := toolOf(t)(NewInvokeAgentTool(reg, hooks))
 
 	// Negative: no invoker wired must be an explicit error, not a fake success.
-	out := runTool(t, rt, map[string]any{"agent_name": "helios", "prompt": "do it"})
+	out := runTool(t, rt, map[string]any{"agent_name": "fabricator", "prompt": "do it"})
 	assert.Contains(t, errOf(out), "not available", "expected unavailable error, got %v", out)
 	assert.Equal(t, "", out["response"], "expected unavailable error, got %v", out)
 	// Negative: unknown agent and empty prompt.
 	assert.NotEmpty(t, errOf(runTool(t, rt, map[string]any{"agent_name": "ghost", "prompt": "x"})), "an unknown agent is an error")
-	assert.NotEmpty(t, errOf(runTool(t, rt, map[string]any{"agent_name": "helios", "prompt": "  "})), "an empty prompt is an error")
+	assert.NotEmpty(t, errOf(runTool(t, rt, map[string]any{"agent_name": "fabricator", "prompt": "  "})), "an empty prompt is an error")
 
 	// Positive: invoker result is returned; errors surface.
 	var gotAgent, gotPrompt string
@@ -157,11 +157,11 @@ func TestInvokeAgentTool(t *testing.T) {
 		}
 		return "done: " + prompt, nil
 	})
-	out = runTool(t, rt, map[string]any{"agent_name": "helios", "prompt": "build"})
+	out = runTool(t, rt, map[string]any{"agent_name": "fabricator", "prompt": "build"})
 	assert.Equal(t, "done: build", out["response"], "unexpected invoke result %v", out)
-	assert.Equal(t, "helios", gotAgent, "unexpected invoke result %v", out)
+	assert.Equal(t, "fabricator", gotAgent, "unexpected invoke result %v", out)
 	assert.Equal(t, "build", gotPrompt, "unexpected invoke result %v", out)
-	out = runTool(t, rt, map[string]any{"agent_name": "helios", "prompt": "fail"})
+	out = runTool(t, rt, map[string]any{"agent_name": "fabricator", "prompt": "fail"})
 	assert.Contains(t, errOf(out), "boom", "expected invoker error, got %v", out)
 }
 
@@ -170,9 +170,9 @@ func TestListAgentsFilter(t *testing.T) {
 	require.NoError(t, err)
 	rt := toolOf(t)(NewListAgentsTool(reg))
 	all, _ := runTool(t, rt, map[string]any{})["agents"].([]any)
-	filtered, _ := runTool(t, rt, map[string]any{"filter": "HELI"})["agents"].([]any)
+	filtered, _ := runTool(t, rt, map[string]any{"filter": "FABR"})["agents"].([]any)
 	none, _ := runTool(t, rt, map[string]any{"filter": "zzz"})["agents"].([]any)
-	assert.GreaterOrEqual(t, len(all), 7, "filter not applied: all=%d filtered=%d none=%d", len(all), len(filtered), len(none))
+	assert.GreaterOrEqual(t, len(all), 6, "filter not applied: all=%d filtered=%d none=%d", len(all), len(filtered), len(none))
 	assert.Len(t, filtered, 1, "filter not applied: all=%d filtered=%d none=%d", len(all), len(filtered), len(none))
 	assert.Len(t, none, 0, "filter not applied: all=%d filtered=%d none=%d", len(all), len(filtered), len(none))
 }

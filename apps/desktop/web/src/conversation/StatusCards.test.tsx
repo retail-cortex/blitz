@@ -15,8 +15,9 @@ import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { SnackbarProvider } from "@blitz/webui";
 import { MessageSchema } from "../gen/blitz/v1/session_pb";
-import { SelfImproveDueSchema, TurnEventSchema } from "../gen/blitz/v1/turn_pb";
+import { SelfImproveDueSchema, TaskSchema, TurnEventSchema } from "../gen/blitz/v1/turn_pb";
 import { SelfImproveCostSchema, SelfImproveNodeSchema, SelfImproveRunSchema } from "../gen/blitz/v1/workspace_pb";
+import type { TaskTime } from "../taskTimes";
 
 const startSelfImproveMock = vi.fn();
 const listSelfImproveRunsMock = vi.fn();
@@ -52,6 +53,7 @@ win.document.write("<!doctype html><html><head></head><body></body></html>");
 
 let createRoot: typeof import("react-dom/client").createRoot;
 let SelfImproveCard: typeof import("./StatusCards").SelfImproveCard;
+let TaskList: typeof import("./StatusCards").TaskList;
 let SiftStatusItem: typeof import("../StatusBar").SiftStatusItem;
 let applyEvent: typeof import("../turns").applyEvent;
 let fromMessages: typeof import("../turns").fromMessages;
@@ -67,7 +69,7 @@ beforeAll(async () => {
   }
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   ({ createRoot } = await import("react-dom/client"));
-  ({ SelfImproveCard } = await import("./StatusCards"));
+  ({ SelfImproveCard, TaskList } = await import("./StatusCards"));
   ({ SiftStatusItem } = await import("../StatusBar"));
   ({ applyEvent, fromMessages } = await import("../turns"));
   ({ openSiftConfigEvent, viewEvent } = await import("../events"));
@@ -200,7 +202,7 @@ describe("StatusBar SiftStatusItem pill (SIFTU-06)", () => {
     const activeRun = create(SelfImproveRunSchema, {
       runId: "si-pill-1",
       workspace: "/ws",
-      target: "agent:coder",
+      target: "agent:architect",
       status: "running",
       active: true,
       background: true,
@@ -226,7 +228,7 @@ describe("StatusBar SiftStatusItem pill (SIFTU-06)", () => {
     await act(async () => {
       root!.render(<SiftStatusItem dir="/ws" />);
     });
-    await vi.waitFor(() => expect(host?.textContent).toContain("agent:coder"));
+    await vi.waitFor(() => expect(host?.textContent).toContain("agent:architect"));
     expect(host.textContent).toContain("3/10");
     expect(host.textContent).toContain("$1.25/$4.50");
 
@@ -235,5 +237,43 @@ describe("StatusBar SiftStatusItem pill (SIFTU-06)", () => {
     expect(viewEvents).toHaveLength(1);
     expect(viewEvents[0].detail).toEqual({ dir: "/ws", view: "studio", studio: "sift", run: "si-pill-1" });
     window.removeEventListener(viewEvent, onView);
+  });
+});
+
+describe("TaskList controlled times (DSK-76)", () => {
+  it("keeps elapsed timers when TaskList unmounts and remounts across session switches", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(40_000);
+      const tasks = [
+        create(TaskSchema, { content: "Create proto", status: "done" }),
+        create(TaskSchema, { content: "Wire client", status: "in_progress" }),
+      ];
+      const times = new Map<string, TaskTime>([
+        ["Create proto", { start: 1_000, end: 11_000 }],
+        ["Wire client", { start: 11_000 }],
+      ]);
+
+      host = document.body.appendChild(document.createElement("div"));
+      root = createRoot(host);
+      act(() => {
+        root!.render(<TaskList tasks={tasks} times={times} />);
+      });
+      expect(host.textContent).toContain("0:10");
+      expect(host.textContent).toContain("0:29");
+
+      // Unmount (simulate switching to a session with no tasks), advance time, then remount.
+      act(() => {
+        root!.render(<div />);
+      });
+      vi.setSystemTime(45_000);
+      act(() => {
+        root!.render(<TaskList tasks={tasks} times={times} />);
+      });
+      expect(host.textContent).toContain("0:10");
+      expect(host.textContent).toContain("0:34");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

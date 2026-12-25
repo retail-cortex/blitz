@@ -26,6 +26,7 @@ type promptLLM struct {
 	reply   string
 	err     error
 	prompts []string
+	systems []string
 }
 
 func (p *promptLLM) Name() string                     { return "drafter" }
@@ -39,6 +40,13 @@ func (p *promptLLM) GenerateContent(_ context.Context, req *model.LLMRequest, _ 
 		}
 	}
 	p.prompts = append(p.prompts, b.String())
+	var sys strings.Builder
+	if req.Config != nil && req.Config.SystemInstruction != nil {
+		for _, part := range req.Config.SystemInstruction.Parts {
+			sys.WriteString(part.Text)
+		}
+	}
+	p.systems = append(p.systems, sys.String())
 	return func(yield func(*model.LLMResponse, error) bool) {
 		if p.err != nil {
 			yield(nil, p.err)

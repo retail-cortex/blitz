@@ -25,20 +25,14 @@ func writeTypedCell(f *excelize.File, sheet, cell string, v any, ct ColumnType, 
 	case bool:
 		return f.SetCellBool(sheet, cell, val)
 	case int:
-		_ = f.SetCellStyle(sheet, cell, cell, styles.integer)
-		return f.SetCellInt(sheet, cell, int64(val))
+		return writeIntCell(f, sheet, cell, int64(val), styles)
 	case int64:
-		_ = f.SetCellStyle(sheet, cell, cell, styles.integer)
-		return f.SetCellInt(sheet, cell, val)
+		return writeIntCell(f, sheet, cell, val, styles)
 	case uint64:
 		_ = f.SetCellStyle(sheet, cell, cell, styles.integer)
 		return f.SetCellValue(sheet, cell, val)
 	case float64:
-		if math.IsNaN(val) || math.IsInf(val, 0) {
-			return f.SetCellStr(sheet, cell, fmt.Sprint(val))
-		}
-		_ = f.SetCellStyle(sheet, cell, cell, styles.number)
-		return f.SetCellFloat(sheet, cell, val, -1, 64)
+		return writeFloatCell(f, sheet, cell, val, styles)
 	case json.Number:
 		return writeJSONNumber(f, sheet, cell, val, styles)
 	case time.Time:
@@ -51,12 +45,28 @@ func writeTypedCell(f *excelize.File, sheet, cell string, v any, ct ColumnType, 
 	}
 }
 
+func writeIntCell(f *excelize.File, sheet, cell string, val int64, styles workbookStyles) error {
+	_ = f.SetCellStyle(sheet, cell, cell, styles.integer)
+	return f.SetCellInt(sheet, cell, val)
+}
+
+func writeFloatCell(f *excelize.File, sheet, cell string, val float64, styles workbookStyles) error {
+	if !isFiniteFloat(val) {
+		return f.SetCellStr(sheet, cell, fmt.Sprint(val))
+	}
+	_ = f.SetCellStyle(sheet, cell, cell, styles.number)
+	return f.SetCellFloat(sheet, cell, val, -1, 64)
+}
+
+func isFiniteFloat(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 func writeJSONNumber(f *excelize.File, sheet, cell string, val json.Number, styles workbookStyles) error {
 	if i, err := val.Int64(); err == nil {
-		_ = f.SetCellStyle(sheet, cell, cell, styles.integer)
-		return f.SetCellInt(sheet, cell, i)
+		return writeIntCell(f, sheet, cell, i, styles)
 	}
-	if fl, err := val.Float64(); err == nil && !math.IsNaN(fl) && !math.IsInf(fl, 0) {
+	if fl, err := val.Float64(); err == nil && isFiniteFloat(fl) {
 		_ = f.SetCellStyle(sheet, cell, cell, styles.number)
 		return f.SetCellFloat(sheet, cell, fl, -1, 64)
 	}
@@ -77,32 +87,48 @@ func writeStringOrTyped(f *excelize.File, sheet, cell, s string, ct ColumnType, 
 	// Formula-injection defense (XLS-02): any string starting with =, +, -, @,
 	// tab, or CR is always written as a literal string cell unless it is a
 	// valid negative number in a numeric column.
-	if ct == TypeInteger || ct == TypeNumber {
-		if i, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil && ct == TypeInteger {
-			_ = f.SetCellStyle(sheet, cell, cell, styles.integer)
-			return f.SetCellInt(sheet, cell, i)
+	switch ct {
+	case TypeInteger, TypeNumber:
+		if ok, err := writeNumericString(f, sheet, cell, s, ct, styles); ok {
+			return err
 		}
-		if fl, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && !math.IsNaN(fl) && !math.IsInf(fl, 0) {
-			_ = f.SetCellStyle(sheet, cell, cell, styles.number)
-			return f.SetCellFloat(sheet, cell, fl, -1, 64)
-		}
-	}
-	if ct == TypeBoolean {
+	case TypeBoolean:
 		if b, err := strconv.ParseBool(strings.TrimSpace(s)); err == nil {
 			return f.SetCellBool(sheet, cell, b)
 		}
-	}
-	if ct == TypeDate || ct == TypeTimestamp {
-		if t, hasTime, ok := parseDateLike(s); ok {
-			st := styles.date
-			if hasTime {
-				st = styles.timestamp
-			}
-			_ = f.SetCellStyle(sheet, cell, cell, st)
-			return f.SetCellValue(sheet, cell, t)
+	case TypeDate, TypeTimestamp:
+		if ok, err := writeDateString(f, sheet, cell, s, styles); ok {
+			return err
 		}
 	}
 	return f.SetCellStr(sheet, cell, s)
+}
+
+func writeNumericString(f *excelize.File, sheet, cell, s string, ct ColumnType, styles workbookStyles) (bool, error) {
+	trimmed := strings.TrimSpace(s)
+	if ct == TypeInteger {
+		if i, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+			return true, writeIntCell(f, sheet, cell, i, styles)
+		}
+	}
+	if fl, err := strconv.ParseFloat(trimmed, 64); err == nil && isFiniteFloat(fl) {
+		_ = f.SetCellStyle(sheet, cell, cell, styles.number)
+		return true, f.SetCellFloat(sheet, cell, fl, -1, 64)
+	}
+	return false, nil
+}
+
+func writeDateString(f *excelize.File, sheet, cell, s string, styles workbookStyles) (bool, error) {
+	t, hasTime, ok := parseDateLike(s)
+	if !ok {
+		return false, nil
+	}
+	st := styles.date
+	if hasTime {
+		st = styles.timestamp
+	}
+	_ = f.SetCellStyle(sheet, cell, cell, st)
+	return true, f.SetCellValue(sheet, cell, t)
 }
 
 func toStreamCell(v any, ct ColumnType, styles workbookStyles) excelize.Cell {

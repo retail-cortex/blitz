@@ -111,7 +111,7 @@ func TestContextPartsSystemPromptIsTheAgents(t *testing.T) {
 	for _, p := range req.Config.SystemInstruction.Parts {
 		sent += len(p.Text)
 	}
-	spec, ok := f.eng.agentReg.Get("blitz")
+	spec, ok := f.eng.agentReg.Get("conductor")
 	require.True(t, ok)
 	ours := spec.InterpolatePrompt("extreme") + f.eng.imageInstruction(spec) + diagramInstruction
 	got := partsByName(f.eng.ContextParts(context.Background(), "s", 0))

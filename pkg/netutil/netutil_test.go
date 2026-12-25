@@ -218,17 +218,17 @@ func TestConcurrentSetExtraCAsAndClone(t *testing.T) {
 	defer srv.Close()
 	ca := writeCertPEM(t, srv, "ca.pem")
 
+	ops := []func(){
+		func() { assert.NoError(t, SetExtraCAs(ca)) },
+		ResetExtraCAs,
+	}
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
 			for j := range 50 {
-				if (n+j)%2 == 0 {
-					assert.NoError(t, SetExtraCAs(ca))
-				} else {
-					ResetExtraCAs()
-				}
+				ops[(n+j)%2]()
 				tr := CloneDefaultTransport()
 				if tr.TLSClientConfig != nil {
 					tr.TLSClientConfig.NextProtos = []string{"http/1.1"}

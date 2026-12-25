@@ -75,8 +75,11 @@ var DefaultPricing = map[string]ModelPrice{
 	"gemini-4-carbon":   {InputPerMTok: 2.00, OutputPerMTok: 10.00, CachedInputPerMTok: 0.10},
 	"gemini-4-neon":     {InputPerMTok: 3.00, OutputPerMTok: 15.00, CachedInputPerMTok: 0.15},
 	"gemini-4-hydrogen": {InputPerMTok: 1.50, OutputPerMTok: 7.50, CachedInputPerMTok: 0.075},
-	"gemini-2.5-pro":    {InputPerMTok: 1.25, OutputPerMTok: 10.00, CachedInputPerMTok: 0.31},
-	"gpt-4o":            {InputPerMTok: 2.50, OutputPerMTok: 10.00, CachedInputPerMTok: 1.25},
+	// Gemini Helium GA pricing (flat across 1M context window; output includes
+	// thinking tokens); cache-write billing takes effect 2027-01-12 (PriceChanges).
+	"gemini-helium":  {InputPerMTok: 1.50, OutputPerMTok: 7.50, CachedInputPerMTok: 0.075},
+	"gemini-2.5-pro": {InputPerMTok: 1.25, OutputPerMTok: 10.00, CachedInputPerMTok: 0.31},
+	"gpt-4o":         {InputPerMTok: 2.50, OutputPerMTok: 10.00, CachedInputPerMTok: 1.25},
 	// Claude list prices; cache reads bill at 10% of input, 5-minute cache
 	// writes at 125%.
 	"claude-opus-5":    {InputPerMTok: 5.00, OutputPerMTok: 25.00, CachedInputPerMTok: 0.50, CacheWritePerMTok: 6.25},
@@ -90,9 +93,10 @@ var DefaultPricing = map[string]ModelPrice{
 	"gemini-3.1-flash-image":      {InputPerMTok: 0.50, OutputPerMTok: 60.00},
 	"gemini-3.1-flash-lite-image": {InputPerMTok: 0.25, OutputPerMTok: 30.00},
 	"gemini-3-pro-image":          {InputPerMTok: 2.00, OutputPerMTok: 120.00},
-	// Nano Banana 2.1 (the owner's figures, 2026-11-07): $30 a million
-	// image tokens (1K $0.0336, 2K $0.0504, 4K $0.113); its text and
-	// thinking ($7.50) are counted at the image rate, a little over.
+	// Nano Banana 3 (GA 2026-12-08) & Nano Banana 2.1: $30/1M image tokens
+	// (3: 1K $0.034, 2K $0.050, 4K $0.113, 8K $0.340; 2.1: 1K $0.0336,
+	// 2K $0.0504, 4K $0.113); text & thinking ($7.50) counted at image rate.
+	"gemini-nano-banana-3":   {InputPerMTok: 1.50, OutputPerMTok: 30.00, CachedInputPerMTok: 0.15},
 	"gemini-nano-banana-2.1": {InputPerMTok: 1.50, OutputPerMTok: 30.00, CachedInputPerMTok: 0.15},
 }
 
@@ -115,6 +119,9 @@ var PriceChanges = []PriceChange{
 	// So does Gemini 4 Carbon's, the same day.
 	{Model: "gemini-4-carbon", From: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		Price: ModelPrice{InputPerMTok: 4.00, OutputPerMTok: 20.00, CachedInputPerMTok: 0.20}},
+	// Gemini Helium cache-write billing (1.25x input rate) begins on 2027-01-12.
+	{Model: "gemini-helium", From: time.Date(2027, 1, 12, 0, 0, 0, 0, time.UTC),
+		Price: ModelPrice{InputPerMTok: 1.50, OutputPerMTok: 7.50, CachedInputPerMTok: 0.075, CacheWritePerMTok: 1.875}},
 }
 
 // DefaultPricingAt returns DefaultPricing with every price change in

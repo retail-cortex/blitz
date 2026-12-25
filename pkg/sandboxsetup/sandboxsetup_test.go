@@ -195,6 +195,9 @@ func TestFix(t *testing.T) {
 		assert.Equal(t, Ready, st.State)
 		assert.Empty(t, f.ran)
 	})
+}
+
+func TestFixPermissionsAndGuard(t *testing.T) {
 	// A bwrap others can change isn't given the profile (N26
 	// safety-enterprise#10).
 	t.Run("a bwrap others can write", func(t *testing.T) {

@@ -60,13 +60,28 @@ func ParseScope(raw string) (Scope, error) {
 	return s, nil
 }
 
+// Procedure and remote HTTP path constants shared by scope mapping, middleware,
+// relay dispatch, and tests (Implements: REM-01).
+const (
+	procGetServiceInfo = "/blitz.v1.WorkspaceService/GetServiceInfo"
+	procListWorkspaces = "/blitz.v1.WorkspaceService/ListWorkspaces"
+	procSessionApprove = "/blitz.v1.SessionService/Approve"
+	procSessionRunTurn = "/blitz.v1.SessionService/RunTurn"
+
+	pathRemoteStatus  = "/remote/v1/status"
+	pathRemoteApprove = "/remote/v1/approve"
+	pathRemoteAnswer  = "/remote/v1/answer"
+	pathRemoteRun     = "/remote/v1/run"
+	pathRemoteStop    = "/remote/v1/stop"
+)
+
 // procedureScopes maps Connect RPC procedures and /remote/v1/ routes to the
 // minimum scope required to invoke them. Any unlisted path is denied fail-closed
 // (Implements: REM-01).
 var procedureScopes = map[string]Scope{
 	// Observe: read-only status, workspace, session, and event stream calls.
-	"/blitz.v1.WorkspaceService/GetServiceInfo":       ScopeObserve,
-	"/blitz.v1.WorkspaceService/ListWorkspaces":       ScopeObserve,
+	procGetServiceInfo:                                ScopeObserve,
+	procListWorkspaces:                                ScopeObserve,
 	"/blitz.v1.WorkspaceService/ListAgents":           ScopeObserve,
 	"/blitz.v1.WorkspaceService/GetModel":             ScopeObserve,
 	"/blitz.v1.WorkspaceService/GetSettings":          ScopeObserve,
@@ -87,25 +102,25 @@ var procedureScopes = map[string]Scope{
 	"/blitz.v1.SessionService/LoadSession":            ScopeObserve,
 	"/blitz.v1.SessionService/GetUsage":               ScopeObserve,
 	"/blitz.v1.SessionService/SearchSession":          ScopeObserve,
-	"/remote/v1/status":                               ScopeObserve,
+	pathRemoteStatus:                                  ScopeObserve,
 	"/remote/v1/stream":                               ScopeObserve,
 	"/remote/v1/turns":                                ScopeObserve,
 
 	// Approve: answer pending approvals and questions.
-	"/blitz.v1.SessionService/Approve":         ScopeApprove,
+	procSessionApprove:                         ScopeApprove,
 	"/blitz.v1.SessionService/Answer":          ScopeApprove,
 	"/blitz.v1.ConfigService/AnswerServiceRun": ScopeApprove,
-	"/remote/v1/approve":                       ScopeApprove,
-	"/remote/v1/answer":                        ScopeApprove,
+	pathRemoteApprove:                          ScopeApprove,
+	pathRemoteAnswer:                           ScopeApprove,
 
 	// Run: start, steer, or stop turns and sessions.
-	"/blitz.v1.SessionService/RunTurn":     ScopeRun,
+	procSessionRunTurn:                     ScopeRun,
 	"/blitz.v1.SessionService/StopTurn":    ScopeRun,
 	"/blitz.v1.SessionService/Steer":       ScopeRun,
 	"/blitz.v1.SessionService/NewSession":  ScopeRun,
 	"/blitz.v1.SessionService/OpenSession": ScopeRun,
-	"/remote/v1/run":                       ScopeRun,
-	"/remote/v1/stop":                      ScopeRun,
+	pathRemoteRun:                          ScopeRun,
+	pathRemoteStop:                         ScopeRun,
 }
 
 // RequiredScope returns the remote scope required for procedure or HTTP path.

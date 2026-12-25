@@ -96,6 +96,11 @@ type ModelInfo struct {
 	Guesses []string
 	// Learned is what Blitz learned from its refusals (CA-13).
 	Learned []modelfacts.Fact
+	// DeprecationDate is the model's announced shutdown date (ISO YYYY-MM-DD,
+	// UTC), and ReplacementModel the suggested replacement; both empty when
+	// none is announced.
+	DeprecationDate  string
+	ReplacementModel string
 
 	media mediaFamily
 }
@@ -361,6 +366,9 @@ func Info(api, provider, model string) ModelInfo {
 			m.Price = &p
 		}
 	}
+	if dep, ok := config.DeprecationFor(name); ok {
+		m.DeprecationDate, m.ReplacementModel = dep.Date, dep.Replacement
+	}
 	return m
 }
 
@@ -452,6 +460,15 @@ func builtinInfo(api, name string) ModelInfo {
 		m.Thinking = ThinkingBudget
 		m.Effort = !strings.HasPrefix(name, "gemini-2") && !strings.HasPrefix(name, "gemini-1")
 		switch {
+		case strings.HasPrefix(name, "gemini-helium"):
+			m.ContextWindow, m.MaxOutput = 1_048_576, 65_536
+			m.Tools, m.Vision, m.Thinking, m.Effort = ToolsNative, true, ThinkingAdaptive, true
+		case strings.HasPrefix(name, "gemini-nano-banana-3"):
+			m.ContextWindow, m.MaxOutput = 131_072, 65_536
+			m.Tools, m.Thinking, m.Effort, m.Sampling = ToolsNone, ThinkingAdaptive, true, false
+		case strings.HasPrefix(name, "gemini-nano-banana"):
+			m.ContextWindow, m.MaxOutput = 131_072, 32_768
+			m.Tools, m.Thinking, m.Effort, m.Sampling = ToolsNone, ThinkingAdaptive, true, false
 		case strings.HasPrefix(name, "gemini-2.5-pro"):
 			m.Thinking = ThinkingAlways
 		case strings.HasPrefix(name, "gemini-1") || strings.HasPrefix(name, "gemini-2.0"):

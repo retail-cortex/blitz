@@ -441,6 +441,7 @@ func TestInstallHintAndLanguageID(t *testing.T) {
 		{"python", "npm install -g pyright"},
 		{"rust", "rustup component add rust-analyzer"},
 		{"r", `R -e 'install.packages("languageserver")'`},
+		{"starlark", "brew install withered-magic/brew/starpls"},
 		{"unknown", ""},
 	} {
 		t.Run("hint/"+tc.lang, func(t *testing.T) {
@@ -459,6 +460,18 @@ func TestInstallHintAndLanguageID(t *testing.T) {
 		{"r", "notes.rmd", "rmd"},
 		{"r", "slides.qmd", "rmd"},
 		{"r", "slides.QMD", "rmd"},
+		{"starlark", "defs.bzl", "starlark"},
+		{"starlark", "DEFS.BZL", "starlark"},
+		{"starlark", "script.star", "starlark"},
+		{"starlark", "BUILD.bazel", "starlark"},
+		{"starlark", "WORKSPACE.bazel", "starlark"},
+		{"starlark", "MODULE.bazel", "starlark"},
+		{"starlark", "REPO.bazel", "starlark"},
+		{"starlark", "BUILD", "starlark"},
+		{"starlark", "/proj/pkg/BUILD", "starlark"},
+		{"starlark", "WORKSPACE", "starlark"},
+		{"starlark", "/proj/WORKSPACE", "starlark"},
+		{"custom", "build", "custom"},
 		{"go", "main.go", "go"},
 		{"custom", "file.xyz", "custom"},
 	} {
@@ -466,6 +479,52 @@ func TestInstallHintAndLanguageID(t *testing.T) {
 			assert.Equal(t, tc.want, languageID(tc.lang, tc.path))
 		})
 	}
+}
+
+func TestConfigMatchesExtensionsAndFilenames(t *testing.T) {
+	m := NewManager(t.TempDir(), []Server{
+		{Language: "go", Command: []string{"gopls"}, Extensions: []string{".go"}},
+		{Language: "r", Command: []string{"R"}, Extensions: []string{".r", ".rprofile"}},
+		{Language: "starlark", Command: []string{"starpls"}, Extensions: []string{".bzl", ".star", ".bazel", "BUILD", "WORKSPACE", ""}},
+		{Language: "custom", Command: []string{"custom-lsp"}, Extensions: []string{"Special.cfg"}},
+	}, nil)
+	t.Cleanup(m.Close)
+
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{"/ws/defs.bzl", "starlark"},
+		{"/ws/DEFS.BZL", "starlark"},
+		{"/ws/script.star", "starlark"},
+		{"/ws/pkg/BUILD", "starlark"},
+		{"/ws/pkg/BUILD.bazel", "starlark"},
+		{"/ws/WORKSPACE", "starlark"},
+		{"/ws/WORKSPACE.bazel", "starlark"},
+		{"/ws/MODULE.bazel", "starlark"},
+		{"/ws/REPO.bazel", "starlark"},
+		{"/ws/pkg/build", ""},
+		{"/ws/workspace", ""},
+		{"/ws/Makefile", ""},
+		{"/ws/README", ""},
+		{"/ws/Special.cfg", "custom"},
+		{"/ws/other.cfg", ""},
+		{"/ws/.Rprofile", "r"},
+		{"/ws/main.go", "go"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			cfg := m.config(tc.path)
+			got := ""
+			if cfg != nil {
+				got = cfg.Language
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	_, err := m.For(context.Background(), "/ws/Makefile")
+	assert.ErrorIs(t, err, ErrNoServer)
+	assert.ErrorContains(t, err, "(Makefile)")
 }
 
 type stderrFakeProcess struct {

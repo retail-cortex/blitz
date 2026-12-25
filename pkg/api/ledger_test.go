@@ -45,6 +45,14 @@ func TestSum(t *testing.T) {
 	assert.True(t, empty.All.Priced)
 	assert.Empty(t, empty.ByModel)
 	assert.Equal(t, "unknown", Sum([]Call{{Usage: Usage{Calls: 1}}}).ByModel[0].Name, "a call with nothing to name it")
+
+	tied := Sum([]Call{
+		{Model: "model-b", Purpose: PurposeTurn, Usage: Usage{Calls: 1, CostUSD: 0.05, Priced: true}},
+		{Model: "model-a", Purpose: PurposeTurn, Usage: Usage{Calls: 1, CostUSD: 0.05, Priced: true}},
+	})
+	require.Len(t, tied.ByModel, 2)
+	assert.Equal(t, "model-a", tied.ByModel[0].Name, "equal cost sorts alphabetically")
+	assert.Equal(t, "model-b", tied.ByModel[1].Name)
 }
 
 // What a session spent before its ledger was kept is one call at its head

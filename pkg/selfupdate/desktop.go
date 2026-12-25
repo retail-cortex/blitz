@@ -210,6 +210,7 @@ func untar(archive, dir string) error {
 	if err != nil {
 		return err
 	}
+	defer gz.Close()
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
@@ -219,32 +220,37 @@ func untar(archive, dir string) error {
 		if err != nil {
 			return err
 		}
-		dst, err := inside(dir, h.Name)
-		if err != nil {
+		if err := extractTarEntry(tr, h, dir); err != nil {
 			return err
 		}
-		switch h.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(dst, 0o755); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			// Without root, a setuid bit can't be kept: the permissions only.
-			if err := writeFile(dst, tr, os.FileMode(h.Mode).Perm()|0o600); err != nil {
-				return err
-			}
-		case tar.TypeSymlink:
-			if _, err := inside(dir, filepath.Join(filepath.Dir(h.Name), h.Linkname)); err != nil || filepath.IsAbs(h.Linkname) {
-				return fmt.Errorf("the package has a link outside it: %s", h.Name)
-			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return err
-			}
-			if err := os.Symlink(h.Linkname, dst); err != nil {
-				return err
-			}
-		}
 	}
+}
+
+func extractTarEntry(tr io.Reader, h *tar.Header, dir string) error {
+	dst, err := inside(dir, h.Name)
+	if err != nil {
+		return err
+	}
+	switch h.Typeflag {
+	case tar.TypeDir:
+		return os.MkdirAll(dst, 0o755)
+	case tar.TypeReg:
+		// Without root, a setuid bit can't be kept: the permissions only.
+		return writeFile(dst, tr, os.FileMode(h.Mode).Perm()|0o600)
+	case tar.TypeSymlink:
+		return extractTarSymlink(h, dir, dst)
+	}
+	return nil
+}
+
+func extractTarSymlink(h *tar.Header, dir, dst string) error {
+	if _, err := inside(dir, filepath.Join(filepath.Dir(h.Name), h.Linkname)); err != nil || filepath.IsAbs(h.Linkname) {
+		return fmt.Errorf("the package has a link outside it: %s", h.Name)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	return os.Symlink(h.Linkname, dst)
 }
 
 // writeFile writes r to path (its folder made), 2 GB at most.

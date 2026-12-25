@@ -139,9 +139,9 @@ func TestPrepareFlattensTransparencyForJPEG(t *testing.T) {
 	dec, err := jpeg.Decode(bytes.NewReader(img.Data))
 	require.NoError(t, err)
 	r, g, b, _ := dec.At(5, 5).RGBA()
-	assert.GreaterOrEqual(t, r>>8, uint32(250), "transparent pixels should become white, got %v %v %v", r>>8, g>>8, b>>8)
-	assert.GreaterOrEqual(t, g>>8, uint32(250), "transparent pixels should become white, got %v %v %v", r>>8, g>>8, b>>8)
-	assert.GreaterOrEqual(t, b>>8, uint32(250), "transparent pixels should become white, got %v %v %v", r>>8, g>>8, b>>8)
+	for _, ch := range []uint32{r >> 8, g >> 8, b >> 8} {
+		assert.GreaterOrEqual(t, ch, uint32(250), "transparent pixels should become white, got %v %v %v", r>>8, g>>8, b>>8)
+	}
 }
 
 func TestStore(t *testing.T) {

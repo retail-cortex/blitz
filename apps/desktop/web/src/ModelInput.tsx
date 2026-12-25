@@ -139,7 +139,11 @@ export function ModelInput({
           <option key={m} value={m} />
         ))}
       </datalist>
-      {message && <span className={`supporting t-body-sm ${check.error ? "error-text" : check.warning ? "warn-text" : "muted"}`}>{message}</span>}
+      {message && (
+        <span className={`supporting t-body-sm ${check.error || check.warning?.tone === "danger" ? "error-text" : check.warning ? "warn-text" : "muted"}`}>
+          {message}
+        </span>
+      )}
     </>
   );
 }

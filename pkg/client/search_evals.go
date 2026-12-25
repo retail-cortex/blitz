@@ -119,91 +119,102 @@ func (r *Remote) QueryGraph(ctx context.Context, q api.GraphQuery) (api.GraphRes
 	if err != nil {
 		return api.GraphResult{}, fromAPI(err)
 	}
-	msg := res.Msg
-	out := api.GraphResult{
-		Operation: msg.Operation,
-		Summary:   msg.Summary,
-		Text:      msg.Text,
-		Truncated: msg.Truncated,
+	return graphResultFromPB(res.Msg), nil
+}
+
+func graphResultFromPB(msg *pb.QueryGraphResponse) api.GraphResult {
+	return api.GraphResult{
+		Operation:   msg.Operation,
+		Summary:     msg.Summary,
+		Text:        msg.Text,
+		Truncated:   msg.Truncated,
+		Nodes:       graphNodesFromPB(msg.Nodes),
+		Edges:       graphEdgesFromPB(msg.Edges),
+		Hubs:        graphHubsFromPB(msg.Hubs),
+		Bridges:     graphBridgesFromPB(msg.Bridges),
+		Surprises:   graphSurprisesFromPB(msg.Surprises),
+		Communities: graphCommunitiesFromPB(msg.Communities),
+		Stats:       graphStatsFromPB(msg.Stats),
 	}
-	for _, n := range msg.Nodes {
-		out.Nodes = append(out.Nodes, api.GraphNode{
-			ID:        n.Id,
-			Label:     n.Label,
-			Kind:      n.Kind,
-			Source:    n.Source,
-			Ref:       n.Ref,
-			Line:      int(n.Line),
-			EndLine:   int(n.EndLine),
-			Lines:     n.Lines,
-			Community: int(n.Community),
-			Degree:    int(n.Degree),
+}
+
+func graphNodesFromPB(nodes []*pb.GraphNode) []api.GraphNode {
+	var out []api.GraphNode
+	for _, n := range nodes {
+		out = append(out, api.GraphNode{
+			ID: n.Id, Label: n.Label, Kind: n.Kind, Source: n.Source, Ref: n.Ref,
+			Line: int(n.Line), EndLine: int(n.EndLine), Lines: n.Lines,
+			Community: int(n.Community), Degree: int(n.Degree),
 		})
 	}
-	for _, e := range msg.Edges {
-		out.Edges = append(out.Edges, api.GraphEdge{
-			Source:     e.Source,
-			Target:     e.Target,
-			Relation:   e.Relation,
-			Confidence: e.Confidence,
-			Weight:     e.Weight,
+	return out
+}
+
+func graphEdgesFromPB(edges []*pb.GraphEdge) []api.GraphEdge {
+	var out []api.GraphEdge
+	for _, e := range edges {
+		out = append(out, api.GraphEdge{
+			Source: e.Source, Target: e.Target, Relation: e.Relation,
+			Confidence: e.Confidence, Weight: e.Weight,
 		})
 	}
-	for _, hb := range msg.Hubs {
-		out.Hubs = append(out.Hubs, api.GraphHub{
-			ID:        hb.Id,
-			Label:     hb.Label,
-			Kind:      hb.Kind,
-			Ref:       hb.Ref,
-			Line:      int(hb.Line),
-			Lines:     hb.Lines,
-			Degree:    int(hb.Degree),
-			Community: int(hb.Community),
+	return out
+}
+
+func graphHubsFromPB(hubs []*pb.GraphHub) []api.GraphHub {
+	var out []api.GraphHub
+	for _, hb := range hubs {
+		out = append(out, api.GraphHub{
+			ID: hb.Id, Label: hb.Label, Kind: hb.Kind, Ref: hb.Ref,
+			Line: int(hb.Line), Lines: hb.Lines, Degree: int(hb.Degree), Community: int(hb.Community),
 		})
 	}
-	for _, b := range msg.Bridges {
-		out.Bridges = append(out.Bridges, api.GraphBridge{
-			ID:        b.Id,
-			Label:     b.Label,
-			Kind:      b.Kind,
-			Ref:       b.Ref,
-			Line:      int(b.Line),
-			Lines:     b.Lines,
-			Score:     b.Score,
-			Community: int(b.Community),
+	return out
+}
+
+func graphBridgesFromPB(bridges []*pb.GraphBridge) []api.GraphBridge {
+	var out []api.GraphBridge
+	for _, b := range bridges {
+		out = append(out, api.GraphBridge{
+			ID: b.Id, Label: b.Label, Kind: b.Kind, Ref: b.Ref,
+			Line: int(b.Line), Lines: b.Lines, Score: b.Score, Community: int(b.Community),
 		})
 	}
-	for _, s := range msg.Surprises {
-		out.Surprises = append(out.Surprises, api.GraphSurprise{
-			Source:     s.Source,
-			Target:     s.Target,
-			Relation:   s.Relation,
-			Confidence: s.Confidence,
-			Why:        s.Why,
-			Score:      s.Score,
+	return out
+}
+
+func graphSurprisesFromPB(surprises []*pb.GraphSurprise) []api.GraphSurprise {
+	var out []api.GraphSurprise
+	for _, s := range surprises {
+		out = append(out, api.GraphSurprise{
+			Source: s.Source, Target: s.Target, Relation: s.Relation,
+			Confidence: s.Confidence, Why: s.Why, Score: s.Score,
 		})
 	}
-	for _, c := range msg.Communities {
-		out.Communities = append(out.Communities, api.GraphCommunity{
-			ID:       int(c.Id),
-			Label:    c.Label,
-			Cohesion: c.Cohesion,
-			Size:     int(c.Size),
-			TopNodes: c.TopNodes,
+	return out
+}
+
+func graphCommunitiesFromPB(communities []*pb.GraphCommunity) []api.GraphCommunity {
+	var out []api.GraphCommunity
+	for _, c := range communities {
+		out = append(out, api.GraphCommunity{
+			ID: int(c.Id), Label: c.Label, Cohesion: c.Cohesion,
+			Size: int(c.Size), TopNodes: c.TopNodes,
 		})
 	}
-	if msg.Stats != nil {
-		out.Stats = &api.GraphStats{
-			Nodes:          int(msg.Stats.Nodes),
-			Edges:          int(msg.Stats.Edges),
-			Communities:    int(msg.Stats.Communities),
-			Docs:           int(msg.Stats.Docs),
-			ExtractedEdges: int(msg.Stats.ExtractedEdges),
-			InferredEdges:  int(msg.Stats.InferredEdges),
-			AmbiguousEdges: int(msg.Stats.AmbiguousEdges),
-		}
+	return out
+}
+
+func graphStatsFromPB(stats *pb.GraphStats) *api.GraphStats {
+	if stats == nil {
+		return nil
 	}
-	return out, nil
+	return &api.GraphStats{
+		Nodes: int(stats.Nodes), Edges: int(stats.Edges),
+		Communities: int(stats.Communities), Docs: int(stats.Docs),
+		ExtractedEdges: int(stats.ExtractedEdges), InferredEdges: int(stats.InferredEdges),
+		AmbiguousEdges: int(stats.AmbiguousEdges),
+	}
 }
 
 // SearchStatus is how the workspace's search index is

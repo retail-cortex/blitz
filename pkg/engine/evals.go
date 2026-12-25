@@ -355,7 +355,7 @@ func (w *Workspace) runEvalCase(ctx context.Context, e evals.Eval, c evals.Case,
 // allow says. t's Text is the prompt as shown, Prompt as sent; without
 // limits of its own, it gets an eval's. on (nil: none) sees each event.
 // It returns the answer and its token/cost usage.
-func (w *Workspace) unattended(ctx context.Context, label, agent string, t api.Turn, allow []string, on func(api.Event)) (output string, usage api.Usage, refusals []string, err error) {
+func (w *Workspace) unattended(ctx context.Context, label, agent string, t api.Turn, allow []string, on func(api.Event), extra ...runtime.ExecOption) (output string, usage api.Usage, refusals []string, err error) {
 	st, err := session.NewStorage(w.cfg.Session.StorageDir)
 	if err != nil {
 		return "", api.Usage{}, nil, err
@@ -393,7 +393,8 @@ func (w *Workspace) unattended(ctx context.Context, label, agent string, t api.T
 	// reflection's cost is [harness] max_cost_usd, the only one of them
 	// with a cost limit.
 	hints := limitHints{turns: own, cost: i18n.T("guardrail.limit_harness")}
-	res, err := w.run(tools.Unattended(ctx, decide), rec.ID, turn{Turn: t, limits: hints, agent: agent}, on, st, runtime.WithAgent(agent))
+	opts := append([]runtime.ExecOption{runtime.WithAgent(agent)}, extra...)
+	res, err := w.run(tools.Unattended(ctx, decide), rec.ID, turn{Turn: t, limits: hints, agent: agent}, on, st, opts...)
 	usage = w.engine.Usage(rec.ID)
 	mu.Lock()
 	defer mu.Unlock()

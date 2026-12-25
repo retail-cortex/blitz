@@ -23,31 +23,38 @@ func TestRun(t *testing.T) {
 		}
 		return "", "", false, nil
 	}
+	noErr := func(t *testing.T, err error) {
+		t.Helper()
+		assert.NoError(t, err)
+	}
+	errContains := func(sub string) func(*testing.T, error) {
+		return func(t *testing.T, err error) {
+			t.Helper()
+			assert.ErrorContains(t, err, sub)
+		}
+	}
 	cases := map[string]struct {
-		action, in, out, err string
+		action, in, out string
+		checkErr        func(*testing.T, error)
 	}{
-		"the service's host": {"get", "protocol=https\nhost=blitz.acme.com\npath=git/plans.git\n\n", "username=blitz\npassword=at-1\n", ""},
-		"another host":       {"get", "protocol=https\nhost=github.com\n", "", ""},
-		"not over http":      {"get", "protocol=ssh\nhost=blitz.acme.com\n", "", ""},
+		"the service's host": {"get", "protocol=https\nhost=blitz.acme.com\npath=git/plans.git\n\n", "username=blitz\npassword=at-1\n", noErr},
+		"another host":       {"get", "protocol=https\nhost=github.com\n", "", noErr},
+		"not over http":      {"get", "protocol=ssh\nhost=blitz.acme.com\n", "", noErr},
 		// N26 safety-enterprise#23: http only to this computer.
-		"http elsewhere":    {"get", "protocol=http\nhost=blitz.acme.com\n", "", ""},
-		"http to 127.0.0.1": {"get", "protocol=http\nhost=127.0.0.1:8080\n", "username=blitz\npassword=at-1\n", ""},
-		"http to localhost": {"get", "protocol=http\nhost=localhost\n", "username=blitz\npassword=at-1\n", ""},
-		"http to ::1":       {"get", "protocol=http\nhost=[::1]:9000\n", "username=blitz\npassword=at-1\n", ""},
-		"signed out":        {"get", "protocol=https\nhost=down.acme.com\n", "", "sign in to Blitz"},
-		"store keeps none":  {"store", "protocol=https\nhost=blitz.acme.com\npassword=x\n", "", ""},
-		"erase":             {"erase", "protocol=https\n", "", ""},
-		"something else":    {"list", "", "", "isn't get, store or erase"},
+		"http elsewhere":    {"get", "protocol=http\nhost=blitz.acme.com\n", "", noErr},
+		"http to 127.0.0.1": {"get", "protocol=http\nhost=127.0.0.1:8080\n", "username=blitz\npassword=at-1\n", noErr},
+		"http to localhost": {"get", "protocol=http\nhost=localhost\n", "username=blitz\npassword=at-1\n", noErr},
+		"http to ::1":       {"get", "protocol=http\nhost=[::1]:9000\n", "username=blitz\npassword=at-1\n", noErr},
+		"signed out":        {"get", "protocol=https\nhost=down.acme.com\n", "", errContains("sign in to Blitz")},
+		"store keeps none":  {"store", "protocol=https\nhost=blitz.acme.com\npassword=x\n", "", noErr},
+		"erase":             {"erase", "protocol=https\n", "", noErr},
+		"something else":    {"list", "", "", errContains("isn't get, store or erase")},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
 			err := Run(context.Background(), c.action, strings.NewReader(c.in), &out, answer)
-			if c.err != "" {
-				assert.ErrorContains(t, err, c.err)
-			} else {
-				assert.NoError(t, err)
-			}
+			c.checkErr(t, err)
 			assert.Equal(t, c.out, out.String())
 		})
 	}

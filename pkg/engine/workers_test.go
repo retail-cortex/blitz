@@ -201,7 +201,7 @@ func TestRunWorkerStopsAtItsTurnLimit(t *testing.T) {
 // A worker's agent and model apply to its runs only.
 func TestRunWorkerUsesItsAgentAndModel(t *testing.T) {
 	w, main := openTestWith(t, nil, text("from the workspace model"))
-	addWorker(t, w, "review", "---\nschedule: hourly\nagent: qa\nmodel: anthropic/claude-sonnet-5\n---\nReview the tests.\n")
+	addWorker(t, w, "review", "---\nschedule: hourly\nagent: sentinel\nmodel: anthropic/claude-sonnet-5\n---\nReview the tests.\n")
 	addWorker(t, w, "badmodel", "---\nschedule: hourly\nmodel: broken\n---\nDo it.\n")
 	addWorker(t, w, "nobody", "---\nschedule: hourly\nagent: nobody\n---\nDo it.\n")
 	for _, name := range []string{"review", "badmodel", "nobody"} {
@@ -217,11 +217,11 @@ func TestRunWorkerUsesItsAgentAndModel(t *testing.T) {
 	for _, s := range sessions {
 		if s.ID == run.SessionID {
 			found = true
-			assert.Equal(t, "qa", s.Agent, "run session agent %q, want qa", s.Agent)
+			assert.Equal(t, "sentinel", s.Agent, "run session agent %q, want sentinel", s.Agent)
 		}
 	}
 	assert.True(t, found, "run session %s not listed", run.SessionID)
-	assert.Equal(t, "blitz", w.ActiveAgent().Name, "the run changed the workspace: %s on %s", w.ActiveAgent().Name, w.Model().Name)
+	assert.Equal(t, "conductor", w.ActiveAgent().Name, "the run changed the workspace: %s on %s", w.ActiveAgent().Name, w.Model().Name)
 	assert.Equal(t, "gemini-3.8-flash", w.Model().Name, "the run changed the workspace: %s on %s", w.ActiveAgent().Name, w.Model().Name)
 
 	run, _ = w.RunWorker(context.Background(), "badmodel", RunOptions{})
@@ -449,12 +449,12 @@ func TestRunWorkerGuardrailsOfItsAgent(t *testing.T) {
 		name, agent string
 		status      api.RunStatus
 	}{
-		{name: "the guarded agent", agent: "qa", status: api.RunLimited},
+		{name: "the guarded agent", agent: "sentinel", status: api.RunLimited},
 		{name: "another agent", agent: "", status: api.RunSucceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _ := openTestWith(t, nil, list, list, text("done"))
-			writeGuardrail(t, w, "limits", "---\nbuiltin: limits\nagents: [qa]\nlimits:\n  max_turns: 1\n---\n")
+			writeGuardrail(t, w, "limits", "---\nbuiltin: limits\nagents: [sentinel]\nlimits:\n  max_turns: 1\n---\n")
 			job := "---\nschedule: hourly\n"
 			if tc.agent != "" {
 				job += "agent: " + tc.agent + "\n"

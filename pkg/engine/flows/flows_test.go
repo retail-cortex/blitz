@@ -194,7 +194,7 @@ func TestShareHistoryYAML(t *testing.T) {
     instructions: Draft the change.
   - id: b
     type: agent
-    agent: planning-agent
+    agent: qa
     share_history: true
     instructions: Review with full history.
 edges:

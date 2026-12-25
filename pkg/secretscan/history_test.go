@@ -63,11 +63,13 @@ func TestHistory(t *testing.T) {
 	assert.Error(t, err)
 }
 
+const fakeRevListLine = "  printf '0000000000000000000000000000000000000001 a.txt\\n'\n"
+
 func TestHistoryMissingObjectLine(t *testing.T) {
 	binDir := t.TempDir()
 	script := "#!/bin/sh\n" +
 		"if [ \"$1\" = \"rev-list\" ]; then\n" +
-		"  printf '0000000000000000000000000000000000000001 a.txt\\n'\n" +
+		fakeRevListLine +
 		"  exit 0\n" +
 		"fi\n" +
 		"printf '0000000000000000000000000000000000000001 missing\\n'\n"
@@ -95,7 +97,7 @@ func TestHistoryCatFileErrors(t *testing.T) {
 			name: "cat-file truncated object body",
 			script: "#!/bin/sh\n" +
 				"if [ \"$1\" = \"rev-list\" ]; then\n" +
-				"  printf '0000000000000000000000000000000000000001 a.txt\\n'\n" +
+				fakeRevListLine +
 				"  exit 0\n" +
 				"fi\n" +
 				"printf '0000000000000000000000000000000000000001 blob 500\\nshort'\n",

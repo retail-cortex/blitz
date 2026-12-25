@@ -53,7 +53,7 @@ Set `[llm] provider = "anthropic"` (key via `api_key`, `ANTHROPIC_API_KEY`, or `
 
 - [ ] Up/Down recall history; history survives restart (`~/.blitz/history`, mode 600).
 - [ ] Ctrl+R searches history.
-- [ ] Tab completes `/com` → `/compact`, `/agent he` → `helios`, `/resume ` → this directory's session IDs, `look at @src/` → file names.
+- [ ] Tab completes `/com` → `/compact`, `/agent fa` → `fabricator`, `/resume ` → this directory's session IDs, `look at @src/` → file names.
 - [ ] Multi-line & paste: insert newlines with `Shift+Enter` / `Ctrl+J` / trailing `\`, navigate rows with `Up`/`Down`, and paste a 10+ line code snippet directly at the prompt (`[Pasted text #1 +N lines]` chip).
   **Expected:** sent as one prompt with all line breaks and pasted content intact.
 - [ ] Resize the terminal mid-answer. **Expected:** no garbled output afterwards.
@@ -119,7 +119,7 @@ prefix = "fs"
 ```
 - [ ] `doctor --online` shows `mcp fs  N tools`. `/mcp` lists it.
 - [ ] Ask the agent to list files using the fs server. **Expected:** approval prompt naming `fs__…` and the server; the call works inside the sandbox.
-- [ ] Add `agents = ["qa"]`. **Expected:** the main agent no longer sees `fs__` tools; `invoke_agent` → qa can use them.
+- [ ] Add `agents = ["sentinel"]`. **Expected:** the main agent no longer sees `fs__` tools; `invoke_agent` → sentinel can use them.
 - [ ] `kill -9` the CLI. **Expected:** no leftover `npx` / server processes.
 - [ ] During a session, `pkill -f server-filesystem` (kill the MCP server), then ask for another fs tool call. **Expected:** it works; `ps` shows a new server process.
 - [ ] Point an MCP server at a command that exits immediately (e.g. `command = "false"`). **Expected:** one "unavailable" warning, then one "paused for 15s" warning; later turns aren't slowed and don't repeat the warning.
@@ -137,10 +137,10 @@ prefix = "fs"
 - [ ] Ask it to fetch `http://localhost:…` or `http://169.254.169.254/`. **Expected:** refused ("not a public address").
 - [ ] Configure `web.search_provider = "brave"` (or `tavily`) with a key; ask a question needing search. **Expected:** approval once per provider with `s`; results with titles/URLs; follow-up `web_fetch` works.
 
-## 15. Forged tools (helios)
+## 15. Forged tools (fabricator)
 
-- [ ] `/agent helios`, ask it to forge a small bash tool and run it. **Expected:** approval shows the code as a diff; run needs separate approval.
-- [ ] Restart, ask helios to list and run it. **Expected:** still there. Ask it to delete it. **Expected:** gone from `~/.blitz/uc_tools`.
+- [ ] `/agent fabricator`, ask it to forge a small bash tool and run it. **Expected:** approval shows the code as a diff; run needs separate approval.
+- [ ] Restart, ask fabricator to list and run it. **Expected:** still there. Ask it to delete it. **Expected:** gone from `~/.blitz/uc_tools`.
 
 ## 16. Scripting
 
@@ -268,14 +268,14 @@ Set `fallback_models = ["anthropic/claude-sonnet-5"]` with a working Anthropic k
 
 ## 27. Per-agent models 💲
 
-- [ ] `/pin_model qa anthropic/claude-haiku-4-5`. **Expected:** "qa now runs on claude-haiku-4-5", "Saved in ~/.blitz/workspaces/<name>-<hash>/.env.toml"; that file (not `~/.blitz/.env.toml`) has `[agent_models]` with that line and your comments intact.
-- [ ] `/agents`. **Expected:** 📌 claude-haiku-4-5 next to qa.
-- [ ] Ask the main agent to have qa review a file. **Expected:** it works; `/cost` includes Haiku-priced tokens. With telemetry on, qa's `generate_content` span names claude-haiku-4-5.
-- [ ] Restart. **Expected:** the pin is still there (`/pin_model` lists it). `blitz doctor` shows `pin qa`.
+- [ ] `/pin_model sentinel anthropic/claude-haiku-4-5`. **Expected:** "sentinel now runs on claude-haiku-4-5", "Saved in ~/.blitz/workspaces/<name>-<hash>/.env.toml"; that file (not `~/.blitz/.env.toml`) has `[agent_models]` with that line and your comments intact.
+- [ ] `/agents`. **Expected:** 📌 claude-haiku-4-5 next to sentinel.
+- [ ] Ask the main agent to have sentinel review a file. **Expected:** it works; `/cost` includes Haiku-priced tokens. With telemetry on, sentinel's `generate_content` span names claude-haiku-4-5.
+- [ ] Restart. **Expected:** the pin is still there (`/pin_model` lists it). `blitz doctor` shows `pin sentinel`.
 - [ ] `/model anthropic/claude-sonnet-5`. **Expected:** the main agent switches provider.
-- [ ] `/unpin qa`. **Expected:** it runs on the configured model again; the line is gone from the workspace's file.
-- [ ] Pin qa in workspace A, then open workspace B. **Expected:** in B, qa runs on the configured model (or B's own pin); back in A, the pin is there.
-- [ ] Put `qa = "openai/gpt-5"` under `[agent_models]` in `~/.blitz/.env.toml`, then `/unpin qa` in A. **Expected:** A's file has `qa = ""`; A runs qa on the configured model, B on gpt-5.
+- [ ] `/unpin sentinel`. **Expected:** it runs on the configured model again; the line is gone from the workspace's file.
+- [ ] Pin sentinel in workspace A, then open workspace B. **Expected:** in B, sentinel runs on the configured model (or B's own pin); back in A, the pin is there.
+- [ ] Put `sentinel = "openai/gpt-5"` under `[agent_models]` in `~/.blitz/.env.toml`, then `/unpin sentinel` in A. **Expected:** A's file has `sentinel = ""`; A runs sentinel on the configured model, B on gpt-5.
 
 ## 28. Per-model settings 💲
 
@@ -366,7 +366,7 @@ Set `fallback_models = ["anthropic/claude-sonnet-5"]` with a working Anthropic k
 - [ ] While attached and idle, `blitz --local -p hi` in the same workspace. **Expected:** it runs in a private `blitzd` (the shared service hands the workspace over), which is gone when the run ends. While a turn runs in the shared service: refused, naming the other owner (exit code 2).
 - [ ] With no service running and no login item, `blitz -p hi`. **Expected:** `blitzd` starts, answers, and stops by itself 15 minutes later.
 - [ ] `/cd`: in a REPL with a few turns, `/cd ../other-repo` (one with `.blitz/settings.toml` needing trust). **Expected:** the trust question for the target, then "Now in …; the session moved with you"; `/rewind` offers no earlier prompts; `/undo` says the earlier changes are in the old workspace; the next answer knows it moved. `blitz --continue` in the target resumes the session; in the old workspace it doesn't. With a background process running, `/cd` asks kill/wait/cancel, and **c** stays. `/cd` to a workspace another `blitz --local` holds: "Stayed in …". Attached to the service, the same, and the old workspace stays open in the service.
-- [ ] 💲 Background tasks (REPL): "Ask the qa agent in the background to review `README.md` for broken links, then tell me a joke." **Expected:** `invoke_agent` returns a `task-1` at once and the joke comes without waiting; `/tasks` lists it running, then done; at the next prompt a dim line says it ended; the agent mentions its result in its next answer (or `task_output`). Ask for one that must run a command needing approval: at the prompt "qa · task-2 asks, from the background:" with the usual question; **n** refuses it. `/tasks stop` on a running one: stopped. `/exit` while one runs: the exit prompt lists it.
+- [ ] 💲 Background tasks (REPL): "Ask the sentinel agent in the background to review `README.md` for broken links, then tell me a joke." **Expected:** `invoke_agent` returns a `task-1` at once and the joke comes without waiting; `/tasks` lists it running, then done; at the next prompt a dim line says it ended; the agent mentions its result in its next answer (or `task_output`). Ask for one that must run a command needing approval: at the prompt "sentinel · task-2 asks, from the background:" with the usual question; **n** refuses it. `/tasks stop` on a running one: stopped. `/exit` while one runs: the exit prompt lists it.
 - [ ] 💲 Background tasks (desktop app): the same prompts. **Expected:** a card under the tool group follows the task to done, **Show** gives its steps and result, **Stop** stops one; a request shows as a labelled card beside the turn's own and **Ctrl+J** focuses it; after the task ends a notice appears, and with Settings › **Continue after background tasks** on (and nothing running) a new turn starts about it. Reopen the chat: the ended task is a notice.
 - [ ] Project settings: a scratch repository with `.blitz/settings.toml` holding `[permissions] deny = ["web(*)"]`, a `[[hooks.stop]]` running `./stop.sh` (which writes a file), `[llm.openai] base_url = "https://example.invalid"` and `[blitz] auto_approve = true`. Open it with `blitz` (and with the service running). **Expected:** a warning for each of `base_url` and `auto_approve`; the question lists the hook with `./stop.sh`, and **s** prints the file. **d**: `/permissions` shows `deny web(*)` from `project`; a turn ends without the hook's file. `/trust`, **t** (restart blitz when run locally): the hook runs after a turn. Edit `stop.sh`: asked again. Copy the repository elsewhere: asked again there. `blitz exec` in it: one line says the settings wait, and nothing of the hook runs; with `--trust-project` it runs. `blitz doctor` lists the project settings and the two ignored keys.
 - [ ] Project settings in the desktop app: open the same repository. **Expected:** the dialog lists the hook, what applies and what was ignored; **Don't trust** leaves a bar above the conversation; **Review** reopens the dialog; **Trust** says they're in force, and the bar goes. Studio › Settings › **Project settings** shows the same.
@@ -376,7 +376,7 @@ Set `fallback_models = ["anthropic/claude-sonnet-5"]` with a working Anthropic k
 - [ ] Same on Linux with systemd (`systemctl --user status blitz`).
 - [ ] 💲 A job `workers/check/WORKER.md` with `schedule: every 5 minutes` and `permissions: ["write:reports/"]` whose workflow writes `reports/check.md` and also tries to edit `main.go`. `blitz jobs enable check`, wait. **Expected:** it runs on schedule; `reports/check.md` exists, `main.go` is unchanged; `blitz jobs runs check` lists the run with one refusal; `/resume <session>` shows the conversation. Edit `WORKER.md`: the listing says "changed" and it stops running until re-enabled.
 - [ ] 💲 A job with `limits: {max_cost_usd: 0.001}`. **Expected:** stopped as "limited" with the cost limit as the reason.
-- [ ] 💲 A job with `agent: qa` and `model: anthropic/claude-haiku-4-5` (the workspace on another model). `blitz jobs enable` shows both; `blitz jobs run` it. **Expected:** the run's session (`/resume` it) is the `qa` agent's, the run is priced as Haiku in `workers runs`, and the workspace's `/agents` and `/model` are unchanged afterwards. With `agent: nobody`, `blitz jobs` lists the problem and a run fails naming it.
+- [ ] 💲 A job with `agent: sentinel` and `model: anthropic/claude-haiku-4-5` (the workspace on another model). `blitz jobs enable` shows both; `blitz jobs run` it. **Expected:** the run's session (`/resume` it) is the `sentinel` agent's, the run is priced as Haiku in `workers runs`, and the workspace's `/agents` and `/model` are unchanged afterwards. With `agent: nobody`, `blitz jobs` lists the problem and a run fails naming it.
 
 - [ ] uv projects ask first (SK-01 python-uv; v0.8.4): in an empty workspace, "start a new Python project with uv". **Expected:** before any `uv` command, one question: App, Packaged app, Library, Single script or Workspace (the likeliest first), with the Python version and pytest/ruff; choosing Packaged app makes `src/<name>/` with an entry point, and `uv run pytest` and `uv run ruff check` pass. Asking again in that project doesn't ask the layout.
 - [ ] Browser profiles (BP-01–BP-06; v0.8.4): Settings › Resources › Browser (advanced): make `work`; type a site you use (a GitHub or a wiki login page) and **Sign in…**: a window opens there; sign in, close it. **Sign in with Chrome…**: Chrome opens on the profile; sign in, close it. Add the site under its sites. In a workspace's settings › Browser, choose `work`. Ask the agent to open a page there that needs the sign-in: it's signed in, without asking for that site; another site asks. Choose none: signed out again. **Sign out of everything**, then **Delete**: the workspace browses signed out.

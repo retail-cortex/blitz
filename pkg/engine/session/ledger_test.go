@@ -19,7 +19,7 @@ import (
 // was spent getting there is the source's): spec_056 CA-120.
 func TestLedger(t *testing.T) {
 	s, dir := newStorage(t)
-	rec, err := s.CreateSession("ledger-1", "t", "blitz")
+	rec, err := s.CreateSession("ledger-1", "t", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, s.AddMessage("user", "hello"))
 

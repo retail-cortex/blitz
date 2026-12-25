@@ -11,7 +11,7 @@ import { fakeParam, sleep } from "./fakeHelpers";
 
 /** Agent files, by folder: the user's (~/.blitz/agents) and each workspace's (.agents/agents). */
 export const fakeAgentFiles = new Map<string, Map<string, MessageInitShape<typeof AgentFileSchema>>>();
-const builtinAgents = ["blitz", "qa", "planning-agent", "helios", "web-retriever", "model-judge", "agent-creator"];
+const builtinAgents = ["conductor", "architect", "sentinel", "fabricator", "seeker", "arbiter"];
 
 /** Returns and lazily seeds the agent directory for a workspace/scope. */
 export function agentFolder(workspace: string, scope: AgentScope): string {
@@ -143,7 +143,7 @@ export type FakeRule = { name: string; when: string; action: string; order: numb
 export const fakeRules: FakeRule[] = [
   { name: "clear-ask", when: "before_agent", action: "block", order: 10, agents: [], description: "Prompts say what to change", paths: [], text: "The prompt says which part of the code to change and what the result should be." },
   { name: "small-changes", when: "before_agent", action: "revise", order: 20, agents: [], description: "", paths: [], text: "The prompt asks for a focused change, not a rewrite." },
-  { name: "tested", when: "after_agent", action: "revise", order: 10, agents: ["qa"], description: "Answers say how they were tested", paths: [], text: "The answer says how the change was tested." },
+  { name: "tested", when: "after_agent", action: "revise", order: 10, agents: ["sentinel"], description: "Answers say how they were tested", paths: [], text: "The answer says how the change was tested." },
   { name: "go-style", when: "", action: "", order: 0, agents: [], description: "", paths: ["*.go"], text: "Run gofmt; wrap errors with %w." },
 ];
 
@@ -165,7 +165,7 @@ export const fakeEvals: FakeEval[] = [
   {
     name: "returns",
     description: "Return policy answers",
-    agents: ["blitz", "reviewer"],
+    agents: ["conductor", "reviewer"],
     skills: [],
     near: "judge",
     allow: [],
@@ -208,7 +208,7 @@ export function startFakeEval(e: FakeEval): FakeLiveEval {
   fakeLiveEvals.set(live.run.id, live);
   void (async () => {
     run: for (const c of e.cases) {
-      for (const agent of e.agents.length ? e.agents : ["blitz"]) {
+      for (const agent of e.agents.length ? e.agents : ["conductor"]) {
         await new Promise((r) => setTimeout(r, 700));
         if (live.stopped) break run;
         const miss = c.id === "tone" && agent === "reviewer";

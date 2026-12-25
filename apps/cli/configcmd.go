@@ -96,7 +96,7 @@ const configTemplate = `
 # A .env.toml inside a project is ignored unless you pass --config explicitly.
 
 [blitz]
-default_agent = "blitz"
+default_agent = "conductor"
 # default_model = "gemini-4-argon"  # overrides llm.<provider>.model for every provider
 agency_level  = "high"      # low | medium | high | extreme
 temperature   = 0.2
@@ -259,7 +259,7 @@ enabled = true
 # deny = []
 
 # [agent_models]                                   # run agents on their own model (/pin_model, /unpin)
-# qa = "anthropic/claude-haiku-4-5"
+# sentinel = "anthropic/claude-haiku-4-5"
 
 # [tiers]                                          # opt-in complexity-based model tiering (/tiers)
 # enabled = false                                  # route unpinned agents and auxiliary steps by tier
@@ -270,7 +270,7 @@ enabled = true
 # escalate_budget_pct = 60                         # % of max_turns/cost burned with failures before escalating
 # edge_compress = false                            # compress oversized noisy tool output via lightweight tier
 # edge_compress_bytes = 16384                      # raw byte threshold for edge compression
-# verify_diff = false                              # short frontier diff critique after mid-tier coder edits
+# verify_diff = false                              # short frontier diff critique after mid-tier architect edits
 # dynamic_effort = true                            # dial reasoning_effort by tier, failures, and prompt size
 
 # [model_settings."gpt-5"]                         # per-model generation settings (/model_settings)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,8 +23,8 @@ import (
 )
 
 // The query builder reads the connection's schema and gives it, with what
-// the user is looking for, to the sql-query skill; its reply is the
-// draft, nothing saved.
+// the user is looking for, to the sql skill; its reply is the draft,
+// nothing saved.
 func TestDraftConnectorQuery(t *testing.T) {
 	secrets.SetDefault(&secrets.Memory{})
 	ctx := context.Background()
@@ -44,6 +45,8 @@ func TestDraftConnectorQuery(t *testing.T) {
 	for _, want := range []string{"kitchen (SQLite)", "Our recipes", "Dialect: SQLite", "$1, $2", "read-only", "Tool names taken: execute_sql, list_tables, count", "recipes\n  name TEXT\n  minutes INTEGER", "quick to make"} {
 		assert.Contains(t, llm.prompts[0], want)
 	}
+	require.Len(t, llm.systems, 1)
+	assert.Contains(t, llm.systems[0], "Writing a SQL query from a schema")
 
 	llm.err = errors.New("quota exceeded")
 	d, err = w.DraftConnectorQuery(ctx, c, nil, "x")
@@ -145,11 +148,43 @@ func TestQueryPromptAndPlaceholders(t *testing.T) {
 	assert.Empty(t, notes)
 }
 
-// A draft needs the sql-query skill: without it, it says so.
+// A draft needs the sql skill: without it, it says so.
 func TestDraftWithoutTheSkill(t *testing.T) {
 	cat := connectors.Load("", "")
 	_, err := draftQuery(context.Background(), queryBuilder{catalog: cat, redact: func(s string) string { return s }, skill: func() (*skills.Skill, bool) { return nil, false }}, connectors.Connection{Name: "k", Category: "databases", Kind: "sqlite"}, "x")
-	assert.ErrorContains(t, err, "the sql-query skill isn't there")
+	assert.ErrorContains(t, err, "the sql skill isn't there")
+}
+
+// loadQuerySkillContent reads references/connector-query.md when present and
+// falls back to s.Content for custom overrides; a legacy workspace sql-query
+// skill still takes precedence in DraftConnectorQuery.
+func TestLoadQuerySkillContentAndLegacyOverride(t *testing.T) {
+	assert.Empty(t, loadQuerySkillContent(nil))
+	assert.Equal(t, "custom body", loadQuerySkillContent(&skills.Skill{Content: "custom body"}))
+
+	p, err := skills.NewProvider()
+	require.NoError(t, err)
+	sqlSkill, ok := p.Get(SQLSkill)
+	require.True(t, ok)
+	got := loadQuerySkillContent(sqlSkill)
+	assert.Contains(t, got, "Writing a SQL query from a schema")
+	assert.Contains(t, got, "named CTEs")
+
+	secrets.SetDefault(&secrets.Memory{})
+	w := openTest(t)
+	legacyDir := filepath.Join(w.Dir(), ".agents", "skills", "sql-query")
+	require.NoError(t, os.MkdirAll(legacyDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "SKILL.md"), []byte("---\nname: sql-query\ndescription: Custom SQL rules\n---\nCUSTOM LEGACY SQL RULES\n"), 0o644))
+	require.NoError(t, w.skills.DiscoverExternal([]string{filepath.Join(w.Dir(), ".agents", "skills")}))
+
+	llm := &promptLLM{reply: `{"name": "q", "statement": "SELECT name FROM recipes LIMIT 5"}`}
+	w.newModel = func(context.Context, *config.Config, string) (model.LLM, error) { return llm, nil }
+	c := kitchen(t)
+	d, err := w.DraftConnectorQuery(context.Background(), c, nil, "recipes")
+	require.NoError(t, err)
+	assert.Empty(t, d.Problem)
+	require.Len(t, llm.systems, 1)
+	assert.Contains(t, llm.systems[0], "CUSTOM LEGACY SQL RULES")
 }
 
 // The schema is a table a line, its columns under it, cut when it's too

@@ -133,8 +133,9 @@ type PluginCLIRequest struct {
 	Hash         string // live SHA-256 hash verified by caller
 	Command      string
 	Args         []string
-	ReviewWrites bool // true: stage diff (or hooks.Approve for agent); false: apply directly
-	FromAgent    bool // true when invoked through run_plugin_command ADK tool
+	Config       map[string]any // optional configured/resolved plugin settings for BLITZ_PLUGIN_CONFIG
+	ReviewWrites bool           // true: stage diff (or hooks.Approve for agent); false: apply directly
+	FromAgent    bool           // true when invoked through run_plugin_command ADK tool
 }
 
 // PluginCLIEnvelope is the optional structured blitz-plugin-cli/v1 response
@@ -259,7 +260,7 @@ func (p *PluginCLI) executeBox(ctx context.Context, prep *preparedPluginRun, req
 	runRes, err := prep.box.Run(ctx, ScriptRequest{
 		Argv:     append(prep.argv, req.Args...),
 		Dir:      prep.runDir,
-		Env:      pluginRunEnv(req.Plugin, prep.pluginRoot, prep.runDir, prep.outDir, prep.extraEnv),
+		Env:      pluginRunEnv(req.Plugin, prep.pluginRoot, prep.runDir, prep.outDir, req.Config, prep.extraEnv),
 		Network:  prep.cmd.Network,
 		ReadOnly: prep.readOnly,
 		Writable: prep.writable,
@@ -323,7 +324,8 @@ func (p *PluginCLI) prepareRunDirs(cmd plugins.CLICommand, outDir string) (runDi
 	return cp.dir, cp, scope, nil, append(writable, cp.dir), nil
 }
 
-func pluginRunEnv(plug *plugins.Plugin, pluginRoot, runDir, outDir string, extra []string) []string {
+func pluginRunEnv(plug *plugins.Plugin, pluginRoot, runDir, outDir string, cfg map[string]any, extra []string) []string {
+	resolved := plugins.ResolvePluginSettings(plug.ConfigParams, cfg)
 	return append([]string{
 		"BLITZ_PLUGIN_PROTOCOL=" + plugins.CLIProtocol,
 		"BLITZ_PLUGIN_NAME=" + plug.Name,
@@ -331,6 +333,7 @@ func pluginRunEnv(plug *plugins.Plugin, pluginRoot, runDir, outDir string, extra
 		"BLITZ_PLUGIN_ROOT=" + pluginRoot,
 		"BLITZ_WORKSPACE_DIR=" + runDir,
 		"BLITZ_OUTPUT_DIR=" + outDir,
+		plugins.ConfigEnvVar + "=" + plugins.MarshalPluginSettings(resolved),
 	}, extra...)
 }
 

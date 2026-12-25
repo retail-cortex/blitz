@@ -6,6 +6,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "terminal",
     srcs = [
+        "manager.go",
         "pty_other.go",
         "pty_unix.go",
         "pty_windows.go",
@@ -58,6 +59,8 @@ go_test(
     name = "terminal_test",
     size = "small",
     srcs = [
+        "fake_process_test.go",
+        "fake_test.go",
         "terminal_test.go",
         "terminal_windows_test.go",
     ],

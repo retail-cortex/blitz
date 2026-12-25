@@ -104,6 +104,17 @@ export function endLanguageSession(dir: string) {
   sessions.delete(dir);
 }
 
+/**
+ * Re-opens open documents in dir's language session (optionally filtered to a
+ * single language) so newly installed or restarted language servers attach
+ * immediately without restarting Blitz (Implements: ENV-06).
+ */
+export async function reopenLanguage(dir: string, language?: string): Promise<void> {
+  const session = sessions.get(dir);
+  if (!session) return;
+  await session.reopenLanguage(language);
+}
+
 /** A workspace's documents on its language servers. */
 export class LanguageSession {
   private docs = new Map<string, Doc>();
@@ -263,6 +274,25 @@ export class LanguageSession {
   private async reopen(d: Doc) {
     this.docs.delete(d.key);
     await this.open(d.path, d.text, d.block);
+  }
+
+  /**
+   * Re-opens open documents (optionally filtered to a single language) so a
+   * newly installed or restarted language server attaches immediately and
+   * enables F12 / ⌘-click without restarting Blitz (Implements: ENV-06).
+   */
+  async reopenLanguage(language?: string): Promise<void> {
+    const want = language?.trim().toLowerCase() ?? "";
+    const targets = [...this.docs.values()].filter((d) => !want || !d.language || d.language.toLowerCase() === want);
+    await Promise.all(
+      targets.map(async (d) => {
+        await d.opening;
+        if (this.docs.get(d.key) !== d) return;
+        clearTimeout(d.timer);
+        if (d.id) void api.closeDocument({ workspace: this.dir, document: d.id }).catch(() => {});
+        await this.reopen(d);
+      }),
+    );
   }
 
   /** The editor closed key's document. */

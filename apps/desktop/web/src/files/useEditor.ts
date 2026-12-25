@@ -29,7 +29,21 @@ import {
   scratchPath,
   scratchRefFromPath,
 } from "./scratchTabs";
-import { afterClosing } from "./tabMenu";
+import {
+  allGroups,
+  closeManyInGroup as closeManyInLayoutGroup,
+  createInitialLayout,
+  findGroup,
+  focusGroup as focusLayoutGroup,
+  moveTabToGroup,
+  openInGroup,
+  removePathFromAllGroups,
+  renamePathInAllGroups,
+  setSplitRatio as setLayoutSplitRatio,
+  splitGroup,
+  type EditorLayout,
+  type SplitDirection,
+} from "./editorGroups";
 import { nameOf } from "./tree";
 import { isWebPath, newWebId, openedPreviews, webId, webPath, webTabName } from "./webTabs";
 
@@ -102,18 +116,38 @@ export interface EditorModel {
   dir: string;
   tabs: Tab[];
   active: string | null;
+  /** Recursive binary split-group layout for Content panes (Implements: DESK-14). */
+  layout: EditorLayout;
   target: Target | null;
   wrap: boolean;
   setWrap: (wrap: boolean) => void;
-  /** The editor state of a tab (and to keep the view's latest). */
+  /** The editor state of a tab (and to keep the view's latest, broadcasting edits to sibling views). */
   state: (path: string) => EditorState | undefined;
-  keepState: (path: string, s: EditorState) => void;
+  keepState: (path: string, s: EditorState, sourceId?: string) => void;
+  /** Subscribes to document text updates for path from sibling split views or setText (Implements: DESK-14). */
+  subscribeDoc: (path: string, fn: (doc: string, sourceId?: string) => void) => () => void;
   clearTarget: () => void;
   open: (path: string, line?: number, column?: number, find?: string[]) => void;
+  /** Opens path in a new split group in direction ("left" | "right" | "top" | "bottom") (Implements: DESK-14). */
+  openTo: (path: string, direction: SplitDirection, line?: number, column?: number, find?: string[]) => void;
   activate: (path: string) => void;
+  /** Focuses an editor group in the split layout (Implements: DESK-14). */
+  focusGroup: (groupId: string) => void;
+  /** Activates (or opens) path inside a specific editor group and focuses it (Implements: DESK-14). */
+  activateInGroup: (groupId: string, path: string) => void;
+  /** Splits groupId in direction with path (moving web: tabs rather than duplicating; Implements: DESK-14). */
+  splitTab: (groupId: string, path: string, direction: SplitDirection) => void;
   close: (path: string) => void;
   /** Closes several tabs at once, unsaved changes and all (FIL-40a). */
   closeMany: (paths: readonly string[]) => void;
+  /** Closes a single tab in groupId, collapsing the group if empty (Implements: DESK-14). */
+  closeInGroup: (groupId: string, path: string) => void;
+  /** Closes several tabs in groupId, disposing resources only for tabs closed in all groups (Implements: DESK-14). */
+  closeManyInGroup: (groupId: string, paths: readonly string[]) => void;
+  /** Moves or reorders a tab between (or within) editor groups (Implements: DESK-14). */
+  moveTab: (fromGroupId: string, path: string, toGroupId: string, toIndex?: number) => void;
+  /** Resizes a split container ratio (clamped 0.15..0.85) (Implements: DESK-14). */
+  setSplitRatio: (splitId: string, ratio: number) => void;
   save: (path: string, overwrite?: boolean) => Promise<boolean>;
   reload: (path: string) => Promise<void>;
   /** Asks the service whether open files changed elsewhere. */
@@ -155,22 +189,65 @@ function closePreview(id: string) {
  */
 export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): EditorModel {
   const [tabs, setTabs] = useState<Tab[]>([]);
-  const [active, setActive] = useState<string | null>(null);
+  const [layout, setLayoutState] = useState<EditorLayout>(() => createInitialLayout());
   const [target, setTarget] = useState<Target | null>(null);
   const [wrap, setWrap] = useState(false);
   const states = useRef(new Map<string, EditorState>());
   const saved = useRef(new Map<string, string>());
+  const docListeners = useRef(new Map<string, Set<(doc: string, sourceId?: string) => void>>());
   const scratchTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const lastSavedScratch = useRef(new Map<string, string>());
   const pristineEmptyRef = useRef(new Set<string>());
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const active = findGroup(layout.root, layout.focusedGroupId)?.active ?? null;
   const activeRef = useRef(active);
   activeRef.current = active;
-  // Keeps per-directory tabs when switching between main checkout and worktrees (Implements: DESK-07, DSK-112).
+  // Keeps per-directory tabs & split layout when switching between main checkout and worktrees (Implements: DESK-07, DSK-112, DESK-14).
   const dirRef = useRef(dir);
   const mountedRef = useRef(true);
-  const byDir = useRef(new Map<string, { tabs: Tab[]; active: string | null; states: Map<string, EditorState>; saved: Map<string, string> }>());
+  const byDir = useRef(new Map<string, { tabs: Tab[]; layout: EditorLayout; states: Map<string, EditorState>; saved: Map<string, string> }>());
+
+  const updateLayout = useCallback((fn: (l: EditorLayout) => EditorLayout): EditorLayout => {
+    const next = fn(layoutRef.current);
+    layoutRef.current = next;
+    activeRef.current = findGroup(next.root, next.focusedGroupId)?.active ?? null;
+    setLayoutState(next);
+    return next;
+  }, []);
+
+  const notifyDoc = useCallback((path: string, doc: string, sourceId?: string) => {
+    const listeners = docListeners.current.get(path);
+    if (!listeners) return;
+    for (const fn of listeners) fn(doc, sourceId);
+  }, []);
+
+  const subscribeDoc = useCallback((path: string, fn: (doc: string, sourceId?: string) => void) => {
+    let listeners = docListeners.current.get(path);
+    if (!listeners) {
+      listeners = new Set();
+      docListeners.current.set(path, listeners);
+    }
+    listeners.add(fn);
+    return () => {
+      const set = docListeners.current.get(path);
+      if (!set) return;
+      set.delete(fn);
+      if (set.size === 0) docListeners.current.delete(path);
+    };
+  }, []);
+
+  const keepState = useCallback(
+    (path: string, s: EditorState, sourceId?: string) => {
+      const prevDoc = states.current.get(path)?.doc.toString();
+      states.current.set(path, s);
+      const nextDoc = s.doc.toString();
+      if (prevDoc !== undefined && nextDoc !== prevDoc) notifyDoc(path, nextDoc, sourceId);
+    },
+    [notifyDoc],
+  );
 
   useEffect(() => {
     const prev = dirRef.current;
@@ -179,7 +256,7 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
     scratchTimers.current.clear();
     byDir.current.set(prev, {
       tabs: tabsRef.current,
-      active: activeRef.current,
+      layout: layoutRef.current,
       states: states.current,
       saved: saved.current,
     });
@@ -189,16 +266,19 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       states.current = restored.states;
       saved.current = restored.saved;
       tabsRef.current = restored.tabs;
-      activeRef.current = restored.active;
+      layoutRef.current = restored.layout;
+      activeRef.current = findGroup(restored.layout.root, restored.layout.focusedGroupId)?.active ?? null;
       setTabs(restored.tabs);
-      setActive(restored.active);
+      setLayoutState(restored.layout);
     } else {
+      const fresh = createInitialLayout();
       states.current = new Map();
       saved.current = new Map();
       tabsRef.current = [];
+      layoutRef.current = fresh;
       activeRef.current = null;
       setTabs([]);
-      setActive(null);
+      setLayoutState(fresh);
     }
     setTarget(null);
   }, [dir]);
@@ -268,9 +348,10 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
         readOnly,
       );
       states.current.set(path, s);
+      notifyDoc(path, text);
       return s;
     },
-    [dir, patch, scheduleScratchSave, clearScratchTimer],
+    [dir, patch, scheduleScratchSave, clearScratchTimer, notifyDoc],
   );
 
   // Loads path's text; with keepEdits (a reload because the file changed
@@ -336,18 +417,15 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
     [dir, makeState, patch],
   );
 
-  const openScratch = useCallback(
-    (path: string, opts?: { pristineEmpty?: boolean }) => {
-      const parsed = parseScratchPath(path);
-      if (!parsed) return;
-      setActive(path);
-      setTarget(null);
-      if (tabsRef.current.some((t) => t.path === path)) return;
-      if (opts?.pristineEmpty) pristineEmptyRef.current.add(path);
-      else pristineEmptyRef.current.delete(path);
-      setTabs((ts) => [
-        ...ts,
-        {
+  const ensureOpenTab = useCallback(
+    (path: string, opts?: { pristineEmpty?: boolean }): boolean => {
+      if (isScratchPath(path)) {
+        const parsed = parseScratchPath(path);
+        if (!parsed) return false;
+        if (tabsRef.current.some((t) => t.path === path)) return true;
+        if (opts?.pristineEmpty) pristineEmptyRef.current.add(path);
+        else pristineEmptyRef.current.delete(path);
+        const tab: Tab = {
           path,
           name: parsed.name,
           loading: true,
@@ -364,11 +442,41 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
             name: parsed.name,
             pristineEmpty: Boolean(opts?.pristineEmpty),
           },
-        },
-      ]);
+        };
+        tabsRef.current = [...tabsRef.current, tab];
+        setTabs((ts) => (ts.some((t) => t.path === path) ? ts : [...ts, tab]));
+        void load(path);
+        return true;
+      }
+      if (isWebPath(path)) return tabsRef.current.some((t) => t.path === path);
+      if (tabsRef.current.some((t) => t.path === path)) return true;
+      const tab: Tab = {
+        path,
+        name: nameOf(path),
+        loading: true,
+        version: "",
+        size: 0,
+        binary: false,
+        tooLarge: false,
+        agentRule: "",
+        readOnly: false,
+        dirty: false,
+      };
+      tabsRef.current = [...tabsRef.current, tab];
+      setTabs((ts) => (ts.some((t) => t.path === path) ? ts : [...ts, tab]));
       void load(path);
+      return true;
     },
     [dir, load],
+  );
+
+  const openScratch = useCallback(
+    (path: string, opts?: { pristineEmpty?: boolean }) => {
+      if (!ensureOpenTab(path, opts)) return;
+      updateLayout((l) => openInGroup(l, l.focusedGroupId, path));
+      setTarget(null);
+    },
+    [ensureOpenTab, updateLayout],
   );
 
   const open = useCallback(
@@ -377,13 +485,70 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
         openScratch(path);
         return;
       }
-      setActive(path);
+      updateLayout((l) => openInGroup(l, l.focusedGroupId, path));
       setTarget(line ? { path, line, column, find } : null);
-      if (tabsRef.current.some((t) => t.path === path)) return;
-      setTabs((ts) => [...ts, { path, name: nameOf(path), loading: true, version: "", size: 0, binary: false, tooLarge: false, agentRule: "", readOnly: false, dirty: false }]);
-      void load(path);
+      ensureOpenTab(path);
     },
-    [load, openScratch],
+    [ensureOpenTab, openScratch, updateLayout],
+  );
+
+  // Opens path in a new split group relative to the currently focused group (Implements: DESK-14).
+  const openTo = useCallback(
+    (path: string, direction: SplitDirection, line?: number, column?: number, find?: string[]) => {
+      if (isScratchPath(path) && !parseScratchPath(path)) return;
+      ensureOpenTab(path);
+      updateLayout((l) => splitGroup(l, l.focusedGroupId, path, direction, { move: isWebPath(path) }));
+      setTarget(line ? { path, line, column, find } : null);
+    },
+    [ensureOpenTab, updateLayout],
+  );
+
+  const focusGroup = useCallback(
+    (groupId: string) => {
+      updateLayout((l) => focusLayoutGroup(l, groupId));
+    },
+    [updateLayout],
+  );
+
+  const activateInGroup = useCallback(
+    (groupId: string, path: string) => {
+      updateLayout((l) => openInGroup(l, groupId, path));
+    },
+    [updateLayout],
+  );
+
+  const activate = useCallback(
+    (path: string) => {
+      updateLayout((l) => {
+        const focused = findGroup(l.root, l.focusedGroupId);
+        if (focused?.tabs.includes(path)) return openInGroup(l, focused.id, path);
+        const holder = allGroups(l.root).find((g) => g.tabs.includes(path));
+        return openInGroup(l, holder ? holder.id : l.focusedGroupId, path);
+      });
+    },
+    [updateLayout],
+  );
+
+  // Splits groupId in direction with path (moving web: tabs rather than duplicating; Implements: DESK-14).
+  const splitTab = useCallback(
+    (groupId: string, path: string, direction: SplitDirection) => {
+      updateLayout((l) => splitGroup(l, groupId, path, direction, { move: isWebPath(path) }));
+    },
+    [updateLayout],
+  );
+
+  const moveTab = useCallback(
+    (fromGroupId: string, path: string, toGroupId: string, toIndex?: number) => {
+      updateLayout((l) => moveTabToGroup(l, fromGroupId, path, toGroupId, toIndex));
+    },
+    [updateLayout],
+  );
+
+  const setSplitRatio = useCallback(
+    (splitId: string, ratio: number) => {
+      updateLayout((l) => setLayoutSplitRatio(l, splitId, ratio));
+    },
+    [updateLayout],
   );
 
   openRef.current = open;
@@ -401,8 +566,9 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
     [hasServers],
   );
 
-  const closeMany = useCallback(
+  const disposePaths = useCallback(
     (paths: readonly string[]) => {
+      if (paths.length === 0) return;
       const closed = new Set(paths);
       for (const path of closed) {
         clearScratchTimer(path);
@@ -426,14 +592,26 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
         states.current.delete(path);
         saved.current.delete(path);
       }
-      setTabs((ts) => {
-        setActive((a) => afterClosing(ts, a, closed).active);
-        return ts.filter((t) => !closed.has(t.path));
-      });
+      tabsRef.current = tabsRef.current.filter((t) => !closed.has(t.path));
+      setTabs((ts) => ts.filter((t) => !closed.has(t.path)));
     },
     [dir, clearScratchTimer],
   );
-  const close = useCallback((path: string) => closeMany([path]), [closeMany]);
+
+  const closeManyInGroup = useCallback(
+    (groupId: string, paths: readonly string[]) => {
+      const res = closeManyInLayoutGroup(layoutRef.current, groupId, paths);
+      layoutRef.current = res.layout;
+      activeRef.current = findGroup(res.layout.root, res.layout.focusedGroupId)?.active ?? null;
+      setLayoutState(res.layout);
+      disposePaths(res.removedPaths);
+    },
+    [disposePaths],
+  );
+
+  const closeInGroup = useCallback((groupId: string, path: string) => closeManyInGroup(groupId, [path]), [closeManyInGroup]);
+  const closeMany = useCallback((paths: readonly string[]) => closeManyInGroup(layoutRef.current.focusedGroupId, paths), [closeManyInGroup]);
+  const close = useCallback((path: string) => closeInGroup(layoutRef.current.focusedGroupId, path), [closeInGroup]);
 
   const save = useCallback(
     async (path: string, overwrite = false): Promise<boolean> => {
@@ -537,10 +715,10 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
         states.current.delete(t.path);
         saved.current.delete(t.path);
         patch(t.path, { path: next, name: nameOf(next) });
-        setActive((a) => (a === t.path ? next : a));
+        updateLayout((l) => renamePathInAllGroups(l, t.path, next));
       }
     },
-    [dir, patch],
+    [dir, patch, updateLayout],
   );
 
   // Updates an open scratch tab after rename, language/type change, transfer, or deletion (Implements: SCR-06, SCR-07, SCR-08).
@@ -553,11 +731,9 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
         lastSavedScratch.current.delete(fromPath);
         states.current.delete(fromPath);
         saved.current.delete(fromPath);
-        setTabs((ts) => {
-          const closed = new Set([fromPath]);
-          setActive((a) => afterClosing(ts, a, closed).active);
-          return ts.filter((t) => t.path !== fromPath);
-        });
+        updateLayout((l) => removePathFromAllGroups(l, fromPath));
+        tabsRef.current = tabsRef.current.filter((t) => t.path !== fromPath);
+        setTabs((ts) => ts.filter((t) => t.path !== fromPath));
         return;
       }
       const parsed = parseScratchPath(toPath);
@@ -600,9 +776,9 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
             : t,
         ),
       );
-      setActive((a) => (a === fromPath ? toPath : a));
+      updateLayout((l) => renamePathInAllGroups(l, fromPath, toPath));
     },
-    [dir, clearScratchTimer, makeState],
+    [dir, clearScratchTimer, makeState, updateLayout],
   );
 
   // Syncs open scratch tabs with WatchScratches while suppressing self-triggered reload loops (Implements: SCR-05).
@@ -665,20 +841,56 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
     return { text: st.sliceDoc(sel.from, sel.to), ext: extensionFromPath(path) };
   }, []);
 
-  const openWeb = useCallback((url: string, profile?: string, reach?: PageReach) => {
-    const path = webPath(newWebId());
-    setTabs((ts) => [...ts, { path, name: webTabName(url, ""), loading: false, version: "", size: 0, binary: false, tooLarge: false, agentRule: "", readOnly: false, dirty: false, web: { url, title: "", loading: true, back: false, forward: false, ...(profile ? { profile } : {}), ...(reach ? { reach } : {}) } }]);
-    setActive(path);
-    setTarget(null);
-    return path;
-  }, []);
+  const openWeb = useCallback(
+    (url: string, profile?: string, reach?: PageReach) => {
+      const path = webPath(newWebId());
+      const tab: Tab = {
+        path,
+        name: webTabName(url, ""),
+        loading: false,
+        version: "",
+        size: 0,
+        binary: false,
+        tooLarge: false,
+        agentRule: "",
+        readOnly: false,
+        dirty: false,
+        web: { url, title: "", loading: true, back: false, forward: false, ...(profile ? { profile } : {}), ...(reach ? { reach } : {}) },
+      };
+      tabsRef.current = [...tabsRef.current, tab];
+      setTabs((ts) => [...ts, tab]);
+      updateLayout((l) => openInGroup(l, l.focusedGroupId, path));
+      setTarget(null);
+      return path;
+    },
+    [updateLayout],
+  );
   // The agent's watched view (AB-03), shown as a tab it drives.
-  const openAgentWeb = useCallback((id: string) => {
-    const path = webPath(id);
-    setTabs((ts) => (ts.some((t) => t.path === path) ? ts : [...ts, { path, name: "Blitz", loading: false, version: "", size: 0, binary: false, tooLarge: false, agentRule: "", readOnly: false, dirty: false, web: { url: "about:blank", title: "", loading: true, back: false, forward: false, agent: true } }]));
-    setActive(path);
-    setTarget(null);
-  }, []);
+  const openAgentWeb = useCallback(
+    (id: string) => {
+      const path = webPath(id);
+      if (!tabsRef.current.some((t) => t.path === path)) {
+        const tab: Tab = {
+          path,
+          name: "Blitz",
+          loading: false,
+          version: "",
+          size: 0,
+          binary: false,
+          tooLarge: false,
+          agentRule: "",
+          readOnly: false,
+          dirty: false,
+          web: { url: "about:blank", title: "", loading: true, back: false, forward: false, agent: true },
+        };
+        tabsRef.current = [...tabsRef.current, tab];
+        setTabs((ts) => (ts.some((t) => t.path === path) ? ts : [...ts, tab]));
+      }
+      updateLayout((l) => openInGroup(l, l.focusedGroupId, path));
+      setTarget(null);
+    },
+    [updateLayout],
+  );
   const setWeb = useCallback(
     (path: string, page: Partial<WebPage>) =>
       setTabs((ts) =>
@@ -748,6 +960,7 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       }
       const next = s.update({ changes: { from: start, to: curEnd, insert: text.slice(start, nextEnd) }, userEvent: "input.visual" }).state;
       states.current.set(path, next);
+      notifyDoc(path, text);
       const isScratch = isScratchPath(path);
       if (!isScratch) languageSession(dir).change(path, text);
       const dirty = text !== saved.current.get(path);
@@ -764,7 +977,7 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       }
       if (tabsRef.current.find((t) => t.path === path)?.dirty !== dirty) patch(path, { dirty });
     },
-    [dir, patch, scheduleScratchSave, clearScratchTimer],
+    [dir, patch, scheduleScratchSave, clearScratchTimer, notifyDoc],
   );
 
   return useMemo(
@@ -772,17 +985,27 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       dir,
       tabs,
       active,
+      layout,
       target,
       wrap,
       setWrap,
       state: (p: string) => states.current.get(p),
-      keepState: (p: string, s: EditorState) => void states.current.set(p, s),
+      keepState,
+      subscribeDoc,
       clearTarget: () => setTarget(null),
       open,
+      openTo,
       openScratch,
-      activate: setActive,
+      activate,
+      focusGroup,
+      activateInGroup,
+      splitTab,
       close,
       closeMany,
+      closeInGroup,
+      closeManyInGroup,
+      moveTab,
+      setSplitRatio,
       save,
       reload,
       check,
@@ -798,6 +1021,41 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       language: languageHooks,
       dirtyCount: tabs.filter((t) => t.dirty && !t.scratch).length,
     }),
-    [dir, tabs, active, target, wrap, open, openScratch, close, closeMany, save, reload, check, refreshMeta, moved, movedScratch, handleScratchEvent, activeSelection, openWeb, openAgentWeb, setWeb, setText, languageHooks],
+    [
+      dir,
+      tabs,
+      active,
+      layout,
+      target,
+      wrap,
+      keepState,
+      subscribeDoc,
+      open,
+      openTo,
+      openScratch,
+      activate,
+      focusGroup,
+      activateInGroup,
+      splitTab,
+      close,
+      closeMany,
+      closeInGroup,
+      closeManyInGroup,
+      moveTab,
+      setSplitRatio,
+      save,
+      reload,
+      check,
+      refreshMeta,
+      moved,
+      movedScratch,
+      handleScratchEvent,
+      activeSelection,
+      openWeb,
+      openAgentWeb,
+      setWeb,
+      setText,
+      languageHooks,
+    ],
   );
 }

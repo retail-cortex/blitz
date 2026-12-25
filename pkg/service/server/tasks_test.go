@@ -27,14 +27,7 @@ func writeFlowFile(t *testing.T, dir, name, content string) {
 	require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
 }
 
-// A workflow run in the background pauses at a human task: its task is
-// listed (every workspace's), answering it resumes the run in the
-// background; a timer's run resumes once it's due (WF-16, WF-17).
-func TestHumanTasksOverTheAPI(t *testing.T) {
-	c, s := serve(t, configtest.RunTools)
-	ctx := context.Background()
-	dir, _ := filepath.EvalSymlinks(t.TempDir())
-	writeFlowFile(t, dir, "approve", `nodes:
+const approveHumanTaskFlowYAML = `nodes:
   - id: ask
     type: human_task
     title: Approve it
@@ -52,7 +45,16 @@ func TestHumanTasksOverTheAPI(t *testing.T) {
       data: {note: "{{ input }}"}
   - {id: save, type: save_file, path: out/answer.md}
 edges: [{from: ask, to: save}]
-`)
+`
+
+// A workflow run in the background pauses at a human task: its task is
+// listed (every workspace's), answering it resumes the run in the
+// background; a timer's run resumes once it's due (WF-16, WF-17).
+func TestHumanTasksOverTheAPI(t *testing.T) {
+	c, s := serve(t, configtest.RunTools)
+	ctx := context.Background()
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	writeFlowFile(t, dir, "approve", approveHumanTaskFlowYAML)
 	writeFlowFile(t, dir, "later", "nodes:\n  - {id: wait, type: timer, wait: 1h}\n  - {id: save, type: save_file, path: out/later.md}\nedges: [{from: wait, to: save}]\n")
 
 	started, err := c.sessions.StartBackground(ctx, connect.NewRequest(&pb.StartBackgroundRequest{Workspace: dir, Turn: &pb.Turn{Text: "/approve refund 42", Command: true}}))

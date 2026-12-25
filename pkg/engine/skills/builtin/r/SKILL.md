@@ -1,11 +1,11 @@
 ---
 name: r
-description: Production R language engineering standards covering virtual environments (renv, rig, pak), code formatting (Air, lintr), SDLC and CI/CD, project and package directory structures, R package development and building (devtools, usethis, roxygen2, testthat), performance optimization, compiled code (cpp11, Rcpp, extendr), threading (OpenMP), and parallelism (mirai, future). Use whenever writing, reviewing, refactoring, packaging, optimizing, parallelizing, or setting up R code, R packages, Shiny apps, or data pipelines.
-tags: [r, rlang, development]
-version: "1.0.0"
-author: "Gemini"
+description: Production R language engineering standards covering virtual environments (renv, rig, pak), code formatting (Air, lintr), SDLC and CI/CD, project and package directory structures, R package development and building (devtools, usethis, roxygen2, testthat Edition 3, withr, patrick, covr), performance optimization, compiled code (cpp11, Rcpp, extendr), threading (OpenMP), and parallelism (mirai, future). Use whenever writing, reviewing, testing, refactoring, packaging, optimizing, parallelizing, or setting up R code, R packages, Shiny apps, or data pipelines.
+tags: [r, rlang, testthat, development]
+version: "1.1.0"
+author: "Blitz"
 category: development
-agents: [blitz, coder]
+agents: [conductor, architect, sentinel, arbiter]
 trigger_phrases:
   - write this in r
   - change the r code
@@ -17,7 +17,7 @@ execution_hints:
   hitl_tier: TIER_1_AUTO_READ
 scripts:
   - name: audit
-    description: Analyze R files for monolithic size, long functions, deep nesting, library()/setwd() in package code, sapply()/1:length() hazards, detectCores(), T/F shorthand, and repeated long literals (DRY)
+    description: Analyze R files for monolithic size, long functions, deep nesting, library()/setwd() in package code, sapply()/1:length() hazards, detectCores(), T/F shorthand, unscoped test state, test branching, and repeated long literals (DRY)
     language: builtin
     entry_point: r.audit
 ---
@@ -71,12 +71,12 @@ Enforce automated quality gates locally and in CI:
 1. Add an `air.toml` at the repo root and format with `air format .`.
 2. Run `lintr::lint_package()` (or `lintr::lint_dir()`) to catch logic smells and unused variables.
 3. Document every exported function with `roxygen2` (`devtools::document()`).
-4. Write unit tests in `tests/testthat/` using Edition 3 (`usethis::use_testthat(3)`).
-5. Run `run_skill_script` (`skill: "r", script: "audit"`, optional `args: ["<dir>"]`) when writing or refactoring R code to catch monolithic files, package `library()`/`setwd()` hazards, `sapply()`/`1:length()` bugs, and `detectCores()` usage.
+4. Write deterministic, pure-core unit and integration tests in `tests/testthat/` using Edition 3 (`usethis::use_testthat(3)`), `withr::local_*()` state scoping, `patrick::with_parameters_test_that()` declarative tables (zero `if`/`else` branching in `test_that()`), and `covr::package_coverage()`. Read `references/testing.md` (`read_skill_file`) before writing or refactoring R tests.
+5. Run `run_skill_script` (`skill: "r", script: "audit"`, optional `args: ["<dir>"]`) when writing, testing, or refactoring R code to catch monolithic files, package `library()`/`setwd()` hazards, `sapply()`/`1:length()` bugs, `detectCores()` usage, unscoped `Sys.setenv()`/`options()` in tests, and `test_that()` branching.
 6. Run `devtools::check()` and require 0 errors, 0 warnings, 0 notes before merge.
 7. Automate checks via `r-lib/actions` on GitHub Actions (`usethis::use_github_action("check-standard")`).
 
-Read `references/formatting-and-sdlc.md` (`read_skill_file`) for `air.toml` configuration, pre-commit hooks, semantic versioning, `NEWS.md`, and build/release commands.
+Read `references/formatting-and-sdlc.md` (`read_skill_file`) for `air.toml` configuration, pre-commit hooks, semantic versioning, `NEWS.md`, and build/release commands, and `references/testing.md` for `testthat` Edition 3, `withr`, `patrick`, HTTP/DB boundary fakes, and Shiny testing.
 
 ### 3. Performance, Threading, and Parallelism
 

@@ -781,11 +781,11 @@ func TestAnthropicEngineToolLoop(t *testing.T) {
 // The handoff to the coder on Claude (0.8.9): the sub-agent's turn asks for
 // its reply unstreamed with an engine turn's max_tokens, more than the SDK
 // sends that way, so it must stream and still hand its answer back.
-func TestAnthropicHandoffToCoder(t *testing.T) {
+func TestAnthropicHandoffToArchitect(t *testing.T) {
 	f, opts := newFake(t,
-		jsonReply(message("tool_use", `{"type":"tool_use","id":"toolu_h","name":"invoke_agent","input":{"agent_name":"coder","prompt":"fix the typo"}}`)),
+		jsonReply(message("tool_use", `{"type":"tool_use","id":"toolu_h","name":"invoke_agent","input":{"agent_name":"architect","prompt":"fix the typo"}}`)),
 		jsonReply(message("end_turn", `{"type":"text","text":"Fixed the typo in README.md."}`)),
-		jsonReply(message("end_turn", `{"type":"text","text":"Done: the coder fixed it."}`)),
+		jsonReply(message("end_turn", `{"type":"text","text":"Done: the architect fixed it."}`)),
 	)
 	cfg := config.DefaultConfig()
 	cfg.LLM.Provider = "anthropic"
@@ -802,7 +802,7 @@ func TestAnthropicHandoffToCoder(t *testing.T) {
 
 	var text strings.Builder
 	err = eng.Execute(context.Background(), "s", "fix the typo", func(ev *session.Event) error {
-		if ev.Content != nil && !ev.Partial && ev.Author == "blitz" {
+		if ev.Content != nil && !ev.Partial && ev.Author == "conductor" {
 			for _, p := range ev.Content.Parts {
 				if !p.Thought {
 					text.WriteString(p.Text)
@@ -812,7 +812,7 @@ func TestAnthropicHandoffToCoder(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Contains(t, text.String(), "Done: the coder fixed it.", "final text %q", text.String())
+	assert.Contains(t, text.String(), "Done: the architect fixed it.", "final text %q", text.String())
 	require.Len(t, f.requests, 3, "the handoff, the coder's reply, the answer")
 	assert.Equal(t, true, f.requests[1]["stream"], "the coder's request is streamed: %v", f.requests[1]["max_tokens"])
 	third, _ := json.Marshal(f.requests[2]["messages"])

@@ -90,15 +90,16 @@ func TestStrictJobs(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
+	const jobsChildrenPath = "/api/v1/resources/urn:blitz:jobs?children"
 	assert.Equal(t, http.StatusUnauthorized, do(http.MethodGet, "/api/v1/jobs", "", false))
-	assert.Equal(t, http.StatusUnauthorized, do(http.MethodGet, "/api/v1/resources/urn:blitz:jobs?children", "", false))
+	assert.Equal(t, http.StatusUnauthorized, do(http.MethodGet, jobsChildrenPath, "", false))
 	assert.Equal(t, http.StatusAccepted, do(http.MethodPost, "/api/v1/jobs/j1/run", "", true), "its first run")
 	assert.Equal(t, http.StatusBadRequest, do(http.MethodPut, "/api/v1/jobs/j1/enabled", "not JSON", true))
 	assert.Equal(t, http.StatusBadRequest, do(http.MethodPut, "/api/v1/jobs/j1/enabled", "{}", true))
 	assert.Equal(t, http.StatusNotFound, do(http.MethodPut, "/api/v1/jobs/nope/enabled", `{"enabled":true}`, true))
 	assert.Equal(t, http.StatusNotFound, do(http.MethodGet, "/api/v1/jobs/nope/runs", "", true))
 	assert.Equal(t, http.StatusBadRequest, do(http.MethodGet, "/api/v1/resources/urn:blitz:jobs", "", true), "children or content")
-	assert.Equal(t, http.StatusNotFound, do(http.MethodGet, "/api/v1/resources/urn:blitz:jobs?children", "", true))
+	assert.Equal(t, http.StatusNotFound, do(http.MethodGet, jobsChildrenPath, "", true))
 	assert.Equal(t, http.StatusNotFound, do(http.MethodGet, "/api/v1/resources/urn:blitz:jobs?content", "", true))
 	assert.Equal(t, http.StatusBadRequest, do(http.MethodPost, "/api/v1/runs/r1/answer", "not JSON", true))
 	assert.Equal(t, http.StatusBadRequest, do(http.MethodPost, "/api/v1/runs/r1/answer", `{"note":"?"}`, true))

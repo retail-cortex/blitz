@@ -78,10 +78,10 @@ func TestRecommendSelfImprove_ArtifactMetadata(t *testing.T) {
 		},
 		{
 			name:           "builtin agent emits collision warning",
-			req:            api.SelfImproveRecommendRequest{Target: "agent:coder"},
+			req:            api.SelfImproveRecommendRequest{Target: "agent:architect"},
 			wantKind:       sift.KindAgent,
 			wantMode:       sift.ModeHarness,
-			wantAllow:      []string{".agents/agents/coder.md"},
+			wantAllow:      []string{".agents/agents/architect.md"},
 			wantEvalSource: "synthesized agent consistency cases",
 			wantWarnSubstr: "built-in agent",
 		},
@@ -325,7 +325,7 @@ func TestStartSelfImprove_ArtifactTargetsAndMetaEvalE2E(t *testing.T) {
 	})
 
 	// 1. Security & anti-reward-hacking guards (SIFTA-01, SIFTA-02, SIFTA-06).
-	_, err := w.StartSelfImprove(ctx, api.SelfImproveStartRequest{Target: "agent:coder"}, nil)
+	_, err := w.StartSelfImprove(ctx, api.SelfImproveStartRequest{Target: "agent:architect"}, nil)
 	assert.ErrorContains(t, err, "collides with built-in agent")
 
 	_, err = w.StartSelfImprove(ctx, api.SelfImproveStartRequest{Target: "eval:basics", Mode: sift.ModeHarness}, nil)

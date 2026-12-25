@@ -56,7 +56,7 @@ func taskEngine(t *testing.T, sub model.LLM, cfg func(*config.Config), replies .
 	var mu sync.Mutex
 	var ended []api.TaskInfo
 	f := newEngineWith(t, fixtureOpts{cfg: cfg, opts: []Option{
-		WithAgentModel("qa", sub),
+		WithAgentModel("sentinel", sub),
 		WithTaskDone(func(t api.TaskInfo) { mu.Lock(); ended = append(ended, t); mu.Unlock() }),
 	}}, replies...)
 	t.Cleanup(f.eng.StopTasks)
@@ -67,7 +67,7 @@ func taskEngine(t *testing.T, sub model.LLM, cfg func(*config.Config), replies .
 func TestTaskRunsInTheBackground(t *testing.T) {
 	sub := newGated()
 	f, ctx, ended := taskEngine(t, sub, nil)
-	started, err := f.eng.StartTask(ctx, "qa", "review the cart\nin detail", "")
+	started, err := f.eng.StartTask(ctx, "sentinel", "review the cart\nin detail", "")
 	require.NoError(t, err)
 	assert.Equal(t, "task-1", started.ID)
 	assert.Equal(t, api.TaskRunning, started.State)
@@ -91,7 +91,7 @@ func TestTaskRunsInTheBackground(t *testing.T) {
 
 	notes := f.eng.TakeTaskNotes("s")
 	require.Len(t, notes, 1)
-	assert.Contains(t, notes[0], "task-1 (qa) finished")
+	assert.Contains(t, notes[0], "task-1 (sentinel) finished")
 	assert.Contains(t, notes[0], "no problems found")
 	assert.Empty(t, f.eng.TakeTaskNotes("s"), "a note is given once")
 	require.Len(t, *ended, 1)
@@ -137,7 +137,7 @@ func TestTasksEnd(t *testing.T) {
 				sub = c.sub
 			}
 			f, ctx, _ := taskEngine(t, sub, c.cfg)
-			_, err := f.eng.StartTask(ctx, "qa", "review", "")
+			_, err := f.eng.StartTask(ctx, "sentinel", "review", "")
 			require.NoError(t, err)
 			if c.act != nil {
 				require.NoError(t, c.act(f.eng))
@@ -148,29 +148,29 @@ func TestTasksEnd(t *testing.T) {
 			assert.Contains(t, got.Error, c.why)
 			notes := f.eng.TakeTaskNotes("s")
 			require.Len(t, notes, 1)
-			assert.Contains(t, notes[0], "task-1 (qa)")
+			assert.Contains(t, notes[0], "task-1 (sentinel)")
 		})
 	}
 }
 
 func TestTaskLimits(t *testing.T) {
 	f, ctx, _ := taskEngine(t, newGated(), func(c *config.Config) { c.Tools.MaxBackgroundAgents = 1 })
-	_, err := f.eng.StartTask(ctx, "qa", "one", "")
+	_, err := f.eng.StartTask(ctx, "sentinel", "one", "")
 	require.NoError(t, err)
-	_, err = f.eng.StartTask(ctx, "qa", "two", "")
+	_, err = f.eng.StartTask(ctx, "sentinel", "two", "")
 	assert.ErrorContains(t, err, "max_background_agents")
 	_, err = f.eng.StartTask(ctx, "nobody", "x", "")
 	var unknown *api.UnknownAgentError
 	require.ErrorAs(t, err, &unknown)
 	assert.Equal(t, "nobody", unknown.Name)
-	_, err = f.eng.StartTask(context.WithValue(ctx, taskKey{}, "task-1"), "qa", "nested", "")
+	_, err = f.eng.StartTask(context.WithValue(ctx, taskKey{}, "task-1"), "sentinel", "nested", "")
 	assert.ErrorContains(t, err, "can't start background tasks")
-	_, err = f.eng.StartTask(context.Background(), "qa", "no session", "")
+	_, err = f.eng.StartTask(context.Background(), "sentinel", "no session", "")
 	assert.Error(t, err)
 
 	// A limit that isn't one is reported, not replaced by the default.
 	g, gctx, _ := taskEngine(t, newGated(), func(c *config.Config) { c.Tools.BackgroundAgentMaxTurns = 0 })
-	_, err = g.eng.StartTask(gctx, "qa", "x", "")
+	_, err = g.eng.StartTask(gctx, "sentinel", "x", "")
 	assert.ErrorContains(t, err, "tools.background_agent_max_turns")
 }
 
@@ -179,7 +179,7 @@ func TestTaskNoteReachesTheRunningTurn(t *testing.T) {
 	sub := newGated()
 	call := &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{Name: "list_files", Args: map[string]any{}}}}}
 	f, ctx, _ := taskEngine(t, sub, nil, call, textContent("ok"))
-	_, err := f.eng.StartTask(ctx, "qa", "review", "")
+	_, err := f.eng.StartTask(ctx, "sentinel", "review", "")
 	require.NoError(t, err)
 	sub.open()
 	_, _, err = f.eng.WaitTask(ctx, []string{"s"}, "task-1", 10*time.Second)
@@ -190,7 +190,7 @@ func TestTaskNoteReachesTheRunningTurn(t *testing.T) {
 	updates, ok := got["list_files"][TaskUpdatesKey].([]string)
 	require.True(t, ok, "no task updates in %v", got["list_files"])
 	require.Len(t, updates, 1)
-	assert.True(t, strings.HasPrefix(updates[0], "task-1 (qa) finished"))
+	assert.True(t, strings.HasPrefix(updates[0], "task-1 (sentinel) finished"))
 }
 
 // A task's approval requests and questions wait for its session's people,
@@ -232,7 +232,7 @@ func TestTaskAsksItsSession(t *testing.T) {
 			watchCtx, stop := context.WithCancel(context.Background())
 			defer stop()
 			events := f.eng.Watch(watchCtx, []string{"s"})
-			_, err := f.eng.StartTask(ctx, "qa", "make a file", "")
+			_, err := f.eng.StartTask(ctx, "sentinel", "make a file", "")
 			require.NoError(t, err)
 
 			var req api.TaskRequest
@@ -250,7 +250,7 @@ func TestTaskAsksItsSession(t *testing.T) {
 					t.Fatal("the task didn't ask")
 				}
 			}
-			assert.Equal(t, "qa · task-1", req.Label())
+			assert.Equal(t, "sentinel · task-1", req.Label())
 			assert.Equal(t, []api.TaskRequest{req}, f.eng.PendingRequests([]string{"s"}))
 			assert.Empty(t, f.eng.PendingRequests([]string{"other"}))
 			assert.ErrorIs(t, f.eng.AnswerRequest([]string{"other"}, req.ID, api.DecisionOnce, ""), api.ErrUnknownRequest)
@@ -340,7 +340,7 @@ func TestTaskCostCapOnAnUnpricedModel(t *testing.T) {
 			var mu sync.Mutex
 			f, ctx, _ := taskEngine(t, sub, func(cfg *config.Config) { cfg.Tools.BackgroundAgentMaxCostUSD = c.cap })
 			f.eng.notice = func(m string) { mu.Lock(); notices = append(notices, m); mu.Unlock() }
-			_, err := f.eng.StartTask(ctx, "qa", "look", "")
+			_, err := f.eng.StartTask(ctx, "sentinel", "look", "")
 			require.NoError(t, err)
 			done, events, err := f.eng.WaitTask(ctx, []string{"s"}, "task-1", 10*time.Second)
 			require.NoError(t, err)
@@ -474,7 +474,7 @@ func TestTaskInItsOwnWorktree(t *testing.T) {
 			require.NoError(t, err, "%s", out)
 		}
 	})
-	started, err := f.eng.StartTask(ctx, "qa", "make a file", "worktree")
+	started, err := f.eng.StartTask(ctx, "sentinel", "make a file", "worktree")
 	require.NoError(t, err)
 	require.NotEmpty(t, started.Worktree)
 	assert.True(t, strings.HasPrefix(started.Branch, "blitz/task-1-"))
@@ -488,7 +488,7 @@ func TestTaskInItsOwnWorktree(t *testing.T) {
 	assert.True(t, os.IsNotExist(err), "made in the workspace itself")
 	assert.Contains(t, TaskNote(done), "on the branch "+started.Branch)
 
-	_, err = f.eng.StartTask(ctx, "qa", "x", "worktree")
+	_, err = f.eng.StartTask(ctx, "sentinel", "x", "worktree")
 	require.NoError(t, err, "a second isolated task")
 }
 
@@ -513,7 +513,7 @@ func TestWorktreeTaskSharesProcessManager(t *testing.T) {
 		}
 	})
 
-	started, err := f.eng.StartTask(ctx, "qa", "start server", "worktree")
+	started, err := f.eng.StartTask(ctx, "sentinel", "start server", "worktree")
 	require.NoError(t, err)
 	done, _, err := f.eng.WaitTask(ctx, []string{"s"}, started.ID, 10*time.Second)
 	require.NoError(t, err)
@@ -583,7 +583,7 @@ func TestTaskStoppedWhileItsWorktreeIsMade(t *testing.T) {
 	}
 	started := make(chan result, 1)
 	go func() {
-		info, err := f.eng.StartTask(ctx, "qa", "x", "worktree")
+		info, err := f.eng.StartTask(ctx, "sentinel", "x", "worktree")
 		started <- result{info, err}
 	}()
 	require.Eventually(t, func() bool { _, err := os.Stat(marker); return err == nil }, 10*time.Second, 10*time.Millisecond)
@@ -599,7 +599,7 @@ func TestTaskStoppedWhileItsWorktreeIsMade(t *testing.T) {
 
 func TestTaskWorktreeNeedsARepository(t *testing.T) {
 	f, ctx, _ := taskEngine(t, newGated(), nil)
-	_, err := f.eng.StartTask(ctx, "qa", "x", "worktree")
+	_, err := f.eng.StartTask(ctx, "sentinel", "x", "worktree")
 	assert.ErrorContains(t, err, "not in a git repository")
 	assert.Empty(t, f.eng.ListTasks(nil), "a task left behind")
 }
@@ -708,7 +708,7 @@ func TestForgetSessionForgetsItsState(t *testing.T) {
 func TestWaitTaskTimesOut(t *testing.T) {
 	sub := newGated()
 	f, ctx, _ := taskEngine(t, sub, nil)
-	_, err := f.eng.StartTask(ctx, "qa", "review", "")
+	_, err := f.eng.StartTask(ctx, "sentinel", "review", "")
 	require.NoError(t, err)
 	info, _, err := f.eng.WaitTask(ctx, []string{"s"}, "task-1", 10*time.Millisecond)
 	require.NoError(t, err)

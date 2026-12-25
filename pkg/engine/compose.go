@@ -66,7 +66,7 @@ func (w *Workspace) checkJobDraft(name, file string) []string {
 	return problems
 }
 
-// specBrief is one spec's format, as the project-spec agent writes it
+// specBrief is one spec's format, as the spec-writer skill writes it
 // (/spec, step 5): the Redraft's and the composer's (spec_057 SDD-04).
 const specBrief = `A spec is one part of a project's specification (.agents/specs/NNN-<name>.md, numbered in the order the work happens; README.md is the index): what that part is for and what it must achieve, before anyone decides how. The project may be software, research, data analysis or writing: never assume it's code. The file:
 # NNN. <Title>

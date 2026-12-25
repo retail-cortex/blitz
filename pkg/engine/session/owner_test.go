@@ -22,7 +22,7 @@ func TestOnlyTheOwnerWritesMetadata(t *testing.T) {
 	require.NoError(t, err)
 	run, err := NewStorage(dir)
 	require.NoError(t, err)
-	rec, err := run.CreateSession("", "⏰ deps", "blitz")
+	rec, err := run.CreateSession("", "⏰ deps", "conductor")
 	require.NoError(t, err)
 	require.NoError(t, run.AddMessage("user", "check the modules"))
 
@@ -71,7 +71,7 @@ func TestAppendToGoesThroughTheOwner(t *testing.T) {
 	require.NoError(t, err)
 	run, err := NewStorage(dir)
 	require.NoError(t, err)
-	rec, err := run.CreateSession("", "", "blitz")
+	rec, err := run.CreateSession("", "", "conductor")
 	require.NoError(t, err)
 
 	require.NoError(t, workspace.AppendTo(rec.ID, Message{Role: "user", Content: "check the modules"}))

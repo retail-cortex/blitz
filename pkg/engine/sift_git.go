@@ -37,6 +37,47 @@ func (w *Workspace) siftRemoveWorktree(wtPath string, deleteBranch bool) {
 	})
 }
 
+// siftCleanupRun removes git worktrees and candidate branches associated with a
+// SIFT run. Missing worktrees, already-deleted branches, and non-git workspaces
+// are ignored so deletion stays clean and idempotent.
+func (w *Workspace) siftCleanupRun(ctx context.Context, runID string, nodes []sift.Node) {
+	branches := map[string]struct{}{}
+	for _, n := range nodes {
+		if n.Worktree != "" {
+			w.siftRemoveWorktree(n.Worktree, true)
+		}
+		if n.Branch != "" && isSiftCandidateBranch(n.Branch, runID) {
+			branches[n.Branch] = struct{}{}
+		}
+	}
+	prefix := "sift/" + runID + "/"
+	if out, err := gitOutput(ctx, w.Dir(), "for-each-ref", "--format=%(refname:short)", "refs/heads/"+prefix); err == nil {
+		for line := range strings.SplitSeq(out, "\n") {
+			if b := strings.TrimSpace(line); b != "" {
+				branches[b] = struct{}{}
+			}
+		}
+	}
+	if len(branches) == 0 {
+		return
+	}
+	if wts, err := worktree.List(w.Dir()); err == nil {
+		for _, wt := range wts {
+			if _, ok := branches[wt.Branch]; ok {
+				w.siftRemoveWorktree(wt.Path, true)
+			}
+		}
+	}
+	for b := range branches {
+		_, _ = gitOutput(ctx, w.Dir(), "branch", "-D", b)
+	}
+}
+
+func isSiftCandidateBranch(branch, runID string) bool {
+	return strings.HasPrefix(branch, worktree.BranchPrefix+"si-") ||
+		strings.HasPrefix(branch, "sift/"+runID+"/")
+}
+
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")

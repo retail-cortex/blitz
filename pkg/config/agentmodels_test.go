@@ -21,11 +21,11 @@ func TestSaveAgentModelPinsAndUnpins(t *testing.T) {
 	os.WriteFile(path, []byte(orig), 0o600)
 
 	steps := []struct{ agent, ref string }{
-		{"qa", "anthropic/claude-haiku-4-5"},
-		{"helios", "openai/gpt-5"},
-		{"qa", "gemini-3.8-flash"}, // replace
+		{"sentinel", "anthropic/claude-haiku-4-5"},
+		{"fabricator", "openai/gpt-5"},
+		{"sentinel", "gemini-3.8-flash"}, // replace
 		{"my agent", "ollama/qwen2.5-coder:7b"},
-		{"helios", ""}, // unpin
+		{"fabricator", ""}, // unpin
 	}
 	for _, s := range steps {
 		_, err := SaveAgentModel(dir, s.agent, s.ref)
@@ -38,9 +38,9 @@ func TestSaveAgentModelPinsAndUnpins(t *testing.T) {
 	}
 	_, err := toml.Decode(string(b), &got)
 	require.NoError(t, err, "invalid TOML:\n%s\n%v", b, err)
-	want := map[string]string{"qa": "gemini-3.8-flash", "my agent": "ollama/qwen2.5-coder:7b"}
+	want := map[string]string{"sentinel": "gemini-3.8-flash", "my agent": "ollama/qwen2.5-coder:7b"}
 	require.Len(t, got.AgentModels, len(want), "agent_models = %v\n%s", got.AgentModels, b)
-	require.Equal(t, want["qa"], got.AgentModels["qa"], "agent_models = %v\n%s", got.AgentModels, b)
+	require.Equal(t, want["sentinel"], got.AgentModels["sentinel"], "agent_models = %v\n%s", got.AgentModels, b)
 	require.Equal(t, want["my agent"], got.AgentModels["my agent"], "agent_models = %v\n%s", got.AgentModels, b)
 	require.Contains(t, string(b), "# my settings", "other settings or comments lost:\n%s", b)
 	require.Contains(t, string(b), "# keep me", "other settings or comments lost:\n%s", b)
@@ -56,25 +56,25 @@ func TestSaveAgentModelPinsAndUnpins(t *testing.T) {
 func TestWorkspacePinsOverlayTheGlobalOnes(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	dir := WorkspaceSettingsDir(root, ws)
-	for agent, ref := range map[string]string{"qa": "openai/gpt-5", "helios": "gemini-3.8-flash", "planning-agent": "anthropic/claude-opus-5"} {
+	for agent, ref := range map[string]string{"sentinel": "openai/gpt-5", "fabricator": "gemini-3.8-flash", "arbiter": "anthropic/claude-opus-5"} {
 		_, err := SaveAgentModel(root, agent, ref)
 		require.NoError(t, err)
 	}
-	_, err := SaveAgentModel(dir, "qa", "anthropic/claude-haiku-4-5")
+	_, err := SaveAgentModel(dir, "sentinel", "anthropic/claude-haiku-4-5")
 	require.NoError(t, err)
-	_, err = UnpinAgentModel(dir, "helios", true)
+	_, err = UnpinAgentModel(dir, "fabricator", true)
 	require.NoError(t, err)
 
 	cfg, err := LoadWorkspace(root, ws)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"qa": "anthropic/claude-haiku-4-5", "helios": "", "planning-agent": "anthropic/claude-opus-5"}, cfg.AgentModels)
+	assert.Equal(t, map[string]string{"sentinel": "anthropic/claude-haiku-4-5", "fabricator": "", "arbiter": "anthropic/claude-opus-5"}, cfg.AgentModels)
 	global, err := Load(root)
 	require.NoError(t, err)
-	assert.Equal(t, "openai/gpt-5", global.AgentModels["qa"], "the global pin changed")
+	assert.Equal(t, "openai/gpt-5", global.AgentModels["sentinel"], "the global pin changed")
 
 	// Without a global pin to mask, unpinning removes the workspace's key.
-	path, err := UnpinAgentModel(dir, "qa", false)
+	path, err := UnpinAgentModel(dir, "sentinel", false)
 	require.NoError(t, err)
 	b, _ := os.ReadFile(path)
-	assert.NotContains(t, string(b), "qa", "unpinned key left:\n%s", b)
+	assert.NotContains(t, string(b), "sentinel", "unpinned key left:\n%s", b)
 }

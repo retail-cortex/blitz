@@ -30,6 +30,10 @@ const (
 	Unit = "blitz.service"
 )
 
+// currentGOOS is the operating system to target; tests override it to
+// exercise darwin, linux, windows, and unsupported branches on any host.
+var currentGOOS = goruntime.GOOS
+
 // ErrUnsupported means login items aren't available: they exist only on
 // macOS and Linux.
 var ErrUnsupported = fmt.Errorf("starting the service at login isn't supported on %s: run blitzd yourself", goruntime.GOOS)
@@ -45,7 +49,7 @@ var RunSystem = func(name string, args ...string) error {
 
 // Path is where the login item is written.
 func Path() (string, error) {
-	switch goruntime.GOOS {
+	switch currentGOOS {
 	case "darwin":
 		return config.ExpandHome("~/Library/LaunchAgents/" + Label + ".plist"), nil
 	case "linux":
@@ -84,37 +88,43 @@ func Install(blitzd string) error {
 	// The same item again (the app's Start, a repeated install): the
 	// service it runs is started if it isn't, never stopped, so the runs
 	// going in it go on.
-	switch goruntime.GOOS {
-	case "darwin":
-		if err := os.MkdirAll(filepath.Dir(LogFile()), 0o700); err != nil {
-			return err
-		}
-		plist := launchdPlist(blitzd, LogFile())
-		if same(path, plist) && RunSystem("launchctl", "print", domain()+"/"+Label) == nil {
-			return RunSystem("launchctl", "kickstart", domain()+"/"+Label)
-		}
-		if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
-			return err
-		}
-		_ = RunSystem("launchctl", "bootout", domain()+"/"+Label) // a previous install
-		return RunSystem("launchctl", "bootstrap", domain(), path)
-	default: // linux
-		unit := systemdUnitFile(blitzd)
-		if same(path, unit) {
-			return RunSystem("systemctl", "--user", "start", Unit)
-		}
-		if err := os.WriteFile(path, []byte(unit), 0o644); err != nil {
-			return err
-		}
-		if err := RunSystem("systemctl", "--user", "daemon-reload"); err != nil {
-			return err
-		}
-		if err := RunSystem("systemctl", "--user", "enable", Unit); err != nil {
-			return err
-		}
-		// restart, not start: a running unit keeps its old program otherwise.
-		return RunSystem("systemctl", "--user", "restart", Unit)
+	if currentGOOS == "darwin" {
+		return installDarwin(path, blitzd)
 	}
+	return installLinux(path, blitzd)
+}
+
+func installDarwin(path, blitzd string) error {
+	if err := os.MkdirAll(filepath.Dir(LogFile()), 0o700); err != nil {
+		return err
+	}
+	plist := launchdPlist(blitzd, LogFile())
+	if same(path, plist) && RunSystem("launchctl", "print", domain()+"/"+Label) == nil {
+		return RunSystem("launchctl", "kickstart", domain()+"/"+Label)
+	}
+	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
+		return err
+	}
+	_ = RunSystem("launchctl", "bootout", domain()+"/"+Label) // a previous install
+	return RunSystem("launchctl", "bootstrap", domain(), path)
+}
+
+func installLinux(path, blitzd string) error {
+	unit := systemdUnitFile(blitzd)
+	if same(path, unit) {
+		return RunSystem("systemctl", "--user", "start", Unit)
+	}
+	if err := os.WriteFile(path, []byte(unit), 0o644); err != nil {
+		return err
+	}
+	if err := RunSystem("systemctl", "--user", "daemon-reload"); err != nil {
+		return err
+	}
+	if err := RunSystem("systemctl", "--user", "enable", Unit); err != nil {
+		return err
+	}
+	// restart, not start: a running unit keeps its old program otherwise.
+	return RunSystem("systemctl", "--user", "restart", Unit)
 }
 
 // same reports whether the file at path holds text already.
@@ -129,7 +139,7 @@ func Uninstall() error {
 	if err != nil {
 		return err
 	}
-	switch goruntime.GOOS {
+	switch currentGOOS {
 	case "darwin":
 		_ = RunSystem("launchctl", "bootout", domain()+"/"+Label)
 	case "linux":
@@ -138,7 +148,7 @@ func Uninstall() error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if goruntime.GOOS == "linux" {
+	if currentGOOS == "linux" {
 		_ = RunSystem("systemctl", "--user", "daemon-reload")
 	}
 	return nil
@@ -147,7 +157,7 @@ func Uninstall() error {
 // Stop stops the service the login item runs, until the next login (or
 // Start, or Install).
 func Stop() error {
-	switch goruntime.GOOS {
+	switch currentGOOS {
 	case "darwin":
 		return RunSystem("launchctl", "bootout", domain()+"/"+Label)
 	case "linux":
@@ -165,7 +175,7 @@ func Start() error {
 	if !Installed() {
 		return ErrNotInstalled
 	}
-	switch goruntime.GOOS {
+	switch currentGOOS {
 	case "darwin":
 		path, _ := Path()
 		_ = RunSystem("launchctl", "bootstrap", domain(), path) // loaded already is fine
@@ -182,7 +192,7 @@ func Restart() error {
 	if !Installed() {
 		return ErrNotInstalled
 	}
-	switch goruntime.GOOS {
+	switch currentGOOS {
 	case "darwin":
 		path, _ := Path()
 		_ = RunSystem("launchctl", "bootstrap", domain(), path)
@@ -200,7 +210,7 @@ const TrayLabel = "dev.blitz.tray"
 
 // TrayPath is where the tray's start-at-login entry is written.
 func TrayPath() (string, error) {
-	switch goruntime.GOOS {
+	switch currentGOOS {
 	case "darwin":
 		return config.ExpandHome("~/Library/LaunchAgents/" + TrayLabel + ".plist"), nil
 	case "linux":
@@ -220,7 +230,7 @@ func xdgConfigHome() string {
 
 // TrayInstalled reports whether the tray starts at login.
 func TrayInstalled() bool {
-	if goruntime.GOOS == "windows" {
+	if currentGOOS == "windows" {
 		return runInstalled()
 	}
 	p, err := TrayPath()
@@ -235,7 +245,7 @@ func TrayInstalled() bool {
 // macOS launchd starts it now too; on Linux and Windows the caller starts
 // it.
 func InstallTray(bin string) error {
-	if goruntime.GOOS == "windows" {
+	if currentGOOS == "windows" {
 		return installRun(bin)
 	}
 	path, err := TrayPath()
@@ -245,7 +255,7 @@ func InstallTray(bin string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	switch goruntime.GOOS {
+	switch currentGOOS {
 	case "darwin":
 		if err := os.WriteFile(path, []byte(trayPlist(bin)), 0o644); err != nil {
 			return err
@@ -259,14 +269,14 @@ func InstallTray(bin string) error {
 
 // UninstallTray stops the tray starting at login (and on macOS, stops it).
 func UninstallTray() error {
-	if goruntime.GOOS == "windows" {
+	if currentGOOS == "windows" {
 		return uninstallRun()
 	}
 	path, err := TrayPath()
 	if err != nil {
 		return err
 	}
-	if goruntime.GOOS == "darwin" {
+	if currentGOOS == "darwin" {
 		_ = RunSystem("launchctl", "bootout", domain()+"/"+TrayLabel)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -275,27 +285,31 @@ func UninstallTray() error {
 	return nil
 }
 
-// trayPlist runs the tray at login, in the graphical session.
-func trayPlist(bin string) string {
+func formatPlist(label, bin, extraKeys string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>` + TrayLabel + `</string>
+	<string>` + label + `</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>` + html.EscapeString(bin) + `</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
-	<key>LimitLoadToSessionType</key>
+` + extraKeys + `</dict>
+</plist>
+`
+}
+
+// trayPlist runs the tray at login, in the graphical session.
+func trayPlist(bin string) string {
+	return formatPlist(TrayLabel, bin, `	<key>LimitLoadToSessionType</key>
 	<string>Aqua</string>
 	<key>ProcessType</key>
 	<string>Interactive</string>
-</dict>
-</plist>
-`
+`)
 }
 
 // trayDesktopEntry is the XDG autostart entry that runs bin at login.
@@ -319,30 +333,16 @@ X-GNOME-Autostart-enabled=true
 // if it exits with an error.
 func launchdPlist(bin, logFile string) string {
 	x := html.EscapeString
-	return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key>
-	<string>` + Label + `</string>
-	<key>ProgramArguments</key>
-	<array>
-		<string>` + x(bin) + `</string>
-	</array>
-	<key>RunAtLoad</key>
-	<true/>
-	<key>KeepAlive</key>
+	return formatPlist(Label, bin, `	<key>KeepAlive</key>
 	<dict>
 		<key>SuccessfulExit</key>
 		<false/>
 	</dict>
 	<key>StandardOutPath</key>
-	<string>` + x(logFile) + `</string>
+	<string>`+x(logFile)+`</string>
 	<key>StandardErrorPath</key>
-	<string>` + x(logFile) + `</string>
-</dict>
-</plist>
-`
+	<string>`+x(logFile)+`</string>
+`)
 }
 
 // systemdUnitFile is the user unit that runs bin (blitzd).
@@ -364,7 +364,7 @@ WantedBy=default.target
 // so a login item keeps working when the link moves.
 func FindService(dirs ...string) (string, error) {
 	name := "blitzd"
-	if goruntime.GOOS == "windows" {
+	if currentGOOS == "windows" {
 		name += ".exe"
 	}
 	for _, d := range dirs {

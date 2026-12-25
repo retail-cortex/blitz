@@ -141,6 +141,10 @@ type ListedModel struct {
 	// window in tokens (0: unknown).
 	Tools, Images, Thinking bool
 	Context                 int
+	// DeprecationDate is the model's announced shutdown date (ISO YYYY-MM-DD,
+	// UTC), and ReplacementModel the suggested replacement.
+	DeprecationDate  string
+	ReplacementModel string
 }
 
 // Ref is the model as a reference that names its provider.

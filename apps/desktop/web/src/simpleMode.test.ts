@@ -9,24 +9,33 @@ import { allSections, entryOf, menuIds, resourceTabs, sectionShown, settingsEntr
 // Implements: DESK-12, DSK-126, PLG-55
 describe("simple mode", () => {
   it("keeps what a newcomer needs in Settings, and everything with advanced", () => {
-    expect(shownEntries(false)).toEqual(["providers", "personality", "appearance", "resources", "access", "system"]);
-    expect(shownEntries(true)).toEqual(["providers", "personality", "appearance", "resources", "jobs", "access", "system"]);
-    expect(shownTabs("resources", false)).toEqual(["plugins", "connectors"]);
-    expect(shownTabs("resources", true)).toEqual(["agents", "skills", "plugins", "connectors", "browser", "secrets"]);
+    expect(shownEntries(false)).toEqual(["providers", "personality", "appearance", "resources", "plugins", "about"]);
+    expect(shownEntries(true)).toEqual(["providers", "personality", "appearance", "resources", "plugins", "browser", "jobs", "permissions", "system", "about"]);
+    expect(shownTabs("resources", false)).toEqual(["connectors"]);
+    expect(shownTabs("resources", true)).toEqual(["agents", "skills", "evals", "connectors"]);
+    expect(shownTabs("plugins", false)).toEqual(["plugins"]);
+    expect(shownTabs("browser", false)).toEqual([]);
+    expect(shownTabs("browser", true)).toEqual(["browser"]);
     expect(shownTabs("jobs", false)).toEqual([]);
-    expect(shownTabs("access", false)).toEqual(["workspaces"]);
-    expect(shownTabs("system", false)).toEqual(["about"]);
-    expect(shownTabs("system", true)).toEqual(["service", "logs", "about"]);
+    expect(shownTabs("permissions", false)).toEqual([]);
+    expect(shownTabs("permissions", true)).toEqual(["permissions", "secrets"]);
+    expect(shownTabs("system", false)).toEqual([]);
+    expect(shownTabs("system", true)).toEqual(["service", "logs"]);
+    expect(shownTabs("about", false)).toEqual(["about"]);
     expect(shownTabs("providers", false)).toEqual(["providers", "organization"]);
   });
 
   it.each([
     { asked: "logs" as const, advanced: false, want: "providers" },
     { asked: "logs" as const, advanced: true, want: "logs" },
-    { asked: "workspaces" as const, advanced: false, want: "workspaces" },
+    { asked: "about" as const, advanced: false, want: "about" },
     { asked: "skills" as const, advanced: false, want: "providers" },
     { asked: "plugins" as const, advanced: false, want: "plugins" },
     { asked: "plugins" as const, advanced: true, want: "plugins" },
+    { asked: "browser" as const, advanced: false, want: "providers" },
+    { asked: "browser" as const, advanced: true, want: "browser" },
+    { asked: "secrets" as const, advanced: false, want: "providers" },
+    { asked: "secrets" as const, advanced: true, want: "secrets" },
     { asked: "appearance" as const, advanced: false, want: "appearance" },
     { asked: "connectors" as const, advanced: false, want: "connectors" },
     { asked: "workers" as const, advanced: true, want: "workers" },
@@ -39,9 +48,9 @@ describe("simple mode", () => {
     expect(sectionShown(asked, advanced)).toBe(want);
   });
 
-  it("keeps Workspaces, Changes and Help in the bar, and Studio with advanced settings", () => {
+  it("keeps Workspaces, Changes and Help in the bar (Studio opens via the workspace settings icon)", () => {
     expect(menuIds(false)).toEqual(["workspaces", "changes", "help"]);
-    expect(menuIds(true)).toEqual(["workspaces", "changes", "studio", "help"]);
+    expect(menuIds(true)).toEqual(["workspaces", "changes", "help"]);
   });
 
   it.each([
@@ -53,26 +62,29 @@ describe("simple mode", () => {
   ])("shows sign-in for $method: $want (advanced: $advanced)", ({ advanced, method, want }) => {
     expect(showsSignIn(advanced, method)).toBe(want);
   });
-  it("shows every section once, as a tab of one entry (MCP servers inside Connectors', the evals Agents' second tab)", () => {
+  it("shows every section once, as a tab of one entry (MCP servers inside Connectors', evals as its own tab)", () => {
     const tabs = settingsEntries.flatMap((e) => [...e.tabs]);
     expect(new Set(tabs).size).toBe(tabs.length);
-    expect([...tabs, "mcp", "evals"].sort()).toEqual([...allSections].sort());
+    expect([...tabs, "mcp"].sort()).toEqual([...allSections].sort());
     expect(tabOf("mcp")).toBe("connectors");
-    expect(tabOf("evals")).toBe("agents");
+    expect(tabOf("evals")).toBe("evals");
     expect(entryOf("evals")).toBe("resources");
     expect(entryOf("workers")).toBe("jobs");
     expect(entryOf("mcp")).toBe("resources");
     expect(resourceTabs.map(entryOf)).toEqual(resourceTabs.map(() => "resources"));
     expect(entryOf("organization")).toBe("providers");
     expect(entryOf("voice")).toBe("personality");
-    expect(entryOf("permissions")).toBe("access");
+    expect(entryOf("plugins")).toBe("plugins");
+    expect(entryOf("browser")).toBe("browser");
+    expect(entryOf("permissions")).toBe("permissions");
+    expect(entryOf("secrets")).toBe("permissions");
     expect(entryOf("logs")).toBe("system");
+    expect(entryOf("about")).toBe("about");
   });
 
-  it("gives Studio's Resources Settings' tabs but Browser and Plugins: all of them with advanced, the connectors without", () => {
-    expect(studioResourceTabs(true)).toEqual(["agents", "skills", "connectors", "secrets"]);
-    expect(resourceTabs).toContain("browser"); // Settings' alone: profiles are every workspace's
-    expect(resourceTabs).toContain("plugins"); // Settings' alone: plugins are installed globally
+  it("gives Studio's Resources its workspace tabs (agents, skills, evals, connectors): all of them with advanced, connectors without", () => {
+    expect(studioResourceTabs(true)).toEqual(["agents", "skills", "evals", "connectors"]);
+    expect(resourceTabs).toEqual(["agents", "skills", "evals", "connectors"]);
     expect(studioResourceTabs(false)).toEqual(["connectors"]);
   });
 });

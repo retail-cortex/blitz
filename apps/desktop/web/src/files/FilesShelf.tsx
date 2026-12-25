@@ -6,6 +6,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   mdiChevronDoubleLeft,
+  mdiChevronDoubleRight,
   mdiClose,
   mdiCollapseAllOutline,
   mdiEyeOffOutline,
@@ -29,6 +30,7 @@ import { t } from "../i18n";
 import { useOrgBranding } from "../orgBranding";
 import { useAdvanced, useApp } from "../state";
 import { fileIcon } from "./icons";
+import type { SplitDirection } from "./editorGroups";
 import { languageSession } from "./language";
 import {
   absolutePath,
@@ -85,6 +87,7 @@ export function FilesShelf({
   poll = 0,
   reveal,
   onOpen,
+  onOpenTo,
   onMoved,
   onChanged,
   onDiskChange,
@@ -93,6 +96,7 @@ export function FilesShelf({
   onClose,
   width,
   onResize,
+  edge = "right",
   readOnly = "",
   onExternalRoots,
   scratches,
@@ -119,6 +123,8 @@ export function FilesShelf({
   /** Its width in pixels; dragging its edge sets another. */
   width: number;
   onResize: (w: number) => void;
+  /** Which edge holds the resize handle ("left" or "right") (Implements: DESK-14). */
+  edge?: "left" | "right";
   showHidden: boolean;
   onToggleHidden: () => void;
   /** The file the editor shows. */
@@ -135,6 +141,8 @@ export function FilesShelf({
   /** A path to show (its folders opened), then cleared. */
   reveal: { path: string } | null;
   onOpen: (path: string) => void;
+  /** Opens a file directly into a new split Content group (Implements: DESK-14). */
+  onOpenTo?: (path: string, direction: SplitDirection) => void;
   onMoved: (from: string, to: string | null) => void;
   /** Files changed on disk outside the editor (a git action): list again, reload open tabs. */
   onChanged: () => void;
@@ -524,7 +532,7 @@ export function FilesShelf({
 
   return (
     <aside className="files-shelf" aria-label={t("desktop.files.title")} style={{ width }}>
-      <ResizeHandle width={width} edge="right" min={200} max={() => Math.min(560, window.innerWidth - 600)} label={t("desktop.files.resize")} onResize={onResize} />
+      <ResizeHandle width={width} edge={edge} min={200} max={() => Math.min(560, window.innerWidth - 600)} label={t("desktop.files.resize")} onResize={onResize} />
       <div className="panel-head files-head">
         <span className="t-title-sm spacer">{t("desktop.files.title")}</span>
         {!readOnly && <IconButton icon={mdiFilePlusOutline} label={t("desktop.files.new_file")} small disabled={targetRO} onClick={() => void startNew("file")} />}
@@ -537,7 +545,7 @@ export function FilesShelf({
           </>
         )}
         <IconButton icon={mdiFilterVariant} label={t("desktop.files.filter")} small selected={filter !== null} onClick={() => setFilter((f) => (f === null ? "" : null))} />
-        <IconButton icon={mdiChevronDoubleLeft} label={t("desktop.files.hide")} small onClick={onClose} />
+        <IconButton icon={edge === "left" ? mdiChevronDoubleRight : mdiChevronDoubleLeft} label={t("desktop.files.hide")} small onClick={onClose} />
       </div>
       {readOnly && (
         <div className="notice info row files-read-only" role="note">
@@ -695,6 +703,7 @@ export function FilesShelf({
             setDiscarding,
             runGit,
             onOpen,
+            onOpenTo,
             onChanged,
             onCommit,
             onTerminal,

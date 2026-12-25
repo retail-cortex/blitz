@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A spec as /spec writes it (project-spec step 5).
+// A spec as /spec writes it (spec-writer step 5).
 const auth = "# 004. Authentication\n\nStatus: approved\nDepends on: 001-overview, 003-data-model\n\n## Context\n\nStaff sign in.\n\n## Requirements\n\n- **AUTH-01** Staff sign in with Google (OpenID Connect).\n- **AUTH-02**: Sessions end after 8 hours idle.\n3. AUTH-03 Sign-in is fast and secure.\n- UTF-16 names are kept as typed.\n\n```\nAUTH-99 in a code block isn't one\n```\n\n**Done when:** every item has a passing test.\n\n## Open questions\n\n- Which domain may sign in?\n"
 
 func TestParse(t *testing.T) {

@@ -18,6 +18,8 @@ The specifications in `.agents/specs/` (indexed in `.agents/specs/README.md`) de
 - Run daemon: `bazel run //apps/service:blitzd`
 - Run all tests: `bazel test --config=race //...`
 - Run single test target / test case: `bazel test //pkg/engine/...` or `bazel test //pkg/engine:engine_test --test_filter=TestSpecific`
+- Validate agent execution trees & skills (hermetic): `bazel test --config=race //pkg/engine/treeeval:treeeval_test`
+- Validate agent execution trees & skills (live canary, defaults to `gemini/gemini-3.8-flash` or `BLITZ_EVAL_MODEL`): `bazel test //pkg/engine/treeeval:treeeval_test --test_filter=TestLive --test_env=BLITZ_EVAL_LIVE=1 --test_env=HOME --test_env=GEMINI_API_KEY --nocache_test_results`
 - Format code: `tools/check_format.sh`
 - Tidy build and Go modules: `bazel run //tools:tidy`
 - Check dependencies: `bazel run //tools:check_deps`

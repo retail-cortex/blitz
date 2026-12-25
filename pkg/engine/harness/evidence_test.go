@@ -37,7 +37,7 @@ func find(ev Evidence, kind Kind, subject string) *Item {
 }
 
 func TestBuildEachSource(t *testing.T) {
-	sessions := map[string]Session{"s": {Title: "Deploy the site", Agent: "blitz"}, "job": {Title: "⏰ nightly", Origin: "worker", Agent: "blitz"}}
+	sessions := map[string]Session{"s": {Title: "Deploy the site", Agent: "conductor"}, "job": {Title: "⏰ nightly", Origin: "worker", Agent: "conductor"}}
 	tests := []struct {
 		name    string
 		audit   []audit.Entry
@@ -82,33 +82,33 @@ func TestBuildEachSource(t *testing.T) {
 		},
 		{
 			name:  "a Frontier diff verification finding",
-			audit: []audit.Entry{prompt(0, "s", "x"), {Time: at(1), Session: "s", Kind: audit.KindReview, Tool: "verify_diff", Agent: "coder", Decision: "issues", Detail: "data race on map"}},
-			kind:  Review, subject: "coder", target: "verify_diff", excerpt: "data race on map",
+			audit: []audit.Entry{prompt(0, "s", "x"), {Time: at(1), Session: "s", Kind: audit.KindReview, Tool: "verify_diff", Agent: "architect", Decision: "issues", Detail: "data race on map"}},
+			kind:  Review, subject: "architect", target: "verify_diff", excerpt: "data race on map",
 		},
 		{
 			name:  "a steer, about the session's agent",
 			audit: []audit.Entry{prompt(0, "s", "x"), {Time: at(1), Session: "s", Kind: audit.KindPrompt, Decision: audit.DecisionSteer, Detail: "use pnpm, not npm"}},
-			kind:  Steered, subject: "blitz", excerpt: "use pnpm, not npm",
+			kind:  Steered, subject: "conductor", excerpt: "use pnpm, not npm",
 		},
 		{
 			name:  "a correction of the last answer",
 			audit: []audit.Entry{prompt(0, "s", "add a test"), prompt(5, "s", "No, that's not what I asked")},
-			kind:  Corrected, subject: "blitz", excerpt: "No, that's not what I asked",
+			kind:  Corrected, subject: "conductor", excerpt: "No, that's not what I asked",
 		},
 		{
 			name:  "an undo, costly at once, with the prompt it undid",
 			audit: []audit.Entry{prompt(0, "s", "refactor it"), {Time: at(3), Session: "s", Kind: audit.KindUndo, Detail: "rewind: files"}},
-			kind:  Undone, subject: "blitz", excerpt: "refactor it", costly: true,
+			kind:  Undone, subject: "conductor", excerpt: "refactor it", costly: true,
 		},
 		{
 			name:  "a stopped turn",
 			audit: []audit.Entry{prompt(0, "s", "explain"), {Time: at(2), Session: "s", Kind: audit.KindTurnEnd, Decision: audit.DecisionStopped}},
-			kind:  Stopped, subject: "blitz", excerpt: "explain",
+			kind:  Stopped, subject: "conductor", excerpt: "explain",
 		},
 		{
 			name:  "a job's turn at its cost limit",
 			audit: []audit.Entry{prompt(0, "job", "nightly report"), {Time: at(9), Session: "job", Kind: audit.KindTurnEnd, Decision: audit.DecisionLimit, Detail: "cost"}},
-			kind:  Limited, subject: "blitz", target: "cost", excerpt: "nightly report", costly: true,
+			kind:  Limited, subject: "conductor", target: "cost", excerpt: "nightly report", costly: true,
 		},
 	}
 	for _, tt := range tests {
@@ -209,22 +209,22 @@ func TestBuildBlamesSkillsAndAgentsInTurnsThatWentWrong(t *testing.T) {
 		prompt(0, "s", "deploy"), call(1, "s", "activate_skill", map[string]any{"skill_name": "deploy"}),
 		{Time: at(2), Session: "s", Kind: audit.KindToolResult, Tool: "run_shell_command", Decision: "exit", Error: "exit code 1", Args: map[string]any{"command": "make push"}},
 		prompt(10, "s", "deploy again"), call(11, "s", "run_skill_script", map[string]any{"skill": "deploy"}),
-		// A turn that invoked qa and was stopped.
-		prompt(20, "s", "review it"), call(21, "s", "invoke_agent", map[string]any{"agent_name": "qa"}),
+		// A turn that invoked sentinel and was stopped.
+		prompt(20, "s", "review it"), call(21, "s", "invoke_agent", map[string]any{"agent_name": "sentinel"}),
 		{Time: at(22), Session: "s", Kind: audit.KindTurnEnd, Decision: audit.DecisionStopped},
 	}
-	ev := Build(Inputs{Since: t0, Audit: log, Sessions: map[string]Session{"s": {Agent: "blitz"}}, Fixes: map[string][]string{"skill/deploy": {"Say which make target pushes"}}})
+	ev := Build(Inputs{Since: t0, Audit: log, Sessions: map[string]Session{"s": {Agent: "conductor"}}, Fixes: map[string][]string{"skill/deploy": {"Say which make target pushes"}}})
 
-	assert.Equal(t, map[string]int{"skill/deploy": 2, "agent/qa": 1}, ev.Used)
+	assert.Equal(t, map[string]int{"skill/deploy": 2, "agent/sentinel": 1}, ev.Used)
 	sk := find(ev, Skill, "deploy")
 	require.NotNil(t, sk)
 	assert.Equal(t, 1, sk.Count, "one of its two turns went wrong")
 	assert.Equal(t, "deploy", sk.Seen[0].Excerpt, "the prompt of the turn")
 	assert.Equal(t, 1, sk.Seen[0].Turn)
 	assert.Equal(t, []string{"Say which make target pushes"}, sk.Fixes, "the health judge's fix")
-	qa := find(ev, Agent, "qa")
-	require.NotNil(t, qa)
-	assert.Equal(t, 3, qa.Seen[0].Turn)
+	sentinel := find(ev, Agent, "sentinel")
+	require.NotNil(t, sentinel)
+	assert.Equal(t, 3, sentinel.Seen[0].Turn)
 }
 
 func TestBuildCaps(t *testing.T) {
@@ -243,13 +243,13 @@ func TestText(t *testing.T) {
 		prompt(0, "s", "deploy"), call(1, "s", "activate_skill", map[string]any{"skill_name": "deploy"}),
 		{Time: at(2), Session: "s", Kind: audit.KindToolResult, Tool: "run_shell_command", Decision: "exit", Error: "exit code 127", Detail: "make: not found", Args: map[string]any{"command": "make push"}},
 		{Time: at(3), Session: "s", Kind: audit.KindToolResult, Tool: "run_shell_command", Decision: "exit", Error: "exit code 127", Detail: "line one\nline two", Args: map[string]any{"command": "make push"}},
-		{Time: at(4), Session: "s", Kind: audit.KindDenial, Tool: "web_fetch", Decision: "deny", Detail: "https://x.example", Agent: "qa"},
+		{Time: at(4), Session: "s", Kind: audit.KindDenial, Tool: "web_fetch", Decision: "deny", Detail: "https://x.example", Agent: "sentinel"},
 	}
 	ev := Build(Inputs{Since: t0, Audit: log, Sessions: map[string]Session{"s": {Title: "Ship it", Origin: "worker"}}, Fixes: map[string][]string{"skill/deploy": {"Name the target"}}})
 	got := ev.Text()
 	for _, want := range []string{
 		"Evidence since 2026-10-20: 3 items, 2 of them patterns.",
-		`"Ship it" [worker run] turn 1 agent qa: denied by the user`,
+		`"Ship it" [worker run] turn 1 agent sentinel: denied by the user`,
 		"- [pattern] tool_failed run_shell_command `make push` ×2 (2026-10-20 – 2026-10-20)",
 		`· 2026-10-20 09:03 "Ship it" [worker run] turn 1: exit code 127: line one ⏎ line two`,
 		"- skill deploy ×1",
@@ -262,14 +262,14 @@ func TestText(t *testing.T) {
 
 func TestAbout(t *testing.T) {
 	log := []audit.Entry{
-		prompt(0, "s", "deploy"), call(1, "s", "activate_skill", map[string]any{"skill_name": "deploy"}), call(2, "s", "invoke_agent", map[string]any{"agent_name": "qa"}),
+		prompt(0, "s", "deploy"), call(1, "s", "activate_skill", map[string]any{"skill_name": "deploy"}), call(2, "s", "invoke_agent", map[string]any{"agent_name": "sentinel"}),
 		{Time: at(3), Session: "s", Kind: audit.KindToolResult, Tool: "run_skill_script", Decision: "exit", Error: "exit code 1", Args: map[string]any{"skill": "deploy"}},
 		{Time: at(4), Session: "s", Kind: audit.KindToolResult, Tool: "read_file", Decision: "error", Args: map[string]any{"path": "x"}},
 		{Time: at(5), Session: "s", Kind: audit.KindRule, Tool: "rule:cite", Decision: "revise"},
 		{Time: at(6), Session: "s", Kind: audit.KindDenial, Tool: "run_shell_command", Decision: "deny", Detail: "rm -rf x"},
 		{Time: at(7), Session: "s", Kind: audit.KindTurnEnd, Decision: audit.DecisionStopped},
 	}
-	ev := Build(Inputs{Since: t0, Audit: log, Sessions: map[string]Session{"s": {Agent: "blitz"}}})
+	ev := Build(Inputs{Since: t0, Audit: log, Sessions: map[string]Session{"s": {Agent: "conductor"}}})
 	kinds := func(e Evidence) []string {
 		var out []string
 		for _, it := range e.Items {
@@ -284,7 +284,7 @@ func TestAbout(t *testing.T) {
 		used  map[string]int
 	}{
 		{"skills", []string{"skill deploy", "tool_failed run_skill_script"}, map[string]int{"skill/deploy": 1}},
-		{"agents", []string{"agent qa", "denied run_shell_command", "stopped blitz"}, map[string]int{"agent/qa": 1}},
+		{"agents", []string{"agent sentinel", "denied run_shell_command", "stopped conductor"}, map[string]int{"agent/sentinel": 1}},
 		{"rules", []string{"denied run_shell_command", "revised cite"}, map[string]int{}},
 	}
 	for _, tt := range tests {
@@ -305,7 +305,7 @@ func TestBuildTracksReadSkillFile(t *testing.T) {
 		prompt(10, "s", "check again"),
 		call(11, "s", "read_skill_file", map[string]any{"skill_name": "go", "path": "references/testing.md"}),
 	}
-	ev := Build(Inputs{Since: t0, Audit: log, Sessions: map[string]Session{"s": {Agent: "coder"}}})
+	ev := Build(Inputs{Since: t0, Audit: log, Sessions: map[string]Session{"s": {Agent: "architect"}}})
 
 	assert.Equal(t, map[string]int{"skill/go": 2}, ev.Used)
 	sk := find(ev, Skill, "go")
@@ -329,7 +329,7 @@ func TestTextWithoutTheAuditLog(t *testing.T) {
 func TestBuildWithoutSessionsReadsEverything(t *testing.T) {
 	ev := Build(Inputs{Since: t0, Audit: []audit.Entry{prompt(0, "s", "x"), {Time: at(1), Session: "s", Kind: audit.KindTurnEnd, Decision: audit.DecisionStopped}}})
 	require.Len(t, ev.Items, 1)
-	assert.Equal(t, "blitz", ev.Items[0].Subject, "an unknown session's agent is the default")
+	assert.Equal(t, "conductor", ev.Items[0].Subject, "an unknown session's agent is the default")
 }
 
 func TestIsCorrection(t *testing.T) {
@@ -464,17 +464,17 @@ func TestTaskEconomicsAggregation(t *testing.T) {
 		Audit: []audit.Entry{
 			{
 				Time: at(1), Session: "s1", Kind: audit.KindTaskOutcome,
-				Agent: "coder", Decision: "ok",
+				Agent: "architect", Decision: "ok",
 				Args: map[string]any{"tier": "mid", "escalated": false, "cost_usd": 0.02, "calls": float64(2), "failures": float64(0), "input_tokens": float64(800), "output_tokens": float64(200)},
 			},
 			{
 				Time: at(2), Session: "s1", Kind: audit.KindTaskOutcome,
-				Agent: "coder", Decision: "error",
+				Agent: "architect", Decision: "error",
 				Args: map[string]any{"tier": "mid", "escalated": true, "cost_usd": 0.06, "calls": int64(6), "failures": int64(3), "input_tokens": int64(2400), "output_tokens": int64(600)},
 			},
 			{
 				Time: at(3), Session: "s1", Kind: audit.KindTaskOutcome,
-				Agent: "web-retriever", Decision: "ok",
+				Agent: "seeker", Decision: "ok",
 				Args: map[string]any{"tier": "lightweight", "escalated": false, "cost_usd": float32(0.005), "calls": int(1), "failures": int(0), "input_tokens": int(400), "output_tokens": int(100)},
 			},
 			{
@@ -485,23 +485,23 @@ func TestTaskEconomicsAggregation(t *testing.T) {
 		},
 	})
 	require.Len(t, ev.TaskEconomics, 3)
-	assert.Equal(t, "blitz", ev.TaskEconomics[0].Agent)
-	assert.Equal(t, "default", ev.TaskEconomics[0].Tier)
+	architect := ev.TaskEconomics[0]
+	assert.Equal(t, "architect", architect.Agent)
+	assert.Equal(t, "mid", architect.Tier)
+	assert.Equal(t, 2, architect.Tasks)
+	assert.InDelta(t, 0.04, architect.AvgCostUSD, 1e-9)
+	assert.InDelta(t, 4.0, architect.AvgCalls, 1e-9)
+	assert.InDelta(t, 2000.0, architect.AvgTokens, 1e-9)
+	assert.Equal(t, 1, architect.Escalated)
+	assert.Equal(t, 1, architect.Failed)
 
-	coder := ev.TaskEconomics[1]
-	assert.Equal(t, "coder", coder.Agent)
-	assert.Equal(t, "mid", coder.Tier)
-	assert.Equal(t, 2, coder.Tasks)
-	assert.InDelta(t, 0.04, coder.AvgCostUSD, 1e-9)
-	assert.InDelta(t, 4.0, coder.AvgCalls, 1e-9)
-	assert.InDelta(t, 2000.0, coder.AvgTokens, 1e-9)
-	assert.Equal(t, 1, coder.Escalated)
-	assert.Equal(t, 1, coder.Failed)
+	assert.Equal(t, "conductor", ev.TaskEconomics[1].Agent)
+	assert.Equal(t, "default", ev.TaskEconomics[1].Tier)
 
 	text := ev.Text()
 	assert.Contains(t, text, "Task Economics:")
-	assert.Contains(t, text, "- coder (mid): 2 tasks, avg $0.0400/task, avg 4.0 calls/task, 50% escalated, 50% failed, avg 2000 tok/task")
-	assert.Contains(t, text, "- web-retriever (lightweight): 1 tasks, avg $0.0050/task, avg 1.0 calls/task, 0% escalated, 0% failed, avg 500 tok/task")
+	assert.Contains(t, text, "- architect (mid): 2 tasks, avg $0.0400/task, avg 4.0 calls/task, 50% escalated, 50% failed, avg 2000 tok/task")
+	assert.Contains(t, text, "- seeker (lightweight): 1 tasks, avg $0.0050/task, avg 1.0 calls/task, 0% escalated, 0% failed, avg 500 tok/task")
 
 	assert.Equal(t, ev.TaskEconomics, ev.About("agents").TaskEconomics)
 	assert.Empty(t, ev.About("skills").TaskEconomics)

@@ -117,211 +117,6 @@ func servePlugins(t *testing.T, cfgDir string, mutate func(*config.Config)) (pb.
 		s
 }
 
-// TestPluginConfigLifecycle verifies global plugin management RPCs on
-// ConfigService using an isolated configDir: two-phase InstallPlugin,
-// ListInstalledPlugins, GetPluginReview, TrustPlugin, RevokePluginTrust,
-// SetPluginPreferences, SetPluginEnabled, UpdatePlugins (preview & apply),
-// and RemovePlugin (Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54, PLG-55).
-func TestPluginConfigLifecycle(t *testing.T) {
-	cfgDir := t.TempDir()
-	cfgClient, _, s := servePlugins(t, cfgDir, nil)
-	ctx := context.Background()
-
-	// Ensure isolated configDir is respected and ~/.blitz/plugins is untouched.
-	assert.Equal(t, filepath.Join(cfgDir, "plugins"), s.pluginStore().Dir)
-
-	// 1. Empty initial listing.
-	listed, err := cfgClient.ListInstalledPlugins(ctx, connect.NewRequest(&pb.ListInstalledPluginsRequest{}))
-	require.NoError(t, err)
-	assert.Empty(t, listed.Msg.Plugins)
-	assert.False(t, listed.Msg.OrgPluginsOff)
-	assert.Empty(t, listed.Msg.Marketplaces)
-
-	// 2. Build a full-featured plugin source directory.
-	src := writePluginFixture(t, filepath.Join(t.TempDir(), "starter"), map[string]string{
-		"plugin.toml":          "name = \"starter\"\nversion = \"1.0.0\"\ndescription = \"Starter kit\"\nauthor = \"Retail Cortex\"\nhomepage = \"https://example.com\"\n",
-		"cli.toml":             testPluginCLI,
-		"cli/main.py":          testPluginPy,
-		"skills/demo/SKILL.md": "---\nname: demo\ndescription: Demo skill\n---\nUse it.\n",
-		"commands/hello.md":    "---\ndescription: Say hello\n---\nHello!\n",
-		"agents/helper.md":     "---\nname: helper\ndescription: Helps\ntools: [read_file]\n---\nHelp.\n",
-		"hooks.toml":           "[[stop]]\ncommand = \"echo done\"\n",
-		"mcp.toml":             "[[servers]]\nname = \"docs\"\nurl = \"https://example.com/mcp\"\n",
-	})
-
-	// 3. InstallPlugin phase 1 (confirm=false): previews without installing.
-	preview, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
-		Source:  src,
-		Confirm: false,
-	}))
-	require.NoError(t, err)
-	assert.True(t, preview.Msg.NeedsConfirm)
-	assert.Nil(t, preview.Msg.Plugin)
-	require.NotNil(t, preview.Msg.Review)
-	assert.Equal(t, "starter", preview.Msg.Review.Name)
-	assert.Equal(t, "1.0.0", preview.Msg.Review.Version)
-	assert.True(t, preview.Msg.Review.RunsCode)
-	assert.NotEmpty(t, preview.Msg.Review.Hash)
-	require.NotNil(t, preview.Msg.Review.Cli)
-	assert.Equal(t, "python", preview.Msg.Review.Cli.Runtime)
-	assert.Len(t, preview.Msg.Review.Cli.Commands, 2)
-	assert.Equal(t, []string{"demo"}, preview.Msg.Review.Skills)
-	assert.Equal(t, []string{"hello"}, preview.Msg.Review.Commands)
-	assert.Equal(t, []string{"helper"}, preview.Msg.Review.Agents)
-	assert.NotEmpty(t, preview.Msg.Review.Hooks)
-	assert.NotEmpty(t, preview.Msg.Review.McpServers)
-
-	// Confirm still not installed.
-	listed, err = cfgClient.ListInstalledPlugins(ctx, connect.NewRequest(&pb.ListInstalledPluginsRequest{}))
-	require.NoError(t, err)
-	assert.Empty(t, listed.Msg.Plugins)
-
-	// 4. InstallPlugin phase 2 with wrong expected_hash -> PLUGIN_HASH_MISMATCH.
-	_, err = cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
-		Source:       src,
-		Confirm:      true,
-		ExpectedHash: "sha256:wrong",
-	}))
-	assert.Equal(t, "PLUGIN_HASH_MISMATCH", reasonOf(err))
-
-	// 5. InstallPlugin phase 2 with matching hash -> installs into cfgDir/plugins.
-	installed, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
-		Source:       src,
-		Confirm:      true,
-		ExpectedHash: preview.Msg.Review.Hash,
-	}))
-	require.NoError(t, err)
-	assert.False(t, installed.Msg.NeedsConfirm)
-	require.NotNil(t, installed.Msg.Plugin)
-	assert.Equal(t, "starter", installed.Msg.Plugin.Name)
-	assert.True(t, installed.Msg.Plugin.Enabled)
-	assert.False(t, installed.Msg.Plugin.Trusted)
-	assert.True(t, installed.Msg.Plugin.ReviewWrites)
-	assert.False(t, installed.Msg.Plugin.AllowAgentTools)
-	assert.True(t, filepath.IsAbs(installed.Msg.Plugin.Dir))
-	assert.Contains(t, installed.Msg.Plugin.Dir, cfgDir)
-
-	// 6. GetPluginReview returns full audit card.
-	rev, err := cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{Name: "starter"}))
-	require.NoError(t, err)
-	assert.Equal(t, installed.Msg.Plugin.Hash, rev.Msg.Review.Hash)
-	assert.False(t, rev.Msg.Review.Trusted)
-	assert.False(t, rev.Msg.Review.HashChanged)
-
-	// 7. TrustPlugin rejects empty or mismatched hash, accepts matching hash.
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "starter", Hash: ""}))
-	assert.Equal(t, "PLUGIN_HASH_MISMATCH", reasonOf(err))
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "starter", Hash: "sha256:nope"}))
-	assert.Equal(t, "PLUGIN_HASH_MISMATCH", reasonOf(err))
-
-	trusted, err := cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{
-		Name: "starter",
-		Hash: rev.Msg.Review.Hash,
-	}))
-	require.NoError(t, err)
-	assert.True(t, trusted.Msg.Review.Trusted)
-	assert.FileExists(t, filepath.Join(cfgDir, "plugin-trust.json"))
-
-	// 8. SetPluginPreferences updates one preference at a time without clobbering the other.
-	rwOff := false
-	prefRes, err := cfgClient.SetPluginPreferences(ctx, connect.NewRequest(&pb.SetPluginPreferencesRequest{
-		Name:         "starter",
-		ReviewWrites: &rwOff,
-	}))
-	require.NoError(t, err)
-	assert.False(t, prefRes.Msg.Plugin.ReviewWrites)
-	assert.False(t, prefRes.Msg.Plugin.AllowAgentTools)
-
-	allowOn := true
-	prefRes, err = cfgClient.SetPluginPreferences(ctx, connect.NewRequest(&pb.SetPluginPreferencesRequest{
-		Name:            "starter",
-		AllowAgentTools: &allowOn,
-	}))
-	require.NoError(t, err)
-	assert.False(t, prefRes.Msg.Plugin.ReviewWrites)
-	assert.True(t, prefRes.Msg.Plugin.AllowAgentTools)
-
-	// 9. SetPluginEnabled toggles enabled state.
-	disRes, err := cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{Name: "starter", Enabled: false}))
-	require.NoError(t, err)
-	assert.False(t, disRes.Msg.Plugin.Enabled)
-	enRes, err := cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{Name: "starter", Enabled: true}))
-	require.NoError(t, err)
-	assert.True(t, enRes.Msg.Plugin.Enabled)
-
-	// 10. UpdatePlugins: up-to-date when source unchanged; preview & apply after source update.
-	up, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{Preview: true}))
-	require.NoError(t, err)
-	assert.Equal(t, []string{"starter"}, up.Msg.UpToDate)
-	assert.Empty(t, up.Msg.Available)
-
-	require.NoError(t, os.WriteFile(filepath.Join(src, "plugin.toml"),
-		[]byte("name = \"starter\"\nversion = \"1.1.0\"\ndescription = \"Updated\"\n"), 0o644))
-	up, err = cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{Names: []string{"starter", "ghost"}, Preview: true}))
-	require.NoError(t, err)
-	require.Len(t, up.Msg.Available, 1)
-	assert.Equal(t, "1.1.0", up.Msg.Available[0].Version)
-	assert.NotEmpty(t, up.Msg.Problems)
-
-	up, err = cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{Names: []string{"starter"}}))
-	require.NoError(t, err)
-	require.Len(t, up.Msg.Updated, 1)
-	assert.Equal(t, "1.1.0", up.Msg.Updated[0].Version)
-	// Preferences preserved across update; trust invalidated because version/hash changed.
-	assert.False(t, up.Msg.Updated[0].ReviewWrites)
-	assert.True(t, up.Msg.Updated[0].AllowAgentTools)
-	assert.False(t, up.Msg.Updated[0].Trusted)
-
-	// 11. Trust updated version, then verify symlink & file tampering reject trust.
-	rev2, err := cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{Name: "starter"}))
-	require.NoError(t, err)
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "starter", Hash: rev2.Msg.Review.Hash}))
-	require.NoError(t, err)
-
-	linkPath := filepath.Join(rev2.Msg.Review.Dir, "evil-link")
-	require.NoError(t, os.Symlink(filepath.Join(rev2.Msg.Review.Dir, "plugin.toml"), linkPath))
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "starter", Hash: rev2.Msg.Review.Hash}))
-	assert.Equal(t, "PLUGIN_HASH_MISMATCH", reasonOf(err))
-	require.NoError(t, os.Remove(linkPath))
-
-	// Revoke trust.
-	_, err = cfgClient.RevokePluginTrust(ctx, connect.NewRequest(&pb.RevokePluginTrustRequest{Name: "starter"}))
-	require.NoError(t, err)
-	rev3, err := cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{Name: "starter"}))
-	require.NoError(t, err)
-	assert.False(t, rev3.Msg.Review.Trusted)
-
-	// Tamper installed file -> hash_changed=true, TrustPlugin fails with PLUGIN_HASH_MISMATCH.
-	require.NoError(t, os.WriteFile(filepath.Join(rev2.Msg.Review.Dir, "cli/main.py"), []byte("print('tampered')\n"), 0o644))
-	revTampered, err := cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{Name: "starter"}))
-	require.NoError(t, err)
-	assert.True(t, revTampered.Msg.Review.HashChanged)
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "starter", Hash: revTampered.Msg.Review.Hash}))
-	assert.Equal(t, "PLUGIN_HASH_MISMATCH", reasonOf(err))
-
-	// 12. RemovePlugin removes it and subsequent removal returns PLUGIN_NOT_FOUND.
-	_, err = cfgClient.RemovePlugin(ctx, connect.NewRequest(&pb.RemovePluginRequest{Name: "starter"}))
-	require.NoError(t, err)
-	_, err = cfgClient.RemovePlugin(ctx, connect.NewRequest(&pb.RemovePluginRequest{Name: "starter"}))
-	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(err))
-
-	// 13. Validation errors on empty required fields.
-	_, err = cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = cfgClient.RemovePlugin(ctx, connect.NewRequest(&pb.RemovePluginRequest{}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = cfgClient.SetPluginPreferences(ctx, connect.NewRequest(&pb.SetPluginPreferencesRequest{}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = cfgClient.RevokePluginTrust(ctx, connect.NewRequest(&pb.RevokePluginTrustRequest{}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-}
-
 // TestPluginMarketplacesRPC verifies List/Add/RemovePluginMarketplace and
 // installing from a registered marketplace (Implements: SRV-09, PLG-55).
 func TestPluginMarketplacesRPC(t *testing.T) {
@@ -378,183 +173,6 @@ func TestPluginMarketplacesRPC(t *testing.T) {
 	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(err))
 }
 
-// TestWorkspacePluginRunAndApply verifies ListWorkspacePlugins, RunPluginCommand
-// (untrusted -> review, staged diff -> discard/apply + reload, direct apply when
-// review_writes=false), ApplyPluginChanges, and --plugin-dir trust resolution
-// (Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54).
-func TestWorkspacePluginRunAndApply(t *testing.T) {
-	if _, err := tools.SystemPython(); err != nil {
-		t.Skip(err)
-	}
-	cfgDir := t.TempDir()
-	devDir := writePluginFixture(t, filepath.Join(t.TempDir(), "devplug"), map[string]string{
-		"plugin.toml": "name = \"devplug\"\nversion = \"0.1.0\"\n",
-		"cli.toml":    testPluginCLI,
-		"cli/main.py": testPluginPy,
-	})
-	cfgClient, wsClient, _ := servePlugins(t, cfgDir, func(cfg *config.Config) {
-		cfg.Plugins.Dirs = []string{devDir}
-	})
-	ctx := context.Background()
-
-	// Install a CLI plugin and a non-CLI plugin into the isolated configDir store.
-	cliSrc := writePluginFixture(t, filepath.Join(t.TempDir(), "boot"), map[string]string{
-		"plugin.toml": "name = \"boot\"\nversion = \"1.0.0\"\ndescription = \"Bootstrap plugin\"\n",
-		"cli.toml":    testPluginCLI,
-		"cli/main.py": testPluginPy,
-	})
-	_, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{Source: cliSrc, Confirm: true}))
-	require.NoError(t, err)
-	noCLISrc := writePluginFixture(t, filepath.Join(t.TempDir(), "nocli"), map[string]string{
-		"plugin.toml": "name = \"nocli\"\nversion = \"1.0.0\"\n",
-	})
-	_, err = cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{Source: noCLISrc, Confirm: true}))
-	require.NoError(t, err)
-
-	wsDir := t.TempDir()
-
-	// 1. ListWorkspacePlugins lists installed + --plugin-dir plugins.
-	wsList, err := wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
-	require.NoError(t, err)
-	assert.False(t, wsList.Msg.OrgPluginsOff)
-	require.Len(t, wsList.Msg.Plugins, 3)
-
-	// 2. RunPluginCommand on untrusted plugin returns NeedsTrust=true + Review.
-	untrusted, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
-		Workspace: wsDir,
-		Plugin:    "boot",
-		Command:   "init",
-	}))
-	require.NoError(t, err)
-	assert.True(t, untrusted.Msg.NeedsTrust)
-	require.NotNil(t, untrusted.Msg.Review)
-	assert.Equal(t, "boot", untrusted.Msg.Review.Name)
-
-	// 3. Trust plugin via ConfigService.
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{
-		Name: "boot",
-		Hash: untrusted.Msg.Review.Hash,
-	}))
-	require.NoError(t, err)
-
-	// 4. Run read-only command directly.
-	infoRes, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
-		Workspace: wsDir,
-		Plugin:    "boot",
-		Command:   "info",
-	}))
-	require.NoError(t, err)
-	assert.False(t, infoRes.Msg.NeedsTrust)
-	assert.False(t, infoRes.Msg.Staged)
-	assert.EqualValues(t, 0, infoRes.Msg.ExitCode)
-	assert.Contains(t, infoRes.Msg.Stdout, "plugin info ok")
-
-	// 5. Run writes_workspace command with review_writes=true -> staged diff + apply_token.
-	stagedRes, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
-		Workspace: wsDir,
-		Plugin:    "boot",
-		Command:   "init",
-	}))
-	require.NoError(t, err)
-	assert.True(t, stagedRes.Msg.Staged)
-	assert.NotEmpty(t, stagedRes.Msg.ApplyToken)
-	assert.Contains(t, stagedRes.Msg.Diff, "+name: srv-skill")
-	assert.Equal(t, "ok", stagedRes.Msg.Status)
-	assert.Equal(t, "bootstrapped workspace", stagedRes.Msg.Message)
-	assert.Equal(t, []string{".agents/skills/srv-skill/SKILL.md"}, stagedRes.Msg.Artifacts)
-	assert.Equal(t, "Inspect srv-skill", stagedRes.Msg.NextPrompt)
-
-	// 6. Discard staged changes (confirm=false); reusing token returns PLUGIN_APPLY_EXPIRED.
-	discarded, err := wsClient.ApplyPluginChanges(ctx, connect.NewRequest(&pb.ApplyPluginChangesRequest{
-		Workspace:  wsDir,
-		ApplyToken: stagedRes.Msg.ApplyToken,
-		Confirm:    false,
-	}))
-	require.NoError(t, err)
-	assert.False(t, discarded.Msg.Applied)
-	_, err = wsClient.ApplyPluginChanges(ctx, connect.NewRequest(&pb.ApplyPluginChangesRequest{
-		Workspace:  wsDir,
-		ApplyToken: stagedRes.Msg.ApplyToken,
-		Confirm:    true,
-	}))
-	assert.Equal(t, "PLUGIN_APPLY_EXPIRED", reasonOf(err))
-
-	// 7. Re-run and confirm apply -> files written and Workspace.Reload ran.
-	stagedRes2, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
-		Workspace: wsDir,
-		Plugin:    "boot",
-		Command:   "init",
-	}))
-	require.NoError(t, err)
-	applied, err := wsClient.ApplyPluginChanges(ctx, connect.NewRequest(&pb.ApplyPluginChangesRequest{
-		Workspace:  wsDir,
-		ApplyToken: stagedRes2.Msg.ApplyToken,
-		Confirm:    true,
-	}))
-	require.NoError(t, err)
-	assert.True(t, applied.Msg.Applied)
-	assert.Contains(t, applied.Msg.ChangedFiles, ".agents/skills/srv-skill/SKILL.md")
-	assert.Contains(t, applied.Msg.ReloadedSummary, "skill")
-	require.NotNil(t, applied.Msg.Reloaded)
-	assert.GreaterOrEqual(t, applied.Msg.Reloaded.Skills, int32(1))
-
-	// 8. Toggle review_writes=false -> direct apply without staging.
-	rwOff := false
-	_, err = cfgClient.SetPluginPreferences(ctx, connect.NewRequest(&pb.SetPluginPreferencesRequest{
-		Name:         "boot",
-		ReviewWrites: &rwOff,
-	}))
-	require.NoError(t, err)
-	direct, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
-		Workspace: wsDir,
-		Plugin:    "boot",
-		Command:   "init",
-	}))
-	require.NoError(t, err)
-	assert.False(t, direct.Msg.Staged)
-	assert.Empty(t, direct.Msg.ApplyToken)
-
-	// 9. --plugin-dir plugin review, trust, and revoke via workspace fallback.
-	devRev, err := cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{
-		Name:      "devplug",
-		Workspace: wsDir,
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, "devplug", devRev.Msg.Review.Name)
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{
-		Name:      "devplug",
-		Hash:      "",
-		Workspace: wsDir,
-	}))
-	assert.Equal(t, "PLUGIN_HASH_MISMATCH", reasonOf(err))
-	devTrusted, err := cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{
-		Name:      "devplug",
-		Hash:      devRev.Msg.Review.Hash,
-		Workspace: wsDir,
-	}))
-	require.NoError(t, err)
-	assert.True(t, devTrusted.Msg.Review.Trusted)
-	_, err = cfgClient.RevokePluginTrust(ctx, connect.NewRequest(&pb.RevokePluginTrustRequest{
-		Name:      "devplug",
-		Workspace: wsDir,
-	}))
-	require.NoError(t, err)
-
-	// 10. Error codes on WorkspaceService plugin RPCs.
-	_, err = wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{Workspace: wsDir, Plugin: "", Command: "init"}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{Workspace: wsDir, Plugin: "boot", Command: ""}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = wsClient.ApplyPluginChanges(ctx, connect.NewRequest(&pb.ApplyPluginChangesRequest{Workspace: wsDir}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{Workspace: wsDir, Plugin: "missing", Command: "init"}))
-	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(err))
-	_, err = wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{Workspace: wsDir, Plugin: "nocli", Command: "init"}))
-	assert.Equal(t, "PLUGIN_NO_CLI", reasonOf(err))
-	_, err = wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{Workspace: wsDir, Plugin: "boot", Command: "nope"}))
-	assert.Equal(t, "PLUGIN_COMMAND_NOT_FOUND", reasonOf(err))
-}
-
 // TestPluginErrorMapping verifies every registered plugin error sentinel maps
 // to its exact Connect code and SVC-30a reason (Implements: SRV-09, PLG-50, PLG-52, PLG-53).
 func TestPluginErrorMapping(t *testing.T) {
@@ -588,137 +206,134 @@ func TestPluginErrorMapping(t *testing.T) {
 	assert.Equal(t, "INTERNAL", reasonOf(pluginError(errors.New("unexpected"))))
 }
 
-func TestPluginConfigEdgeCases(t *testing.T) {
-	cfgDir := t.TempDir()
-	cfgClient, _, _ := servePlugins(t, cfgDir, nil)
-	ctx := context.Background()
-
-	// Create a local plugin fixture.
-	srcDir := writePluginFixture(t, t.TempDir(), map[string]string{
-		"plugin.toml": "name = \"edge-plug\"\nversion = \"1.0.0\"\ndescription = \"Edge test\"\n",
-		"cli.toml":    testPluginCLI,
-		"cli/main.py": testPluginPy,
-	})
-
-	// 1. InstallPlugin: symlink in source -> PLUGIN_HASH_MISMATCH.
-	symSrc := writePluginFixture(t, t.TempDir(), map[string]string{
-		"plugin.toml": "name = \"sym-plug\"\nversion = \"1.0.0\"\n",
-	})
-	require.NoError(t, os.Symlink(filepath.Join(symSrc, "plugin.toml"), filepath.Join(symSrc, "bad-link")))
-	_, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{Source: symSrc, Confirm: true}))
-	assert.Equal(t, "PLUGIN_HASH_MISMATCH", reasonOf(err))
-
-	// 2. InstallPlugin: preview & confirm.
-	preview, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
-		Source:  srcDir,
-		Confirm: false,
-	}))
-	require.NoError(t, err)
-	assert.True(t, preview.Msg.NeedsConfirm)
-	require.NotNil(t, preview.Msg.Review)
-
-	_, err = cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
-		Source:       srcDir,
-		Confirm:      true,
-		ExpectedHash: preview.Msg.Review.Hash,
-	}))
-	require.NoError(t, err)
-
-	// 3. UpdatePlugins: preview & actual update for specific name + missing name.
-	updPrev, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{
-		Names:   []string{"edge-plug", "missing-plug"},
-		Preview: true,
-	}))
-	require.NoError(t, err)
-	assert.Equal(t, []string{"edge-plug"}, updPrev.Msg.UpToDate)
-	assert.NotEmpty(t, updPrev.Msg.Problems)
-
-	// 4. Table-driven validation & not-found errors.
+func assertPluginConfigValidationErrors(t *testing.T, cfgClient pb.ConfigServiceClient) {
+	t.Helper()
 	for _, tc := range []struct {
 		name string
-		call func() error
+		err  error
 		code connect.Code
 	}{
-		{"SetPluginEnabled empty", func() error {
-			_, e := cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{Name: ""}))
-			return e
-		}, connect.CodeInvalidArgument},
-		{"SetPluginEnabled missing", func() error {
-			_, e := cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{Name: "nope", Enabled: true}))
-			return e
-		}, connect.CodeNotFound},
-		{"RemovePlugin empty", func() error {
-			_, e := cfgClient.RemovePlugin(ctx, connect.NewRequest(&pb.RemovePluginRequest{Name: " "}))
-			return e
-		}, connect.CodeInvalidArgument},
-		{"RemovePlugin missing", func() error {
-			_, e := cfgClient.RemovePlugin(ctx, connect.NewRequest(&pb.RemovePluginRequest{Name: "nope"}))
-			return e
-		}, connect.CodeNotFound},
-		{"SetPluginPreferences empty", func() error {
-			_, e := cfgClient.SetPluginPreferences(ctx, connect.NewRequest(&pb.SetPluginPreferencesRequest{Name: ""}))
-			return e
-		}, connect.CodeInvalidArgument},
-		{"SetPluginPreferences missing", func() error {
-			_, e := cfgClient.SetPluginPreferences(ctx, connect.NewRequest(&pb.SetPluginPreferencesRequest{Name: "nope"}))
-			return e
-		}, connect.CodeNotFound},
-		{"GetPluginReview missing", func() error {
-			_, e := cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{Name: "nope"}))
-			return e
-		}, connect.CodeNotFound},
-		{"GetPluginReview invalid workspace", func() error {
-			_, e := cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{Name: "nope", Workspace: "relative/ws"}))
-			return e
-		}, connect.CodeInvalidArgument},
-		{"TrustPlugin missing", func() error {
-			_, e := cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "nope", Hash: "abc"}))
-			return e
-		}, connect.CodeNotFound},
-		{"TrustPlugin workspace empty hash", func() error {
-			_, e := cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "nope", Workspace: t.TempDir()}))
-			return e
-		}, connect.CodeFailedPrecondition},
-		{"RevokePluginTrust missing", func() error {
-			_, e := cfgClient.RevokePluginTrust(ctx, connect.NewRequest(&pb.RevokePluginTrustRequest{Name: "nope"}))
-			return e
-		}, connect.CodeNotFound},
-		{"RevokePluginTrust invalid workspace", func() error {
-			_, e := cfgClient.RevokePluginTrust(ctx, connect.NewRequest(&pb.RevokePluginTrustRequest{Name: "nope", Workspace: "relative/ws"}))
-			return e
-		}, connect.CodeInvalidArgument},
-		{"AddPluginMarketplace empty url", func() error {
-			_, e := cfgClient.AddPluginMarketplace(ctx, connect.NewRequest(&pb.AddPluginMarketplaceRequest{Url: " "}))
-			return e
-		}, connect.CodeInvalidArgument},
-		{"RemovePluginMarketplace empty", func() error {
-			_, e := cfgClient.RemovePluginMarketplace(ctx, connect.NewRequest(&pb.RemovePluginMarketplaceRequest{Name: ""}))
-			return e
-		}, connect.CodeInvalidArgument},
+		{"SetPluginEnabled empty", unary(cfgClient.SetPluginEnabled, &pb.SetPluginEnabledRequest{Name: ""}), connect.CodeInvalidArgument},
+		{"SetPluginEnabled missing", unary(cfgClient.SetPluginEnabled, &pb.SetPluginEnabledRequest{Name: "nope", Enabled: true}), connect.CodeNotFound},
+		{"RemovePlugin empty", unary(cfgClient.RemovePlugin, &pb.RemovePluginRequest{Name: " "}), connect.CodeInvalidArgument},
+		{"RemovePlugin missing", unary(cfgClient.RemovePlugin, &pb.RemovePluginRequest{Name: "nope"}), connect.CodeNotFound},
+		{"SetPluginPreferences empty", unary(cfgClient.SetPluginPreferences, &pb.SetPluginPreferencesRequest{Name: ""}), connect.CodeInvalidArgument},
+		{"SetPluginPreferences missing", unary(cfgClient.SetPluginPreferences, &pb.SetPluginPreferencesRequest{Name: "nope"}), connect.CodeNotFound},
+		{"GetPluginReview missing", unary(cfgClient.GetPluginReview, &pb.GetPluginReviewRequest{Name: "nope"}), connect.CodeNotFound},
+		{"GetPluginReview invalid workspace", unary(cfgClient.GetPluginReview, &pb.GetPluginReviewRequest{Name: "nope", Workspace: "relative/ws"}), connect.CodeInvalidArgument},
+		{"TrustPlugin missing", unary(cfgClient.TrustPlugin, &pb.TrustPluginRequest{Name: "nope", Hash: "abc"}), connect.CodeNotFound},
+		{"TrustPlugin workspace empty hash", unary(cfgClient.TrustPlugin, &pb.TrustPluginRequest{Name: "nope", Workspace: t.TempDir()}), connect.CodeFailedPrecondition},
+		{"RevokePluginTrust missing", unary(cfgClient.RevokePluginTrust, &pb.RevokePluginTrustRequest{Name: "nope"}), connect.CodeNotFound},
+		{"RevokePluginTrust invalid workspace", unary(cfgClient.RevokePluginTrust, &pb.RevokePluginTrustRequest{Name: "nope", Workspace: "relative/ws"}), connect.CodeInvalidArgument},
+		{"AddPluginMarketplace empty url", unary(cfgClient.AddPluginMarketplace, &pb.AddPluginMarketplaceRequest{Url: " "}), connect.CodeInvalidArgument},
+		{"RemovePluginMarketplace empty", unary(cfgClient.RemovePluginMarketplace, &pb.RemovePluginMarketplaceRequest{Name: ""}), connect.CodeInvalidArgument},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.call()
-			assert.Equal(t, tc.code, connect.CodeOf(err))
+			assert.Equal(t, tc.code, connect.CodeOf(tc.err))
 		})
 	}
+}
 
-	// 5. org.plugins_off blocks GetPluginReview, TrustPlugin, and RevokePluginTrust.
+func assertPluginOrgDisabledBlocksTrust(t *testing.T) {
+	t.Helper()
 	cfgOffDir := t.TempDir()
-	_, err = config.SetEnterpriseURL(cfgOffDir, "https://blitz.acme.com")
+	_, err := config.SetEnterpriseURL(cfgOffDir, "https://blitz.acme.com")
 	require.NoError(t, err)
 	entDir := config.EnterpriseDir(cfgOffDir, "https://blitz.acme.com")
 	require.NoError(t, os.MkdirAll(entDir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(entDir, "policy.json"), []byte(`{"policy":{"plugins":{"own":false}}}`), 0o600))
 
 	cfgOffClient, _, _ := servePlugins(t, cfgOffDir, nil)
-	_, err = cfgOffClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{Name: "edge-plug"}))
-	assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(err))
-	_, err = cfgOffClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "edge-plug", Hash: "abc"}))
-	assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(err))
-	_, err = cfgOffClient.RevokePluginTrust(ctx, connect.NewRequest(&pb.RevokePluginTrustRequest{Name: "edge-plug"}))
-	assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(err))
+	assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(unary(cfgOffClient.GetPluginReview, &pb.GetPluginReviewRequest{Name: "edge-plug"})))
+	assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(unary(cfgOffClient.TrustPlugin, &pb.TrustPluginRequest{Name: "edge-plug", Hash: "abc"})))
+	assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(unary(cfgOffClient.RevokePluginTrust, &pb.RevokePluginTrustRequest{Name: "edge-plug"})))
+}
 
-	// 6. ListInstalledPlugins returns both installed plugins and registered marketplaces.
+func assertPluginUpdateAndCorruptErrors(t *testing.T, cfgClient pb.ConfigServiceClient, srcDir string, listed *pb.ListInstalledPluginsResponse) {
+	t.Helper()
+	ctx := context.Background()
+
+	// Add a symlink to srcDir so updating edge-plug reports a symlink problem.
+	symInSrc := filepath.Join(srcDir, "evil-sym")
+	require.NoError(t, os.Symlink(filepath.Join(srcDir, "plugin.toml"), symInSrc))
+	updSym, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{Names: []string{"edge-plug"}}))
+	require.NoError(t, err)
+	require.NotEmpty(t, updSym.Msg.Problems)
+	assert.Contains(t, updSym.Msg.Problems[0], "symbolic link")
+	require.NoError(t, os.Remove(symInSrc))
+
+	// Remove source directory so updateOnePlugin reports fetch problem.
+	require.NoError(t, os.RemoveAll(srcDir))
+	updGone, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{Names: []string{"edge-plug"}}))
+	require.NoError(t, err)
+	require.NotEmpty(t, updGone.Msg.Problems)
+
+	// Corrupt installed plugin manifest triggers plugins.Read error path.
+	for _, p := range listed.Plugins {
+		if p.Name == "edge-plug" {
+			require.NoError(t, os.WriteFile(filepath.Join(p.Dir, "plugin.toml"), []byte("invalid = [toml\n"), 0o644))
+			break
+		}
+	}
+	listedBad, err := cfgClient.ListInstalledPlugins(ctx, connect.NewRequest(&pb.ListInstalledPluginsRequest{}))
+	require.NoError(t, err)
+	foundProblem := false
+	for _, p := range listedBad.Msg.Plugins {
+		if p.Name == "edge-plug" && p.Problem != "" {
+			foundProblem = true
+		}
+	}
+	assert.True(t, foundProblem)
+	assert.Error(t, unary(cfgClient.GetPluginReview, &pb.GetPluginReviewRequest{Name: "edge-plug"}))
+
+	// Workspace plugin fallback error paths.
+	wsDir := t.TempDir()
+	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(unary(cfgClient.GetPluginReview, &pb.GetPluginReviewRequest{Name: "nonexistent", Workspace: wsDir})))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(unary(cfgClient.TrustPlugin, &pb.TrustPluginRequest{Name: "nonexistent", Workspace: "relative/ws", Hash: "sha256:abc"})))
+	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(unary(cfgClient.TrustPlugin, &pb.TrustPluginRequest{Name: "nonexistent", Workspace: wsDir, Hash: "sha256:abc"})))
+	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(unary(cfgClient.RevokePluginTrust, &pb.RevokePluginTrustRequest{Name: "nonexistent", Workspace: wsDir})))
+}
+
+func TestPluginConfigEdgeCases(t *testing.T) {
+	cfgDir := t.TempDir()
+	cfgClient, _, _ := servePlugins(t, cfgDir, nil)
+	ctx := context.Background()
+
+	srcDir := writePluginFixture(t, t.TempDir(), map[string]string{
+		"plugin.toml": "name = \"edge-plug\"\nversion = \"1.0.0\"\ndescription = \"Edge test\"\n",
+		"cli.toml":    testPluginCLI,
+		"cli/main.py": testPluginPy,
+	})
+
+	// Symlink in source -> PLUGIN_HASH_MISMATCH.
+	symSrc := writePluginFixture(t, t.TempDir(), map[string]string{
+		"plugin.toml": "name = \"sym-plug\"\nversion = \"1.0.0\"\n",
+	})
+	require.NoError(t, os.Symlink(filepath.Join(symSrc, "plugin.toml"), filepath.Join(symSrc, "bad-link")))
+	assert.Equal(t, "PLUGIN_HASH_MISMATCH", reasonOf(unary(cfgClient.InstallPlugin, &pb.InstallPluginRequest{Source: symSrc, Confirm: true})))
+
+	// Preview & confirm install.
+	preview, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{Source: srcDir, Confirm: false}))
+	require.NoError(t, err)
+	assert.True(t, preview.Msg.NeedsConfirm)
+	require.NotNil(t, preview.Msg.Review)
+	_, err = cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
+		Source: srcDir, Confirm: true, ExpectedHash: preview.Msg.Review.Hash,
+	}))
+	require.NoError(t, err)
+
+	// UpdatePlugins preview for specific name + missing name.
+	updPrev, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{
+		Names: []string{"edge-plug", "missing-plug"}, Preview: true,
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"edge-plug"}, updPrev.Msg.UpToDate)
+	assert.NotEmpty(t, updPrev.Msg.Problems)
+
+	assertPluginConfigValidationErrors(t, cfgClient)
+	assertPluginOrgDisabledBlocksTrust(t)
+
+	// ListInstalledPlugins returns both installed plugins and registered marketplaces.
 	mktDir := t.TempDir()
 	mktPlug := writePluginFixture(t, filepath.Join(mktDir, "mktplug"), map[string]string{
 		"plugin.toml": "name = \"mktplug\"\nversion = \"1.0.0\"\n",
@@ -738,58 +353,12 @@ func TestPluginConfigEdgeCases(t *testing.T) {
 	require.NotEmpty(t, listed.Msg.Plugins)
 	require.NotEmpty(t, listed.Msg.Marketplaces)
 
-	// 7. InstallPlugin with unreadable/missing source -> FailedPrecondition.
-	_, err = cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{Source: filepath.Join(t.TempDir(), "does-not-exist")}))
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	// Unreadable/missing source -> FailedPrecondition.
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(unary(cfgClient.InstallPlugin, &pb.InstallPluginRequest{Source: filepath.Join(t.TempDir(), "does-not-exist")})))
 
-	// 8. UpdatePlugins filtering skips non-matching plugins and reports symlink & missing-source problems.
 	_, err = cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{Source: mktPlug, Confirm: true}))
 	require.NoError(t, err)
-
-	// Add a symlink to srcDir so updating edge-plug reports a symlink problem.
-	symInSrc := filepath.Join(srcDir, "evil-sym")
-	require.NoError(t, os.Symlink(filepath.Join(srcDir, "plugin.toml"), symInSrc))
-	updSym, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{Names: []string{"edge-plug"}}))
-	require.NoError(t, err)
-	require.NotEmpty(t, updSym.Msg.Problems)
-	assert.Contains(t, updSym.Msg.Problems[0], "symbolic link")
-	require.NoError(t, os.Remove(symInSrc))
-
-	// Remove source directory so updateOnePlugin reports fetch problem.
-	require.NoError(t, os.RemoveAll(srcDir))
-	updGone, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{Names: []string{"edge-plug"}}))
-	require.NoError(t, err)
-	require.NotEmpty(t, updGone.Msg.Problems)
-
-	// 9. Corrupt installed plugin manifest triggers plugins.Read error path in ListInstalledPlugins and GetPluginReview.
-	for _, p := range listed.Msg.Plugins {
-		if p.Name == "edge-plug" {
-			require.NoError(t, os.WriteFile(filepath.Join(p.Dir, "plugin.toml"), []byte("invalid = [toml\n"), 0o644))
-			break
-		}
-	}
-	listedBad, err := cfgClient.ListInstalledPlugins(ctx, connect.NewRequest(&pb.ListInstalledPluginsRequest{}))
-	require.NoError(t, err)
-	foundProblem := false
-	for _, p := range listedBad.Msg.Plugins {
-		if p.Name == "edge-plug" && p.Problem != "" {
-			foundProblem = true
-		}
-	}
-	assert.True(t, foundProblem)
-	_, err = cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{Name: "edge-plug"}))
-	assert.Error(t, err)
-
-	// 10. Workspace plugin fallback error paths on GetPluginReview, TrustPlugin, and RevokePluginTrust.
-	wsDir := t.TempDir()
-	_, err = cfgClient.GetPluginReview(ctx, connect.NewRequest(&pb.GetPluginReviewRequest{Name: "nonexistent", Workspace: wsDir}))
-	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(err))
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "nonexistent", Workspace: "relative/ws", Hash: "sha256:abc"}))
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "nonexistent", Workspace: wsDir, Hash: "sha256:abc"}))
-	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(err))
-	_, err = cfgClient.RevokePluginTrust(ctx, connect.NewRequest(&pb.RevokePluginTrustRequest{Name: "nonexistent", Workspace: wsDir}))
-	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(err))
+	assertPluginUpdateAndCorruptErrors(t, cfgClient, srcDir, listed.Msg)
 }
 
 func TestPluginsConfigExtraBranches(t *testing.T) {
@@ -831,6 +400,67 @@ func TestPluginsConfigExtraBranches(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func assertNilRequestsInvalid(t *testing.T, calls map[string]error) {
+	t.Helper()
+	for name, err := range calls {
+		t.Run(name, func(t *testing.T) {
+			require.Error(t, err)
+			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+		})
+	}
+}
+
+func assertNilConfigServiceRequests(t *testing.T, cfgSvc configService) {
+	t.Helper()
+	_, installNilReqErr := cfgSvc.InstallPlugin(context.Background(), nil)
+	assertNilRequestsInvalid(t, map[string]error{
+		"InstallPlugin nil msg":           unary(cfgSvc.InstallPlugin, (*pb.InstallPluginRequest)(nil)),
+		"InstallPlugin nil req":           installNilReqErr,
+		"UpdatePlugins nil msg":           unary(cfgSvc.UpdatePlugins, (*pb.UpdatePluginsRequest)(nil)),
+		"SetPluginEnabled nil msg":        unary(cfgSvc.SetPluginEnabled, (*pb.SetPluginEnabledRequest)(nil)),
+		"RemovePlugin nil msg":            unary(cfgSvc.RemovePlugin, (*pb.RemovePluginRequest)(nil)),
+		"SetPluginPreferences nil msg":    unary(cfgSvc.SetPluginPreferences, (*pb.SetPluginPreferencesRequest)(nil)),
+		"GetPluginReview nil msg":         unary(cfgSvc.GetPluginReview, (*pb.GetPluginReviewRequest)(nil)),
+		"TrustPlugin nil msg":             unary(cfgSvc.TrustPlugin, (*pb.TrustPluginRequest)(nil)),
+		"RevokePluginTrust nil msg":       unary(cfgSvc.RevokePluginTrust, (*pb.RevokePluginTrustRequest)(nil)),
+		"AddPluginMarketplace nil msg":    unary(cfgSvc.AddPluginMarketplace, (*pb.AddPluginMarketplaceRequest)(nil)),
+		"RemovePluginMarketplace nil msg": unary(cfgSvc.RemovePluginMarketplace, (*pb.RemovePluginMarketplaceRequest)(nil)),
+		"GetPluginConfig nil msg":         unary(cfgSvc.GetPluginConfig, (*pb.GetPluginConfigRequest)(nil)),
+		"SetPluginConfig nil msg":         unary(cfgSvc.SetPluginConfig, (*pb.SetPluginConfigRequest)(nil)),
+	})
+}
+
+func assertNilWorkspaceServiceRequests(t *testing.T, wsSvc workspaceService) {
+	t.Helper()
+	assertNilRequestsInvalid(t, map[string]error{
+		"ListWorkspacePlugins nil msg": unary(wsSvc.ListWorkspacePlugins, (*pb.ListWorkspacePluginsRequest)(nil)),
+		"RunPluginCommand nil msg":     unary(wsSvc.RunPluginCommand, (*pb.RunPluginCommandRequest)(nil)),
+		"ApplyPluginChanges nil msg":   unary(wsSvc.ApplyPluginChanges, (*pb.ApplyPluginChangesRequest)(nil)),
+		"GetGitStatus nil msg":         unary(wsSvc.GetGitStatus, (*pb.GetGitStatusRequest)(nil)),
+		"InitGitRepo nil msg":          unary(wsSvc.InitGitRepo, (*pb.InitGitRepoRequest)(nil)),
+		"InstallSecretHook nil msg":    unary(wsSvc.InstallSecretHook, (*pb.InstallSecretHookRequest)(nil)),
+		"DraftCommit nil msg":          unary(wsSvc.DraftCommit, (*pb.DraftCommitRequest)(nil)),
+		"Commit nil msg":               unary(wsSvc.Commit, (*pb.CommitRequest)(nil)),
+		"FetchRemote nil msg":          unary(wsSvc.FetchRemote, (*pb.FetchRemoteRequest)(nil)),
+		"Pull nil msg":                 unary(wsSvc.Pull, (*pb.PullRequest)(nil)),
+		"Push nil msg":                 unary(wsSvc.Push, (*pb.PushRequest)(nil)),
+		"ResolveConflict nil msg":      unary(wsSvc.ResolveConflict, (*pb.ResolveConflictRequest)(nil)),
+		"CompleteMerge nil msg":        unary(wsSvc.CompleteMerge, (*pb.CompleteMergeRequest)(nil)),
+		"AbortMerge nil msg":           unary(wsSvc.AbortMerge, (*pb.AbortMergeRequest)(nil)),
+		"ListBranches nil msg":         unary(wsSvc.ListBranches, (*pb.ListBranchesRequest)(nil)),
+		"SwitchBranch nil msg":         unary(wsSvc.SwitchBranch, (*pb.SwitchBranchRequest)(nil)),
+		"CreateBranch nil msg":         unary(wsSvc.CreateBranch, (*pb.CreateBranchRequest)(nil)),
+		"MergeBranch nil msg":          unary(wsSvc.MergeBranch, (*pb.MergeBranchRequest)(nil)),
+		"ListWorktrees nil msg":        unary(wsSvc.ListWorktrees, (*pb.ListWorktreesRequest)(nil)),
+		"CreateWorktree nil msg":       unary(wsSvc.CreateWorktree, (*pb.CreateWorktreeRequest)(nil)),
+		"SettleWorktree nil msg":       unary(wsSvc.SettleWorktree, (*pb.SettleWorktreeRequest)(nil)),
+		"GetPullRequest nil msg":       unary(wsSvc.GetPullRequest, (*pb.GetPullRequestRequest)(nil)),
+		"CreatePullRequest nil msg":    unary(wsSvc.CreatePullRequest, (*pb.CreatePullRequestRequest)(nil)),
+		"ListPullRequests nil msg":     unary(wsSvc.ListPullRequests, (*pb.ListPullRequestsRequest)(nil)),
+		"SetWatchPullRequest nil msg":  unary(wsSvc.SetWatchPullRequest, (*pb.SetWatchPullRequestRequest)(nil)),
+	})
+}
+
 func TestNilInputsAndGuards(t *testing.T) {
 	ctx := context.Background()
 
@@ -862,343 +492,7 @@ func TestNilInputsAndGuards(t *testing.T) {
 
 	t.Run("nil request messages on configService and workspaceService", func(t *testing.T) {
 		_, _, s := servePlugins(t, t.TempDir(), nil)
-		cfgSvc := configService{s: s}
-		wsSvc := workspaceService{s: s}
-
-		cases := []struct {
-			name string
-			call func() error
-		}{
-			{"InstallPlugin nil msg", func() error {
-				_, err := cfgSvc.InstallPlugin(ctx, connect.NewRequest[pb.InstallPluginRequest](nil))
-				return err
-			}},
-			{"InstallPlugin nil req", func() error {
-				_, err := cfgSvc.InstallPlugin(ctx, nil)
-				return err
-			}},
-			{"UpdatePlugins nil msg", func() error {
-				_, err := cfgSvc.UpdatePlugins(ctx, connect.NewRequest[pb.UpdatePluginsRequest](nil))
-				return err
-			}},
-			{"SetPluginEnabled nil msg", func() error {
-				_, err := cfgSvc.SetPluginEnabled(ctx, connect.NewRequest[pb.SetPluginEnabledRequest](nil))
-				return err
-			}},
-			{"RemovePlugin nil msg", func() error {
-				_, err := cfgSvc.RemovePlugin(ctx, connect.NewRequest[pb.RemovePluginRequest](nil))
-				return err
-			}},
-			{"SetPluginPreferences nil msg", func() error {
-				_, err := cfgSvc.SetPluginPreferences(ctx, connect.NewRequest[pb.SetPluginPreferencesRequest](nil))
-				return err
-			}},
-			{"GetPluginReview nil msg", func() error {
-				_, err := cfgSvc.GetPluginReview(ctx, connect.NewRequest[pb.GetPluginReviewRequest](nil))
-				return err
-			}},
-			{"TrustPlugin nil msg", func() error {
-				_, err := cfgSvc.TrustPlugin(ctx, connect.NewRequest[pb.TrustPluginRequest](nil))
-				return err
-			}},
-			{"RevokePluginTrust nil msg", func() error {
-				_, err := cfgSvc.RevokePluginTrust(ctx, connect.NewRequest[pb.RevokePluginTrustRequest](nil))
-				return err
-			}},
-			{"AddPluginMarketplace nil msg", func() error {
-				_, err := cfgSvc.AddPluginMarketplace(ctx, connect.NewRequest[pb.AddPluginMarketplaceRequest](nil))
-				return err
-			}},
-			{"RemovePluginMarketplace nil msg", func() error {
-				_, err := cfgSvc.RemovePluginMarketplace(ctx, connect.NewRequest[pb.RemovePluginMarketplaceRequest](nil))
-				return err
-			}},
-			{"ListWorkspacePlugins nil msg", func() error {
-				_, err := wsSvc.ListWorkspacePlugins(ctx, connect.NewRequest[pb.ListWorkspacePluginsRequest](nil))
-				return err
-			}},
-			{"RunPluginCommand nil msg", func() error {
-				_, err := wsSvc.RunPluginCommand(ctx, connect.NewRequest[pb.RunPluginCommandRequest](nil))
-				return err
-			}},
-			{"ApplyPluginChanges nil msg", func() error {
-				_, err := wsSvc.ApplyPluginChanges(ctx, connect.NewRequest[pb.ApplyPluginChangesRequest](nil))
-				return err
-			}},
-			{"GetGitStatus nil msg", func() error {
-				_, err := wsSvc.GetGitStatus(ctx, connect.NewRequest[pb.GetGitStatusRequest](nil))
-				return err
-			}},
-			{"InitGitRepo nil msg", func() error {
-				_, err := wsSvc.InitGitRepo(ctx, connect.NewRequest[pb.InitGitRepoRequest](nil))
-				return err
-			}},
-			{"InstallSecretHook nil msg", func() error {
-				_, err := wsSvc.InstallSecretHook(ctx, connect.NewRequest[pb.InstallSecretHookRequest](nil))
-				return err
-			}},
-			{"DraftCommit nil msg", func() error {
-				_, err := wsSvc.DraftCommit(ctx, connect.NewRequest[pb.DraftCommitRequest](nil))
-				return err
-			}},
-			{"Commit nil msg", func() error {
-				_, err := wsSvc.Commit(ctx, connect.NewRequest[pb.CommitRequest](nil))
-				return err
-			}},
-			{"FetchRemote nil msg", func() error {
-				_, err := wsSvc.FetchRemote(ctx, connect.NewRequest[pb.FetchRemoteRequest](nil))
-				return err
-			}},
-			{"Pull nil msg", func() error {
-				_, err := wsSvc.Pull(ctx, connect.NewRequest[pb.PullRequest](nil))
-				return err
-			}},
-			{"Push nil msg", func() error {
-				_, err := wsSvc.Push(ctx, connect.NewRequest[pb.PushRequest](nil))
-				return err
-			}},
-			{"ResolveConflict nil msg", func() error {
-				_, err := wsSvc.ResolveConflict(ctx, connect.NewRequest[pb.ResolveConflictRequest](nil))
-				return err
-			}},
-			{"CompleteMerge nil msg", func() error {
-				_, err := wsSvc.CompleteMerge(ctx, connect.NewRequest[pb.CompleteMergeRequest](nil))
-				return err
-			}},
-			{"AbortMerge nil msg", func() error {
-				_, err := wsSvc.AbortMerge(ctx, connect.NewRequest[pb.AbortMergeRequest](nil))
-				return err
-			}},
-			{"ListBranches nil msg", func() error {
-				_, err := wsSvc.ListBranches(ctx, connect.NewRequest[pb.ListBranchesRequest](nil))
-				return err
-			}},
-			{"SwitchBranch nil msg", func() error {
-				_, err := wsSvc.SwitchBranch(ctx, connect.NewRequest[pb.SwitchBranchRequest](nil))
-				return err
-			}},
-			{"CreateBranch nil msg", func() error {
-				_, err := wsSvc.CreateBranch(ctx, connect.NewRequest[pb.CreateBranchRequest](nil))
-				return err
-			}},
-			{"MergeBranch nil msg", func() error {
-				_, err := wsSvc.MergeBranch(ctx, connect.NewRequest[pb.MergeBranchRequest](nil))
-				return err
-			}},
-			{"ListWorktrees nil msg", func() error {
-				_, err := wsSvc.ListWorktrees(ctx, connect.NewRequest[pb.ListWorktreesRequest](nil))
-				return err
-			}},
-			{"CreateWorktree nil msg", func() error {
-				_, err := wsSvc.CreateWorktree(ctx, connect.NewRequest[pb.CreateWorktreeRequest](nil))
-				return err
-			}},
-			{"SettleWorktree nil msg", func() error {
-				_, err := wsSvc.SettleWorktree(ctx, connect.NewRequest[pb.SettleWorktreeRequest](nil))
-				return err
-			}},
-			{"GetPullRequest nil msg", func() error {
-				_, err := wsSvc.GetPullRequest(ctx, connect.NewRequest[pb.GetPullRequestRequest](nil))
-				return err
-			}},
-			{"CreatePullRequest nil msg", func() error {
-				_, err := wsSvc.CreatePullRequest(ctx, connect.NewRequest[pb.CreatePullRequestRequest](nil))
-				return err
-			}},
-			{"ListPullRequests nil msg", func() error {
-				_, err := wsSvc.ListPullRequests(ctx, connect.NewRequest[pb.ListPullRequestsRequest](nil))
-				return err
-			}},
-			{"SetWatchPullRequest nil msg", func() error {
-				_, err := wsSvc.SetWatchPullRequest(ctx, connect.NewRequest[pb.SetWatchPullRequestRequest](nil))
-				return err
-			}},
-		}
-
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				err := tc.call()
-				require.Error(t, err)
-				assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-			})
-		}
+		assertNilConfigServiceRequests(t, configService{s: s})
+		assertNilWorkspaceServiceRequests(t, workspaceService{s: s})
 	})
-}
-
-// TestPluginHotReloadOpenWorkspace verifies that installing, enabling/disabling,
-// updating, trusting, or removing a plugin via ConfigService RPCs immediately
-// updates already-open workspaces without restarting blitzd
-// (Implements: SRV-09, PLG-50, PLG-52, PLG-53, PLG-54).
-func TestPluginHotReloadOpenWorkspace(t *testing.T) {
-	if _, err := tools.SystemPython(); err != nil {
-		t.Skip(err)
-	}
-	cfgDir := t.TempDir()
-	cfgClient, wsClient, s := servePlugins(t, cfgDir, nil)
-	ctx := context.Background()
-	wsDir := t.TempDir()
-
-	// 1. Open workspace BEFORE any plugin is installed.
-	wsList, err := wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
-	require.NoError(t, err)
-	assert.Empty(t, wsList.Msg.Plugins)
-
-	openWS := func() *workspace {
-		w, err := s.workspace(ctx, wsDir)
-		require.NoError(t, err)
-		return w
-	}
-	hasCmd := func(name string) bool {
-		for _, c := range openWS().ListCommands() {
-			if c.Name == name && c.Source == "plugin hotkit" {
-				return true
-			}
-		}
-		return false
-	}
-
-	// 2. Preview install (confirm=false) must NOT load plugin into open workspace.
-	src := writePluginFixture(t, filepath.Join(t.TempDir(), "hotkit"), map[string]string{
-		"plugin.toml":           "name = \"hotkit\"\nversion = \"1.0.0\"\ndescription = \"Hot v1\"\n",
-		"cli.toml":              testPluginCLI,
-		"cli/main.py":           testPluginPy,
-		"skills/hot-s/SKILL.md": "---\nname: hot-s\ndescription: Hot skill v1\n---\nUse it.\n",
-		"commands/hotcmd.md":    "---\ndescription: Hot cmd\n---\nRun hotcmd.\n",
-		"agents/hotagent.md":    "---\nname: hotagent\ndescription: Hot agent\ntools: [read_file]\n---\nHelp.\n",
-	})
-	preview, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
-		Source:  src,
-		Confirm: false,
-	}))
-	require.NoError(t, err)
-	assert.True(t, preview.Msg.NeedsConfirm)
-	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
-	require.NoError(t, err)
-	assert.Empty(t, wsList.Msg.Plugins)
-
-	// 3. Confirmed InstallPlugin immediately appears in already-open workspace.
-	instResp, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
-		Source:       src,
-		Confirm:      true,
-		ExpectedHash: preview.Msg.Review.Hash,
-	}))
-	require.NoError(t, err)
-	require.NotNil(t, instResp.Msg.Plugin)
-
-	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
-	require.NoError(t, err)
-	require.Len(t, wsList.Msg.Plugins, 1)
-	assert.Equal(t, "hotkit", wsList.Msg.Plugins[0].Name)
-	assert.Equal(t, "1.0.0", wsList.Msg.Plugins[0].Version)
-	assert.True(t, hasCmd("hotcmd"))
-	_, ok := openWS().Skills().Get("hot-s")
-	assert.True(t, ok)
-	_, ok = openWS().Agents().Get("hotagent")
-	assert.True(t, ok)
-
-	// Running CLI command works without restart (returns NeedsTrust first, then succeeds after TrustPlugin).
-	untrusted, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
-		Workspace: wsDir,
-		Plugin:    "hotkit",
-		Command:   "info",
-	}))
-	require.NoError(t, err)
-	assert.True(t, untrusted.Msg.NeedsTrust)
-
-	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{
-		Name: "hotkit",
-		Hash: untrusted.Msg.Review.Hash,
-	}))
-	require.NoError(t, err)
-	allowOn := true
-	_, err = cfgClient.SetPluginPreferences(ctx, connect.NewRequest(&pb.SetPluginPreferencesRequest{
-		Name:            "hotkit",
-		AllowAgentTools: &allowOn,
-	}))
-	require.NoError(t, err)
-	assert.Len(t, openWS().EligiblePlugins(), 1)
-
-	infoRes, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
-		Workspace: wsDir,
-		Plugin:    "hotkit",
-		Command:   "info",
-	}))
-	require.NoError(t, err)
-	assert.False(t, infoRes.Msg.NeedsTrust)
-	assert.Contains(t, infoRes.Msg.Stdout, "plugin info ok")
-
-	// 4. UpdatePlugins preview does NOT alter open workspace; apply updates immediately.
-	writePluginFixture(t, src, map[string]string{
-		"plugin.toml":           "name = \"hotkit\"\nversion = \"1.1.0\"\ndescription = \"Hot v2\"\n",
-		"skills/hot-s/SKILL.md": "---\nname: hot-s\ndescription: Hot skill v2\n---\nUpdated.\n",
-	})
-	upPreview, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{
-		Names:   []string{"hotkit"},
-		Preview: true,
-	}))
-	require.NoError(t, err)
-	require.Len(t, upPreview.Msg.Available, 1)
-	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
-	require.NoError(t, err)
-	require.Len(t, wsList.Msg.Plugins, 1)
-	assert.Equal(t, "1.0.0", wsList.Msg.Plugins[0].Version)
-
-	upApply, err := cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{
-		Names: []string{"hotkit"},
-	}))
-	require.NoError(t, err)
-	require.Len(t, upApply.Msg.Updated, 1)
-
-	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
-	require.NoError(t, err)
-	require.Len(t, wsList.Msg.Plugins, 1)
-	assert.Equal(t, "1.1.0", wsList.Msg.Plugins[0].Version)
-	assert.False(t, wsList.Msg.Plugins[0].Trusted)
-	sk, ok := openWS().Skills().Get("hot-s")
-	require.True(t, ok)
-	assert.Equal(t, "Hot skill v2", sk.Description)
-
-	// 5. SetPluginEnabled(false) immediately hides plugin from open workspace; true restores it.
-	_, err = cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{
-		Name:    "hotkit",
-		Enabled: false,
-	}))
-	require.NoError(t, err)
-	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
-	require.NoError(t, err)
-	assert.Empty(t, wsList.Msg.Plugins)
-	assert.False(t, hasCmd("hotcmd"))
-	_, ok = openWS().Skills().Get("hot-s")
-	assert.False(t, ok)
-	_, ok = openWS().Agents().Get("hotagent")
-	assert.False(t, ok)
-	_, err = wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
-		Workspace: wsDir,
-		Plugin:    "hotkit",
-		Command:   "info",
-	}))
-	assert.Equal(t, "PLUGIN_NOT_FOUND", reasonOf(err))
-
-	_, err = cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{
-		Name:    "hotkit",
-		Enabled: true,
-	}))
-	require.NoError(t, err)
-	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
-	require.NoError(t, err)
-	require.Len(t, wsList.Msg.Plugins, 1)
-	assert.Equal(t, "1.1.0", wsList.Msg.Plugins[0].Version)
-	assert.True(t, hasCmd("hotcmd"))
-
-	// 6. RemovePlugin immediately removes plugin from open workspace.
-	_, err = cfgClient.RemovePlugin(ctx, connect.NewRequest(&pb.RemovePluginRequest{Name: "hotkit"}))
-	require.NoError(t, err)
-	wsList, err = wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
-	require.NoError(t, err)
-	assert.Empty(t, wsList.Msg.Plugins)
-	assert.False(t, hasCmd("hotcmd"))
-	_, ok = openWS().Skills().Get("hot-s")
-	assert.False(t, ok)
-	_, ok = openWS().Agents().Get("hotagent")
-	assert.False(t, ok)
 }

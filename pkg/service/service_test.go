@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,15 +47,21 @@ func TestRunAdoptsUserPath(t *testing.T) {
 	t.Setenv("MODENV_PREFIX", "")
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".blitz"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".blitz", "workers.json"), []byte("{"), 0o600))
-	for _, adopt := range []bool{true, false} {
-		before := adopted.Load()
-		err := Run(context.Background(), Options{Socket: filepath.Join(t.TempDir(), "s.sock"), AdoptPath: adopt})
-		require.ErrorContains(t, err, "workers.json")
-		if !adopt {
-			assert.Equal(t, before, adopted.Load())
-		} else {
-			assert.Equal(t, before+1, adopted.Load())
-		}
+	cases := []struct {
+		name      string
+		adopt     bool
+		wantDelta int32
+	}{
+		{"adopt enabled", true, 1},
+		{"adopt disabled", false, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := adopted.Load()
+			err := Run(context.Background(), Options{Socket: filepath.Join(t.TempDir(), "s.sock"), AdoptPath: tc.adopt})
+			require.ErrorContains(t, err, "workers.json")
+			assert.Equal(t, before+tc.wantDelta, adopted.Load())
+		})
 	}
 }
 
@@ -105,6 +112,7 @@ type modelServer struct {
 }
 
 func newModelServer(t *testing.T) *modelServer {
+	t.Helper()
 	m := &modelServer{}
 	m.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/responses") { // Ollama's own API (/api/show) isn't a model call
@@ -131,122 +139,135 @@ func (m *modelServer) seen() []string {
 	return append([]string(nil), m.models...)
 }
 
+type workspaceTestClient struct {
+	t          *testing.T
+	workspaces pb.WorkspaceServiceClient
+	sessions   pb.SessionServiceClient
+	settings   pb.ConfigServiceClient
+}
+
+func newWorkspaceTestClient(t *testing.T, sock string) *workspaceTestClient {
+	t.Helper()
+	hc := socket.Client(sock)
+	return &workspaceTestClient{
+		t:          t,
+		workspaces: pb.NewWorkspaceServiceClient(hc, socket.BaseURL),
+		sessions:   pb.NewSessionServiceClient(hc, socket.BaseURL),
+		settings:   pb.NewConfigServiceClient(hc, socket.BaseURL),
+	}
+}
+
+func (c *workspaceTestClient) model(ws string) string {
+	c.t.Helper()
+	res, err := c.workspaces.GetModel(context.Background(), connect.NewRequest(&pb.GetModelRequest{Workspace: ws}))
+	require.NoError(c.t, err)
+	require.Empty(c.t, res.Msg.Unavailable)
+	return res.Msg.Name
+}
+
+func (c *workspaceTestClient) rules(ws string) map[string]string {
+	c.t.Helper()
+	res, err := c.workspaces.ListPermissionRules(context.Background(), connect.NewRequest(&pb.ListPermissionRulesRequest{Workspace: ws}))
+	require.NoError(c.t, err)
+	out := map[string]string{}
+	for _, r := range res.Msg.Rules {
+		out[r.Effect+" "+r.Rule] = r.Source
+	}
+	return out
+}
+
+func (c *workspaceTestClient) turn(ws string) {
+	c.t.Helper()
+	bg := context.Background()
+	sess, err := c.sessions.NewSession(bg, connect.NewRequest(&pb.NewSessionRequest{Workspace: ws}))
+	require.NoError(c.t, err)
+	stream, err := c.sessions.RunTurn(bg, connect.NewRequest(&pb.RunTurnRequest{Workspace: ws, SessionId: sess.Msg.Session.Id, Turn: &pb.Turn{Text: "hi"}}))
+	require.NoError(c.t, err)
+	output := ""
+	for stream.Receive() {
+		if f := stream.Msg().GetEvent().GetFinished(); f != nil {
+			output = f.Output
+			require.Nil(c.t, f.Error, "turn in %s: %v", ws, f.Error)
+		}
+	}
+	require.NoError(c.t, stream.Err())
+	assert.Equal(c.t, "done", output, "turn in %s", ws)
+}
+
+func (c *workspaceTestClient) sessionCount(ws string) int {
+	c.t.Helper()
+	res, err := c.sessions.ListSessions(context.Background(), connect.NewRequest(&pb.ListSessionsRequest{Workspace: ws}))
+	require.NoError(c.t, err)
+	return len(res.Msg.Sessions)
+}
+
 // Each workspace the service opens keeps its own configuration, the
 // global settings with its own laid over them, however the client
 // switches between them: its model and provider endpoint, and its
 // permission rules. A global change reaches every open workspace; a
 // workspace's change reaches only it.
 func TestWorkspacesKeepTheirOwnSettings(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("MODENV_PREFIX", "")
-	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_PROVIDER", "OPENAI_BASE_URL"} {
-		t.Setenv(k, "")
-	}
-	t.Chdir(t.TempDir())
+	sock := isolateService(t)
+	t.Setenv("OPENAI_BASE_URL", "")
+	home := os.Getenv("HOME")
 	serverA, serverB := newModelServer(t), newModelServer(t)
 	one, two := t.TempDir(), t.TempDir()
-	write := func(dir, text string) {
+	writeTOML := func(dir, text string) {
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.toml"), []byte(text), 0o600))
 	}
-	write(filepath.Join(home, ".blitz"), "[blitz]\ndefault_model = \"global-model\"\n\n[llm]\nprovider = \"ollama\"\n\n[llm.openai]\nbase_url = \""+serverA.URL+"/v1\"\n\n[permissions]\nread_only_defaults = false\ndeny = [\"shell(rm)\"]\n")
-	write(config.WorkspaceSettingsDir("", two), "[blitz]\ndefault_model = \"b-model\"\n\n[llm.openai]\nbase_url = \""+serverB.URL+"/v1\"\n\n[permissions]\nallow = [\"shell(make)\"]\n")
+	writeTOML(filepath.Join(home, ".blitz"), "[blitz]\ndefault_model = \"global-model\"\n\n[llm]\nprovider = \"ollama\"\n\n[llm.openai]\nbase_url = \""+serverA.URL+"/v1\"\n\n[permissions]\nread_only_defaults = false\ndeny = [\"shell(rm)\"]\n")
+	writeTOML(config.WorkspaceSettingsDir("", two), "[blitz]\ndefault_model = \"b-model\"\n\n[llm.openai]\nbase_url = \""+serverB.URL+"/v1\"\n\n[permissions]\nallow = [\"shell(make)\"]\n")
 
-	dir, err := os.MkdirTemp("/tmp", "bd") // socket paths must be short
-	require.NoError(t, err)
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "s.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, Options{Socket: sock}) }()
 	t.Cleanup(func() { cancel(); <-done })
-	for deadline := time.Now().Add(10 * time.Second); !socket.Running(sock); time.Sleep(20 * time.Millisecond) {
-		require.False(t, time.Now().After(deadline), "service didn't start")
-	}
-	hc := socket.Client(sock)
-	workspaces := pb.NewWorkspaceServiceClient(hc, socket.BaseURL)
-	sessions := pb.NewSessionServiceClient(hc, socket.BaseURL)
-	settings := pb.NewConfigServiceClient(hc, socket.BaseURL)
+	require.Eventually(t, func() bool { return socket.Running(sock) }, 10*time.Second, 20*time.Millisecond, "service didn't start")
+
+	c := newWorkspaceTestClient(t, sock)
 	bg := context.Background()
 
-	model := func(ws string) string {
-		res, err := workspaces.GetModel(bg, connect.NewRequest(&pb.GetModelRequest{Workspace: ws}))
-		require.NoError(t, err)
-		require.Empty(t, res.Msg.Unavailable)
-		return res.Msg.Name
-	}
-	rules := func(ws string) map[string]string {
-		res, err := workspaces.ListPermissionRules(bg, connect.NewRequest(&pb.ListPermissionRulesRequest{Workspace: ws}))
-		require.NoError(t, err)
-		out := map[string]string{}
-		for _, r := range res.Msg.Rules {
-			out[r.Effect+" "+r.Rule] = r.Source
-		}
-		return out
-	}
-	turn := func(ws string) {
-		t.Helper()
-		sess, err := sessions.NewSession(bg, connect.NewRequest(&pb.NewSessionRequest{Workspace: ws}))
-		require.NoError(t, err)
-		stream, err := sessions.RunTurn(bg, connect.NewRequest(&pb.RunTurnRequest{Workspace: ws, SessionId: sess.Msg.Session.Id, Turn: &pb.Turn{Text: "hi"}}))
-		require.NoError(t, err)
-		output := ""
-		for stream.Receive() {
-			if f := stream.Msg().GetEvent().GetFinished(); f != nil {
-				output = f.Output
-				require.Nil(t, f.Error, "turn in %s: %v", ws, f.Error)
-			}
-		}
-		require.NoError(t, stream.Err())
-		assert.Equal(t, "done", output, "turn in %s", ws)
-	}
-
 	// Each has its own model and rules.
-	assert.Equal(t, "global-model", model(one))
-	assert.Equal(t, "b-model", model(two))
-	assert.Equal(t, map[string]string{"deny shell(rm)": "global"}, rules(one))
-	assert.Equal(t, map[string]string{"deny shell(rm)": "global", "allow shell(make)": "workspace"}, rules(two))
+	assert.Equal(t, "global-model", c.model(one))
+	assert.Equal(t, "b-model", c.model(two))
+	assert.Equal(t, map[string]string{"deny shell(rm)": "global"}, c.rules(one))
+	assert.Equal(t, map[string]string{"deny shell(rm)": "global", "allow shell(make)": "workspace"}, c.rules(two))
 
 	// Switching back and forth, each turn goes to its own provider.
-	turn(one)
-	turn(two)
-	turn(one)
+	c.turn(one)
+	c.turn(two)
+	c.turn(one)
 	assert.Equal(t, []string{"global-model", "global-model"}, serverA.seen(), "server A")
 	assert.Equal(t, []string{"b-model"}, serverB.seen(), "server B")
 
 	// A global change reaches both; the workspace's own settings still win.
-	_, err = settings.AddPermission(bg, connect.NewRequest(&pb.AddPermissionRequest{Effect: "ask", Rule: "shell(git push)"}))
+	_, err := c.settings.AddPermission(bg, connect.NewRequest(&pb.AddPermissionRequest{Effect: "ask", Rule: "shell(git push)"}))
 	require.NoError(t, err)
-	_, err = settings.SetConfigValue(bg, connect.NewRequest(&pb.SetConfigValueRequest{Key: "blitz.default_model", Value: "global-model-2"}))
+	_, err = c.settings.SetConfigValue(bg, connect.NewRequest(&pb.SetConfigValueRequest{Key: "blitz.default_model", Value: "global-model-2"}))
 	require.NoError(t, err)
-	assert.Equal(t, "global", rules(one)["ask shell(git push)"])
-	assert.Equal(t, "global", rules(two)["ask shell(git push)"])
-	assert.Equal(t, "global-model-2", model(one))
-	assert.Equal(t, "b-model", model(two), "the workspace's own model")
+	assert.Equal(t, "global", c.rules(one)["ask shell(git push)"])
+	assert.Equal(t, "global", c.rules(two)["ask shell(git push)"])
+	assert.Equal(t, "global-model-2", c.model(one))
+	assert.Equal(t, "b-model", c.model(two), "the workspace's own model")
 
 	// A workspace's change reaches only it.
-	_, err = settings.AddPermission(bg, connect.NewRequest(&pb.AddPermissionRequest{Workspace: two, Effect: "deny", Rule: "shell(curl)"}))
+	_, err = c.settings.AddPermission(bg, connect.NewRequest(&pb.AddPermissionRequest{Workspace: two, Effect: "deny", Rule: "shell(curl)"}))
 	require.NoError(t, err)
-	_, err = settings.SetConfigValue(bg, connect.NewRequest(&pb.SetConfigValueRequest{Workspace: two, Key: "blitz.default_model", Value: "b-model-2"}))
+	_, err = c.settings.SetConfigValue(bg, connect.NewRequest(&pb.SetConfigValueRequest{Workspace: two, Key: "blitz.default_model", Value: "b-model-2"}))
 	require.NoError(t, err)
-	assert.Equal(t, "workspace", rules(two)["deny shell(curl)"])
-	assert.NotContains(t, rules(one), "deny shell(curl)")
-	assert.Equal(t, "b-model-2", model(two))
-	assert.Equal(t, "global-model-2", model(one))
-	turn(one)
-	turn(two)
+	assert.Equal(t, "workspace", c.rules(two)["deny shell(curl)"])
+	assert.NotContains(t, c.rules(one), "deny shell(curl)")
+	assert.Equal(t, "b-model-2", c.model(two))
+	assert.Equal(t, "global-model-2", c.model(one))
+	c.turn(one)
+	c.turn(two)
 	assert.Equal(t, []string{"global-model", "global-model", "global-model-2"}, serverA.seen(), "server A")
 	assert.Equal(t, []string{"b-model", "b-model-2"}, serverB.seen(), "server B")
 
 	// Sessions share a folder but each workspace lists only its own.
-	count := func(ws string) int {
-		res, err := sessions.ListSessions(bg, connect.NewRequest(&pb.ListSessionsRequest{Workspace: ws}))
-		require.NoError(t, err)
-		return len(res.Msg.Sessions)
-	}
-	assert.Equal(t, 3, count(one))
-	assert.Equal(t, 2, count(two))
+	assert.Equal(t, 3, c.sessionCount(one))
+	assert.Equal(t, 2, c.sessionCount(two))
 }
 
 // The service doesn't start without its configuration or its record of
@@ -476,4 +497,102 @@ func TestPrivateServiceRunsNoSchedules(t *testing.T) {
 	defer stop()
 	time.Sleep(500 * time.Millisecond) // a scheduler, were there one, rescans at start
 	assert.False(t, busy(), "a private service leaves it alone")
+}
+
+// A plain network listener serves without TLS (h2c); if its listener closes
+// unexpectedly, the socket service stops too and returns the joined error.
+func TestRunPlainNetworkAndFailure(t *testing.T) {
+	sock := isolateService(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	routes := http.NewServeMux()
+	routes.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	n := &Network{
+		Listener: ln,
+		Plain:    true,
+		Auth:     tokens{"ana": {ID: "u1", Roles: []string{"admin"}}},
+		Routes:   routes,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, Options{Socket: sock, Network: n}) }()
+	require.Eventually(t, func() bool { return socket.Running(sock) }, 10*time.Second, 20*time.Millisecond, "service didn't start")
+
+	res, err := http.Get("http://" + ln.Addr().String() + "/healthz")
+	require.NoError(t, err)
+	res.Body.Close()
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+
+	// Closing the network listener externally forces ServePlain to fail and stop the service.
+	require.NoError(t, ln.Close())
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, "network listener")
+	case <-time.After(15 * time.Second):
+		t.Fatal("service didn't stop after network listener failed")
+	}
+}
+
+// Remote configuration errors fail startup; valid remote bridges start and stop with Run.
+func TestRunRemoteConfigErrorAndLifecycle(t *testing.T) {
+	t.Run("remote config error", func(t *testing.T) {
+		sock := isolateService(t)
+		dir := filepath.Join(os.Getenv("HOME"), ".blitz")
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.toml"), []byte("[remote]\nenabled = true\n[remote.relay]\nenabled = true\n"), 0o600))
+		err := Run(context.Background(), Options{Socket: sock})
+		require.ErrorContains(t, err, "relay")
+	})
+
+	t.Run("remote manager starts and stops", func(t *testing.T) {
+		sock := isolateService(t)
+		dir := filepath.Join(os.Getenv("HOME"), ".blitz")
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		toml := "[remote]\nenabled = true\n[remote.relay]\nenabled = true\nurl = \"ws://127.0.0.1:1/bridge\"\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.toml"), []byte(toml), 0o600))
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- Run(ctx, Options{Socket: sock}) }()
+		require.Eventually(t, func() bool { return socket.Running(sock) }, 10*time.Second, 20*time.Millisecond, "service didn't start")
+		cancel()
+		select {
+		case err := <-done:
+			assert.NoError(t, err)
+		case <-time.After(15 * time.Second):
+			t.Fatal("service didn't stop")
+		}
+	})
+}
+
+// An unwritable session storage path fails engine.Open cleanly through the service opener.
+func TestWorkspaceOpenEngineError(t *testing.T) {
+	sock := isolateService(t)
+	blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{Socket: sock, Run: RunOverrides{SessionDir: blockingFile}})
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	require.Eventually(t, func() bool { return socket.Running(sock) }, 10*time.Second, 20*time.Millisecond, "service didn't start")
+
+	c := pb.NewWorkspaceServiceClient(socket.Client(sock), socket.BaseURL)
+	_, err := c.ListAgents(context.Background(), connect.NewRequest(&pb.ListAgentsRequest{Workspace: t.TempDir()}))
+	var ce *connect.Error
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, connect.CodeFailedPrecondition, ce.Code())
+}
+
+// watch exits immediately when ctx is cancelled before IdleExit elapses.
+func TestWatchCancelsBeforeIdleExit(t *testing.T) {
+	old := watchEvery
+	watchEvery = 20 * time.Millisecond
+	t.Cleanup(func() { watchEvery = old })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := false
+	watch(ctx, func() { stopped = true }, Options{IdleExit: time.Hour}, func() time.Duration { return 0 })
+	assert.False(t, stopped)
 }

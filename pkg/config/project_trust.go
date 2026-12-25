@@ -20,9 +20,30 @@ import (
 // pendingItems are pf's tier B settings, one item each.
 func pendingItems(workspace string, pf *projectFile) []ProjectItem {
 	var out []ProjectItem
-	add := func(kind, key, value string) {
-		out = append(out, ProjectItem{File: pf.file, Kind: kind, Key: key, Value: value})
+	out = append(out, pendingHookItems(pf)...)
+	out = append(out, pendingMCPItems(pf)...)
+	out = appendProjectValues(out, pf.file, ProjectAllow, pf.Permissions.Allow)
+	for _, name := range pf.Plugins.Enable {
+		out = append(out, ProjectItem{File: pf.file, Kind: ProjectPlugin, Key: name})
 	}
+	for _, name := range sortedKeysOf(pf.Plugins.Settings) {
+		for _, k := range sortedKeysOf(pf.Plugins.Settings[name]) {
+			out = append(out, ProjectItem{File: pf.file, Kind: ProjectPluginSetting, Key: name + "." + k, Value: fmt.Sprint(pf.Plugins.Settings[name][k])})
+		}
+	}
+	out = appendProjectValues(out, pf.file, ProjectWritable, pf.Sandbox.ShellWritablePaths)
+	if pf.Blitz.DefaultModel != "" {
+		out = append(out, ProjectItem{File: pf.file, Kind: ProjectModel, Value: pf.Blitz.DefaultModel})
+	}
+	for _, agent := range sortedKeys(pf.AgentModels) {
+		out = append(out, ProjectItem{File: pf.file, Kind: ProjectAgentModel, Key: agent, Value: pf.AgentModels[agent]})
+	}
+	out = appendProjectValues(out, pf.file, ProjectWorkerAllow, pf.Workers.Policy.Allow)
+	return out
+}
+
+func pendingHookItems(pf *projectFile) []ProjectItem {
+	var out []ProjectItem
 	events := pf.Hooks.ByEvent()
 	names := make([]string, 0, len(events))
 	for e := range events {
@@ -31,39 +52,33 @@ func pendingItems(workspace string, pf *projectFile) []ProjectItem {
 	sort.Strings(names)
 	for _, e := range names {
 		for _, h := range events[e] {
-			add(ProjectHook, e, h.Describe())
+			out = append(out, ProjectItem{File: pf.file, Kind: ProjectHook, Key: e, Value: h.Describe()})
 		}
 	}
 	if cmd := strings.TrimSpace(pf.Worktree.SetupCommand); cmd != "" {
-		add(ProjectHook, "worktree.setup_command", cmd)
+		out = append(out, ProjectItem{File: pf.file, Kind: ProjectHook, Key: "worktree.setup_command", Value: cmd})
 	}
 	if cmd := strings.TrimSpace(pf.Worktree.SettleCommand); cmd != "" {
-		add(ProjectHook, "worktree.settle_command", cmd)
+		out = append(out, ProjectItem{File: pf.file, Kind: ProjectHook, Key: "worktree.settle_command", Value: cmd})
 	}
+	return out
+}
+
+func pendingMCPItems(pf *projectFile) []ProjectItem {
+	var out []ProjectItem
 	for _, s := range pf.MCP.Servers {
 		v := s.URL
 		if s.Command != "" {
 			v = strings.TrimSpace(s.Command + " " + strings.Join(s.Args, " "))
 		}
-		add(ProjectMCP, s.Name, v)
+		out = append(out, ProjectItem{File: pf.file, Kind: ProjectMCP, Key: s.Name, Value: v})
 	}
-	for _, r := range pf.Permissions.Allow {
-		add(ProjectAllow, "", r)
-	}
-	for _, name := range pf.Plugins.Enable {
-		add(ProjectPlugin, name, "")
-	}
-	for _, d := range pf.Sandbox.ShellWritablePaths {
-		add(ProjectWritable, "", d)
-	}
-	if pf.Blitz.DefaultModel != "" {
-		add(ProjectModel, "", pf.Blitz.DefaultModel)
-	}
-	for _, agent := range sortedKeys(pf.AgentModels) {
-		add(ProjectAgentModel, agent, pf.AgentModels[agent])
-	}
-	for _, k := range pf.Workers.Policy.Allow {
-		add(ProjectWorkerAllow, "", k)
+	return out
+}
+
+func appendProjectValues(out []ProjectItem, file, kind string, vals []string) []ProjectItem {
+	for _, v := range vals {
+		out = append(out, ProjectItem{File: file, Kind: kind, Value: v})
 	}
 	return out
 }
@@ -100,6 +115,23 @@ var maxHashedBytes int64 = 64 << 20
 // referencedFiles are the workspace files that pf's hooks and MCP servers
 // name (a script they run), with the SHA-256 of each.
 func referencedFiles(workspace string, pf *projectFile) map[string]string {
+	out := map[string]string{}
+	for _, w := range collectCommandWords(pf) {
+		rel, ok := inWorkspace(workspace, strings.Trim(w, `"'`))
+		if !ok {
+			continue
+		}
+		if digest, ok := hashWorkspaceFile(filepath.Join(workspace, rel)); ok {
+			out[filepath.ToSlash(rel)] = digest
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func collectCommandWords(pf *projectFile) []string {
 	var words []string
 	for _, hooks := range pf.Hooks.ByEvent() {
 		for _, h := range hooks {
@@ -115,34 +147,29 @@ func referencedFiles(workspace string, pf *projectFile) map[string]string {
 	for _, s := range pf.MCP.Servers {
 		words = append(append(words, strings.Fields(s.Command)...), s.Args...)
 	}
-	out := map[string]string{}
-	for _, w := range words {
-		rel, ok := inWorkspace(workspace, strings.Trim(w, `"'`))
-		if !ok {
-			continue
-		}
-		f, err := os.Open(filepath.Join(workspace, rel))
-		if err != nil {
-			continue
-		}
-		info, err := f.Stat()
-		if err == nil && info.Mode().IsRegular() {
-			sum := sha256.New()
-			if _, err := io.Copy(sum, io.LimitReader(f, maxHashedBytes)); err == nil {
-				if info.Size() > maxHashedBytes {
-					// Past what's read, its size and time stand in for the
-					// rest, so a change there asks again too.
-					fmt.Fprintf(sum, "\x00%d\x00%d", info.Size(), info.ModTime().UnixNano())
-				}
-				out[filepath.ToSlash(rel)] = hex.EncodeToString(sum.Sum(nil))
-			}
-		}
-		f.Close()
+	return words
+}
+
+func hashWorkspaceFile(path string) (string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
 	}
-	if len(out) == 0 {
-		return nil
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
 	}
-	return out
+	sum := sha256.New()
+	if _, err := io.Copy(sum, io.LimitReader(f, maxHashedBytes)); err != nil {
+		return "", false
+	}
+	if info.Size() > maxHashedBytes {
+		// Past what's read, its size and time stand in for the
+		// rest, so a change there asks again too.
+		fmt.Fprintf(sum, "\x00%d\x00%d", info.Size(), info.ModTime().UnixNano())
+	}
+	return hex.EncodeToString(sum.Sum(nil)), true
 }
 
 // inWorkspace is p (relative to workspace, or absolute) as a path
@@ -177,78 +204,94 @@ func inWorkspace(workspace, p string) (string, bool) {
 // that change nothing are reported as ignored.
 func (p *Project) ApplyTightening(cfg *Config) {
 	for _, pf := range p.trusted {
-		applied := func(kind, key, value string) {
-			p.Applied = append(p.Applied, ProjectItem{File: pf.file, Kind: kind, Key: key, Value: value})
-		}
-		notStricter := func(kind, key, value string) {
-			p.Ignored = append(p.Ignored, ProjectItem{File: pf.file, Kind: kind, Key: key, Value: value, Reason: ReasonNotStricter})
-		}
-		for _, r := range pf.Permissions.Deny {
-			cfg.ProjectPermissions.Deny = appendNew(cfg.ProjectPermissions.Deny, r)
-			applied(ProjectDeny, "", r)
-		}
-		for _, name := range pf.Plugins.Disable {
-			cfg.Plugins.Disable = appendNew(cfg.Plugins.Disable, name)
-			applied(ProjectPluginOff, name, "")
-		}
-		for _, r := range pf.Permissions.Ask {
-			cfg.ProjectPermissions.Ask = appendNew(cfg.ProjectPermissions.Ask, r)
-			applied(ProjectAsk, "", r)
-		}
-		for _, b := range pf.Sandbox.BlockedPaths {
-			cfg.Sandbox.BlockedPaths = appendNew(cfg.Sandbox.BlockedPaths, b)
-			applied(ProjectBlockedPath, "", b)
-		}
-		for _, h := range pf.Sandbox.HiddenPaths {
-			cfg.Sandbox.HiddenPaths = appendNew(cfg.Sandbox.HiddenPaths, h)
-			applied(ProjectHiddenPath, "", h)
-		}
-		// Lower limits; 0 in the user's settings means none.
-		lower := func(key string, v int64, cur *int64) {
-			switch {
-			case v <= 0:
-			case *cur == 0 || v < *cur:
-				*cur = v
-				applied(ProjectLimit, key, fmt.Sprint(v))
-			default:
-				notStricter(ProjectLimit, key, fmt.Sprint(v))
+		p.applyTighteningLists(cfg, pf)
+		p.applyTighteningLimits(cfg, pf)
+		p.applyTighteningPolicies(cfg, pf)
+	}
+}
+
+func (p *Project) recordApplied(file, kind, key, value string) {
+	p.Applied = append(p.Applied, ProjectItem{File: file, Kind: kind, Key: key, Value: value})
+}
+
+func (p *Project) recordIgnored(file, kind, key, value, reason string) {
+	p.Ignored = append(p.Ignored, ProjectItem{File: file, Kind: kind, Key: key, Value: value, Reason: reason})
+}
+
+func (p *Project) applyTighteningLists(cfg *Config, pf projectFile) {
+	addAll := func(dst *[]string, vals []string, kind string, asKey bool) {
+		for _, v := range vals {
+			*dst = appendNew(*dst, v)
+			if asKey {
+				p.recordApplied(pf.file, kind, v, "")
+			} else {
+				p.recordApplied(pf.file, kind, "", v)
 			}
 		}
-		lowerInt := func(key string, v int, cur *int) {
-			c := int64(*cur)
-			lower(key, int64(v), &c)
-			*cur = int(c)
-		}
-		lowerInt("tools.shell_timeout_seconds", pf.Tools.ShellTimeoutSeconds, &cfg.Tools.ShellTimeoutSeconds)
-		lower("tools.max_file_size_bytes", pf.Tools.MaxFileSizeBytes, &cfg.Tools.MaxFileSizeBytes)
-		lowerInt("tools.max_parallel", pf.Tools.MaxParallel, &cfg.Tools.MaxParallel)
-
-		sp := pf.Skills.Policy
-		switch {
-		case sp.MinHITLTier == 0:
-		case sp.MinHITLTier > cfg.Skills.Policy.MinHITLTier && sp.MinHITLTier <= 3:
-			cfg.Skills.Policy.MinHITLTier = sp.MinHITLTier
-			applied(ProjectSkillPolicy, "skills.policy.min_hitl_tier", fmt.Sprint(sp.MinHITLTier))
-		default:
-			notStricter(ProjectSkillPolicy, "skills.policy.min_hitl_tier", fmt.Sprint(sp.MinHITLTier))
-		}
-		lowerInt("skills.policy.max_timeout_seconds", sp.MaxTimeoutSeconds, &cfg.Skills.Policy.MaxTimeoutSeconds)
-		for _, d := range sp.DenyTools {
-			cfg.Skills.Policy.DenyTools = appendNew(cfg.Skills.Policy.DenyTools, d)
-			applied(ProjectSkillPolicy, "skills.policy.deny_tools", d)
-		}
-
-		wp := pf.Workers.Policy
-		lowerInt("workers.policy.max_turns", wp.MaxTurns, &cfg.Workers.Policy.MaxTurns)
-		switch {
-		case wp.MaxCostUSD <= 0:
-		case cfg.Workers.Policy.MaxCostUSD == 0 || wp.MaxCostUSD < cfg.Workers.Policy.MaxCostUSD:
-			cfg.Workers.Policy.MaxCostUSD = wp.MaxCostUSD
-			applied(ProjectWorkerLimit, "workers.policy.max_cost_usd", fmt.Sprint(wp.MaxCostUSD))
-		default:
-			notStricter(ProjectWorkerLimit, "workers.policy.max_cost_usd", fmt.Sprint(wp.MaxCostUSD))
-		}
 	}
+	addAll(&cfg.ProjectPermissions.Deny, pf.Permissions.Deny, ProjectDeny, false)
+	addAll(&cfg.Plugins.Disable, pf.Plugins.Disable, ProjectPluginOff, true)
+	addAll(&cfg.ProjectPermissions.Ask, pf.Permissions.Ask, ProjectAsk, false)
+	addAll(&cfg.Sandbox.BlockedPaths, pf.Sandbox.BlockedPaths, ProjectBlockedPath, false)
+	addAll(&cfg.Sandbox.HiddenPaths, pf.Sandbox.HiddenPaths, ProjectHiddenPath, false)
+}
+
+func (p *Project) lowerInt64Limit(file, key string, v int64, cur *int64) {
+	switch {
+	case v <= 0:
+	case *cur == 0 || v < *cur:
+		*cur = v
+		p.recordApplied(file, ProjectLimit, key, fmt.Sprint(v))
+	default:
+		p.recordIgnored(file, ProjectLimit, key, fmt.Sprint(v), ReasonNotStricter)
+	}
+}
+
+func (p *Project) lowerIntLimit(file, key string, v int, cur *int) {
+	c := int64(*cur)
+	p.lowerInt64Limit(file, key, int64(v), &c)
+	*cur = int(c)
+}
+
+func (p *Project) applyTighteningLimits(cfg *Config, pf projectFile) {
+	// Lower limits; 0 in the user's settings means none.
+	p.lowerIntLimit(pf.file, "tools.shell_timeout_seconds", pf.Tools.ShellTimeoutSeconds, &cfg.Tools.ShellTimeoutSeconds)
+	p.lowerInt64Limit(pf.file, "tools.max_file_size_bytes", pf.Tools.MaxFileSizeBytes, &cfg.Tools.MaxFileSizeBytes)
+	p.lowerIntLimit(pf.file, "tools.max_parallel", pf.Tools.MaxParallel, &cfg.Tools.MaxParallel)
+	p.lowerIntLimit(pf.file, "skills.policy.max_timeout_seconds", pf.Skills.Policy.MaxTimeoutSeconds, &cfg.Skills.Policy.MaxTimeoutSeconds)
+	p.lowerIntLimit(pf.file, "workers.policy.max_turns", pf.Workers.Policy.MaxTurns, &cfg.Workers.Policy.MaxTurns)
+}
+
+func (p *Project) applyTighteningPolicies(cfg *Config, pf projectFile) {
+	sp := pf.Skills.Policy
+	switch {
+	case sp.MinHITLTier == 0:
+	case sp.MinHITLTier > cfg.Skills.Policy.MinHITLTier && sp.MinHITLTier <= 3:
+		cfg.Skills.Policy.MinHITLTier = sp.MinHITLTier
+		p.recordApplied(pf.file, ProjectSkillPolicy, "skills.policy.min_hitl_tier", fmt.Sprint(sp.MinHITLTier))
+	default:
+		p.recordIgnored(pf.file, ProjectSkillPolicy, "skills.policy.min_hitl_tier", fmt.Sprint(sp.MinHITLTier), ReasonNotStricter)
+	}
+	for _, d := range sp.DenyTools {
+		cfg.Skills.Policy.DenyTools = appendNew(cfg.Skills.Policy.DenyTools, d)
+		p.recordApplied(pf.file, ProjectSkillPolicy, "skills.policy.deny_tools", d)
+	}
+	wp := pf.Workers.Policy
+	switch {
+	case wp.MaxCostUSD <= 0:
+	case cfg.Workers.Policy.MaxCostUSD == 0 || wp.MaxCostUSD < cfg.Workers.Policy.MaxCostUSD:
+		cfg.Workers.Policy.MaxCostUSD = wp.MaxCostUSD
+		p.recordApplied(pf.file, ProjectWorkerLimit, "workers.policy.max_cost_usd", fmt.Sprint(wp.MaxCostUSD))
+	default:
+		p.recordIgnored(pf.file, ProjectWorkerLimit, "workers.policy.max_cost_usd", fmt.Sprint(wp.MaxCostUSD), ReasonNotStricter)
+	}
+}
+
+type trustedBaseline struct {
+	userModel          string
+	userPins           map[string]string
+	userWorktreeSetup  string
+	userWorktreeSettle string
 }
 
 // ApplyTrusted puts the project's tier B settings in cfg, once the person
@@ -257,82 +300,129 @@ func (p *Project) ApplyTightening(cfg *Config) {
 // Writable paths outside the workspace, and models of providers the user
 // hasn't set up, are ignored.
 func (p *Project) ApplyTrusted(cfg *Config) {
-	ignore := func(pf projectFile, kind, key, value, reason string) {
-		p.Ignored = append(p.Ignored, ProjectItem{File: pf.file, Kind: kind, Key: key, Value: value, Reason: reason})
+	base := trustedBaseline{
+		userModel:          cfg.Blitz.DefaultModel,
+		userPins:           cfg.AgentModels,
+		userWorktreeSetup:  cfg.Worktree.SetupCommand,
+		userWorktreeSettle: cfg.Worktree.SettleCommand,
 	}
-	userModel := cfg.Blitz.DefaultModel
-	userPins := cfg.AgentModels
-	userWorktreeSetup := cfg.Worktree.SetupCommand
-	userWorktreeSettle := cfg.Worktree.SettleCommand
 	for _, pf := range p.trusted {
 		cfg.Hooks = AppendHooks(cfg.Hooks, WithSource(pf.Hooks, pf.file))
-		if cmd := strings.TrimSpace(pf.Worktree.SetupCommand); cmd != "" {
-			if userWorktreeSetup != "" {
-				ignore(pf, ProjectHook, "worktree.setup_command", cmd, ReasonUserSet)
-			} else {
-				cfg.Worktree.SetupCommand = cmd
-			}
+		p.applyTrustedWorktree(cfg, pf, base)
+		p.applyTrustedMCP(cfg, pf)
+		p.applyTrustedLists(cfg, pf)
+		p.applyTrustedModels(cfg, pf, base)
+	}
+}
+
+func (p *Project) applyTrustedWorktree(cfg *Config, pf projectFile, base trustedBaseline) {
+	applyCmd := func(key, raw, userVal string, dst *string) {
+		cmd := strings.TrimSpace(raw)
+		if cmd == "" {
+			return
 		}
-		if cmd := strings.TrimSpace(pf.Worktree.SettleCommand); cmd != "" {
-			if userWorktreeSettle != "" {
-				ignore(pf, ProjectHook, "worktree.settle_command", cmd, ReasonUserSet)
-			} else {
-				cfg.Worktree.SettleCommand = cmd
-			}
+		if userVal != "" {
+			p.recordIgnored(pf.file, ProjectHook, key, cmd, ReasonUserSet)
+			return
 		}
-		for _, s := range pf.MCP.Servers {
-			err := cfg.AddMCPServer(MCPServerConfig{
-				Name: s.Name, Command: s.Command, Args: s.Args, Env: s.Env, URL: s.URL, Headers: s.Headers, Tools: s.Tools,
-				Prefix: s.Prefix, Agents: s.Agents, TimeoutSeconds: s.TimeoutSeconds, Scope: MCPScopeProject,
-			})
-			switch {
-			case errors.Is(err, ErrOrgMCP):
-				ignore(pf, ProjectMCP, s.Name, "", ReasonOrgPolicy)
-			case err != nil:
-				ignore(pf, ProjectMCP, s.Name, "", ReasonUserSet)
-			}
-		}
-		for _, r := range pf.Permissions.Allow {
-			cfg.ProjectPermissions.Allow = appendNew(cfg.ProjectPermissions.Allow, r)
-		}
-		for _, name := range pf.Plugins.Enable {
-			cfg.Plugins.Enable = appendNew(cfg.Plugins.Enable, name)
-		}
-		for _, d := range pf.Sandbox.ShellWritablePaths {
-			if _, ok := inWorkspace(p.dir, d); !ok {
-				ignore(pf, ProjectWritable, "", d, ReasonOutside)
-				continue
-			}
-			cfg.Sandbox.ShellWritablePaths = appendNew(cfg.Sandbox.ShellWritablePaths, d)
-		}
-		if m := pf.Blitz.DefaultModel; m != "" {
-			switch {
-			case userModel != "":
-				ignore(pf, ProjectModel, "", m, ReasonUserSet)
-			case !cfg.providerReady(m):
-				ignore(pf, ProjectModel, "", m, ReasonProvider)
-			default:
-				cfg.Blitz.DefaultModel = m
-			}
-		}
-		for _, agent := range sortedKeys(pf.AgentModels) {
-			m := pf.AgentModels[agent]
-			switch {
-			case userPins[agent] != "":
-				ignore(pf, ProjectAgentModel, agent, m, ReasonUserSet)
-			case !cfg.providerReady(m):
-				ignore(pf, ProjectAgentModel, agent, m, ReasonProvider)
-			default:
-				if cfg.AgentModels == nil {
-					cfg.AgentModels = map[string]string{}
-				}
-				cfg.AgentModels[agent] = m
-			}
-		}
-		for _, k := range pf.Workers.Policy.Allow {
-			cfg.Workers.Policy.Allow = appendNew(cfg.Workers.Policy.Allow, k)
+		*dst = cmd
+	}
+	applyCmd("worktree.setup_command", pf.Worktree.SetupCommand, base.userWorktreeSetup, &cfg.Worktree.SetupCommand)
+	applyCmd("worktree.settle_command", pf.Worktree.SettleCommand, base.userWorktreeSettle, &cfg.Worktree.SettleCommand)
+}
+
+func (p *Project) applyTrustedMCP(cfg *Config, pf projectFile) {
+	for _, s := range pf.MCP.Servers {
+		err := cfg.AddMCPServer(MCPServerConfig{
+			Name: s.Name, Command: s.Command, Args: s.Args, Env: s.Env, URL: s.URL, Headers: s.Headers, Tools: s.Tools,
+			Prefix: s.Prefix, Agents: s.Agents, TimeoutSeconds: s.TimeoutSeconds, Scope: MCPScopeProject,
+		})
+		switch {
+		case errors.Is(err, ErrOrgMCP):
+			p.recordIgnored(pf.file, ProjectMCP, s.Name, "", ReasonOrgPolicy)
+		case err != nil:
+			p.recordIgnored(pf.file, ProjectMCP, s.Name, "", ReasonUserSet)
 		}
 	}
+}
+
+func (p *Project) applyTrustedLists(cfg *Config, pf projectFile) {
+	for _, r := range pf.Permissions.Allow {
+		cfg.ProjectPermissions.Allow = appendNew(cfg.ProjectPermissions.Allow, r)
+	}
+	for _, name := range pf.Plugins.Enable {
+		cfg.Plugins.Enable = appendNew(cfg.Plugins.Enable, name)
+	}
+	if len(pf.Plugins.Settings) > 0 {
+		cfg.Plugins.Settings = mergePluginSettings(cfg.Plugins.Settings, pf.Plugins.Settings)
+	}
+	for _, d := range pf.Sandbox.ShellWritablePaths {
+		if _, ok := inWorkspace(p.dir, d); !ok {
+			p.recordIgnored(pf.file, ProjectWritable, "", d, ReasonOutside)
+			continue
+		}
+		cfg.Sandbox.ShellWritablePaths = appendNew(cfg.Sandbox.ShellWritablePaths, d)
+	}
+	for _, k := range pf.Workers.Policy.Allow {
+		cfg.Workers.Policy.Allow = appendNew(cfg.Workers.Policy.Allow, k)
+	}
+}
+
+func (p *Project) applyTrustedModels(cfg *Config, pf projectFile, base trustedBaseline) {
+	if m := pf.Blitz.DefaultModel; m != "" {
+		switch {
+		case base.userModel != "":
+			p.recordIgnored(pf.file, ProjectModel, "", m, ReasonUserSet)
+		case !cfg.providerReady(m):
+			p.recordIgnored(pf.file, ProjectModel, "", m, ReasonProvider)
+		default:
+			cfg.Blitz.DefaultModel = m
+		}
+	}
+	for _, agent := range sortedKeys(pf.AgentModels) {
+		m := pf.AgentModels[agent]
+		switch {
+		case base.userPins[agent] != "":
+			p.recordIgnored(pf.file, ProjectAgentModel, agent, m, ReasonUserSet)
+		case !cfg.providerReady(m):
+			p.recordIgnored(pf.file, ProjectAgentModel, agent, m, ReasonProvider)
+		default:
+			if cfg.AgentModels == nil {
+				cfg.AgentModels = map[string]string{}
+			}
+			cfg.AgentModels[agent] = m
+		}
+	}
+}
+
+func anyNonEmpty(vals ...string) bool {
+	for _, v := range vals {
+		if v != "" {
+			return true
+		}
+	}
+	return false
+}
+
+var providerReadyCheckers = map[string]func(*Config) bool{
+	"gemini": func(c *Config) bool {
+		return anyNonEmpty(c.LLM.Gemini.APIKey, c.LLM.Gemini.APIKeyCommand) || c.LLM.Gemini.UsesADC()
+	},
+	"google": func(c *Config) bool {
+		return anyNonEmpty(c.LLM.Gemini.APIKey, c.LLM.Gemini.APIKeyCommand) || c.LLM.Gemini.UsesADC()
+	},
+	"anthropic": func(c *Config) bool {
+		return anyNonEmpty(c.LLM.Anthropic.APIKey, c.LLM.Anthropic.APIKeyCommand) || c.LLM.Anthropic.UsesOAuth() || c.LLM.Anthropic.UsesADC()
+	},
+	"openai": func(c *Config) bool { return anyNonEmpty(c.LLM.OpenAI.APIKey, c.LLM.OpenAI.APIKeyCommand) },
+	"bedrock": func(c *Config) bool {
+		return anyNonEmpty(c.LLM.Bedrock.Model, c.LLM.Bedrock.Region, c.LLM.Bedrock.Auth)
+	},
+	"azure": func(c *Config) bool {
+		return anyNonEmpty(c.LLM.Azure.Resource, c.LLM.Azure.BaseURL, c.LLM.Azure.AnthropicBaseURL, c.LLM.Azure.Auth)
+	},
+	"api":        func(c *Config) bool { return c.LLM.API.BaseURL != "" },
+	"enterprise": func(c *Config) bool { return c.Enterprise.URL != "" },
 }
 
 // providerReady reports whether ref ("provider/model", or a model of the
@@ -344,21 +434,8 @@ func (c *Config) providerReady(ref string) bool {
 	if !ok || strings.EqualFold(provider, c.LLM.Provider) {
 		return true
 	}
-	switch strings.ToLower(provider) {
-	case "gemini", "google":
-		return c.LLM.Gemini.APIKey != "" || c.LLM.Gemini.APIKeyCommand != "" || c.LLM.Gemini.UsesADC()
-	case "anthropic":
-		return c.LLM.Anthropic.APIKey != "" || c.LLM.Anthropic.APIKeyCommand != "" || c.LLM.Anthropic.UsesOAuth() || c.LLM.Anthropic.UsesADC()
-	case "openai":
-		return c.LLM.OpenAI.APIKey != "" || c.LLM.OpenAI.APIKeyCommand != ""
-	case "bedrock":
-		return c.LLM.Bedrock.Model != "" || c.LLM.Bedrock.Region != "" || c.LLM.Bedrock.Auth != ""
-	case "azure":
-		return c.LLM.Azure.Resource != "" || c.LLM.Azure.BaseURL != "" || c.LLM.Azure.AnthropicBaseURL != "" || c.LLM.Azure.Auth != ""
-	case "api":
-		return c.LLM.API.BaseURL != ""
-	case "enterprise":
-		return c.Enterprise.URL != ""
+	if check := providerReadyCheckers[strings.ToLower(provider)]; check != nil {
+		return check(c)
 	}
 	return false
 }

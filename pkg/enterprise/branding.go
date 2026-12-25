@@ -170,62 +170,98 @@ func (c *Client) catalogKeys(ctx context.Context, fresh bool) (map[string]string
 	return info.CatalogKeys, nil
 }
 
-// RefreshBranding asks the service for its branding (with the ETag of the
-// copy kept) and keeps a new one in dir, after checking its signature.
-// It needs no sign-in. It returns what's in dir after: the service's
-// branding, or nil when it has none (the folder's copy is then removed).
-// A copy that doesn't check is refused and the last one kept.
-func (c *Client) RefreshBranding(ctx context.Context, dir string) (*Branding, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/api/v1/branding", nil)
+// namedData is a file name and its contents to write into a directory.
+type namedData struct {
+	name string
+	data []byte
+}
+
+// writeFiles writes each file in files into dir.
+func writeFiles(dir string, files []namedData) error {
+	for _, f := range files {
+		if err := writeFile(dir, f.name, f.data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// openSignedWithKeys checks data's signature against the service's keys,
+// refreshing the keys once on ErrSignature in case they rotated, and
+// decodes its payload into v.
+func (c *Client) openSignedWithKeys(ctx context.Context, data []byte, v any) (map[string]string, error) {
+	keys, err := c.catalogKeys(ctx, false)
 	if err != nil {
 		return nil, err
+	}
+	err = openSigned(data, keys, v)
+	if errors.Is(err, ErrSignature) {
+		if keys, err = c.catalogKeys(ctx, true); err == nil {
+			err = openSigned(data, keys, v)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
+func clearBranding(dir string) {
+	for _, f := range []string{brandingFile, etagFile, keysFile} {
+		_ = os.Remove(filepath.Join(dir, f))
+	}
+}
+
+func (c *Client) fetchBranding(ctx context.Context, dir string) (int, string, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/api/v1/branding", nil)
+	if err != nil {
+		return 0, "", nil, err
 	}
 	if tag, err := os.ReadFile(filepath.Join(dir, etagFile)); err == nil && LoadBranding(dir) != nil {
 		req.Header.Set("If-None-Match", string(tag))
 	}
 	res, err := c.hc.Do(req)
 	if err != nil {
-		return LoadBranding(dir), fmt.Errorf("reaching the organization's service: %w", err)
+		return 0, "", nil, fmt.Errorf("reaching the organization's service: %w", err)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
 	if err != nil {
+		return 0, "", nil, err
+	}
+	return res.StatusCode, res.Header.Get("ETag"), data, nil
+}
+
+// RefreshBranding asks the service for its branding (with the ETag of the
+// copy kept) and keeps a new one in dir, after checking its signature.
+// It needs no sign-in. It returns what's in dir after: the service's
+// branding, or nil when it has none (the folder's copy is then removed).
+// A copy that doesn't check is refused and the last one kept.
+func (c *Client) RefreshBranding(ctx context.Context, dir string) (*Branding, error) {
+	status, etag, data, err := c.fetchBranding(ctx, dir)
+	if err != nil {
 		return LoadBranding(dir), err
 	}
-	switch res.StatusCode {
+	switch status {
 	case http.StatusNotModified:
 		return LoadBranding(dir), nil
 	case http.StatusNotFound:
 		// None published, or the license doesn't carry it: Blitz's look.
-		for _, f := range []string{brandingFile, etagFile, keysFile} {
-			_ = os.Remove(filepath.Join(dir, f))
-		}
+		clearBranding(dir)
 		return nil, nil
 	case http.StatusOK:
 	default:
-		return LoadBranding(dir), &Refusal{Status: res.StatusCode}
+		return LoadBranding(dir), &Refusal{Status: status}
 	}
 	var b Branding
-	keys, err := c.catalogKeys(ctx, false)
-	if err == nil {
-		if err = openSigned(data, keys, &b); errors.Is(err, ErrSignature) {
-			// The key may have changed since: asked once more.
-			if keys, err = c.catalogKeys(ctx, true); err == nil {
-				err = openSigned(data, keys, &b)
-			}
-		}
-	}
+	keys, err := c.openSignedWithKeys(ctx, data, &b)
 	if err != nil {
 		return LoadBranding(dir), err
 	}
 	rawKeys, _ := json.Marshal(keys)
-	for _, f := range []struct {
-		name string
-		data []byte
-	}{{keysFile, rawKeys}, {brandingFile, data}, {etagFile, []byte(res.Header.Get("ETag"))}} {
-		if err := writeFile(dir, f.name, f.data); err != nil {
-			return &b, err
-		}
+	files := []namedData{{keysFile, rawKeys}, {brandingFile, data}, {etagFile, []byte(etag)}}
+	if err := writeFiles(dir, files); err != nil {
+		return &b, err
 	}
 	return &b, nil
 }

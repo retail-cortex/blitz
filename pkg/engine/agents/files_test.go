@@ -4,6 +4,7 @@
 package agents
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/engine/agents/builtin"
+	skillsbuiltin "github.com/retail-cortex/blitz/pkg/engine/skills/builtin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,7 +81,7 @@ func TestModelSettingsChecks(t *testing.T) {
 }
 
 func TestSave(t *testing.T) {
-	builtin := func(n string) bool { return n == "blitz" }
+	builtin := func(n string) bool { return n == "conductor" }
 	agent := func(name, desc string) *AgentSpec {
 		return &AgentSpec{Name: name, Description: desc, SystemPrompt: "p"}
 	}
@@ -90,7 +92,7 @@ func TestSave(t *testing.T) {
 		problem  string
 	}{
 		{"a bad name", agent("Quote Writer", "d"), "", "name"},
-		{"a built-in's name", agent("blitz", "d"), "", "built-in"},
+		{"a built-in's name", agent("conductor", "d"), "", "built-in"},
 		{"no description", agent("q", " "), "", "description"},
 		{"an unknown agency", &AgentSpec{Name: "q", Description: "d", AgencyLevel: "total"}, "", "agency_level"},
 		{"a bad setting", &AgentSpec{Name: "q", Description: "d", TopP: new(2.0)}, "", "top_p"},
@@ -158,14 +160,14 @@ func TestListFiles(t *testing.T) {
 	dir := t.TempDir()
 	writeAgent(t, dir, "good.md", "good", "Good")
 	writeAgent(t, filepath.Join(dir, "team"), "nested.md", "nested", "Nested")
-	writeAgent(t, dir, "evil.md", "blitz", "Evil")
+	writeAgent(t, dir, "evil.md", "conductor", "Evil")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.md"), []byte("no frontmatter"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("not an agent"), 0o644))
 	// As a model wrote one during setup: a level that isn't one.
 	guessed := "---\nname: reviewer\ndescription: Reviews changes\ntools: [read_file]\nagency_level: autonomous\n---\nReview carefully.\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "reviewer.md"), []byte(guessed), 0o644))
 
-	files, err := ListFiles(dir, func(n string) bool { return n == "blitz" })
+	files, err := ListFiles(dir, func(n string) bool { return n == "conductor" })
 	require.NoError(t, err)
 	got := map[string]string{}
 	for _, f := range files {
@@ -183,7 +185,7 @@ func TestListFiles(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]string{
-		"good.md": "", "nested.md": "", "evil.md": `agent name "blitz" is reserved by a built-in agent`,
+		"good.md": "", "nested.md": "", "evil.md": `agent name "conductor" is reserved by a built-in agent`,
 		"broken.md":   "markdown spec missing starting frontmatter delimiter '---'",
 		"reviewer.md": `agency_level: "autonomous" (one of low, medium, high, extreme)`,
 	}, got)
@@ -244,34 +246,49 @@ func TestRefresh(t *testing.T) {
 	assert.ErrorContains(t, err, "bad.md", "a file that doesn't load is reported")
 	_, ok = reg.Get("one")
 	assert.False(t, ok, "a removed file's agent is gone")
-	_, ok = reg.Get("blitz")
+	_, ok = reg.Get("conductor")
 	assert.True(t, ok, "built-ins stay")
-	assert.True(t, reg.IsBuiltin("blitz"))
+	assert.True(t, reg.IsBuiltin("conductor"))
 	assert.False(t, reg.IsBuiltin("two"))
 }
 
-// A built-in agent that has a model write agent files (setup, the
-// harness's update, the agent creator) names the levels agency_level
+// A built-in agent or skill prompt that has a model write agent files (setup,
+// the harness's update, the agent creator) names the levels agency_level
 // takes: left to guess, a model wrote "autonomous", and the agent it
 // made didn't load.
 func TestPromptsThatWriteAgentsNameTheLevels(t *testing.T) {
+	telling := 0
+	checkPrompt := func(name, text string) {
+		at := strings.Index(text, "`agency_level`")
+		if at < 0 {
+			return
+		}
+		telling++
+		after := text[at:min(at+160, len(text))]
+		for _, level := range AgencyLevels {
+			assert.Contains(t, after, level, "%s tells a model to write agency_level without saying it may be %s", name, level)
+		}
+	}
+
 	entries, err := builtin.FS.ReadDir(".")
 	require.NoError(t, err)
-	telling := 0
 	for _, e := range entries {
 		data, err := builtin.FS.ReadFile(e.Name())
 		require.NoError(t, err)
 		spec, err := ParseMarkdownSpec(data)
 		require.NoError(t, err, e.Name())
-		at := strings.Index(spec.SystemPrompt, "`agency_level`")
-		if at < 0 {
-			continue
-		}
-		telling++
-		after := spec.SystemPrompt[at:min(at+160, len(spec.SystemPrompt))]
-		for _, level := range AgencyLevels {
-			assert.Contains(t, after, level, "%s tells a model to write agency_level without saying it may be %s", e.Name(), level)
-		}
+		checkPrompt("agents/"+e.Name(), spec.SystemPrompt)
 	}
-	assert.GreaterOrEqual(t, telling, 3, "setup, the harness's update and the agent creator")
+
+	err = fs.WalkDir(skillsbuiltin.FS, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
+			return err
+		}
+		data, err := skillsbuiltin.FS.ReadFile(p)
+		require.NoError(t, err)
+		checkPrompt("skills/"+p, string(data))
+		return nil
+	})
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, telling, 3, "project-setup, harness-maintain/references/update.md, and agent-creator")
 }

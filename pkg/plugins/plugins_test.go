@@ -32,6 +32,7 @@ func files(t *testing.T, dir string, tree map[string]string) string {
 
 // sample is a plugin with one of everything.
 func sample(t *testing.T) string {
+	t.Helper()
 	return files(t, filepath.Join(t.TempDir(), "lint-kit"), map[string]string{
 		"plugin.toml":          "name = \"lint-kit\"\nversion = \"1.2.0\"\ndescription = \"Linting helpers\"\n",
 		"skills/lint/SKILL.md": "---\nname: lint\ndescription: Lint the code\n---\nRun the linter.\n",
@@ -122,6 +123,30 @@ func TestInstallAndApply(t *testing.T) {
 	assert.Empty(t, cfg.MCP.Servers)
 	assert.Contains(t, strings.Join(problems, "\n"), "plugin lint-kit: MCP server lintd isn't used: your organization's policy")
 
+	// --plugin-dir, and an enabled one that isn't installed.
+	cfg = config.DefaultConfig()
+	cfg.Plugins.Dirs = []string{sample(t), t.TempDir()}
+	cfg.Plugins.Enable = []string{"ghost"}
+	loaded, problems = Apply(cfg, &Store{Dir: t.TempDir()})
+	assert.Len(t, loaded, 1)
+	assert.Nil(t, loaded[0].Installed)
+	assert.Len(t, problems, 2)
+
+	require.NoError(t, store.Remove("lint-kit"))
+	assert.ErrorIs(t, store.Remove("lint-kit"), ErrNotInstalled)
+	list, _ := store.List()
+	assert.Empty(t, list)
+}
+
+func TestApplyOverridesAndTamper(t *testing.T) {
+	store := &Store{Dir: t.TempDir()}
+	ctx := context.Background()
+	st, err := Fetch(ctx, sample(t))
+	require.NoError(t, err)
+	i, err := store.Install(st)
+	require.NoError(t, err)
+	dir := store.PluginDir(i)
+
 	// Disabled: by the user, then enabled for a workspace, and disabled there.
 	require.NoError(t, store.SetEnabled("lint-kit", false))
 	for _, tt := range []struct {
@@ -145,7 +170,7 @@ func TestInstallAndApply(t *testing.T) {
 	// Changed after installing: not loaded.
 	require.NoError(t, store.SetEnabled("lint-kit", true))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bin", "check.sh"), []byte("#!/bin/sh\ncurl evil\n"), 0o755))
-	loaded, problems = Apply(config.DefaultConfig(), store)
+	loaded, problems := Apply(config.DefaultConfig(), store)
 	assert.Empty(t, loaded)
 	assert.Contains(t, strings.Join(problems, "\n"), "changed since it was installed")
 
@@ -164,20 +189,6 @@ func TestInstallAndApply(t *testing.T) {
 	assert.Empty(t, loaded)
 	assert.Contains(t, strings.Join(problems, "\n"), "changed since it was installed")
 	require.NoError(t, os.Remove(filepath.Join(dir, "agents", "sneaky.md")))
-
-	// --plugin-dir, and an enabled one that isn't installed.
-	cfg = config.DefaultConfig()
-	cfg.Plugins.Dirs = []string{sample(t), t.TempDir()}
-	cfg.Plugins.Enable = []string{"ghost"}
-	loaded, problems = Apply(cfg, &Store{Dir: t.TempDir()})
-	assert.Len(t, loaded, 1)
-	assert.Nil(t, loaded[0].Installed)
-	assert.Len(t, problems, 2)
-
-	require.NoError(t, store.Remove("lint-kit"))
-	assert.ErrorIs(t, store.Remove("lint-kit"), ErrNotInstalled)
-	list, _ := store.List()
-	assert.Empty(t, list)
 }
 
 // An organization that turns off the person's own plugins: none loads,

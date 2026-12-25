@@ -219,3 +219,99 @@ func TestCompareEvalRunsIncomplete(t *testing.T) {
 		},
 	})
 }
+
+func TestCompareEvalRunsEdgeCases(t *testing.T) {
+	assertCompareEvalRuns(t, []evalComparisonCase{
+		{
+			name: "falls back to run-level token totals when per-case tokens are zero",
+			baseline: EvalRun{
+				Status:       EvalPassed,
+				InputTokens:  800,
+				OutputTokens: 200,
+				Results:      []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 0, 0)},
+			},
+			candidate: EvalRun{
+				Status:       EvalPassed,
+				InputTokens:  400,
+				OutputTokens: 100,
+				Results:      []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 0, 0)},
+			},
+			wantComplete: true,
+			wantAccepted: true,
+			wantBaseTok:  1000,
+			wantCandTok:  500,
+			wantDeltaTok: -500,
+			wantSaving:   0.5,
+			wantReason:   "accepted",
+		},
+		{
+			name: "incomplete baseline run rejected",
+			baseline: EvalRun{
+				Status:  EvalRunning,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 800, 200)},
+			},
+			candidate: EvalRun{
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 400, 100)},
+			},
+			wantComplete: false,
+			wantAccepted: false,
+			wantBaseTok:  1000,
+			wantCandTok:  500,
+			wantDeltaTok: -500,
+			wantSaving:   0.5,
+			wantReason:   "baseline run did not complete",
+		},
+		{
+			name: "matched case ending in error rejected as incomplete",
+			baseline: EvalRun{
+				Status:  EvalPassed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalPass, 1.0, 800, 200)},
+			},
+			candidate: EvalRun{
+				Status:  EvalFailed,
+				Results: []EvalResult{makeTestEvalResult("c1", "blitz", EvalError, 0.0, 400, 100)},
+			},
+			wantComplete: false,
+			wantAccepted: false,
+			wantBaseTok:  1000,
+			wantCandTok:  500,
+			wantDeltaTok: -500,
+			wantSaving:   0.5,
+			wantReason:   "ended in error",
+		},
+	})
+}
+
+func TestEvalIncompleteReasonEmptyResults(t *testing.T) {
+	reason := evalIncompleteReason(EvalRun{Status: EvalPassed}, EvalRun{Status: EvalPassed}, false, 100, 100)
+	assert.Contains(t, reason, "no results")
+}
+
+func TestEvalRunCounts(t *testing.T) {
+	tests := []struct {
+		name string
+		run  EvalRun
+		want map[string]int
+	}{
+		{name: "empty run", run: EvalRun{}, want: map[string]int{}},
+		{
+			name: "mixed statuses",
+			run: EvalRun{
+				Results: []EvalResult{
+					{Status: EvalPass},
+					{Status: EvalPass},
+					{Status: EvalFail},
+					{Status: EvalWarn},
+					{Status: EvalError},
+				},
+			},
+			want: map[string]int{EvalPass: 2, EvalFail: 1, EvalWarn: 1, EvalError: 1},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.run.Counts())
+		})
+	}
+}

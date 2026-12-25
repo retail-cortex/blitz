@@ -6,13 +6,21 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/retail-cortex/blitz/pkg/api"
+	"github.com/retail-cortex/blitz/pkg/engine/sift"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 )
+
+// siftForceStopTimeout bounds how long DeleteSelfImproveRun(force=true) waits
+// for a cancelled active run to unwind and flush its checkpoint before deletion.
+var siftForceStopTimeout = 10 * time.Second
 
 func (h workspaceService) RecommendSelfImprove(ctx context.Context, r req[pb.RecommendSelfImproveRequest]) (*connect.Response[pb.RecommendSelfImproveResponse], error) {
 	w, err := h.s.workspace(ctx, r.Msg.Workspace)
@@ -190,6 +198,47 @@ func (h workspaceService) ApplySelfImproveNode(ctx context.Context, r req[pb.App
 		return nil, err
 	}
 	return ok(siftApplyDiffMsg(d))
+}
+
+// DeleteSelfImproveRun deletes a SIFT run's checkpoint and cleans up its git
+// worktrees and candidate branches. Active runs fail with FAILED_PRECONDITION
+// unless force=true, in which case the run is stopped and awaited before
+// deleting.
+func (h workspaceService) DeleteSelfImproveRun(ctx context.Context, r req[pb.DeleteSelfImproveRunRequest]) (*connect.Response[pb.DeleteSelfImproveRunResponse], error) {
+	w, err := h.s.workspace(ctx, r.Msg.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	runID := strings.TrimSpace(r.Msg.RunId)
+	if runID == "" {
+		return nil, invalid(errors.New("run_id is required"))
+	}
+	if err := sift.ValidateRunID(runID); err != nil {
+		return nil, invalid(err)
+	}
+	var stopped bool
+	if l := h.s.liveSift(w.Dir(), runID); l != nil {
+		if !r.Msg.Force {
+			return nil, apiError(connect.CodeFailedPrecondition, "FAILED_PRECONDITION", fmt.Errorf("SIFT run %q is still active; pass force=true to stop and delete it", runID), "id", runID)
+		}
+		stopCtx, cancel := context.WithTimeout(ctx, siftForceStopTimeout)
+		defer cancel()
+		_, wasStopped, err := h.s.stopSift(stopCtx, w.Dir(), runID)
+		if err != nil {
+			return nil, err
+		}
+		stopped = wasStopped
+	}
+	if err := w.DeleteSelfImproveRun(ctx, runID); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errUnknownSiftRun(runID)
+		}
+		if errors.Is(err, sift.ErrInvalidRunID) {
+			return nil, invalid(err)
+		}
+		return nil, toAPI(err)
+	}
+	return ok(&pb.DeleteSelfImproveRunResponse{Stopped: stopped})
 }
 
 func (h workspaceService) siftNodeOp(ctx context.Context, ws, runID string, nodeID int, op func(*workspace, context.Context, string, int) (api.SelfImproveDiff, error)) (api.SelfImproveDiff, error) {

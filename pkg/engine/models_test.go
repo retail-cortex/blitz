@@ -20,17 +20,17 @@ func TestAgentsAndModel(t *testing.T) {
 	w := openTest(t)
 	ctx := context.Background()
 	a := w.ActiveAgent()
-	require.Equal(t, "blitz", a.Name, "active agent %+v", a)
+	require.Equal(t, "conductor", a.Name, "active agent %+v", a)
 	require.True(t, a.Active, "active agent %+v", a)
 	require.NotEqual(t, "", a.DisplayName, "active agent %+v", a)
-	i := slices.IndexFunc(w.ListAgents(), func(a api.AgentInfo) bool { return a.Name == "qa" })
-	require.GreaterOrEqual(t, i, 0, "qa not listed")
+	i := slices.IndexFunc(w.ListAgents(), func(a api.AgentInfo) bool { return a.Name == "sentinel" })
+	require.GreaterOrEqual(t, i, 0, "sentinel not listed")
 	_, err := w.SetAgent(ctx, "nobody")
 	assert.Error(t, err, "switched to an unknown agent")
-	a, err = w.SetAgent(ctx, "qa")
+	a, err = w.SetAgent(ctx, "sentinel")
 	require.NoError(t, err, "switch: %+v", a)
 	require.True(t, a.Active, "switch: %+v %v", a, err)
-	require.Equal(t, "qa", w.ActiveAgent().Name, "switch: %+v %v", a, err)
+	require.Equal(t, "sentinel", w.ActiveAgent().Name, "switch: %+v %v", a, err)
 
 	_, err = w.SetModel(ctx, "broken")
 	assert.Error(t, err, "switched to a model that failed to build")
@@ -40,7 +40,7 @@ func TestAgentsAndModel(t *testing.T) {
 	require.Equal(t, "gpt-5", w.Model().Name, "set model: %q %v %+v", pin, err, w.Model())
 	require.Equal(t, "openai/gpt-5", w.Config().Blitz.DefaultModel, "set model: %q %v %+v", pin, err, w.Model())
 	// The active agent's pin still decides what it runs on.
-	_, err = w.PinModel(ctx, "qa", "anthropic/claude-haiku-4-5")
+	_, err = w.PinModel(ctx, "sentinel", "anthropic/claude-haiku-4-5")
 	require.NoError(t, err)
 	pin, err = w.SetModel(ctx, "gemini-3.8-flash")
 	assert.NoError(t, err, "active pin = %q,", pin)
@@ -71,30 +71,30 @@ func TestPinAndUnpinSaveToTheWorkspace(t *testing.T) {
 	_, err := w.PinModel(ctx, "nobody", "x")
 	require.ErrorAs(t, err, &unknown, "unknown agent: %v", err)
 	require.Equal(t, "nobody", unknown.Name, "unknown agent: %v", err)
-	res, err := w.PinModel(ctx, "qa", "anthropic/claude-haiku-4-5")
+	res, err := w.PinModel(ctx, "sentinel", "anthropic/claude-haiku-4-5")
 	require.NoError(t, err, "pin: %+v", res)
 	require.Equal(t, "claude-haiku-4-5", res.Model, "pin: %+v %v", res, err)
 	require.NoError(t, res.Saved.Err, "pin: %+v %v", res, err)
 	require.NotEqual(t, "", res.Saved.Path, "pin: %+v %v", res, err)
-	got := workspacePins(t, w)["qa"]
+	got := workspacePins(t, w)["sentinel"]
 	assert.Equal(t, "anthropic/claude-haiku-4-5", got, "saved pin %q", got)
 	assert.Empty(t, savedConfig(t).AgentModels, "the pin went to the global settings")
-	a := w.ListAgents()[slices.IndexFunc(w.ListAgents(), func(a api.AgentInfo) bool { return a.Name == "qa" })]
+	a := w.ListAgents()[slices.IndexFunc(w.ListAgents(), func(a api.AgentInfo) bool { return a.Name == "sentinel" })]
 	assert.Equal(t, "claude-haiku-4-5", a.PinnedModel, "listed pin %q", a.PinnedModel)
-	res, err = w.Unpin(ctx, "qa")
+	res, err = w.Unpin(ctx, "sentinel")
 	require.NoError(t, err, "unpin")
 	require.Equal(t, "gemini-3.8-flash", res.Model, "unpin: %+v", res)
 	assert.Empty(t, workspacePins(t, w), "pin still saved")
 
 	// A global pin applies here until the workspace unpins it, which
 	// leaves the global pin for the other workspaces.
-	_, err = config.SaveAgentModel(config.ConfigDir(""), "qa", "anthropic/claude-opus-5")
+	_, err = config.SaveAgentModel(config.ConfigDir(""), "sentinel", "anthropic/claude-opus-5")
 	require.NoError(t, err)
-	assert.Equal(t, "anthropic/claude-opus-5", workspacePins(t, w)["qa"])
-	_, err = w.Unpin(ctx, "qa")
+	assert.Equal(t, "anthropic/claude-opus-5", workspacePins(t, w)["sentinel"])
+	_, err = w.Unpin(ctx, "sentinel")
 	require.NoError(t, err)
 	assert.Empty(t, workspacePins(t, w), "the global pin still applies here")
-	assert.Equal(t, "anthropic/claude-opus-5", savedConfig(t).AgentModels["qa"], "the global pin went")
+	assert.Equal(t, "anthropic/claude-opus-5", savedConfig(t).AgentModels["sentinel"], "the global pin went")
 }
 
 func TestUpdateModelSettings(t *testing.T) {
@@ -146,7 +146,7 @@ func TestSetChangesSettings(t *testing.T) {
 	require.Equal(t, "agency_level", key, "set: %q %v", key, err)
 	s := w.Settings()
 	assert.Equal(t, "high", s.Agency, "settings %+v", s)
-	assert.Equal(t, "blitz", s.Agent, "settings %+v", s)
+	assert.Equal(t, "conductor", s.Agent, "settings %+v", s)
 	assert.NotEqual(t, "", s.Locale, "settings %+v", s)
 }
 

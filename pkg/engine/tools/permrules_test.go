@@ -50,6 +50,9 @@ func TestReadOnlyDefaults(t *testing.T) {
 		{"git log --output=log.txt", VerdictNeedsApproval, true},
 		{"git diff --ext-diff", VerdictNeedsApproval, true},
 		{"rg --pre ./x TODO", VerdictNeedsApproval, true},
+		{"dir", VerdictAutoApprove, false},
+		{"findstr /s TODO README.md", VerdictAutoApprove, false},
+		{"where.exe git", VerdictAutoApprove, false},
 	} {
 		t.Run(tc.cmd, func(t *testing.T) {
 			d := p.Evaluate(tc.cmd)
@@ -59,6 +62,28 @@ func TestReadOnlyDefaults(t *testing.T) {
 	}
 	for _, rule := range r.List() {
 		assert.Equal(t, SourceBuiltIn, rule.Source, "%s", rule)
+	}
+
+	ps := mustPolicy(t, CommandPolicyConfig{Shell: ShellPowerShell})
+	ps.SetRules(r)
+	for _, tc := range []struct {
+		cmd     string
+		verdict Verdict
+	}{
+		{"Get-ChildItem -Force", VerdictAutoApprove},
+		{"Get-Content README.md", VerdictAutoApprove},
+		{"Get-Location", VerdictAutoApprove},
+		{"Select-String -Pattern TODO pkg", VerdictAutoApprove},
+		{"Test-Path go.mod", VerdictAutoApprove},
+		{"Get-FileHash go.mod", VerdictAutoApprove},
+		{"Get-Content a > b", VerdictNeedsApproval},
+		{"Remove-Item x", VerdictNeedsApproval},
+		{"Set-Content a hello", VerdictNeedsApproval},
+	} {
+		t.Run("ps/"+tc.cmd, func(t *testing.T) {
+			d := ps.Evaluate(tc.cmd)
+			assert.Equal(t, tc.verdict, d.Verdict, d.Reason)
+		})
 	}
 
 	// Off: none of them.
@@ -288,7 +313,7 @@ func TestMCPRulesBeatAutoApprove(t *testing.T) {
 }
 
 func TestToolDenied(t *testing.T) {
-	r := rulesOf(t, nil, nil, []string{"web_search", "agent(helios)", "skill(deploy-*)"})
+	r := rulesOf(t, nil, nil, []string{"web_search", "agent(fabricator)", "skill(deploy-*)"})
 	for _, c := range []struct {
 		tool string
 		args map[string]any
@@ -297,8 +322,8 @@ func TestToolDenied(t *testing.T) {
 		{"web_search", nil, true},
 		{"WEB_SEARCH", nil, true},
 		{"web_fetch", nil, false},
-		{"invoke_agent", map[string]any{"agent_name": "helios"}, true},
-		{"invoke_agent", map[string]any{"agent_name": "qa"}, false},
+		{"invoke_agent", map[string]any{"agent_name": "fabricator"}, true},
+		{"invoke_agent", map[string]any{"agent_name": "sentinel"}, false},
 		{"activate_skill", map[string]any{"skill_name": "deploy-prod"}, true},
 		{"run_skill_script", map[string]any{"skill": "deploy-prod"}, true},
 		{"run_skill_script", map[string]any{"skill": "lint"}, false},

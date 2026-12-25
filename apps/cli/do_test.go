@@ -92,7 +92,7 @@ func TestDoCommand(t *testing.T) {
 		err   string
 	}{
 		{name: "help", args: []string{"help", "rule", "save"}, want: "rule save"},
-		{name: "a list as JSON", args: []string{"command", "list", "--json"}, want: `{"Name":"blitz"`},
+		{name: "a list as JSON", args: []string{"command", "list", "--json"}, want: `{"Name":"blitz-config"`},
 		{name: "a list", args: []string{"settings", "show"}, want: `"mode": `},
 		{name: "a change declined", input: "n\n", args: []string{"command", "save", "name=hello", "prompt=Say hello."}, want: "Save the command /hello", err: "nothing was changed"},
 		{name: "a change confirmed", input: "y\n", args: []string{"command", "save", "name=hello", "prompt=Say hello."}, want: `"use": "/hello"`},
