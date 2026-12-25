@@ -237,6 +237,10 @@ func listProvider(ctx context.Context, cfg *config.Config, provider string) ([]s
 		if err != nil {
 			return nil, err
 		}
+		if provider == "ollama" && testing.Testing() && base == defaultOllamaBaseURL {
+			// An Ollama running on localhost where tests run isn't theirs (MOD-03).
+			return nil, errors.New("ollama isn't answering in tests")
+		}
 		opts = append(opts, option.WithAPIKey(key))
 		if base != "" {
 			opts = append(opts, option.WithBaseURL(base))

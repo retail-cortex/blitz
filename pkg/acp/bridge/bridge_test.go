@@ -11,7 +11,6 @@ import (
 	"image/png"
 	"io"
 	"log/slog"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -194,11 +193,12 @@ func startTestDaemonServer(t *testing.T, mutate func(*config.Config), replies ..
 	httpSrv := httptest.NewServer(srv.Handler())
 
 	clients := DaemonClients{
-		Sessions:   pb.NewSessionServiceClient(http.DefaultClient, httpSrv.URL),
-		Workspaces: pb.NewWorkspaceServiceClient(http.DefaultClient, httpSrv.URL),
-		Config:     pb.NewConfigServiceClient(http.DefaultClient, httpSrv.URL),
+		Sessions:   pb.NewSessionServiceClient(httpSrv.Client(), httpSrv.URL),
+		Workspaces: pb.NewWorkspaceServiceClient(httpSrv.Client(), httpSrv.URL),
+		Config:     pb.NewConfigServiceClient(httpSrv.Client(), httpSrv.URL),
 	}
 	cleanup := func() {
+		httpSrv.Client().CloseIdleConnections()
 		httpSrv.Close()
 		srv.Close()
 	}
