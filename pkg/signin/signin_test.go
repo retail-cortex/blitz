@@ -253,6 +253,7 @@ func TestStatusAWSAndAzure(t *testing.T) {
 		for _, k := range []string{"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_CLIENT_SECRET", "AZURE_FEDERATED_TOKEN_FILE", "IDENTITY_ENDPOINT", "MSI_ENDPOINT"} {
 			t.Setenv(k, "")
 		}
+		fakeTools(t, nil)             // no az, no azd (even via login shell PATH)
 		t.Setenv("PATH", t.TempDir()) // no az, no azd
 		start := time.Now()
 		s, _ := StatusOf(ctx, cfg, Azure, "")
