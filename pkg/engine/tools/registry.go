@@ -548,6 +548,8 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		{[]string{"export_pdf"}, func() (tool.Tool, error) { return NewExportPDFTool(ws, r.hooks, cfg.PDF.PageSize) }},
 		{[]string{"export_docx"}, func() (tool.Tool, error) { return NewExportDocxTool(ws, r.hooks, cfg.PDF.PageSize) }},
 		{[]string{"export_xlsx"}, func() (tool.Tool, error) { return NewExportXlsxTool(ws, r.hooks) }},
+		{[]string{"export_pptx"}, func() (tool.Tool, error) { return NewExportPptxTool(ws, r.hooks) }},
+		{[]string{"export_html_slides"}, func() (tool.Tool, error) { return NewExportHTMLSlidesTool(ws, r.hooks) }},
 		{[]string{"inspect_table"}, func() (tool.Tool, error) { return NewInspectTableTool(ws) }},
 		{[]string{"delete_file"}, func() (tool.Tool, error) { return NewDeleteFileTool(ws, r.hooks) }},
 		{[]string{"replace_in_file", "edit"}, func() (tool.Tool, error) { return NewReplaceInFileTool(ws, r.hooks) }},

@@ -103,6 +103,7 @@ func TestSpecAndUpdateCommands(t *testing.T) {
 		wantOpts                                   int
 	}{
 		{"/spec a recipe-sharing web app", "Write this project's specification", "a recipe-sharing web app", "spec-writer", "# Spec Writer", 2},
+		{"/presentation Q4 architecture", "Create a presentation", "Q4 architecture", "presentation", "# Presentation & Slide Deck Authoring", 3},
 		{"/skills update the auth spec", "Update the skills", "the auth spec", "harness-maintain", "# Harness Maintain", 1},
 		{"/agents Update", "Update the agents", "", "harness-maintain", "# Harness Maintain", 1},
 		{"/skills-update deploys", "Update the skills", "deploys", "harness-maintain", "# Harness Maintain", 1},

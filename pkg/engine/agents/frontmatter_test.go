@@ -54,7 +54,7 @@ func TestEmbeddedRegistry(t *testing.T) {
 	require.NotNil(t, scribe, "expected to find 'scribe' agent")
 	assert.Equal(t, "Scribe", scribe.DisplayName, "expected 'Scribe', got '%s'", scribe.DisplayName)
 	assert.Equal(t, TierLightweight, scribe.Tier)
-	for _, tool := range []string{"export_pdf", "export_docx", "export_xlsx", "generate_image", "generate_audio", "read_file", "create_file", "replace_in_file"} {
+	for _, tool := range []string{"export_pdf", "export_docx", "export_xlsx", "export_pptx", "export_html_slides", "generate_image", "generate_audio", "read_file", "create_file", "replace_in_file"} {
 		assert.Contains(t, scribe.Tools, tool)
 	}
 	for _, forbidden := range []string{"invoke_agent", "run_shell_command", "edit", "apply_patch", "lsp"} {

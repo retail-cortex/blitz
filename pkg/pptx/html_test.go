@@ -1,0 +1,72 @@
+// Copyright (c) 2026 Ryan McGuinness
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+package pptx
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRenderHTMLSlides(t *testing.T) {
+	md := `---
+title: "Product Launch Deck"
+author: "Design Lead"
+theme: "dark"
+dark_mode: true
+---
+
+# Product Launch Deck
+## Next Gen Platform
+
+<!-- notes: Introduce the product launch context -->
+
+---
+<!-- layout: split -->
+
+# Core Capabilities
+
+## Developer Experience
+- Fast local compilation
+- Type safe schemas
+
+|||
+
+## Operational Scale
+- Multi-cloud federation
+- Sub-5ms latency
+
+---
+<!-- layout: metrics -->
+
+# Performance Benchmarks
+
+### 5.2x
+- Speedup vs Baseline
+- +420%
+
+### 12ms
+- P99 Roundtrip
+- -18ms
+`
+
+	deck, err := ParseMarkdown([]byte(md))
+	require.NoError(t, err)
+	require.Len(t, deck.Slides, 3)
+
+	htmlBytes, err := RenderHTML(deck)
+	require.NoError(t, err)
+	require.NotEmpty(t, htmlBytes)
+
+	s := string(htmlBytes)
+	assert.Contains(t, s, "<title>Product Launch Deck</title>")
+	assert.Contains(t, s, `class="slide layout-title active"`)
+	assert.Contains(t, s, `class="slide layout-split"`)
+	assert.Contains(t, s, `class="slide layout-metrics"`)
+	assert.Contains(t, s, "5.2x")
+	assert.Contains(t, s, "Developer Experience")
+	assert.Contains(t, s, "Presenter View")
+	assert.Contains(t, s, "Introduce the product launch context")
+}
