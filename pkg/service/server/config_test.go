@@ -632,6 +632,58 @@ func TestActivateProviderOverTheAPI(t *testing.T) {
 	assert.Error(t, err, "a sign-in needs its provider")
 }
 
+// TestDescribeConfigAndSetValueTiers verifies DescribeConfig exposes [tiers]
+// settings with resolved defaults and SetConfigValue updates them
+// (Implements: TIER-01, TIER-12).
+func TestDescribeConfigAndSetValueTiers(t *testing.T) {
+	_, s := serve(t, nil, text("hi"))
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	cfg := pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+	ctx := context.Background()
+
+	// Defaults when [tiers] is unset.
+	desc, err := cfg.DescribeConfig(ctx, connect.NewRequest(&pb.DescribeConfigRequest{}))
+	require.NoError(t, err)
+	require.NotNil(t, desc.Msg.Tiers)
+	assert.False(t, desc.Msg.Tiers.Enabled)
+	assert.Equal(t, int32(2), desc.Msg.Tiers.EscalateAfterFailures)
+	assert.Equal(t, int32(60), desc.Msg.Tiers.EscalateBudgetPct)
+	assert.Equal(t, int32(16384), desc.Msg.Tiers.EdgeCompressBytes)
+	assert.True(t, desc.Msg.Tiers.DynamicEffort)
+
+	for _, kv := range [][2]string{
+		{"tiers.enabled", "true"},
+		{"tiers.lightweight", "gemini/gemini-3.8-flash"},
+		{"tiers.mid", "anthropic/claude-sonnet-4-5"},
+		{"tiers.frontier", "openai/gpt-5"},
+		{"tiers.escalate_after_failures", "4"},
+		{"tiers.escalate_budget_pct", "80"},
+		{"tiers.edge_compress", "true"},
+		{"tiers.edge_compress_bytes", "8192"},
+		{"tiers.verify_diff", "true"},
+		{"tiers.dynamic_effort", "false"},
+	} {
+		_, err := cfg.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: kv[0], Value: kv[1]}))
+		require.NoError(t, err, kv[0])
+	}
+
+	desc, err = cfg.DescribeConfig(ctx, connect.NewRequest(&pb.DescribeConfigRequest{}))
+	require.NoError(t, err)
+	got := desc.Msg.Tiers
+	require.NotNil(t, got)
+	assert.True(t, got.Enabled)
+	assert.Equal(t, "gemini/gemini-3.8-flash", got.Lightweight)
+	assert.Equal(t, "anthropic/claude-sonnet-4-5", got.Mid)
+	assert.Equal(t, "openai/gpt-5", got.Frontier)
+	assert.Equal(t, int32(4), got.EscalateAfterFailures)
+	assert.Equal(t, int32(80), got.EscalateBudgetPct)
+	assert.True(t, got.EdgeCompress)
+	assert.Equal(t, int32(8192), got.EdgeCompressBytes)
+	assert.True(t, got.VerifyDiff)
+	assert.False(t, got.DynamicEffort)
+}
+
 // No error is no error; any other is the request's (INVALID_ARGUMENT).
 func TestInvalid(t *testing.T) {
 	assert.NoError(t, invalid(nil))

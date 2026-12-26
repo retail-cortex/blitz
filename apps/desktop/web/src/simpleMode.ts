@@ -11,7 +11,7 @@
 
 /** The Settings dialog's sections, each a tab of an entry (settingsEntries) or, MCP servers, inside one. */
 // Implements: DESK-12, DSK-126, PLG-55
-export const allSections = ["providers", "organization", "personality", "voice", "appearance", "agents", "skills", "evals", "connectors", "mcp", "plugins", "browser", "workers", "permissions", "secrets", "service", "logs", "about"] as const;
+export const allSections = ["providers", "tiers", "organization", "personality", "voice", "appearance", "agents", "skills", "evals", "connectors", "mcp", "plugins", "browser", "workers", "permissions", "secrets", "service", "logs", "about"] as const;
 /** A section of the Settings dialog. */
 export type SectionId = (typeof allSections)[number];
 
@@ -29,7 +29,7 @@ export type ResourceTab = (typeof resourceTabs)[number];
  * Permissions (rules and secrets), System (service and logs), and About.
  */
 export const settingsEntries = [
-  { id: "providers", tabs: ["providers", "organization"] },
+  { id: "providers", tabs: ["providers", "tiers", "organization"] },
   { id: "personality", tabs: ["personality", "voice"] },
   { id: "appearance", tabs: ["appearance"] },
   { id: "resources", tabs: resourceTabs },
@@ -52,7 +52,7 @@ export function entryOf(s: SectionId): EntryId {
   return settingsEntries.find((e) => (e.tabs as readonly SectionId[]).includes(tab))?.id ?? "providers";
 }
 
-const simpleSections: ReadonlySet<SectionId> = new Set(["providers", "organization", "appearance", "personality", "voice", "plugins", "connectors", "about"]);
+const simpleSections: ReadonlySet<SectionId> = new Set(["providers", "tiers", "organization", "appearance", "personality", "voice", "plugins", "connectors", "about"]);
 
 /** An entry's tabs shown: every one, or what a newcomer needs. */
 export function shownTabs(entry: EntryId, advanced: boolean): SectionId[] {

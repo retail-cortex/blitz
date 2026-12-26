@@ -17,17 +17,31 @@ export interface FakeAuth {
   profile: string;
 }
 
-const configs = new Map<string, { text: string; provider: string; model: string; keys: Record<string, KeySource>; auth: Record<string, FakeAuth>; api?: ApiProviderSettings }>();
+const configs = new Map<string, { text: string; provider: string; model: string; keys: Record<string, KeySource>; auth: Record<string, FakeAuth>; api?: ApiProviderSettings; tiers: { enabled: boolean; lightweight: string; mid: string; frontier: string; escalate: boolean; escalateAfterFailures: number; escalateBudgetPct: number; edgeCompress: boolean; edgeCompressBytes: number; verifyDiff: boolean; dynamicEffort: boolean } }>();
 
 /** The models the fake custom gateway lists. */
 export const fakeGatewayModels = ["claude-sonnet-5-5", "gemini-3-pro", "gpt-6-luna", "glm-5", "llama-4-maverick"];
+
+const defaultFakeTiers = () => ({
+  enabled: false,
+  lightweight: "",
+  mid: "",
+  frontier: "",
+  escalate: true,
+  escalateAfterFailures: 2,
+  escalateBudgetPct: 60,
+  edgeCompress: false,
+  edgeCompressBytes: 16384,
+  verifyDiff: false,
+  dynamicEffort: true,
+});
 
 /** Returns or initializes per-scope config settings. */
 export function scopeConfig(workspace: string) {
   let c = configs.get(workspace);
   if (!c) {
     c = workspace
-      ? { text: "", provider: "", model: "", keys: { gemini: KeySource.INHERITED, anthropic: KeySource.INHERITED, openai: KeySource.NONE }, auth: {} }
+      ? { text: "", provider: "", model: "", keys: { gemini: KeySource.INHERITED, anthropic: KeySource.INHERITED, openai: KeySource.NONE }, auth: {}, tiers: defaultFakeTiers() }
       : {
           text: '[llm]\nprovider = "gemini"\n\n[llm.gemini]\napi_key = "keychain:global/llm.gemini.api_key"\n\n[llm.anthropic]\napi_key = "sk-ant-plain"\n',
           provider: "gemini",
@@ -37,6 +51,7 @@ export function scopeConfig(workspace: string) {
             ? { gemini: KeySource.NONE, anthropic: fakeParam("envkey") ? KeySource.ENVIRONMENT : KeySource.NONE, openai: KeySource.NONE }
             : { gemini: KeySource.KEYCHAIN, anthropic: fakeParam("envkey") ? KeySource.ENVIRONMENT : KeySource.PLAIN, openai: KeySource.NONE },
           auth: {},
+          tiers: defaultFakeTiers(),
         };
     configs.set(workspace, c);
   }

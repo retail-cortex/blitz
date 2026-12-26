@@ -14,6 +14,7 @@ import {
   mdiOpenInNew,
   mdiKeyChainVariant,
   mdiKeyVariant,
+  mdiLayersOutline,
   mdiPackageVariantClosed,
   mdiProgressClock,
   mdiPuzzleOutline,
@@ -48,6 +49,7 @@ import { AgentEditor } from "./AgentEditor";
 import { AgentScope } from "./gen/blitz/v1/workspace_pb";
 import { LogViewer } from "./LogViewer";
 import { ProviderSettings } from "./ProviderSettings";
+import { TierSettingsView } from "./TierSettingsView";
 import { SettingsFile } from "./settingsfile/SettingsFile";
 import { BrowserSettings } from "./BrowserSettings";
 import { PersonalitySettings } from "./personality/PersonalitySettings";
@@ -80,6 +82,7 @@ export type Section = SectionId | "file" | "workspaces" | "language-servers";
 
 const sectionIcons: Record<SectionId, string> = {
   providers: mdiKeyChainVariant,
+  tiers: mdiLayersOutline,
   organization: mdiDomain,
   personality: mdiEmoticonOutline,
   voice: mdiMicrophoneOutline,
@@ -195,6 +198,7 @@ export function SettingsDrawer({ onClose, initial = "providers", scope: initialS
               <Tabs label={t(`desktop.settings.entry.${entry}`)} value={tabOf(section)} tabs={tabs.map((id) => ({ value: id, label: t(`desktop.settings.${id}`), icon: sectionIcons[id] }))} onChange={(id) => pick(id)} />
             )}
             {section === "providers" && <ProviderSettings workspace="" />}
+            {section === "tiers" && <TierSettingsView workspace="" />}
             {section === "organization" && <OrganizationSettings />}
             {section === "secrets" && <SecretsEditor />}
             {section === "appearance" && <AppearanceSettings />}

@@ -81,7 +81,27 @@ func (h configService) DescribeConfig(_ context.Context, r req[pb.DescribeConfig
 		})
 	}
 	res.Api = apiSettingsToProto(info.API)
+	res.Tiers = tiersConfigToProto(info.Tiers)
 	return ok(res)
+}
+
+// tiersConfigToProto converts a scope's [tiers] configuration to proto,
+// resolving default thresholds for display (Implements: TIER-01).
+func tiersConfigToProto(tc config.TiersConfig) *pb.TierSettings {
+	r := tc.Resolve()
+	return &pb.TierSettings{
+		Enabled:               r.Enabled,
+		Lightweight:           r.Lightweight,
+		Mid:                   r.Mid,
+		Frontier:              r.Frontier,
+		Escalate:              true,
+		EscalateAfterFailures: int32(r.EscalateAfterFailures),
+		EscalateBudgetPct:     int32(r.EscalateBudgetPct),
+		EdgeCompress:          r.EdgeCompress,
+		EdgeCompressBytes:     int32(r.EdgeCompressBytes),
+		VerifyDiff:            r.VerifyDiff,
+		DynamicEffort:         r.DynamicEffortEnabled(),
+	}
 }
 
 // apiSettingsToProto is the api provider's settings for DescribeConfig;

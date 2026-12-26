@@ -141,3 +141,59 @@ func TestCheckSettingsTiers(t *testing.T) {
 		})
 	}
 }
+
+// TestSetValueAndDescribeTiers verifies SetValue persists [tiers] settings,
+// validates ranges/whitespace, and Describe reads them back (Implements: TIER-01, TIER-12).
+func TestSetValueAndDescribeTiers(t *testing.T) {
+	prefix := t.TempDir()
+	updates := [][2]string{
+		{"tiers.enabled", "true"},
+		{"tiers.lightweight", "gemini/gemini-3.8-flash"},
+		{"tiers.mid", "anthropic/claude-sonnet-4-5"},
+		{"tiers.frontier", "openai/gpt-5"},
+		{"tiers.escalate_after_failures", "3"},
+		{"tiers.escalate_budget_pct", "75"},
+		{"tiers.edge_compress", "true"},
+		{"tiers.edge_compress_bytes", "32768"},
+		{"tiers.verify_diff", "true"},
+		{"tiers.dynamic_effort", "false"},
+	}
+	for _, kv := range updates {
+		_, err := SetValue(prefix, "", kv[0], kv[1])
+		require.NoError(t, err, kv[0])
+	}
+
+	info, err := Describe(prefix, "")
+	require.NoError(t, err)
+	assert.True(t, info.Tiers.Enabled)
+	assert.Equal(t, "gemini/gemini-3.8-flash", info.Tiers.Lightweight)
+	assert.Equal(t, "anthropic/claude-sonnet-4-5", info.Tiers.Mid)
+	assert.Equal(t, "openai/gpt-5", info.Tiers.Frontier)
+	assert.Equal(t, 3, info.Tiers.EscalateAfterFailures)
+	assert.Equal(t, 75, info.Tiers.EscalateBudgetPct)
+	assert.True(t, info.Tiers.EdgeCompress)
+	assert.Equal(t, 32768, info.Tiers.EdgeCompressBytes)
+	assert.True(t, info.Tiers.VerifyDiff)
+	assert.False(t, info.Tiers.DynamicEffortEnabled())
+
+	// Clearing a key removes it cleanly.
+	_, err = SetValue(prefix, "", "tiers.lightweight", "")
+	require.NoError(t, err)
+	info, err = Describe(prefix, "")
+	require.NoError(t, err)
+	assert.Equal(t, "", info.Tiers.Lightweight)
+
+	// Invalid values are rejected.
+	badCases := [][2]string{
+		{"tiers.enabled", "maybe"},
+		{"tiers.escalate_after_failures", "-1"},
+		{"tiers.escalate_budget_pct", "101"},
+		{"tiers.escalate_budget_pct", "-5"},
+		{"tiers.edge_compress_bytes", "-10"},
+		{"tiers.lightweight", "gemini/bad model"},
+	}
+	for _, kv := range badCases {
+		_, err := SetValue(prefix, "", kv[0], kv[1])
+		assert.Error(t, err, "%s=%q should fail", kv[0], kv[1])
+	}
+}

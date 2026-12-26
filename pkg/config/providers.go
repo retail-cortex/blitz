@@ -240,6 +240,8 @@ type ScopeInfo struct {
 	// menus (spec_061_models MOD-40, MOD-42).
 	Active     []string
 	MenuModels map[string][]string
+	// Tiers is the [tiers] configuration as this scope sets it (Implements: TIER-01).
+	Tiers TiersConfig
 }
 
 // ModelSection is the settings table holding provider's own model:
@@ -288,6 +290,7 @@ func Describe(prefixDir, workspace string) (ScopeInfo, error) {
 		DefaultModel: str(lookup(raw, "blitz", "default_model")),
 		API:          describeAPI(raw),
 		Models:       describeModels(raw),
+		Tiers:        describeTiers(raw),
 	}
 	var global map[string]any
 	if workspace != "" {
@@ -351,6 +354,29 @@ func describeModels(raw map[string]any) map[string]string {
 		}
 	}
 	return models
+}
+
+func describeTiers(raw map[string]any) TiersConfig {
+	var tc TiersConfig
+	tc.Enabled, _ = lookup(raw, "tiers", "enabled").(bool)
+	tc.Lightweight = str(lookup(raw, "tiers", "lightweight"))
+	tc.Mid = str(lookup(raw, "tiers", "mid"))
+	tc.Frontier = str(lookup(raw, "tiers", "frontier"))
+	if n, ok := lookup(raw, "tiers", "escalate_after_failures").(int64); ok {
+		tc.EscalateAfterFailures = int(n)
+	}
+	if n, ok := lookup(raw, "tiers", "escalate_budget_pct").(int64); ok {
+		tc.EscalateBudgetPct = int(n)
+	}
+	tc.EdgeCompress, _ = lookup(raw, "tiers", "edge_compress").(bool)
+	if n, ok := lookup(raw, "tiers", "edge_compress_bytes").(int64); ok {
+		tc.EdgeCompressBytes = int(n)
+	}
+	tc.VerifyDiff, _ = lookup(raw, "tiers", "verify_diff").(bool)
+	if b, ok := lookup(raw, "tiers", "dynamic_effort").(bool); ok {
+		tc.DynamicEffort = &b
+	}
+	return tc
 }
 
 func str(v any) string { s, _ := v.(string); return s }
