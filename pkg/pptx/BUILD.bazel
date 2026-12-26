@@ -1,0 +1,43 @@
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "pptx",
+    srcs = [
+        "brand.go",
+        "deck.go",
+        "html.go",
+        "html_assets.go",
+        "images.go",
+        "parse.go",
+        "parts.go",
+        "pptx.go",
+        "pptx_shapes.go",
+        "read.go",
+    ],
+    importpath = "github.com/retail-cortex/blitz/pkg/pptx",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@in_gopkg_yaml_v3//:yaml_v3",
+    ],
+)
+
+go_test(
+    name = "pptx_test",
+    srcs = [
+        "brand_test.go",
+        "html_test.go",
+        "images_test.go",
+        "parse_test.go",
+        "pptx_test.go",
+        "read_test.go",
+        "validate_test.go",
+    ],
+    embed = [":pptx"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

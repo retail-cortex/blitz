@@ -156,6 +156,13 @@ describe("SettingsDrawer organization and Appearance grouping", () => {
     await vi.waitFor(() => expect(host!.querySelectorAll('.settings-pane > .tabs [role="tab"]').length).toBe(2));
     const permTabs = [...host.querySelectorAll<HTMLButtonElement>('.settings-pane > .tabs [role="tab"]')].map((b) => b.textContent?.trim());
     expect(permTabs).toEqual(["Permissions", "Secrets"]);
+
+    // AI Providers holds Providers & keys, Model Tiering, and Organization.
+    const providersTab = [...host.querySelectorAll<HTMLButtonElement>('.settings-nav [role="tab"]')].find((b) => b.textContent?.trim() === "AI Providers")!;
+    act(() => providersTab.click());
+    await vi.waitFor(() => expect(host!.querySelectorAll('.settings-pane > .tabs [role="tab"]').length).toBe(3));
+    const providerSubTabs = [...host.querySelectorAll<HTMLButtonElement>('.settings-pane > .tabs [role="tab"]')].map((b) => b.textContent?.trim());
+    expect(providerSubTabs).toEqual(["Providers & keys", "Model Tiering", "Organization"]);
   });
 
   // Implements: DESK-14

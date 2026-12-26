@@ -5,6 +5,7 @@ syntax = "proto3";
 
 package blitz.v1;
 
+import "blitz/v1/session.proto";
 import "blitz/v1/workspace.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -515,6 +516,9 @@ message DescribeConfigResponse {
   // MOD-40, MOD-42).
   repeated string active_providers = 8;
   repeated ProviderModelList menu_models = 9;
+  // The [tiers] model tiering configuration as this scope sets it
+  // (.agents/specs/009 TIER-01).
+  TierSettings tiers = 10;
 }
 
 // After a change: the file written, and why the scope's workspace (for a

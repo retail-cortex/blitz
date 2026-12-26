@@ -98,7 +98,9 @@ Decisions are `once`, `session`, `always` or `deny`; a question is answered with
 | `blitz security install-hook [dir]` | Add the pre-commit hook that stops commits adding secrets (`.githooks/pre-commit`, `core.hooksPath`) to the repository, unless it uses other hooks |
 | `blitz configure <what>` | Hand a setup to Blitz's agent: "the MCP server at https://…", "use the dracula theme"; it reads the page, shows each change before making it, and asks secrets of you, hidden |
 | `blitz docs [page\|words]`, `blitz help "<question>"` | Read the docs of your release, offline: a page (`blitz docs mcp`) or the sections that match; ask how to do something, answered from the docs by your model (or, without one, the matching sections and commands) |
-| `blitz doctor [--online]` | Checks the settings, credentials, sandbox, MCP servers, hooks and skills; `--online` also calls each model and a test search |
+| `blitz doctor [--online]` | Checks the settings, credentials, sandbox, MCP servers, hooks, toolchains and skills; `--online` also calls each model and a test search |
+| `blitz env status \| install [tool[@version]] \| uninstall <tool>[@version] \| pin <tool> <version> \| unpin <tool>` | Detects workspace version pins and manages isolated toolchains and language servers (including Starlark `starpls`) under `~/.blitz/tools` and `~/.blitz/bin` |
+| `blitz scratch list \| new <ext> \| path <name>` | Lists, creates, or prints the path to persistent typed scratch files (workspace or global) |
 | `blitz config init\|show\|path` | Writes, shows or locates the settings file |
 | `blitz config get <key>`, `blitz config set <key> <value> [-w]`, `blitz config reference [key]` | One setting: its value here (`--json`), changed for every workspace or (`-w`) this one and taken up at once by the open workspaces, or what each does with its type and default |
 | `blitz config edit [-w]`, `blitz config check [file]` | Open the settings file in `$EDITOR` and check it when you save (with a second go when it has errors), or just check it, by line |
@@ -200,6 +202,9 @@ Decisions are `once`, `session`, `always` or `deny`; a question is answered with
 | `/optimize [status\|on\|off\|coding\|general] [tokens N] [filler on\|off]` | Experimental: shrink what this conversation sends the model, with prompts' filler stripped and noisy tool output trimmed ([models](../guide/models.md#the-optimizer)) |
 | `/mode [name]`, `/permissions …` | Permission mode and rules ([safety](../guide/safety.md)) |
 | `/plan <goal>` | A plan for approval, without changing anything |
+| `/presentation [topic]` | Interviews you on audience, length and theme, then generates a 16:9 PowerPoint (`.pptx`) and/or standalone interactive HTML slide deck via `scribe` |
+| `/tiers [on\|off\|status\|…]` | Manages complexity-based model tiering and shows active lightweight/mid/frontier models ([model tiering](../guide/model-tiering.md)) |
+| `/si …` | Runs SIFT recursive self-improvement in an isolated worktree ([self-improvement](../guide/self-improvement.md)) |
 | `/grill-me <task>` | The agent asks you clarifying questions first, then proposes an approach; it changes nothing |
 | `/spec [what you're working on, or what changed]` | Write or revise the project's specification, for software, research, data analysis or writing: the spec agent asks what kind of project it is, then what it's for and what that kind needs (for software its users, performance, platform and sign-in; for research the question, data, methods, compute, ethics and outputs), then writes numbered specs in `.agents/specs/` (`001-overview.md`, then each deliverable in the order it's built). Run it before `/setup`, which reads it |
 | `/skills update [focus]`, `/agents update [focus]`, `/rules update [focus]` | Revisit the project's skills, agents, or rules and guardrails against its specification and what happened in its runs, and add, change or retire the ones you choose; run them after a spec changes |

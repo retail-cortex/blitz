@@ -25,8 +25,8 @@ scripts:
 ## 1. Look First (`lsp` AST & Existing Helpers)
 
 - Read `go.mod` (module path, `go` directive, existing dependencies such as `stretchr/testify` or `google/go-cmp`) and the build wrapper (`go`, Bazel, Makefile, `.golangci.yml`).
-- **Navigate with `lsp` (`gopls`) and `graph_workspace` first:** run `lsp` `outline` on large files to inspect their AST/symbol tree and line ranges before `read_file`; use `symbols`, `definition`, `references`, and `graph_workspace` (`neighbors`) to reuse existing helpers, interfaces, and call sites without breaking reverse dependencies. Fall back to `search_workspace`/`grep` if `gopls` isn't available.
-- Load progressive references via `read_skill_file`:
+- **Navigate with `lsp` (`gopls`) and `graph_workspace` first on non-trivial repos:** run `lsp` `outline` on large files (`>200` lines) to inspect their AST/symbol tree and line ranges before `read_file`; use `symbols`, `definition`, `references`, and `graph_workspace` (`neighbors`) to reuse existing helpers, interfaces, and call sites without breaking reverse dependencies. Skip `lsp` on tiny packages (`<5` files) or fall back to `search_workspace`/`grep` if `gopls` isn't available.
+- Load progressive references via `read_skill_file` (only the ones needed for your task):
   - `references/architecture.md`: enterprise directory layout, modularity, testability seams, error (`%w`), context, concurrency, and security rules.
   - `references/testing.md`: `testing` stdlib, `testify`/`go-cmp`, declarative table-driven tests, `httptest`/`fstest`, concurrency/race testing, fuzzing, and benchmarks.
   - `references/sdlc.md`: formatting, `golangci-lint`, `govulncheck`, race/coverage gates, and reproducible builds.
@@ -40,12 +40,12 @@ scripts:
 
 ## 3. Test & Audit (`testing`, `testify`, `go-cmp`, `-race`, Fuzzing)
 
-- Write declarative table-driven tests (`t.Run`) using `testify/require` (fatal preconditions) + `testify/assert` or `go-cmp` (`cmp.Diff`) with zero `if`/`else` branching inside loop bodies, and always call `t.Helper()` in test helpers. Prefer lightweight in-memory boundary fakes, `httptest.NewServer`, `fstest.MapFS`, and `t.TempDir()` over reflection-heavy mock generators. Read `references/testing.md` before writing or refactoring tests.
-- Run `run_skill_script` (`skill: "go", script: "audit"`, optional `args: ["<dir>"]`) when authoring, reviewing, or refactoring Go packages to catch monolithic files, high cyclomatic complexity, DRY smells, missing `t.Helper()`, and brute-force test branching.
+- Write declarative table-driven tests (`t.Run`) using `testify/require` (fatal preconditions) + `testify/assert` or `go-cmp` (`cmp.Diff`) when already in `go.mod` — or stdlib `t.Fatalf`/`t.Errorf` in stdlib-only modules without adding third-party dependencies unasked — using early-return error guards (`if tc.wantErr != nil { ...; return }`) with zero `if`/`else` branching inside loop bodies, and always call `t.Helper()` in test helpers. Prefer lightweight in-memory boundary fakes, `httptest.NewServer`, `fstest.MapFS`, and `t.TempDir()` over reflection-heavy mock generators. Read `references/testing.md` before writing or refactoring tests.
+- Run `run_skill_script` (`skill: "go", script: "audit"`, optional `args: ["<dir>"]`) **once after completing edits** (not before writing or after each individual file) to catch monolithic files, high cyclomatic complexity, DRY smells, missing `t.Helper()`, and brute-force test branching.
 
 ## 4. Check It (SDLC Gates)
 
-Before calling work done (using the project's wrapper when configured, e.g., Bazel/Makefile, and batching checks into one command where practical):
+Before calling work done (using the project's wrapper when configured, e.g., Bazel/Makefile, or batching `gofmt -l . && go vet ./... && go test -race ./...` into one command):
 
 1. `gofmt -l .` is clean and `go mod tidy` leaves `go.mod`/`go.sum` unchanged.
 2. `go vet ./...` (and `golangci-lint run` if configured) passes, and `lsp` `diagnostics` reports no errors.

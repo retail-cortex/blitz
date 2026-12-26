@@ -13,6 +13,7 @@ go_library(
         "builtin/simplify.md",
         "builtin/verify.md",
         "builtin/grill-me.md",
+        "builtin/presentation.md",
         "builtin/setup.md",
         "builtin/spec.md",
         "builtin/skills-update.md",

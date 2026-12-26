@@ -117,8 +117,9 @@ func (e *Engine) beforeModel(ctx agent.Context, req *model.LLMRequest) (*model.L
 		if st := stateFrom(ctx); st != nil {
 			st.pruned.Store(true)
 		}
-		req.Contents = e.maybeEscalateBudget(ctx, req.Contents)
-		req.Contents = e.edgeCompress(ctx, req.Contents)
+		tctx := tierCtxForAgent(ctx)
+		req.Contents = e.maybeEscalateBudget(tctx, req.Contents)
+		req.Contents = e.edgeCompress(tctx, req.Contents)
 		req.Contents = e.optimize(ctx, req.Contents)
 		if e.toolReg != nil {
 			e.toolReg.Workspace().Reads().Shown(ctx, req.Contents)
@@ -126,6 +127,36 @@ func (e *Engine) beforeModel(ctx agent.Context, req *model.LLMRequest) (*model.L
 		req.Contents = e.expandContents(req.Contents)
 	}
 	return nil, nil
+}
+
+// resolveAgentCtxTier returns the effective tier for ctx.AgentName() and
+// whether it came from an explicit promotion or per-agent tree mapping.
+func resolveAgentCtxTier(ctx agent.Context) (string, bool) {
+	if st := stateFrom(ctx); st != nil {
+		if st.promotedToFrontier.Load() {
+			return tiers.Frontier, true
+		}
+		if ctx != nil && st.agentTiers != nil {
+			if t, ok := st.agentTiers[ctx.AgentName()]; ok {
+				return t, true
+			}
+		}
+	}
+	return activeTierFrom(ctx), false
+}
+
+// tierForAgentCtx returns the active tier for ctx.AgentName(), honoring
+// promoted runs and per-agent tree tier mappings (Implements: TIER-03, TIER-13).
+func tierForAgentCtx(ctx agent.Context) string {
+	t, _ := resolveAgentCtxTier(ctx)
+	return t
+}
+
+func tierCtxForAgent(ctx agent.Context) context.Context {
+	if t, explicit := resolveAgentCtxTier(ctx); explicit {
+		return setActiveTier(ctx, t)
+	}
+	return ctx
 }
 
 // modelKeyOf returns a normalized "provider/model" key for llm (or llm.Name()
@@ -297,10 +328,7 @@ func (e *Engine) afterModel(ctx agent.Context, resp *model.LLMResponse, respErr 
 	}
 	c := Charge{Session: id, Scope: scope, Purpose: api.PurposeTurn, Model: served, Origin: o, Usage: resp.UsageMetadata, CacheWrites: writes}
 	st := stateFrom(ctx)
-	tier := activeTierFrom(ctx)
-	if st != nil && st.promotedToFrontier.Load() {
-		tier = tiers.Frontier
-	}
+	tier := tierForAgentCtx(ctx)
 	if tier != "" {
 		observability.RecordTierCall(ctx, tier, ctx.AgentName(), served)
 	}
@@ -542,7 +570,7 @@ func (e *Engine) afterTool(ctx agent.Context, t tool.Tool, args, result map[stri
 			st.taskToolFailures.Add(1)
 			fails := st.tierFailures.Add(1)
 			st.recordFailure(formatFailureSummary(t.Name(), args, entry.Error, entry.Detail))
-			if diag := e.maybeEscalateFailures(ctx, st, fails); diag != "" {
+			if diag := e.maybeEscalateFailures(tierCtxForAgent(ctx), st, fails); diag != "" {
 				out = maps.Clone(out)
 				if out == nil {
 					out = map[string]any{}
@@ -601,10 +629,7 @@ func (e *Engine) recordSkillTool(ctx agent.Context, toolName string, args, resul
 	if ctx != nil {
 		agentName = ctx.AgentName()
 	}
-	tier := activeTierFrom(ctx)
-	if st := stateFrom(ctx); st != nil && st.promotedToFrontier.Load() {
-		tier = tiers.Frontier
-	}
+	tier := tierForAgentCtx(ctx)
 	timedOut, _ := result["timed_out"].(bool)
 	failed := decision != "ok" || timedOut
 	outcome := "ok"

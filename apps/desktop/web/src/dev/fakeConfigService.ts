@@ -276,6 +276,7 @@ export function fakeConfigService(): ServiceImpl<typeof ConfigService> {
         provider: c.provider,
         defaultModel: c.model,
         api: c.api,
+        tiers: { ...c.tiers },
         secretStore: "macOS Keychain",
         providers: Object.entries(c.keys).map(([name, keySource]) => {
           const a = c.auth[name];
@@ -314,6 +315,18 @@ export function fakeConfigService(): ServiceImpl<typeof ConfigService> {
       const c = scopeConfig(workspace);
       if (key === "llm.provider") c.provider = value;
       if (key === "blitz.default_model") c.model = value;
+      if (key.startsWith("tiers.")) {
+        if (key === "tiers.enabled") c.tiers.enabled = value === "true";
+        if (key === "tiers.lightweight") c.tiers.lightweight = value;
+        if (key === "tiers.mid") c.tiers.mid = value;
+        if (key === "tiers.frontier") c.tiers.frontier = value;
+        if (key === "tiers.escalate_after_failures") c.tiers.escalateAfterFailures = value ? Number(value) : 2;
+        if (key === "tiers.escalate_budget_pct") c.tiers.escalateBudgetPct = value ? Number(value) : 60;
+        if (key === "tiers.edge_compress") c.tiers.edgeCompress = value === "true";
+        if (key === "tiers.edge_compress_bytes") c.tiers.edgeCompressBytes = value ? Number(value) : 16384;
+        if (key === "tiers.verify_diff") c.tiers.verifyDiff = value === "true";
+        if (key === "tiers.dynamic_effort") c.tiers.dynamicEffort = value !== "false";
+      }
       if (key === "ui.task_alerts") fakeAlertsState.value = value;
       if (key.startsWith("profile.")) {
         if (workspace) throw fakeInvalid(`${key} is the person's own setting: a workspace can't change it`);

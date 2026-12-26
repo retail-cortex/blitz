@@ -22,6 +22,7 @@ import { showFound } from "./find";
 import { TableView } from "./TableView";
 
 const PdfView = lazy(() => import("./PdfView").then((m) => ({ default: m.PdfView })));
+const PptxView = lazy(() => import("./PptxView").then((m) => ({ default: m.PptxView })));
 
 /**
  * A file shown rather than edited (FIL-54): Markdown rendered from the
@@ -35,6 +36,7 @@ export function Preview({ dir, path, kind, text, line, find, onFound, externalRo
   if (kind === "svg") return <SvgPreview text={text ?? ""} name={path} />;
   if (kind === "html") return <HtmlPreview dir={dir} path={path} text={text ?? ""} externalRoots={externalRoots} />;
   if (kind === "docx") return <DocxPreview dir={dir} path={path} externalRoots={externalRoots} />;
+  if (kind === "pptx") return <PptxPreview dir={dir} path={path} />;
   return <FilePreview dir={dir} path={path} kind={kind} />;
 }
 
@@ -155,6 +157,36 @@ function DocxPreview({ dir, path, externalRoots }: { dir: string; path: string; 
   if (error) return <p className="preview error-text t-body-sm" style={{ padding: 16 }}>{error}</p>;
   if (text === undefined) return null;
   return <MarkdownPreview dir={dir} path={path} text={text} externalRoots={externalRoots} />;
+}
+
+// A PowerPoint presentation parsed by the service (pkg/pptx ReadPPTX) into JSON
+// and rendered natively as Blitz-styled interactive slides with zero iframe scripts.
+function PptxPreview({ dir, path }: { dir: string; path: string }) {
+  const [raw, setRaw] = useState<string>();
+  const [error, setError] = useState("");
+  const snack = useSnackbar();
+  useEffect(() => {
+    let live = true;
+    setRaw(undefined);
+    setError("");
+    files.readPreview({ workspace: dir, path }).then(
+      (r) => live && setRaw(new TextDecoder().decode(r.data)),
+      (e) => live && setError(message(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [dir, path]);
+  if (error) return <p className="editor-note error-text">{error}</p>;
+  if (raw === undefined) return <p className="editor-note muted">{t("desktop.checking")}</p>;
+  const onOpenExternal = canCall("OpenDocument")
+    ? () => void openDocument(absolutePath(dir, path)).catch((e) => snack(message(e), { error: true }))
+    : undefined;
+  return (
+    <Suspense fallback={<p className="editor-note muted">{t("desktop.checking")}</p>}>
+      <PptxView json={raw} name={path} onOpenExternal={onOpenExternal} />
+    </Suspense>
+  );
 }
 
 function FilePreview({ dir, path, kind }: { dir: string; path: string; kind: PreviewKind }) {

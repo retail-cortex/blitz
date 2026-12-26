@@ -5,7 +5,7 @@
 
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { exportPath, pageHTML, paperFor, pdfPath, pictureURL, type ReadPicture, withMathFonts } from "./printPage";
+import { exportPath, pageHTML, paperFor, pdfPath, pictureURL, pptxExportPrompt, type ReadPicture, withMathFonts } from "./printPage";
 
 describe("paperFor", () => {
   it.each([
@@ -106,6 +106,30 @@ describe("withMathFonts", () => {
   it("keeps a font it can't read as it was", async () => {
     const out = await withMathFonts(css, "http://localhost:5173/", async () => Promise.reject(new Error("404")));
     expect(out).toBe(css);
+  });
+});
+
+describe("pptxExportPrompt", () => {
+  const translate = (key: string, params: Record<string, string>) => `${key}:${JSON.stringify(params)}`;
+
+  it.each([
+    {
+      name: "saved markdown references @path with derived .pptx output",
+      input: { path: "docs/roadmap.md", dirty: false, markdown: "# Ignored", theme: "dark" as const },
+      want: 'desktop.files.export_pptx_prompt:{"path":"docs/roadmap.md","output":"docs/roadmap.pptx","theme":"dark"}',
+    },
+    {
+      name: "dirty markdown sends inline content with light theme",
+      input: { path: "docs/brief.markdown", dirty: true, markdown: "# Draft\n- Point", theme: "light" as const },
+      want: 'desktop.files.export_pptx_inline_prompt:{"output":"docs/brief.pptx","theme":"light","markdown":"# Draft\\n- Point"}',
+    },
+    {
+      name: "dirty whitespace-only markdown falls back to file reference",
+      input: { path: "README.mdx", dirty: true, markdown: "   ", theme: "dark" as const },
+      want: 'desktop.files.export_pptx_prompt:{"path":"README.mdx","output":"README.pptx","theme":"dark"}',
+    },
+  ])("$name", ({ input, want }) => {
+    expect(pptxExportPrompt({ ...input, translate })).toBe(want);
   });
 });
 

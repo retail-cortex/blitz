@@ -72,6 +72,10 @@ var settableValues = map[string]bool{
 	// Isolated ~/.blitz toolchain paths (Implements: ENV-02).
 	"toolchain.tools_dir": true,
 	"toolchain.bin_dir":   true,
+	// Model tiering overrides (Implements: TIER-01).
+	"tiers.lightweight": true,
+	"tiers.mid":         true,
+	"tiers.frontier":    true,
 }
 
 // typedValues are settings the form sets that aren't strings: by key,
@@ -133,6 +137,14 @@ var typedValues = map[string]string{
 	"voice.hear_location": "hearname",
 	// Isolated ~/.blitz sandbox toolchain preference (Implements: ENV-02).
 	"toolchain.prefer_sandbox": "bool",
+	// Model tiering settings (Implements: TIER-01, TIER-12).
+	"tiers.enabled":                 "bool",
+	"tiers.escalate_after_failures": "int",
+	"tiers.escalate_budget_pct":     "pct",
+	"tiers.edge_compress":           "bool",
+	"tiers.edge_compress_bytes":     "int",
+	"tiers.verify_diff":             "bool",
+	"tiers.dynamic_effort":          "bool",
 }
 
 // WorkerPermissionKinds are the permission kinds a worker may be given
@@ -169,6 +181,7 @@ var typedValueParsers = map[string]typedValueParser{
 	"startms":     intRangeValueParser(MinVoiceStartMs, MaxVoiceStartMs, "milliseconds"),
 	"bufferms":    intRangeValueParser(MinVoiceBufferMs, MaxVoiceBufferMs, "milliseconds"),
 	"idle":        intRangeValueParser(1, MaxVoiceIdle, "minutes"),
+	"pct":         intRangeValueParser(0, 100, "percent"),
 	"kinds":       parseKindsValue,
 	"providers":   providerOrModelListParser(true),
 	"models":      providerOrModelListParser(false),
@@ -425,6 +438,10 @@ func validateSetValueString(key, value string) error {
 	case "llm.antigravity.transport", "llm.claude_acp.transport":
 		if value != "stdio" && value != "socket" {
 			return fmt.Errorf("%s is stdio or socket, not %q", key, value)
+		}
+	case "tiers.lightweight", "tiers.mid", "tiers.frontier":
+		if strings.ContainsAny(value, " \t\n\r") {
+			return fmt.Errorf("%s must not contain whitespace, not %q", key, value)
 		}
 	}
 	return nil

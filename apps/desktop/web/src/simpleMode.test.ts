@@ -22,7 +22,7 @@ describe("simple mode", () => {
     expect(shownTabs("system", false)).toEqual([]);
     expect(shownTabs("system", true)).toEqual(["service", "logs"]);
     expect(shownTabs("about", false)).toEqual(["about"]);
-    expect(shownTabs("providers", false)).toEqual(["providers", "organization"]);
+    expect(shownTabs("providers", false)).toEqual(["providers", "tiers", "organization"]);
   });
 
   it.each([
@@ -72,6 +72,7 @@ describe("simple mode", () => {
     expect(entryOf("workers")).toBe("jobs");
     expect(entryOf("mcp")).toBe("resources");
     expect(resourceTabs.map(entryOf)).toEqual(resourceTabs.map(() => "resources"));
+    expect(entryOf("tiers")).toBe("providers");
     expect(entryOf("organization")).toBe("providers");
     expect(entryOf("voice")).toBe("personality");
     expect(entryOf("plugins")).toBe("plugins");

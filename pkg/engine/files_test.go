@@ -18,6 +18,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/docx"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
+	"github.com/retail-cortex/blitz/pkg/pptx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -295,6 +296,12 @@ func TestReadPreview(t *testing.T) {
 	require.NoError(t, err)
 	write(t, w.Dir(), "brief.docx", string(brief))
 	write(t, w.Dir(), "broken.docx", "not a zip")
+	deck, err := pptx.ParseMarkdown([]byte("# Demo Deck\n## Subtitle\n<!-- note: Hello -->\n"))
+	require.NoError(t, err)
+	deckBytes, err := pptx.Render(deck)
+	require.NoError(t, err)
+	write(t, w.Dir(), "demo.pptx", string(deckBytes))
+	write(t, w.Dir(), "broken.pptx", "not a zip")
 	for _, tc := range []struct {
 		path, mime, data string
 		err              error
@@ -307,6 +314,7 @@ func TestReadPreview(t *testing.T) {
 		{"demo.mov", "video/quicktime", "moov", nil},
 		{"brief.docx", "text/markdown; charset=utf-8", "# Brief\n\nOne line.\n", nil},
 		{"broken.docx", "", "", ErrNoPreview},
+		{"broken.pptx", "", "", ErrNoPreview},
 		{"main.go", "", "", ErrNoPreview},
 		{"none.png", "", "", fs.ErrNotExist},
 		{"../x.png", "", "", ErrBadPath},
@@ -322,6 +330,13 @@ func TestReadPreview(t *testing.T) {
 			assert.Equal(t, tc.data, string(data))
 		})
 	}
+	t.Run("demo.pptx", func(t *testing.T) {
+		mime, data, err := w.ReadPreview("demo.pptx")
+		require.NoError(t, err)
+		assert.Equal(t, "application/json; charset=utf-8", mime)
+		assert.Contains(t, string(data), `"Demo Deck"`)
+		assert.Contains(t, string(data), `"Hello"`)
+	})
 }
 
 // A save refused for a file changed or deleted since it was opened says

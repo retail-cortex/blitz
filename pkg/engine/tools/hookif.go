@@ -65,6 +65,12 @@ func CallTargets(tool string, args map[string]any) map[string][]string {
 	case "export_xlsx":
 		add(RuleRead, str("path"))
 		add(RuleWrite, ExportXlsxOutputPath(str("path"), str("output")))
+	case "export_pptx":
+		add(RuleRead, str("path"))
+		add(RuleWrite, ExportPptxOutputPath(str("path"), str("output")))
+	case "export_html_slides":
+		add(RuleRead, str("path"))
+		add(RuleWrite, ExportHTMLSlidesOutputPath(str("path"), str("output")))
 	case "delete_file":
 		add(RuleDelete, str("path"))
 	case "web_fetch", "browser", "open_page":

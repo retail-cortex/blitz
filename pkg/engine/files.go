@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -27,6 +28,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/docx"
 	pkgignore "github.com/retail-cortex/blitz/pkg/engine/ignore"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
+	"github.com/retail-cortex/blitz/pkg/pptx"
 )
 
 // The workspace's files for the user (the desktop app's explorer and
@@ -319,21 +321,23 @@ var previewTypes = map[string]string{
 func PreviewType(p string) string { return previewTypes[strings.ToLower(path.Ext(p))] }
 
 // ErrNoPreview means the file has no preview: ReadPreview shows only
-// images, PDFs, sound and video, up to 32 MB, and Word documents as
-// Markdown.
+// images, PDFs, sound and video, up to 32 MB, Word documents as Markdown,
+// and PowerPoint presentations as structured JSON slides.
 var ErrNoPreview = errors.New("no preview")
 
 // ReadPreview returns an image, PDF, sound or video file's bytes and media type,
 // for the editor to show or play (FIL-54); a Word document's, its text as
-// Markdown.
+// Markdown; a PowerPoint presentation's, its parsed SlideDeck as JSON.
 func (w *Workspace) ReadPreview(p string) (string, []byte, error) {
 	rel, _, _, _, err := w.resolveUserPath(p)
 	if err != nil {
 		return "", nil, err
 	}
 	mime := PreviewType(p)
-	isDocx := strings.EqualFold(path.Ext(p), ".docx")
-	if mime == "" && !isDocx {
+	ext := strings.ToLower(path.Ext(p))
+	isDocx := ext == ".docx"
+	isPptx := ext == ".pptx"
+	if mime == "" && !isDocx && !isPptx {
 		return "", nil, fmt.Errorf("%w for %s: not an image, a PDF or sound", ErrNoPreview, p)
 	}
 	data, _, err := w.files().UserReadFile(rel, maxPreviewBytes)
@@ -350,6 +354,17 @@ func (w *Workspace) ReadPreview(p string) (string, []byte, error) {
 			return "", nil, fmt.Errorf("%w for %s: %v", ErrNoPreview, p, err)
 		}
 		return "text/markdown; charset=utf-8", []byte(md), nil
+	}
+	if isPptx {
+		deck, err := pptx.ReadPPTX(data)
+		if err != nil {
+			return "", nil, fmt.Errorf("%w for %s: %v", ErrNoPreview, p, err)
+		}
+		encoded, err := json.Marshal(deck)
+		if err != nil {
+			return "", nil, fmt.Errorf("%w for %s: %v", ErrNoPreview, p, err)
+		}
+		return "application/json; charset=utf-8", encoded, nil
 	}
 	return mime, data, nil
 }

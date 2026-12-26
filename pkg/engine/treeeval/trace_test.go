@@ -211,3 +211,45 @@ func TestExecutionTreeInContextAgentCreatorWorkflow(t *testing.T) {
 	assert.Equal(t, "plan", spec.PermissionMode)
 	assert.Equal(t, "medium", spec.AgencyLevel)
 }
+
+func TestExecutionTreeScribeDocumentationAndExport(t *testing.T) {
+	h, fake := newFakeGeminiHarness(t, Options{})
+	require.NoError(t, h.SeedFiles(map[string]string{
+		"docs/arch.md": "# Architecture\n\nOverview of the system.\n",
+	}))
+	fake.Script(
+		wirefake.Reply{Calls: []wirefake.Call{{Name: "invoke_agent", Args: map[string]any{"agent_name": "scribe", "prompt": "Export architecture doc to PDF"}}}},
+		wirefake.Reply{Calls: []wirefake.Call{{Name: "read_file", Args: map[string]any{"path": "docs/arch.md"}}}},
+		wirefake.Reply{Calls: []wirefake.Call{{Name: "export_pdf", Args: map[string]any{"path": "docs/arch.md", "output": "docs/arch.pdf"}}}},
+		wirefake.Reply{Text: "Exported docs/arch.md to docs/arch.pdf."},
+		wirefake.Reply{Text: "Scribe exported docs/arch.md to docs/arch.pdf."},
+	)
+
+	tr, err := h.RunTurn(context.Background(), "s-scribe", "Export the architecture doc to PDF")
+	require.NoError(t, err)
+	assert.Empty(t, tr.ToolErrors)
+	assert.Equal(t, []string{"conductor", "scribe"}, tr.Authors())
+	assert.Equal(t, []string{"scribe"}, tr.DelegatedTo())
+	assert.Contains(t, tr.ToolsCalledBy("scribe"), "export_pdf")
+}
+
+func TestExecutionTreeScribePresentationAndPptx(t *testing.T) {
+	h, fake := newFakeGeminiHarness(t, Options{})
+	require.NoError(t, h.SeedFiles(map[string]string{
+		"slides.md": "# Q4 Review\n## Architecture\n---\n# Metrics\n### $10M\n- ARR\n",
+	}))
+	fake.Script(
+		wirefake.Reply{Calls: []wirefake.Call{{Name: "invoke_agent", Args: map[string]any{"agent_name": "scribe", "prompt": "Generate PowerPoint slides from slides.md"}}}},
+		wirefake.Reply{Calls: []wirefake.Call{{Name: "read_file", Args: map[string]any{"path": "slides.md"}}}},
+		wirefake.Reply{Calls: []wirefake.Call{{Name: "export_pptx", Args: map[string]any{"path": "slides.md", "output": "slides.pptx"}}}},
+		wirefake.Reply{Text: "Exported slides.md to slides.pptx."},
+		wirefake.Reply{Text: "Scribe generated 16:9 PowerPoint slides at slides.pptx."},
+	)
+
+	tr, err := h.RunTurn(context.Background(), "s-pptx", "Generate PowerPoint slides from slides.md")
+	require.NoError(t, err)
+	assert.Empty(t, tr.ToolErrors)
+	assert.Equal(t, []string{"conductor", "scribe"}, tr.Authors())
+	assert.Equal(t, []string{"scribe"}, tr.DelegatedTo())
+	assert.Contains(t, tr.ToolsCalledBy("scribe"), "export_pptx")
+}

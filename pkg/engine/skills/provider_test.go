@@ -223,7 +223,7 @@ func TestLanguageSkills(t *testing.T) {
 				}
 			})
 		}
-		assert.Len(t, p.List(), 17, "expected 17 built-in skills")
+		assert.Len(t, p.List(), 18, "expected 18 built-in skills")
 	})
 }
 

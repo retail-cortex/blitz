@@ -17,10 +17,10 @@ When enabled, Blitz implements a **Router-Worker-Verifier** workflow that preser
 flowchart TD
     U["User Request"] --> P{"Plan or Execute?"}
     P -- "/plan (read-only)" --> F1["Frontier Tier (Plan & Architecture)"]
-    P -- "Standard turn" --> M1["Mid-Tier Hub (conductor)"]
+    P -- "Standard turn" --> L0["Lightweight Hub & Triage (conductor)"]
     F1 -- "Plan approved" --> M2["Mid-Tier Carry-Out & Workers (architect, sentinel, fabricator)"]
-    M1 -- "Research / extraction" --> L1["Lightweight Tier (seeker, summaries)"]
-    M1 -- "Substantial code" --> M2
+    L0 -- "Research / docs / exports" --> L1["Lightweight Workers (seeker, scribe, summaries)"]
+    L0 -- "Substantial code" --> M2
     M2 -- "Large raw tool output (optional)" --> L2["Lightweight Edge Compression"]
     L2 --> M2
     M2 -- "2+ failures or 60% budget burn" --> F2["Frontier Escalation (diagnose + promote endpoint)"]
@@ -64,12 +64,12 @@ When resolving a model for any agent or subtask, Blitz applies strict precedence
 
 ## Built-in Agent Tier Assignments
 
-All 6 built-in agents declare a default `tier` in frontmatter (inert until tiering is enabled), and bundled workflow commands declare `tier:` overrides where appropriate:
+All 7 built-in agents declare a default `tier` in frontmatter (inert until tiering is enabled), and bundled workflow commands declare `tier:` overrides where appropriate:
 
 | Tier | Built-in Agents | Commands & Auxiliary Calls | Primary Purpose |
 |---|---|---|---|
-| **Lightweight** | `seeker` | Welcome suggestions, session summaries, query drafts, auto-mode approval/hook/goal reviews (when `[permissions.auto] model` is unset), optional `edge_compress` | Burn high raw token volume cheaply; extract clean facts and structured files |
-| **Mid-Tier** | `conductor`, `architect`, `sentinel`, `fabricator` | `/setup`, `/reflect`, `/{skills,agents,rules} update`, approved plan carry-out (`CarryOutPrompt`) | Handle ~80% of coding, testing, and multi-step orchestration |
+| **Lightweight** | `conductor`, `seeker`, `scribe` | Welcome suggestions, session summaries, query drafts, auto-mode approval/hook/goal reviews (when `[permissions.auto] model` is unset), optional `edge_compress` | Root triage, high-volume extraction, documentation, and structured office/media exports |
+| **Mid-Tier** | `architect`, `sentinel`, `fabricator` | `/setup`, `/reflect`, `/{skills,agents,rules} update`, approved plan carry-out (`CarryOutPrompt`) | Handle ~80% of production coding, test suites, and dynamic tool forging |
 | **Frontier** | `arbiter` | `/plan` (with `planning` skill), `/spec` (`tier: frontier` + `spec-writer` skill), failure/budget escalation, optional `verify_diff` | High-leverage architecture, root-cause recovery, and short asymmetric critique |
 
 ### Model Selection Decision Tree
@@ -82,10 +82,10 @@ flowchart TD
     MODE -- "No" --> ACTIVE["Use Session / Workspace Default Model"]
     MODE -- "Yes" --> KIND{"What kind of work is it?"}
 
-    KIND -- "Approval review, summary, suggestions, edge_compress >16KB" --> LIGHT["Lightweight Tier (low on Gemini/Anthropic, minimal on OpenAI)"]
-    KIND -- "Multi-page research, docs/release sync" --> LIGHT_SUB["Delegate to Isolated Sub-Agent (seeker, docs-engineer)"]
+    KIND -- "Approval review, summary, suggestions, edge_compress >16KB, root orchestration" --> LIGHT["Lightweight Tier (low on Gemini/Anthropic, minimal on OpenAI)"]
+    KIND -- "Multi-page research, docs, presentations, exports" --> LIGHT_SUB["Delegate to Isolated Sub-Agent (seeker, scribe)"]
 
-    KIND -- "Root orchestration, coding, tests, coverage, ACP, CarryOutPrompt" --> MID["Mid-Tier (low -> medium -> high)"]
+    KIND -- "Coding, tests, coverage, ACP, tool forging, CarryOutPrompt" --> MID["Mid-Tier (low -> medium -> high)"]
     KIND -- "Planning or Spec" --> SCOPE{"Cross-cutting across >=3 packages or /plan / /spec?"}
 
     SCOPE -- "No (1–2 known files)" --> MID_PLAN["Mid-Tier Plan (conductor with planning skill)"]

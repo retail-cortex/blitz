@@ -239,6 +239,8 @@ func TestAgentBrowserCommandAndReply(t *testing.T) {
 	// Ensure workspace is open before starting watch stream, and allow web(example.com).
 	sess, err := c.sessions.OpenSession(ctx, connect.NewRequest(&pb.OpenSessionRequest{Workspace: ws}))
 	require.NoError(t, err)
+	_, err = c.workspaces.SetAgent(ctx, connect.NewRequest(&pb.SetAgentRequest{Workspace: ws, Name: "seeker"}))
+	require.NoError(t, err)
 	_, err = c.workspaces.AddPermissionRule(ctx, connect.NewRequest(&pb.AddPermissionRuleRequest{
 		Workspace: ws,
 		Effect:    "allow",

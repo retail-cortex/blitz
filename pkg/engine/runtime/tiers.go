@@ -28,6 +28,12 @@ func withActiveTier(ctx context.Context, tier string) context.Context {
 	return context.WithValue(ctx, activeTierKey{}, tier)
 }
 
+// setActiveTier replaces any inherited active tier on ctx with tier, including
+// clearing it to "" when a pinned agent runs inside a tiered tree (Implements: TIER-03).
+func setActiveTier(ctx context.Context, tier string) context.Context {
+	return context.WithValue(ctx, activeTierKey{}, tier)
+}
+
 // activeTierFrom returns the active model tier attached to ctx, or "".
 func activeTierFrom(ctx context.Context) string {
 	t, _ := ctx.Value(activeTierKey{}).(string)

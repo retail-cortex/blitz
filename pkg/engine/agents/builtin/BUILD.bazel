@@ -12,6 +12,7 @@ go_library(
         "architect.md",
         "conductor.md",
         "fabricator.md",
+        "scribe.md",
         "seeker.md",
         "sentinel.md",
     ],

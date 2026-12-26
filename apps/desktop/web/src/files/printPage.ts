@@ -32,6 +32,29 @@ export function exportPath(path: string, ext: string): string {
   return path.replace(/\.(md|markdown|mdx)$/i, "") + ext;
 }
 
+/** Formats the `/presentation` prompt using a Markdown file (or unsaved editor text) as source input. */
+export function pptxExportPrompt(o: {
+  path: string;
+  dirty: boolean;
+  markdown: string;
+  theme: "light" | "dark";
+  translate: (key: string, params: Record<string, string>) => string;
+}): string {
+  const output = exportPath(o.path, ".pptx");
+  if (o.dirty && o.markdown.trim()) {
+    return o.translate("desktop.files.export_pptx_inline_prompt", {
+      output,
+      theme: o.theme,
+      markdown: o.markdown,
+    });
+  }
+  return o.translate("desktop.files.export_pptx_prompt", {
+    path: o.path,
+    output,
+    theme: o.theme,
+  });
+}
+
 /** Rules for paper over the window's CSS: no app chrome, a white page, nothing cut across pages. */
 export const printCss = `
 html, body, #root { height: auto !important; overflow: visible !important; background: #fff !important; }

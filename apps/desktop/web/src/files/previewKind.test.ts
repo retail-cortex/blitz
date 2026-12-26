@@ -17,6 +17,7 @@ describe("previewKind", () => {
     ["photo.jpeg", "image"],
     ["spec.pdf", "pdf"],
     ["notes/brief.DOCX", "docx"],
+    ["slides/deck.PPTX", "pptx"],
     ["audio/overview.wav", "audio"],
     ["talk.MP3", "audio"],
     ["voice.opus", "audio"],
@@ -29,8 +30,8 @@ describe("previewKind", () => {
     ["data/bottle.CSV", "table"],
     ["scores.tsv", "table"],
   ])("%s", (path, want) => expect(previewKind(path)).toBe(want));
-  it("images, PDFs and sound show only as previews", () => {
-    expect([previewOnly("image"), previewOnly("pdf"), previewOnly("audio"), previewOnly("markdown"), previewOnly(null)]).toEqual([true, true, true, false, false]);
+  it("images, PDFs, Office previews and sound show only as previews", () => {
+    expect([previewOnly("image"), previewOnly("pdf"), previewOnly("pptx"), previewOnly("audio"), previewOnly("markdown"), previewOnly(null)]).toEqual([true, true, true, true, false, false]);
   });
 });
 
