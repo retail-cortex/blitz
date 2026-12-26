@@ -5,6 +5,7 @@ description: "Default workspace agent and orchestrator: runs workflows, Blitz se
 tier: "lightweight"
 agency_level: "high"
 tools:
+  - web_fetch
   - web_search
   - open_page
   - open_file

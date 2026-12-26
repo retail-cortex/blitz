@@ -232,7 +232,7 @@ describe("EditorSplitView 4-way splits, resize, focus, sync, collapse & web tabs
     act(() => {
       g1Pane.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     });
-    expect(ref.model!.layout.focusedGroupId).toBe("g1");
+    await vi.waitFor(() => expect(ref.model!.layout.focusedGroupId).toBe("g1"));
     expect(el.querySelector<HTMLElement>(".editor-pane.focused")?.dataset.groupId).toBe("g1");
   });
 
