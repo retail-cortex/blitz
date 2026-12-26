@@ -293,18 +293,21 @@ type agentSettingsKey struct{}
 
 // agentSettingsModel calls its model with an agent's own model settings.
 type agentSettingsModel struct {
-	inner       model.LLM
-	settings    config.ModelSettings
-	hasSettings bool
+	inner        model.LLM
+	settings     config.ModelSettings
+	hasSettings  bool
+	tier         string
+	tierExplicit bool
 	// providers is the provider tools the agent's tools switch off
 	// (-provider:<kind>, -provider:*; spec_056 CA-81).
 	providers ProviderToolPolicy
 }
 
-// withAgentSettings runs m with spec's model settings, and what its tools
-// say about provider tools (the client tools it lists, the provider tools
-// it switches off).
-func withAgentSettings(m model.LLM, spec *agents.AgentSpec) model.LLM {
+// withAgentTierSettings runs m with spec's model settings, provider tool
+// policy, and tags the agent's resolved tier (or clears it when pinned in a
+// tiered tree) so transfer_to_agent sub-agents receive their own dynamic
+// effort and cache keys (Implements: TIER-03, TIER-09, TIER-12).
+func withAgentTierSettings(m model.LLM, spec *agents.AgentSpec, tier string, tierExplicit bool) model.LLM {
 	if m == nil {
 		return m
 	}
@@ -314,7 +317,14 @@ func withAgentSettings(m model.LLM, spec *agents.AgentSpec) model.LLM {
 	for _, name := range spec.Tools {
 		wants[name] = true
 	}
-	return &agentSettingsModel{inner: m, settings: s, hasSettings: ok, providers: ProviderToolPolicy{Off: all, Disabled: off, Wants: wants}}
+	return &agentSettingsModel{
+		inner:        m,
+		settings:     s,
+		hasSettings:  ok,
+		tier:         tier,
+		tierExplicit: tierExplicit,
+		providers:    ProviderToolPolicy{Off: all, Disabled: off, Wants: wants},
+	}
 }
 
 func (m *agentSettingsModel) Name() string { return m.inner.Name() }
@@ -322,6 +332,9 @@ func (m *agentSettingsModel) Name() string { return m.inner.Name() }
 func (m *agentSettingsModel) Capabilities() model.Capabilities { return m.inner.Capabilities() }
 
 func (m *agentSettingsModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
+	if m.tierExplicit {
+		ctx = setActiveTier(ctx, m.tier)
+	}
 	if m.hasSettings {
 		ctx = context.WithValue(ctx, agentSettingsKey{}, m.settings)
 	}

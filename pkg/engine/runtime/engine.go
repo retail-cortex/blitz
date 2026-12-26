@@ -113,6 +113,9 @@ type runState struct {
 	// modelKeys holds the normalized provider/model cache key per agent for
 	// an overridden tree (used by beforeModel to detect cross-model switches).
 	modelKeys map[string]string
+	// agentTiers maps each agent in a tiered tree to its resolved tier name
+	// ("" when pinned or untiered) for callbacks and telemetry (Implements: TIER-03, TIER-13).
+	agentTiers map[string]string
 	// activeModel dynamically resolves the active provider/model key for
 	// sub-agents whose endpoint may live-swap via escalatingModel.
 	activeModel func() string
@@ -638,11 +641,10 @@ func (e *Engine) Execute(ctx context.Context, sessionID, prompt string, handler 
 	if err != nil {
 		return err
 	}
-	// Tag the resolved tier when model tiering is enabled so cache keys,
-	// dynamic effort, and telemetry stay aligned (Implements: TIER-09, TIER-11).
-	if activeTier != "" {
-		ctx = withActiveTier(ctx, activeTier)
-	}
+	// Tag the resolved tier (or clear any inherited tier when untiered or
+	// pinned) so cache keys, dynamic effort, and telemetry stay aligned
+	// (Implements: TIER-03, TIER-09, TIER-11).
+	ctx = setActiveTier(ctx, activeTier)
 	defer func() { e.recordTaskOutcome(ctx, st, agentName, activeTier, err) }()
 	// MCP servers without an agents list are the turn's own agent's.
 	ctx = tools.WithPrimaryAgent(ctx, agentName)
@@ -769,44 +771,67 @@ func (e *Engine) runnerFor(ctx context.Context, st *runState, attended bool) (*r
 	e.mu.RLock()
 	active := cmp.Or(st.agent, e.active)
 	_, activePinned := e.agentModels[active]
+	var rootTier string
+	var tierLLMs map[string]model.LLM
+	resolved := st.resolvedTiers
+	tierEnabled := resolved.IsEnabled() && st.model == nil
+	var needed map[string]bool
+	if tierEnabled {
+		needed = map[string]bool{}
+		if !activePinned {
+			if overrideTier := strings.ToLower(strings.TrimSpace(st.tierOverride)); tiers.ValidTier(overrideTier) {
+				rootTier = overrideTier
+			} else if rootSpec, ok := e.agentReg.Get(active); ok {
+				if specTier := strings.ToLower(strings.TrimSpace(rootSpec.Tier)); tiers.ValidTier(specTier) {
+					rootTier = specTier
+				}
+			}
+			if rootTier != "" {
+				needed[rootTier] = true
+			}
+		}
+		for _, spec := range e.agentReg.List() {
+			if spec.Name == active {
+				continue
+			}
+			if _, pinned := e.agentModels[spec.Name]; !pinned {
+				if specTier := strings.ToLower(strings.TrimSpace(spec.Tier)); tiers.ValidTier(specTier) {
+					needed[specTier] = true
+				}
+			}
+		}
+	}
 	e.mu.RUnlock()
 
-	var tierLLM model.LLM
-	var activeTier string
-	resolved := st.resolvedTiers
-	if resolved.IsEnabled() && st.model == nil && !activePinned {
-		tierToUse := ""
-		if tiers.ValidTier(st.tierOverride) {
-			tierToUse = st.tierOverride
-		} else if rootSpec, ok := e.agentReg.Get(active); ok && tiers.ValidTier(rootSpec.Tier) {
-			tierToUse = rootSpec.Tier
-		}
-		if tierToUse != "" {
-			activeTier = tierToUse
-			if m, rerr := e.resolveTierLLM(ctx, resolved, tierToUse); rerr == nil && m != nil {
-				tierLLM = m
+	if len(needed) > 0 {
+		tierLLMs = make(map[string]model.LLM, len(needed))
+		for _, tier := range []string{tiers.Lightweight, tiers.Mid, tiers.Frontier} {
+			if !needed[tier] {
+				continue
+			}
+			if m, rerr := e.resolveTierLLM(ctx, resolved, tier); rerr == nil && m != nil {
+				tierLLMs[tier] = withImages(m, e.media)
 			} else if rerr != nil {
 				slog.WarnContext(ctx, "tier model unavailable; falling back to active model",
-					"agent", active, "tier", tierToUse, "error", rerr)
+					"tier", tier, "error", rerr)
 			}
 		}
 	}
 
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	if tierLLM != nil && tierLLM == e.llm && st.conversationModel == nil {
-		tierLLM = nil
-	}
-	if st.agent == "" && st.model == nil && st.conversationModel == nil && tierLLM == nil && (attended || e.personality == "") {
+	if !tierEnabled && st.agent == "" && st.model == nil && st.conversationModel == nil && (attended || e.personality == "") {
 		if e.runner == nil {
 			return nil, "", "", "", fmt.Errorf("runner is not initialized")
 		}
-		return e.runner, e.active, e.modelForLocked(e.active).Name(), activeTier, nil
+		return e.runner, e.active, e.modelForLocked(e.active).Name(), "", nil
 	}
 	active = cmp.Or(st.agent, e.active)
 	rm := e.runModelOf(st)
-	if tierLLM != nil {
-		rm = runModel{llm: withImages(tierLLM, e.media), pins: true}
+	if tierEnabled {
+		rm.tierLLMs = tierLLMs
+		rm.rootTier = rootTier
+		rm.tierEnabled = true
 	}
 	t, err := e.buildTreeLocked(active, rm, attended)
 	if err != nil {
@@ -818,7 +843,8 @@ func (e *Engine) runnerFor(ctx context.Context, st *runState, attended bool) (*r
 		st.models[name] = m.Name()
 		st.modelKeys[name] = modelKeyOf(m, e.cfg)
 	}
-	return t.runner, active, t.models[active].Name(), activeTier, nil
+	st.agentTiers = t.tiers
+	return t.runner, active, t.models[active].Name(), t.tiers[active], nil
 }
 
 // boundedRunner runs the tool calls of one model response with at most
@@ -961,7 +987,7 @@ func (e *Engine) InvokeSubagent(ctx context.Context, agentName, prompt string) (
 			}
 		}
 	}
-	subCtx = withActiveTier(subCtx, activeTier)
+	subCtx = setActiveTier(subCtx, activeTier)
 	// A sub-agent is never the primary one: only servers naming it are its.
 	subCtx = tools.WithPrimaryAgent(subCtx, "")
 	// Its shells and tasks count for the session that started it; derive a

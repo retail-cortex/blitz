@@ -15,6 +15,7 @@ import {
   mdiFileExcelBoxOutline,
   mdiFileMusicOutline,
   mdiFilePdfBox,
+  mdiFilePowerpointBoxOutline,
   mdiFileVideoOutline,
   mdiFileWordBoxOutline,
   mdiFormatListChecks,
@@ -73,6 +74,7 @@ export function toolIcon(name: string): string {
   if (name === "export_pdf") return mdiFilePdfBox;
   if (name === "export_docx") return mdiFileWordBoxOutline;
   if (name === "export_xlsx") return mdiFileExcelBoxOutline;
+  if (name === "export_pptx" || name === "export_html_slides") return mdiFilePowerpointBoxOutline;
   if (name === "inspect_table") return mdiTableSearch;
   if (name === "generate_audio") return mdiVolumeHigh;
   if (name === "generate_image") return mdiImageOutline;

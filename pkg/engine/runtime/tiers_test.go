@@ -465,7 +465,8 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 		cfg.LLM.Provider = "openai"
 		cfg.Tiers.Enabled = true
 
-		var lastModel, lastTier string
+		builtModels := map[string]bool{}
+		var lastTier string
 		makeRec := func(name string) model.LLM {
 			return &recordingLLM{
 				name:     name,
@@ -475,7 +476,7 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 		base := makeRec("gpt-5")
 		eng := newEng(t, cfg, base,
 			WithTierBuilder(func(_ context.Context, ref string) (model.LLM, error) {
-				lastModel = ref
+				builtModels[ref] = true
 				return makeRec(ref), nil
 			}),
 		)
@@ -489,7 +490,7 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 			return nil
 		}, WithTierOverride(tiers.Frontier))
 		require.NoError(t, err)
-		assert.Equal(t, "gpt-5.4-pro", lastModel)
+		assert.True(t, builtModels["gpt-5.4-pro"])
 		assert.Equal(t, tiers.Frontier, lastTier)
 		assert.Contains(t, replies, "from:gpt-5.4-pro")
 
@@ -535,7 +536,8 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 		cfg.LLM.Provider = "gemini"
 		cfg.Tiers.Enabled = true
 
-		var lastModel, lastTier string
+		builtModels := map[string]bool{}
+		var lastTier string
 		makeRec := func(name string) model.LLM {
 			return &recordingLLM{
 				name:     name,
@@ -545,7 +547,7 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 		base := makeRec("gemini-4-hydrogen")
 		eng := newEng(t, cfg, base,
 			WithTierBuilder(func(_ context.Context, ref string) (model.LLM, error) {
-				lastModel = ref
+				builtModels[ref] = true
 				return makeRec(ref), nil
 			}),
 		)
@@ -558,7 +560,7 @@ func TestWithListedModelsAndTierOverride(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
-		assert.Equal(t, "gemini-3.8-flash", lastModel)
+		assert.True(t, builtModels["gemini-3.8-flash"])
 		assert.Equal(t, tiers.Lightweight, lastTier)
 		assert.Contains(t, replies, "from:gemini-3.8-flash")
 	})

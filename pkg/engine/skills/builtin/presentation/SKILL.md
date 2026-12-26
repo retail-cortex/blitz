@@ -64,6 +64,7 @@ Draft the slide deck in Markdown (e.g. in `.agents/scratch/slides.md` or a reque
 - Column separator `|||` for two-column split layouts.
 - Metric cards: `### $14M` followed by label and delta `- +45% YoY`.
 - Speaker notes: `<!-- note: ... -->` or `Note: ...` on each slide to empower the presenter.
+- Images (PNG, JPEG, GIF): when `generate_image` is available and visuals elevate the deck (hero cover, architecture visual, conceptual illustration), generate workspace-local images (e.g. `.agents/scratch/slides-img/hero.png`, `aspect_ratio: "16:9"` or `"4:3"`) and embed them with `![alt](path)` inside `title`, `split` columns, or `content` slides. `export_pptx` packages them into `ppt/media/` via `<p:pic>`, and `export_html_slides` inlines them as offline base64 data URIs. External URLs and paths escaping the workspace are ignored.
 
 ## Phase 5: Render Deliverables & Preview
 

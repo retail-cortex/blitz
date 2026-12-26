@@ -5,14 +5,14 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent } from "react";
 import { openSearchPanel } from "@codemirror/search";
-import { mdiAlertCircleOutline, mdiArrowCollapse, mdiArrowExpand, mdiArrowExpandHorizontal, mdiAt, mdiChevronRight, mdiClose, mdiCodeTags, mdiCogOutline, mdiCommentPlusOutline, mdiContentCopy, mdiContentSave, mdiDockBottom, mdiDockLeft, mdiDockRight, mdiDockTop, mdiDownloadOutline, mdiExport, mdiFileExcelBoxOutline, mdiFileMoveOutline, mdiFilePdfBox, mdiFileTreeOutline, mdiFileWordBoxOutline, mdiHistory, mdiLoading, mdiLockOutline, mdiMagnify, mdiMessagePlusOutline, mdiViewSplitVertical, mdiWeb, mdiWebPlus, mdiWrap } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiArrowCollapse, mdiArrowExpand, mdiArrowExpandHorizontal, mdiAt, mdiChevronRight, mdiClose, mdiCodeTags, mdiCogOutline, mdiCommentPlusOutline, mdiContentCopy, mdiContentSave, mdiDockBottom, mdiDockLeft, mdiDockRight, mdiDockTop, mdiDownloadOutline, mdiExport, mdiFileExcelBoxOutline, mdiFileMoveOutline, mdiFilePdfBox, mdiFilePowerpointBoxOutline, mdiFileTreeOutline, mdiFileWordBoxOutline, mdiHistory, mdiLoading, mdiLockOutline, mdiMagnify, mdiMessagePlusOutline, mdiViewSplitVertical, mdiWeb, mdiWebPlus, mdiWrap } from "@mdi/js";
 import { files } from "../api";
 import { formatLineRange, scratchBlock } from "../attachments";
 import { canCall, canPreview, printPDF } from "../desktop";
 import { canSandboxInstall, findToolForLanguage, phaseLabel } from "../environment/format";
 import { useEnvironment } from "../environment/useEnvironment";
 import { message } from "../errors";
-import { addReviewComment, addToContext, addWeb, changeScratchType, findInFileEvent, openFile, openSettings, openWeb, showHistory } from "../events";
+import { addReviewComment, addToContext, addWeb, changeScratchType, compose, findInFileEvent, openFile, openSettings, openWeb, showHistory, showView } from "../events";
 import { ToolStatus } from "../gen/blitz/v1/environment_pb";
 import { FindBar } from "./FindBar";
 import { EditorView } from "@codemirror/view";
@@ -42,7 +42,7 @@ import type { EditorModel, Tab } from "./useEditor";
 import { tabsToClose, type CloseWhich } from "./tabMenu";
 import { useEditorZoom } from "./zoom";
 import { useAdvanced, useApp } from "../state";
-import { exportPath, paperFor, printablePage } from "./printPage";
+import { exportPath, paperFor, pptxExportPrompt, printablePage } from "./printPage";
 import { chartSources, drawChartAsPicture, drawChartForPrint, resolveChartRows } from "../charts/chartEngine";
 import { drawAsPicture, drawForPrint, mermaidSources } from "../mermaid";
 
@@ -263,6 +263,18 @@ export function EditorPane({
     } finally {
       setExporting(false);
     }
+  };
+  const exportPptx = (active: Tab) => {
+    const markdown = model.state(active.path)?.doc.toString() ?? "";
+    const prompt = pptxExportPrompt({
+      path: active.path,
+      dirty: active.dirty,
+      markdown,
+      theme: theme === "dark" ? "dark" : "light",
+      translate: (key, params) => t(key, params),
+    });
+    showView({ dir: model.dir, view: "chat" });
+    compose({ dir: model.dir, text: prompt, run: true, fresh: true });
   };
   const startExport = async (kind: Export["kind"]) => {
     if (!tab || tab.readOnly) return;
@@ -801,6 +813,7 @@ export function EditorPane({
                 ...(canCall("PrintPDF") ? [{ label: t("desktop.files.export_pdf"), icon: mdiFilePdfBox, onSelect: () => void startExport("pdf") }] : []),
                 { label: t("desktop.files.export_docx"), icon: mdiFileWordBoxOutline, onSelect: () => void startExport("docx") },
                 { label: t("desktop.files.export_xlsx"), icon: mdiFileExcelBoxOutline, onSelect: () => void startExport("xlsx") },
+                { label: t("desktop.files.export_pptx"), icon: mdiFilePowerpointBoxOutline, onSelect: () => exportPptx(tab) },
               ]}
             />
           )}

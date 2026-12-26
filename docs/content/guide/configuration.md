@@ -64,7 +64,14 @@ Blitz changes its settings file a line at a time, keeping your comments: `/permi
 | `approvals.json` | Approvals answered "always" |
 | `agents/`, `skills/`, `commands/`, `rules/`, `BLITZ.md` | Your own agents, skills, commands, rules and instructions |
 | `envs/`, `uc_tools/` | Skill scripts' Python environments; tools built by `universal_constructor` |
+| `tools/`, `bin/` | Isolated in-app toolchains and LSP binaries managed by `blitz env` (`[toolchain]`) |
+| `scratch/` | Persistent typed scratch pad files (global and workspace-scoped) |
 | `run/blitz.sock` | The service's socket |
 | `desktop.json` | The desktop app's own settings |
 
 Everything that could hold a secret or your work is owner-only.
+
+## Toolchains and model tiering
+
+- **`[toolchain]`**: Configures isolated toolchain and language server management under `~/.blitz/tools` and `~/.blitz/bin` (Go, Node.js, pnpm, TypeScript, Python, Rust, R, and Starlark `starpls`), with version-pin detection and SHA-256 verification. Run `blitz env status` to inspect detected tools and pins.
+- **`[tiers]`**: Opt-in complexity-based model tiering (`enabled`, `lightweight`, `mid`, `frontier`, `dynamic_effort`, `escalate`, `escalate_after_failures`). See [Model tiering](model-tiering.md) for routing and escalation details.

@@ -93,7 +93,35 @@ title: "Quarterly Roadmap"
 
 	s := string(htmlBytes)
 	assert.Contains(t, s, `class="slide layout-timeline active"`)
-	assert.Contains(t, s, `class="timeline-step"`)
+	assert.Contains(t, s, `class="glass-card timeline-step"`)
+	assert.Contains(t, s, `class="timeline-track"`)
 	assert.Contains(t, s, `Backend API Migration`)
 	assert.Contains(t, s, `class="step-num-badge">1</div>`)
+}
+
+func TestRenderHTMLInlineCodeAndBlitzThemes(t *testing.T) {
+	md := `---
+title: "Blitz Theme Test"
+theme: "dark"
+---
+
+# Inline ` + "`conductor`" + ` & **Bold**
+
+- Uses ` + "`pkg/pptx`" + ` with **zero** dependencies
+`
+	deck, err := ParseMarkdown([]byte(md))
+	require.NoError(t, err)
+	assert.Equal(t, "Blitz Dark", deck.Theme.Name)
+	assert.Equal(t, "#0B0E15", deck.Theme.BackgroundColor)
+
+	out, err := RenderHTML(deck)
+	require.NoError(t, err)
+	s := string(out)
+	assert.Contains(t, s, `<code class="inline-code">conductor</code>`)
+	assert.Contains(t, s, `<code class="inline-code">pkg/pptx</code>`)
+	assert.Contains(t, s, `<strong>zero</strong>`)
+	assert.Contains(t, s, `data-theme="light"`)
+	assert.Contains(t, s, `data-theme="dark"`)
+	assert.Contains(t, s, `backdrop-filter: blur(24px)`)
+	assert.Contains(t, s, `btn-theme`)
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/engine/agents"
 	"github.com/retail-cortex/blitz/pkg/engine/skills"
+	"github.com/retail-cortex/blitz/pkg/engine/tiers"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/images"
 	"google.golang.org/adk/v2/agent"
@@ -196,8 +197,8 @@ func (e *Engine) newLLMAgentWith(reg *tools.Registry, spec *agents.AgentSpec, ll
 // which hands the next turn to the agent that answered last if it can,
 // gives each turn to the root: the agent the run asked for (the active
 // one, or a command's), whoever answered before.
-func (e *Engine) newTreeSubAgent(spec *agents.AgentSpec, llm model.LLM, toolsets []tool.Toolset) (agent.Agent, error) {
-	cfg := e.agentConfig(e.toolReg, spec, llm, e.subInstruction(spec), nil, toolsets)
+func (e *Engine) newTreeSubAgent(spec *agents.AgentSpec, llm model.LLM, tier string, tierExplicit bool, toolsets []tool.Toolset) (agent.Agent, error) {
+	cfg := e.agentConfigWithTier(e.toolReg, spec, llm, tier, tierExplicit, e.subInstruction(spec), nil, toolsets)
 	cfg.DisallowTransferToParent = true
 	return llmagent.New(cfg)
 }
@@ -205,6 +206,10 @@ func (e *Engine) newTreeSubAgent(spec *agents.AgentSpec, llm model.LLM, toolsets
 // agentConfig is the configuration of spec's agent on llm, with the tools
 // of reg.
 func (e *Engine) agentConfig(reg *tools.Registry, spec *agents.AgentSpec, llm model.LLM, instruction string, subAgents []agent.Agent, toolsets []tool.Toolset, extra ...tool.Tool) llmagent.Config {
+	return e.agentConfigWithTier(reg, spec, llm, "", false, instruction, subAgents, toolsets, extra...)
+}
+
+func (e *Engine) agentConfigWithTier(reg *tools.Registry, spec *agents.AgentSpec, llm model.LLM, tier string, tierExplicit bool, instruction string, subAgents []agent.Agent, toolsets []tool.Toolset, extra ...tool.Tool) llmagent.Config {
 	list := reg.GetToolsForAgent(spec.Tools)
 	if e.obs != nil && len(spec.Tools) > 0 {
 		for _, t := range reg.GetToolsForAgent([]string{"recall_observation"}) {
@@ -226,7 +231,7 @@ func (e *Engine) agentConfig(reg *tools.Registry, spec *agents.AgentSpec, llm mo
 		Name:                  spec.Name,
 		Description:           spec.Description,
 		InstructionProvider:   func(agent.ReadonlyContext) (string, error) { return e.expandSecrets(fullInstruction), nil },
-		Model:                 withAgentSettings(llm, spec),
+		Model:                 withAgentTierSettings(llm, spec, tier, tierExplicit),
 		Tools:                 list,
 		Toolsets:              toolsets,
 		SubAgents:             subAgents,
@@ -325,30 +330,66 @@ type tree struct {
 	root       agent.Agent
 	compaction *compaction.Config
 	models     map[string]model.LLM
+	tiers      map[string]string
 	point      int // the root model's compaction point, automatic or not
 }
 
-// modelInTreeLocked is the model agent runs on in a tree rooted at active
-// whose configured model is replaced by override (nil: none): the override
-// runs the root agent even when it is pinned, and every unpinned agent.
+// modelInTreeLocked selects the model and resolved tier for agentName in a
+// tree rooted at active following strict precedence (.agents/specs/009 TIER-03,
+// TIER-04, TIER-11; spec_056 CA-100):
+//  1. Run-wide WithModel (o.llm != nil && !o.pins) overrides the root even when
+//     pinned, and overrides all unpinned sub-agents (and tiering).
+//  2. Explicit [agent_models] pin or agent default_model (e.agentModels[agentName]).
+//  3. When tiering is enabled (o.tierEnabled): o.rootTier for active or
+//     spec.Tier for sub-agents, resolving from o.tierLLMs and failing open to
+//     o.llm / e.modelForLocked(agentName).
+//  4. Conversation model (WithConversationModel, o.llm != nil && o.pins).
+//  5. Workspace model (e.modelForLocked(agentName)).
+//
 // e.mu must be held.
-func (e *Engine) modelInTreeLocked(agentName, active string, o runModel) model.LLM {
-	if o.llm != nil {
-		_, pinned := e.agentModels[agentName]
-		if !pinned || agentName == active && !o.pins {
-			return o.llm
+func tierForTreeAgent(agentName, active string, spec *agents.AgentSpec, o runModel) string {
+	if agentName == active && o.rootTier != "" {
+		return o.rootTier
+	}
+	if spec != nil {
+		return strings.ToLower(strings.TrimSpace(spec.Tier))
+	}
+	return ""
+}
+
+func (e *Engine) modelInTreeLocked(agentName, active string, spec *agents.AgentSpec, o runModel) (model.LLM, string) {
+	_, pinned := e.agentModels[agentName]
+	if o.llm != nil && !o.pins {
+		if !pinned || agentName == active {
+			return o.llm, ""
+		}
+		return e.modelForLocked(agentName), ""
+	}
+	if pinned {
+		return e.modelForLocked(agentName), ""
+	}
+	fallback := cmp.Or(o.llm, e.modelForLocked(agentName))
+	if o.tierEnabled {
+		if tier := tierForTreeAgent(agentName, active, spec, o); tiers.ValidTier(tier) {
+			return cmp.Or(o.tierLLMs[tier], fallback), tier
 		}
 	}
-	return e.modelForLocked(agentName)
+	return fallback, ""
 }
 
 // runModel is the model a run uses in place of the configured one: a
 // run's own (WithModel), which its root agent runs on even if pinned, or
 // its conversation's (WithConversationModel), which every pinned agent
-// keeps its pin over (spec_056 CA-100). The zero value is none.
+// keeps its pin over (spec_056 CA-100). When tiering is enabled and no
+// run-wide WithModel is set, tierLLMs routes unpinned root and sub-agent
+// nodes by their tier (.agents/specs/009 TIER-03, TIER-04). The zero value
+// is none.
 type runModel struct {
-	llm  model.LLM
-	pins bool
+	llm         model.LLM
+	pins        bool
+	tierLLMs    map[string]model.LLM
+	rootTier    string
+	tierEnabled bool
 }
 
 // buildTreeLocked builds a runner whose root is active, with every other
@@ -362,15 +403,21 @@ func (e *Engine) buildTreeLocked(active string, override runModel, personal bool
 		return tree{}, fmt.Errorf("agent '%s' not found", active)
 	}
 	t := tree{models: map[string]model.LLM{}}
+	if override.tierEnabled {
+		t.tiers = map[string]string{}
+	}
 
 	var subAgents []agent.Agent
 	for _, spec := range e.agentReg.List() {
 		if spec.Name == active {
 			continue
 		}
-		llm := e.modelInTreeLocked(spec.Name, active, override)
+		llm, agentTier := e.modelInTreeLocked(spec.Name, active, spec, override)
 		t.models[spec.Name] = llm
-		sub, err := e.newTreeSubAgent(spec, llm, e.toolReg.MCP().ToolsetsFor(spec.Name, false))
+		if override.tierEnabled {
+			t.tiers[spec.Name] = agentTier
+		}
+		sub, err := e.newTreeSubAgent(spec, llm, agentTier, override.tierEnabled, e.toolReg.MCP().ToolsetsFor(spec.Name, false))
 		if err != nil {
 			return tree{}, fmt.Errorf("failed to build sub-agent %s: %w", spec.Name, err)
 		}
@@ -380,9 +427,12 @@ func (e *Engine) buildTreeLocked(active string, override runModel, personal bool
 	rootInstruction := e.rootPrompt(rootSpec)
 
 	// MCP servers choose their agents; by default only the primary agent.
-	llm := e.modelInTreeLocked(active, active, override)
+	llm, rootTier := e.modelInTreeLocked(active, active, rootSpec, override)
 	t.models[active] = llm
-	cfg := e.agentConfig(e.toolReg, rootSpec, llm, rootInstruction, subAgents, e.toolReg.MCP().ToolsetsFor(rootSpec.Name, true), e.toolReg.WorkflowTools()...)
+	if override.tierEnabled {
+		t.tiers[active] = rootTier
+	}
+	cfg := e.agentConfigWithTier(e.toolReg, rootSpec, llm, rootTier, override.tierEnabled, rootInstruction, subAgents, e.toolReg.MCP().ToolsetsFor(rootSpec.Name, true), e.toolReg.WorkflowTools()...)
 	if p := e.personality; personal && p != "" {
 		base := cfg.InstructionProvider
 		cfg.InstructionProvider = func(c agent.ReadonlyContext) (string, error) {
@@ -395,6 +445,7 @@ func (e *Engine) buildTreeLocked(active string, override runModel, personal bool
 		return tree{}, fmt.Errorf("failed to build root agent: %w", err)
 	}
 
+	compCfg, point := e.compactionConfigFor(llm)
 	rc := runner.Config{
 		AppName:           appName,
 		Agent:             rootAgent,
@@ -402,12 +453,23 @@ func (e *Engine) buildTreeLocked(active string, override runModel, personal bool
 		ArtifactService:   e.artifacts,
 		MemoryService:     e.memories,
 		AutoCreateSession: true,
+		Compaction:        compCfg,
 	}
-	// Compaction is always configured, because the runner only honours
-	// compaction events (including manual /compact summaries) when it is.
-	// With automatic compaction off, the threshold is unreachable.
+	r, err := runner.New(rc)
+	if err != nil {
+		return tree{}, fmt.Errorf("failed to instantiate ADK runner: %w", err)
+	}
+	t.runner, t.root, t.compaction, t.point = r, rootAgent, rc.Compaction, point
+	return t, nil
+}
+
+// compactionConfigFor returns the runner compaction configuration and context
+// meter threshold for llm. Compaction is always configured so manual /compact
+// summaries are honoured; when automatic compaction is off, the threshold is
+// unreachable.
+func (e *Engine) compactionConfigFor(llm model.LLM) (*compaction.Config, int) {
 	c := e.cfg.Context
-	retain := c.RetainEvents
+	retain := cmp.Or(c.RetainEvents, 20)
 	if retain <= 0 {
 		retain = 20
 	}
@@ -419,13 +481,7 @@ func (e *Engine) buildTreeLocked(active string, override runModel, personal bool
 	if !c.Compaction || threshold <= 0 {
 		threshold = math.MaxInt32
 	}
-	rc.Compaction = &compaction.Config{TokenThreshold: threshold, EventRetentionSize: retain}
-	r, err := runner.New(rc)
-	if err != nil {
-		return tree{}, fmt.Errorf("failed to instantiate ADK runner: %w", err)
-	}
-	t.runner, t.root, t.compaction, t.point = r, rootAgent, rc.Compaction, point
-	return t, nil
+	return &compaction.Config{TokenThreshold: threshold, EventRetentionSize: retain}, point
 }
 
 // CompactionThreshold is where the active model's conversations are

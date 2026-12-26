@@ -23,7 +23,7 @@ The specifications in `.agents/specs/` (indexed in `.agents/specs/README.md`) de
 - Format code: `tools/check_format.sh`
 - Tidy build and Go modules: `bazel run //tools:tidy`
 - Check dependencies: `bazel run //tools:check_deps`
-- Verify license headers: `bazel run //tools:license_headers`
+- Verify license headers: `bazel run //tools:license_headers -- --check`
 - Check coverage: `tools/coverage.sh --keep_going`
 - Update third-party notices: `tools/third_party_notices.sh`
 - `Before creating Pull Requests (PRs) ensure:`
@@ -51,7 +51,7 @@ The specifications in `.agents/specs/` (indexed in `.agents/specs/README.md`) de
 
 ## Gotchas
 - Tests run with `--config=race`; concurrency races or uncoordinated map access will immediately fail CI.
-- Always run `.agents/scripts/preflight.sh` (which runs `tools/check_format.sh`, `check_deps`, and `tidy`) and relevant `bazel test --config=race` targets before reporting fixes as ready, staging commits, or pushing, or CI checks will fail.
+- Always run `bazel run //tools:tidy` (after Go/BUILD edits) then `.agents/scripts/preflight.sh` (which runs `tools/check_format.sh`, `check_deps`, and `tidy`) and relevant `bazel test --config=race` targets before reporting fixes as ready, staging commits, or pushing, or CI checks will fail.
 - Adding third-party Go dependencies requires running `tools/third_party_notices.sh` to update notices.
 
 ## Harness Locations

@@ -82,10 +82,10 @@ flowchart TD
     MODE -- "No" --> ACTIVE["Use Session / Workspace Default Model"]
     MODE -- "Yes" --> KIND{"What kind of work is it?"}
 
-    KIND -- "Approval review, summary, suggestions, edge_compress >16KB" --> LIGHT["Lightweight Tier (low on Gemini/Anthropic, minimal on OpenAI)"]
-    KIND -- "Multi-page research, docs/release sync" --> LIGHT_SUB["Delegate to Isolated Sub-Agent (seeker, docs-engineer)"]
+    KIND -- "Approval review, summary, suggestions, edge_compress >16KB, root orchestration" --> LIGHT["Lightweight Tier (low on Gemini/Anthropic, minimal on OpenAI)"]
+    KIND -- "Multi-page research, docs, presentations, exports" --> LIGHT_SUB["Delegate to Isolated Sub-Agent (seeker, scribe)"]
 
-    KIND -- "Root orchestration, coding, tests, coverage, ACP, CarryOutPrompt" --> MID["Mid-Tier (low -> medium -> high)"]
+    KIND -- "Coding, tests, coverage, ACP, tool forging, CarryOutPrompt" --> MID["Mid-Tier (low -> medium -> high)"]
     KIND -- "Planning or Spec" --> SCOPE{"Cross-cutting across >=3 packages or /plan / /spec?"}
 
     SCOPE -- "No (1–2 known files)" --> MID_PLAN["Mid-Tier Plan (conductor with planning skill)"]

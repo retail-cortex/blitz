@@ -19,6 +19,7 @@ var (
 	noteTagRegex  = regexp.MustCompile(`(?is)<!--\s*notes?:\s*(.*?)\s*-->`)
 	bgTagRegex    = regexp.MustCompile(`(?i)<!--\s*bg:\s*(#[a-fA-F0-9]{3,8}|[a-zA-Z]+)\s*-->`)
 	imageTagRegex = regexp.MustCompile(`(?i)<!--\s*image:\s*([^\s>]+)\s*-->`)
+	mdImageRegex  = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\s]+)\)`)
 	h1Regex       = regexp.MustCompile(`(?m)^\s*#\s+(.+)$`)
 	h2Regex       = regexp.MustCompile(`(?m)^\s*##\s+(.+)$`)
 	h3Regex       = regexp.MustCompile(`(?m)^\s*###\s+(.+)$`)
@@ -198,6 +199,14 @@ func parseSingleSlide(raw string, index int, isFirst bool) Slide {
 		slide.ImagePath = m[1]
 		raw = imageTagRegex.ReplaceAllString(raw, "")
 	}
+	// For non-split slides, extract the first Markdown image onto the slide itself.
+	if slide.ImagePath == "" && slide.Layout != LayoutSplit && !strings.Contains(raw, "|||") && !strings.Contains(raw, "<!-- column -->") {
+		if m := mdImageRegex.FindStringSubmatch(raw); len(m) > 2 {
+			slide.ImageAlt = strings.TrimSpace(m[1])
+			slide.ImagePath = strings.TrimSpace(m[2])
+			raw = mdImageRegex.ReplaceAllString(raw, "")
+		}
+	}
 
 	// 3. Extract Titles (H1, H2)
 	h1Matches := h1Regex.FindStringSubmatch(raw)
@@ -279,6 +288,12 @@ func parseSplitColumns(raw string) []Column {
 	var cols []Column
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
+		var imgAlt, imgPath string
+		if m := mdImageRegex.FindStringSubmatch(p); len(m) > 2 {
+			imgAlt = strings.TrimSpace(m[1])
+			imgPath = strings.TrimSpace(m[2])
+			p = mdImageRegex.ReplaceAllString(p, "")
+		}
 		hMatch := h2Regex.FindStringSubmatch(p)
 		if len(hMatch) == 0 {
 			hMatch = h3Regex.FindStringSubmatch(p)
@@ -289,9 +304,11 @@ func parseSplitColumns(raw string) []Column {
 		}
 		bullets := parseBullets(p)
 		cols = append(cols, Column{
-			Header:  header,
-			Content: p,
-			Items:   bullets,
+			Header:    header,
+			Content:   p,
+			Items:     bullets,
+			ImagePath: imgPath,
+			ImageAlt:  imgAlt,
 		})
 	}
 	return cols
@@ -415,9 +432,54 @@ func parseQuote(raw string) (text, author string) {
 	return qb.String(), author
 }
 
+// inlineSegment represents a styled run of text parsed from inline Markdown
+// (plain text, **bold**, or `code`).
+type inlineSegment struct {
+	text string
+	bold bool
+	code bool
+}
+
+// parseInlineSegments splits inline Markdown text into plain, **bold**, and
+// `code` segments so both PPTX and HTML renderers style them consistently.
+func parseInlineSegments(s string) []inlineSegment {
+	var segs []inlineSegment
+	var plain strings.Builder
+	flush := func() {
+		if plain.Len() > 0 {
+			segs = append(segs, inlineSegment{text: plain.String()})
+			plain.Reset()
+		}
+	}
+	for i := 0; i < len(s); {
+		if s[i] == '`' {
+			if end := strings.IndexByte(s[i+1:], '`'); end >= 0 {
+				flush()
+				segs = append(segs, inlineSegment{text: s[i+1 : i+1+end], code: true})
+				i += end + 2
+				continue
+			}
+		}
+		if strings.HasPrefix(s[i:], "**") {
+			if end := strings.Index(s[i+2:], "**"); end >= 0 {
+				flush()
+				segs = append(segs, inlineSegment{text: s[i+2 : i+2+end], bold: true})
+				i += end + 4
+				continue
+			}
+		}
+		plain.WriteByte(s[i])
+		i++
+	}
+	flush()
+	return segs
+}
+
 func cleanMarkdownLine(s string) string {
 	s = strings.TrimSpace(s)
-	s = strings.TrimPrefix(s, "**")
-	s = strings.TrimSuffix(s, "**")
+	if strings.HasPrefix(s, "**") && strings.HasSuffix(s, "**") && strings.Count(s, "**") == 2 {
+		s = strings.TrimPrefix(s, "**")
+		s = strings.TrimSuffix(s, "**")
+	}
 	return strings.TrimSpace(s)
 }

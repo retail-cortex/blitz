@@ -136,10 +136,12 @@ func parseStructuredBrand(filename string, data []byte, theme *BrandTheme) bool 
 		lower := strings.ToLower(text)
 		if strings.Contains(lower, "dark mode") || strings.Contains(lower, "dark background") {
 			theme.DarkMode = true
-			theme.BackgroundColor = "#0F172A"
-			theme.SurfaceColor = "#1E293B"
-			theme.TextColor = "#F8FAFC"
-			theme.TextMutedColor = "#94A3B8"
+			theme.BackgroundColor = "#0B0E15"
+			theme.SurfaceColor = "#161A23"
+			theme.BorderColor = "#2C3344"
+			theme.CodeBGColor = "#222836"
+			theme.TextColor = "#E3E3E3"
+			theme.TextMutedColor = "#A8B0BA"
 		}
 
 		// Detect fonts

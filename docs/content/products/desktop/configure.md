@@ -5,15 +5,15 @@ weight: 10
 
 What every workspace shares is in **Settings**: the gear at the top right, or ⌘, (Ctrl+, on Windows and Linux). On macOS it's also **Blitz › Settings…** in the menu bar. What belongs to one workspace (its own settings, agents, skills, jobs, connectors and secrets) is in that workspace's [Studio](studio/_index.md).
 
-Settings has seven entries at its left, each holding its panes as tabs: **Providers** (Providers & keys, Organization), **Personality** (Personality, Voice), **Appearance**, **Resources** (Agents, Skills, Connectors, Browser, Secrets), **Jobs**, **Access** (Workspaces, Permissions) and **System** (Service, Logs, About).
+Settings has ten entries at its left, each holding its panes as tabs: **AI Providers** (Providers & keys, Organization), **AI Personalization** (Personality, Voice), **Appearance**, **Resources** (Agents, Skills, Evals, Connectors — with MCP servers inside Connectors), **Plugins**, **Browser**, **Jobs**, **Permissions** (Permissions, Secrets), **System** (Service, Logs) and **About**.
 
 Start with **Providers & keys**: until a provider has a key or a sign-in, no chat, job or eval can run, and the welcome page says so with **Set up a provider**. The rest has sensible defaults you can come back to.
 
 ## Show advanced
 
-Settings opens with the few panes most people need: **Providers & keys**, **Organization**, **Personality**, **Voice**, **Appearance**, **Connectors**, **Workspaces** and **About**. **Show advanced**, in Settings' title bar, adds the rest (your own agents and their evals, skills, secrets and jobs, MCP servers under Connectors, browser profiles, permissions, the service and its logs), model and generation settings in each workspace, and the **Studio** menu in the menu bar. Turn it off again to go back to sensible defaults.
+Settings opens with the few panes most people need: **AI Providers** (Providers & keys, Organization), **AI Personalization** (Personality, Voice), **Appearance**, **Resources › Connectors**, **Plugins** and **About**. **Show advanced**, in Settings' title bar, adds the rest (your own agents and their evals, skills, MCP servers under Connectors, browser profiles, jobs, permissions and secrets, and the service and its logs), model and generation settings in each workspace, and the full workspace **Studio** sidebar (opened from the workspace settings icon in the menu bar). Turn it off again to go back to sensible defaults.
 
-![Settings with Show advanced on: Providers, Personality, Appearance, Resources, Access and System, open on Resources › Agents](../../../images/desktop/settings-resources.png)
+![Settings with Show advanced on: the ten sidebar entries, open on Resources › Agents](../../../images/desktop/settings-resources.png)
 
 ## Providers & keys
 
@@ -49,30 +49,36 @@ A row marked **This workspace** overrides the global setting; **This model** app
 
 ## Appearance
 
-How the window looks and behaves, for every workspace.
+How the window looks and behaves, for every workspace, organized into five cards:
 
-![Appearance: theme, colour themes, language, notifications, documents, chat input, density and transparency](../../../images/desktop/settings-appearance.png)
+![Appearance: theme, window, layout & reading, notifications, and chat options](../../../images/desktop/settings-appearance.png)
 
-- **Theme**: **System**, **Light** or **Dark**, with a **Light theme** and a **Dark theme** each (Blitz's own, One Light or One Dark Pro).
-- **Interface language**: the window's language. The language the model answers in is set per workspace.
-- **Notifications** when the agent needs you or finishes a longer turn while you're elsewhere, and how **Workflow tasks** that wait for you say so.
-- **Documents**: **Document styles…** for how Markdown previews look.
-- **Chat input** pinned to the bottom or with the conversation, **Density**, **Transparency** (glass surfaces), **Conversation width** and **Document width**.
-- With **Show advanced** on: **Show thinking**, and **Continue after background tasks**.
+- **Theme & Window**: **Theme** (**System**, **Light** or **Dark**), **Light theme** and **Dark theme** palettes (Blitz's own, One Light or One Dark Pro), **Transparency** (glass surfaces), and **Density** (**Comfortable** or **Compact**).
+- **Layout & Reading**: **Workspace frame order** (drag or use the arrows to arrange Files, Content and Chat left to right), **Documents** (**Document styles…** for Markdown previews), **Chat input** (pinned to the bottom or with the conversation), **Conversation width** and **Document width**.
+- **Language & Notifications**: **Interface language** (the window's language; the model's answer language is set per workspace), **Notifications** when the agent needs you or finishes a longer turn while you're elsewhere, and how **Workflow tasks** that wait for you say so.
+- **Terminal & Editor**: terminal font and size (and editor display options).
+- **Advanced** (with **Show advanced** on): **Show thinking**, and **Continue after background tasks**.
 
 ## Resources
 
-What every workspace shares: the same tabs as a workspace's **Studio › Resources** (which holds that workspace's own and never changes these), plus **Browser**, which only Settings has. **Connectors** shows without **Show advanced**; the rest with it.
+What every workspace shares: the same tabs as a workspace's **Studio › Resources** (which holds that workspace's own and never changes these). **Connectors** shows without **Show advanced**; the rest with it.
 
 | Tab | What it holds |
 |---|---|
-| **Agents** | Your own agents, in `~/.blitz/agents`, there in every workspace. Choose one to edit it, or **+** for a new one. Each row says how many evals cover it: click that to open them, or **Draft evals** when there are none. **Evals**, Agents' second tab, holds the evals of your own agents and skills, in `~/.blitz/evals`; they run in a folder of their own, `~/.blitz/home`, as the global jobs do, so they never touch a project. [Agents](../../guide/agents.md), [Evals](../../guide/evals.md) |
+| **Agents** | Your own agents, in `~/.blitz/agents`, there in every workspace. Choose one to edit it (with **Draft** at the top), or **+** for a new one. Each row says how many evals cover it: click that to open them, or **Draft evals** when there are none. [Agents](../../guide/agents.md) |
 | **Skills** | Skill registries (such as your organization's Castor registry) to install skills from, and the built-in skills. [Skills](../../guide/skills.md) |
+| **Evals** | Evals of your own agents and skills, in `~/.blitz/evals`; they run in `~/.blitz/home` so they never touch a project. [Evals](../../guide/evals.md) |
 | **Connectors** | Your own database connections, there in every workspace; a workspace can turn any of them off. **+** starts with the kind, takes a pasted connection URL, and tests before it saves (`/connect` and **Connect a database…** in the chat box's database menu open it). With **Show advanced** on, also your **MCP servers**: servers that give the agent more tools, and the resources they offer, each switched on or off, **+** for a new one. [Connectors](studio/connectors.md), [MCP servers](../../guide/mcp.md) |
-| **Browser** | Browser profiles: the sign-ins the agents browse with. Make one, **Sign in…** to the sites it's for (a window of the app's; **Sign in with Chrome…** for jobs and the command line), list the sites it may browse without asking, and choose it for a workspace in its **Studio › Settings** (**Browser**), where the agents use it without asking; they ask before using another. **Sign out of everything** clears it; **Delete** removes it. [The browser](../../guide/search.md#the-browser) |
-| **Secrets** | Tokens and passwords every workspace can use as `{secrets:global:name}`, kept in the keychain and put in only as Blitz calls the model. |
 
 ![Settings › Resources › Connectors › MCP servers: three servers, two on](../../../images/desktop/settings-mcp.png)
+
+## Plugins
+
+Install, enable, configure and remove plugins for every workspace. Plugins that declare a `config-parameters.json` schema render dynamic settings forms whose values are passed to plugin processes via `BLITZ_PLUGIN_CONFIG`.
+
+## Browser
+
+Browser profiles: the sign-ins the agents browse with. Make one, **Sign in…** to the sites it's for (a window of the app's; **Sign in with Chrome…** for jobs and the command line), list the sites it may browse without asking, and choose it for a workspace in its **Studio › Settings** (**Browser**), where the agents use it without asking; they ask before using another. **Sign out of everything** clears it; **Delete** removes it. [The browser](../../guide/search.md#the-browser)
 
 ## Jobs
 
@@ -80,22 +86,25 @@ What every workspace shares: the same tabs as a workspace's **Studio › Resourc
 
 ![Settings › Jobs: the limits for every job, and the global jobs](../../../images/desktop/settings-jobs.png)
 
-## Access
+## Permissions
 
-- **Workspaces** lists the workspaces you've opened. **Open in Studio** shows one with its Studio open on its own settings (above); a closed one can be **Forget**-ten.
-- **Permissions** holds the rules for every workspace: **allow** runs matching actions without asking, **ask** always asks, **deny** never runs them; deny wins over ask, and ask over allow. **Try it on** checks a command or path against them. **Allow common read-only commands** lets `ls`, `cat`, `grep`, `git status` and the like run without asking. [Safety](../../guide/safety.md) has the rules' syntax.
+- **Permissions** holds the rules for every workspace: **allow** runs matching actions without asking, **ask** always asks, **deny** never runs them; deny wins over ask, and ask over allow. **Try it on** checks a command or path against them. **Allow common read-only commands** lets `ls`, `cat`, `grep`, `git status` (and Windows/PowerShell read-only commands) run without asking. [Safety](../../guide/safety.md) has the rules' syntax.
+- **Secrets** holds tokens and passwords every workspace can use as `{secrets:global:name}`, kept in the keychain and put in only as Blitz calls the model.
 
-![Settings › Access › Permissions: a deny rule, an allow rule and Try it on](../../../images/desktop/settings-permissions.png)
+![Settings › Permissions: a deny rule, an allow rule and Try it on](../../../images/desktop/settings-permissions.png)
 
 ## System
 
-Your organization's sign-in is under **Providers › Organization**, and **Voice** under **Personality**.
+Your organization's sign-in is under **AI Providers › Organization**, and **Voice** under **AI Personalization**.
 
 - **Service**: the Blitz service holds your workspaces and runs jobs, also while the window is closed. It reads your settings when it starts, so when you close Settings after changing them, Blitz offers to restart it (**Restart now**), and shows it restarting until it's back. **Restart** or **Stop** it, start it at login, and **Show in the system tray**. [The service](../service.md) explains what it does.
 - **Logs**: the service's log by day, filtered by level (**All**, **Info**, **Warnings**, **Errors**) and text. The first place to look when something fails.
-- **About**: the version, the license and the third-party notices.
 
 ![Settings › System › Service: running, starts at login, and the tray](../../../images/desktop/settings-service.png)
+
+## About
+
+The Blitz version, release info, license, and third-party notices in a two-column info and artwork layout.
 
 ## The settings file
 

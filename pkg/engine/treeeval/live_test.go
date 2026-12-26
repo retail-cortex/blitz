@@ -128,7 +128,7 @@ func TestLiveConductorDirectAndArchitectGoTree(t *testing.T) {
 
 	t.Run("conductor_to_architect_go_skill_and_audit", func(t *testing.T) {
 		t.Parallel()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		h := newLiveHarness(t, llm, Options{MaxTurns: 30})
 		require.NoError(t, h.SeedFiles(map[string]string{

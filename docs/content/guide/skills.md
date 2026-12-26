@@ -156,3 +156,15 @@ A skill whose scripts change your files declares `execution_hints.writes_workspa
 
 TypeScript's npm packages go into `~/.blitz/node-envs` the same way, installed with `npm install --ignore-scripts` so no package's code runs at install; `[skills.policy.packages.npm]` sets the `registry`, `allow` and `deny` lists, and `require_exact` versions.
 - **Scripts read the workspace but never write it.** At tier 2 or above a script writes to its own `.blitz/skill-output/<skill>/<run>/` (`$SKILL_OUTPUT`). The agent reads the results there and makes any changes with the file tools, so diffs, approvals, checkpoints and `/undo` work as usual.
+
+## Built-in skills & static analyzers
+
+Blitz bundles 18 built-in skills covering language engineering, verification, workflow orchestration, and deliverables:
+
+| Category | Built-in skills |
+|---|---|
+| Engineering stacks | `go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright` |
+| Quality & workflow | `testing-tdd`, `code-review`, `git-workflow`, `planning`, `project-setup`, `spec-writer`, `agent-creator`, `harness-maintain`, `blitz-config` |
+| Docs & presentations | `mermaid`, `presentation` (pure-Go `.pptx` and interactive HTML slide decks) |
+
+Stack skills ship compiled `skillaudit` static analyzers (`go.audit`, `python.audit`, `typescript.audit`, `react.audit`, `r.audit`, `sql.audit`, `playwright.audit`) run via `run_skill_script` without external runtime overhead. Workspace-specific skills (for example, `check-preflight`, `verify-coverage`, `release-prep`, `add-connect-rpc` in Blitz's own repo) live in `.agents/skills/`.

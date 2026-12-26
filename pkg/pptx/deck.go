@@ -49,9 +49,13 @@ type MetricCard struct {
 
 // Column represents one side of a two-column split layout.
 type Column struct {
-	Header  string
-	Content string
-	Items   []string
+	Header    string
+	Content   string
+	Items     []string
+	ImagePath string
+	ImageAlt  string
+	ImageData []byte
+	ImageExt  string
 }
 
 // TimelineStep represents a sequential step in a process or roadmap slide.
@@ -96,6 +100,7 @@ type Slide struct {
 	TextColor       string
 	AccentColor     string
 	ImagePath       string
+	ImageAlt        string
 	ImageData       []byte
 	ImageExt        string
 }
@@ -103,15 +108,20 @@ type Slide struct {
 // BrandTheme encapsulates visual branding design tokens for slides.
 type BrandTheme struct {
 	Name            string `json:"name"`
-	PrimaryColor    string `json:"primary_color"`    // e.g. "#1B365D"
-	SecondaryColor  string `json:"secondary_color"`  // e.g. "#4A90E2"
-	AccentColor     string `json:"accent_color"`     // e.g. "#F5A623"
-	BackgroundColor string `json:"background_color"` // e.g. "#FFFFFF" or "#0F172A"
-	SurfaceColor    string `json:"surface_color"`    // e.g. "#F8FAFC" or "#1E293B"
-	TextColor       string `json:"text_color"`       // e.g. "#0F172A" or "#F8FAFC"
-	TextMutedColor  string `json:"text_muted_color"` // e.g. "#64748B" or "#94A3B8"
-	FontHeading     string `json:"font_heading"`     // e.g. "Calibri" or "Inter"
-	FontBody        string `json:"font_body"`        // e.g. "Calibri" or "Roboto"
+	PrimaryColor    string `json:"primary_color"`    // e.g. "#0B57D0"
+	SecondaryColor  string `json:"secondary_color"`  // e.g. "#00838F"
+	AccentColor     string `json:"accent_color"`     // e.g. "#1A73E8"
+	BackgroundColor string `json:"background_color"` // e.g. "#EBF0F7" or "#0B0E15"
+	SurfaceColor    string `json:"surface_color"`    // e.g. "#FFFFFF" or "#161A23"
+	BorderColor     string `json:"border_color,omitempty"`
+	CodeBGColor     string `json:"code_bg_color,omitempty"`
+	GlowAColor      string `json:"glow_a_color,omitempty"`
+	GlowBColor      string `json:"glow_b_color,omitempty"`
+	GlowCColor      string `json:"glow_c_color,omitempty"`
+	TextColor       string `json:"text_color"`       // e.g. "#1F1F1F" or "#E3E3E3"
+	TextMutedColor  string `json:"text_muted_color"` // e.g. "#444746" or "#A8B0BA"
+	FontHeading     string `json:"font_heading"`     // e.g. "Helvetica Neue" or "Inter"
+	FontBody        string `json:"font_body"`        // e.g. "Helvetica Neue" or "Roboto"
 	DarkMode        bool   `json:"dark_mode"`
 
 	LogoPath string `json:"logo_path,omitempty"`
@@ -119,38 +129,142 @@ type BrandTheme struct {
 	LogoExt  string `json:"-"`
 }
 
-// Curated Anti-AI Slop Aesthetic Presets
+func (t BrandTheme) borderHex() string {
+	if t.BorderColor != "" {
+		return hexVal(t.BorderColor)
+	}
+	if t.DarkMode {
+		return "2B3242"
+	}
+	return "CBD5E1"
+}
 
-// DefaultBrandTheme returns an accessible, modern corporate presentation theme.
+func (t BrandTheme) borderCSS() string {
+	if t.BorderColor != "" {
+		return t.BorderColor
+	}
+	if t.DarkMode {
+		return "rgba(255, 255, 255, 0.12)"
+	}
+	return "rgba(110, 122, 145, 0.28)"
+}
+
+func (t BrandTheme) codeBGHex() string {
+	if t.CodeBGColor != "" {
+		return hexVal(t.CodeBGColor)
+	}
+	if t.DarkMode {
+		return "212734"
+	}
+	return "E9EEF6"
+}
+
+func (t BrandTheme) codeBGCSS() string {
+	if t.CodeBGColor != "" {
+		return t.CodeBGColor
+	}
+	if t.DarkMode {
+		return "#212734"
+	}
+	return "#E9EEF6"
+}
+
+func (t BrandTheme) glowA() string {
+	if t.GlowAColor != "" {
+		return t.GlowAColor
+	}
+	if t.DarkMode {
+		return "#1B2D5E"
+	}
+	return "#BCD2FB"
+}
+
+func (t BrandTheme) glowB() string {
+	if t.GlowBColor != "" {
+		return t.GlowBColor
+	}
+	if t.DarkMode {
+		return "#33205A"
+	}
+	return "#DDD0FB"
+}
+
+func (t BrandTheme) glowC() string {
+	if t.GlowCColor != "" {
+		return t.GlowCColor
+	}
+	if t.DarkMode {
+		return "#0F3A36"
+	}
+	return "#C2E6D4"
+}
+
+func (t BrandTheme) onPrimaryHex() string {
+	pLum := relativeLuminance(t.PrimaryColor)
+	if contrastRatio(pLum, relativeLuminance("#FFFFFF")) >= contrastRatio(pLum, relativeLuminance("#062E6F")) {
+		return "FFFFFF"
+	}
+	return "062E6F"
+}
+
+func (t BrandTheme) codeFG() string {
+	if t.DarkMode {
+		return hexVal(cmpOr(t.AccentColor, "#7FCFFF"))
+	}
+	return hexVal(cmpOr(t.PrimaryColor, "#0B57D0"))
+}
+
+func cmpOr(v, fallback string) string {
+	if v != "" {
+		return v
+	}
+	return fallback
+}
+
+// Curated Blitz Aesthetic Presets (aligned with pkg/webui/src/m3.css & glass.css)
+
+// DefaultBrandTheme returns Blitz's signature Light theme (Google Blue -> Teal
+// accent over luminous frosted surfaces and subtle blue/violet/mint glows).
 func DefaultBrandTheme() BrandTheme {
 	return BrandTheme{
-		Name:            "Modern Navy",
-		PrimaryColor:    "#0F2027",
-		SecondaryColor:  "#203A43",
-		AccentColor:     "#2C5364",
-		BackgroundColor: "#FFFFFF",
-		SurfaceColor:    "#F8FAFC",
-		TextColor:       "#0F172A",
-		TextMutedColor:  "#64748B",
-		FontHeading:     "Calibri",
-		FontBody:        "Calibri",
+		Name:            "Blitz Light",
+		PrimaryColor:    "#0B57D0",
+		SecondaryColor:  "#00838F",
+		AccentColor:     "#1A73E8",
+		BackgroundColor: "#EDF2F8",
+		SurfaceColor:    "#FFFFFF",
+		BorderColor:     "#CBD5E1",
+		CodeBGColor:     "#E9EEF6",
+		GlowAColor:      "#BCD2FB",
+		GlowBColor:      "#DDD0FB",
+		GlowCColor:      "#C2E6D4",
+		TextColor:       "#1F1F1F",
+		TextMutedColor:  "#444746",
+		FontHeading:     "Helvetica Neue",
+		FontBody:        "Helvetica Neue",
 		DarkMode:        false,
 	}
 }
 
-// DarkBrandTheme returns a high-impact slate dark mode presentation theme.
+// DarkBrandTheme returns Blitz's signature Dark theme (obsidian glass with
+// luminous sky-blue, cyan, and mint accents over deep indigo/violet/teal glows).
 func DarkBrandTheme() BrandTheme {
 	return BrandTheme{
-		Name:            "Dark Slate",
-		PrimaryColor:    "#6366F1",
-		SecondaryColor:  "#818CF8",
-		AccentColor:     "#38BDF8",
-		BackgroundColor: "#0F172A",
-		SurfaceColor:    "#1E293B",
-		TextColor:       "#F8FAFC",
-		TextMutedColor:  "#94A3B8",
-		FontHeading:     "Calibri",
-		FontBody:        "Calibri",
+		Name:            "Blitz Dark",
+		PrimaryColor:    "#A8C7FA",
+		SecondaryColor:  "#6DD58C",
+		AccentColor:     "#7FCFFF",
+		BackgroundColor: "#0B0E15",
+		SurfaceColor:    "#161A23",
+		BorderColor:     "#2C3344",
+		CodeBGColor:     "#222836",
+		GlowAColor:      "#1B2D5E",
+		GlowBColor:      "#33205A",
+		GlowCColor:      "#0F3A36",
+		TextColor:       "#E3E3E3",
+		TextMutedColor:  "#A8B0BA",
+		FontHeading:     "Helvetica Neue",
+		FontBody:        "Helvetica Neue",
 		DarkMode:        true,
 	}
 }
@@ -160,14 +274,19 @@ func SwissEditorialTheme() BrandTheme {
 	return BrandTheme{
 		Name:            "Swiss Editorial",
 		PrimaryColor:    "#18181B",
-		SecondaryColor:  "#3F3F46",
-		AccentColor:     "#E11D48",
-		BackgroundColor: "#FAFAFA",
-		SurfaceColor:    "#F4F4F5",
+		SecondaryColor:  "#E11D48",
+		AccentColor:     "#BE123C",
+		BackgroundColor: "#F8F8FA",
+		SurfaceColor:    "#FFFFFF",
+		BorderColor:     "#E4E4E7",
+		CodeBGColor:     "#F1F1F4",
+		GlowAColor:      "#FECDD3",
+		GlowBColor:      "#E4E4E7",
+		GlowCColor:      "#FFE4E6",
 		TextColor:       "#18181B",
-		TextMutedColor:  "#71717A",
+		TextMutedColor:  "#52525B",
 		FontHeading:     "Georgia",
-		FontBody:        "Arial",
+		FontBody:        "Helvetica Neue",
 		DarkMode:        false,
 	}
 }
@@ -176,15 +295,20 @@ func SwissEditorialTheme() BrandTheme {
 func ElectricStudioTheme() BrandTheme {
 	return BrandTheme{
 		Name:            "Electric Studio",
-		PrimaryColor:    "#10B981",
-		SecondaryColor:  "#8B5CF6",
-		AccentColor:     "#F59E0B",
-		BackgroundColor: "#0A0A0C",
-		SurfaceColor:    "#18181B",
+		PrimaryColor:    "#34D399",
+		SecondaryColor:  "#A78BFA",
+		AccentColor:     "#FBBF24",
+		BackgroundColor: "#090A0F",
+		SurfaceColor:    "#141720",
+		BorderColor:     "#2A2F40",
+		CodeBGColor:     "#1E2331",
+		GlowAColor:      "#064E3B",
+		GlowBColor:      "#3B0764",
+		GlowCColor:      "#78350F",
 		TextColor:       "#F4F4F5",
 		TextMutedColor:  "#A1A1AA",
-		FontHeading:     "Calibri",
-		FontBody:        "Calibri",
+		FontHeading:     "Helvetica Neue",
+		FontBody:        "Helvetica Neue",
 		DarkMode:        true,
 	}
 }

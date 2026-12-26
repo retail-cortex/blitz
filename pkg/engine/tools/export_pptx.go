@@ -31,6 +31,7 @@ func NewExportPptxTool(ws *Workspace, hooks *Hooks) (tool.Tool, error) {
 			if err != nil {
 				return nil, "", 0, fmt.Errorf("parse slides: %w", err)
 			}
+			pptx.LoadImages(deck, readImage)
 			data, err := pptx.Render(deck)
 			if err != nil {
 				return nil, "", 0, fmt.Errorf("render pptx: %w", err)
@@ -54,6 +55,7 @@ func NewExportHTMLSlidesTool(ws *Workspace, hooks *Hooks) (tool.Tool, error) {
 			if err != nil {
 				return nil, "", 0, fmt.Errorf("parse slides: %w", err)
 			}
+			pptx.LoadImages(deck, readImage)
 			data, err := pptx.RenderHTML(deck)
 			if err != nil {
 				return nil, "", 0, fmt.Errorf("render html slides: %w", err)

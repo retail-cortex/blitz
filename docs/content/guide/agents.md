@@ -57,14 +57,15 @@ A **personality** changes how the agent you talk to sounds: warm, direct, a pati
 
 ## Built-in agents
 
-| Agent | For |
-|---|---|
-| `conductor` | Default workspace agent & orchestrator: owns the session, runs sequential workflow skills in-context (`planning`, `project-setup`, `spec-writer`, `agent-creator`, `harness-maintain`, `blitz-config`, `git-workflow`, `mermaid`), makes small edits itself, and delegates specialized work across orthogonal sub-agents |
-| `architect` | Production code changes: reads, designs testable seams, changes, runs and verifies workspace code, loading stack skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`) |
-| `sentinel` | Fresh-context independent verification: test-driven development, regression/edge-case suites, live browser + `@playwright/test` E2E verification, and empirical code/security reviews (`testing-tdd`, `code-review`, `playwright`, stack `audit` scripts) |
-| `seeker` | Lightweight external documentation and web research (`web_search`, `web_fetch`, `browser`), extracting version-pinned cited summaries without shell or codebase edit tools |
-| `fabricator` | Dynamic runtime tool forging: builds, verifies and runs persistent executable utilities via `universal_constructor` (`~/.blitz/uc_tools`) without modifying application packages |
-| `arbiter` | Frontier read-only blind evaluator: scores competing candidate answers, code solutions and models side-by-side against weighted engineering rubrics |
+| Agent | Tier | For |
+|---|---|---|
+| `conductor` | `lightweight` | Default workspace agent & orchestrator: owns the session, runs sequential workflow skills in-context (`planning`, `project-setup`, `spec-writer`, `agent-creator`, `harness-maintain`, `blitz-config`, `git-workflow`, `mermaid`), makes small edits itself, and delegates specialized work across orthogonal sub-agents |
+| `architect` | `mid` | Production code changes: reads, designs testable seams, changes, runs and verifies workspace code, loading stack skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`) |
+| `sentinel` | `mid` | Fresh-context independent verification: test-driven development, regression/edge-case suites, live browser + `@playwright/test` E2E verification, and empirical code/security reviews (`testing-tdd`, `code-review`, `playwright`, stack `audit` scripts) |
+| `fabricator` | `mid` | Dynamic runtime tool forging: builds, verifies and runs persistent executable utilities via `universal_constructor` (`~/.blitz/uc_tools`) without modifying application packages |
+| `seeker` | `lightweight` | External documentation and web research (`web_search`, `web_fetch`, `browser`), extracting version-pinned cited summaries without shell or codebase edit tools |
+| `scribe` | `lightweight` | Technical documentation, Hugo site maintenance (`docs/content/`), release notes, architectural specifications (`.agents/specs/`), Mermaid diagrams, Office document & slide exports (`export_pdf`, `export_docx`, `export_xlsx`, `export_pptx`, `export_html_slides`), and media generation (`generate_image`, `generate_audio`) |
+| `arbiter` | `frontier` | Read-only blind evaluator: scores competing candidate answers, code solutions and models side-by-side against weighted engineering rubrics |
 
 Their names are reserved: a file of your own can't replace one.
 
@@ -148,7 +149,8 @@ These are the names to list in an agent's `tools`. Some exist only when their fe
 | `run_shell_command`, `manage_background_process` | Commands, in the OS sandbox |
 | `web_fetch`, `web_search`, `browser` | The web, a search provider, a real browser ([search](search.md)) |
 | `view_image`, `view_document`, `view_media` | An image, a PDF, or a recording or video, as far as the model takes them ([attachments](images.md)) |
-| `export_pdf`, `export_docx`, `generate_audio`, `generate_image` | A Markdown file as a PDF or a Word document; text read aloud, with a speech model set; a picture drawn, with an image model set ([attachments](images.md)) |
+| `export_pdf`, `export_docx`, `export_xlsx`, `export_pptx`, `export_html_slides`, `generate_audio`, `generate_image` | Export Markdown/tables to PDF, Word (`.docx`), Excel (`.xlsx`), 16:9 PowerPoint (`.pptx`), or standalone interactive HTML slide decks; read text aloud with a speech model; draw pictures with an image model ([attachments](images.md)) |
+| `inspect_table` | Inspect CSV, TSV, Excel, Parquet and JSONL tabular files (schemas, stats, filters, grouped aggregations) |
 | `ask_user_question` | Asking you, with options |
 | `remember` | Notes the agent keeps for later sessions ([extending](extending.md#notes-the-agent-keeps)) |
 | `recall_session` | Where an earlier conversation in the workspace left off ([extending](extending.md#picking-up-where-you-left-off)) |
