@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.5.1
-weight: 1
+weight: 14
 ---
 
 Blitz 1.5.1 is a patch release focused on **worktree management and advanced-mode gating in the Desktop app**, **live external directory hot-reloading**, **default-collapsed running tool groups**, and **daemon/runtime resilience**.

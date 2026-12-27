@@ -25,7 +25,7 @@ A plugin is a directory with a `plugin.toml` manifest at its root:
 scaffold-kit/
   plugin.toml          # Name, version, description, and author
   cli.toml             # Executable micro-CLI configuration (blitz-plugin-cli/v1)
-  config-parameters.json # Dynamic UI configuration schema rendered in Settings and Studio
+  config-parameters.json # Dynamic UI configuration schema rendered in Settings and Workspace Settings
   skills/              # Agent skills (SKILL.md and scripts)
     review/SKILL.md
   commands/            # Custom slash commands
@@ -36,7 +36,7 @@ scaffold-kit/
   mcp.toml             # [[servers]] stdio or HTTP MCP configurations
 ```
 
-In `hooks.toml` and `mcp.toml`, `${BLITZ_PLUGIN_ROOT}` expands to the plugin's absolute installed directory at runtime. Any unknown key in `plugin.toml`, `cli.toml`, `hooks.toml`, or `mcp.toml` is rejected (`PLG-43`), preventing misconfigured plugins from loading silently. When `config-parameters.json` is provided, Blitz automatically builds dynamic UI forms under **Settings › Plugins › Settings** and **Studio › Plugins**; configured parameters are injected at runtime via `BLITZ_PLUGIN_CONFIG`.
+In `hooks.toml` and `mcp.toml`, `${BLITZ_PLUGIN_ROOT}` expands to the plugin's absolute installed directory at runtime. Any unknown key in `plugin.toml`, `cli.toml`, `hooks.toml`, or `mcp.toml` is rejected (`PLG-43`), preventing misconfigured plugins from loading silently. When `config-parameters.json` is provided, Blitz automatically builds dynamic UI forms under **Settings › Plugins › Settings** and **Workspace Settings › Plugins**; configured parameters are injected at runtime via `BLITZ_PLUGIN_CONFIG`.
 
 ## Installing and removing plugins
 
@@ -77,7 +77,7 @@ In the desktop app, open **Settings › Plugins**:
 - **Marketplaces tab:** Add, list, or remove external `marketplace.toml` repositories.
 - **Update and Remove:** Pull the latest version from its upstream source or delete the plugin completely.
 
-In workspace **Studio › Plugins**, project members can toggle plugin enablement (`inherit`, `enable`, `disable`) and configure workspace-scoped parameter overrides that take precedence over global settings.
+In workspace **Workspace Settings › Plugins**, project members can toggle plugin enablement (`inherit`, `enable`, `disable`) and configure workspace-scoped parameter overrides that take precedence over global settings.
 
 ## Managing plugins
 
@@ -417,7 +417,7 @@ Blitz checks `binary` first. If matching pre-built binaries are omitted or absen
 
 ## Dynamic UI configuration schemas (`config-parameters.json`)
 
-Plugins can define customizable settings that render native, reactive configuration forms in the Desktop UI without writing front-end code. Placing `config-parameters.json` at the root of a plugin registers parameters rendered in **Settings › Plugins › Settings** (global scope, stored in `~/.blitz/.env.toml`) and in **Studio › Plugins** (workspace-scoped overrides, stored in `.blitz/.env.toml`).
+Plugins can define customizable settings that render native, reactive configuration forms in the Desktop UI without writing front-end code. Placing `config-parameters.json` at the root of a plugin registers parameters rendered in **Settings › Plugins › Settings** (global scope, stored in `~/.blitz/.env.toml`) and in **Workspace Settings › Plugins** (workspace-scoped overrides, stored in `~/.blitz/workspaces/<name>-<hash>/.env.toml`).
 
 ### Schema specification
 
@@ -479,7 +479,7 @@ Plugins can define customizable settings that render native, reactive configurat
 Configured settings layer automatically:
 1. **Schema defaults** from `config-parameters.json`
 2. **Global user settings** in `~/.blitz/.env.toml` under `[plugins.<plugin-name>]`
-3. **Workspace settings** in `.blitz/.env.toml` under `[plugins.<plugin-name>]` (takes precedence)
+3. **Workspace settings** in `~/.blitz/workspaces/<name>-<hash>/.env.toml` under `[plugins.<plugin-name>]` (takes precedence)
 
 When a micro-CLI, hook, or MCP server from the plugin is invoked, Blitz serializes the resolved key-value dictionary to JSON and passes it in the `BLITZ_PLUGIN_CONFIG` environment variable.
 
@@ -782,6 +782,7 @@ The broker provides REST endpoints:
 - `GET /v1/search/status`: Check document count and index health
 - `POST /v1/graph/upsert`: Push structured graph entities (`records: [...]`)
 - `POST /v1/graph/query`: Execute Hybrid GraphRAG queries (`op: "query"|"neighbors"`, `query`, `node_id`)
+- `POST /v1/graph/delete`: Delete graph nodes and edges by ref or ID (`refs: [...]` / `node_ids: [...]`)
 
 ### Python Example
 

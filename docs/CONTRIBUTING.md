@@ -44,9 +44,11 @@ Plain `go build` and `go test` don't work anyway: the API's generated Go code ex
 
 ## Check before you push
 
-CI runs these on macOS and Linux; run them first:
+CI runs these across macOS, Linux, and Windows; run them first (or run `.agents/scripts/preflight.sh` and `.agents/scripts/test-coverage.sh`):
 
 ```bash
+.agents/scripts/preflight.sh            # check_format, license_headers, check_deps, tidy
+.agents/scripts/test-coverage.sh        # race tests + coverage floor (tools/coverage/floor.txt)
 tools/check_format.sh                   # gofmt, BUILD files, license headers
 bazel test --config=race //...          # every test, Go with the race detector
 bazel run //tools:check_deps            # the dependency rules

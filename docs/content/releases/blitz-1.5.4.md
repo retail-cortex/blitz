@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.5.4
-weight: 1
+weight: 11
 ---
 
 Blitz 1.5.4 brings a **Claude-style interactive multi-line CLI composer with bracketed paste**, **a public read-only GCS Bazel remote cache**, and **internal package modularity and test coverage improvements**.

@@ -5,8 +5,13 @@
 
 import path from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { config, files, workers, workspaces } from "../api";
+import { config, environment, files, language, sessions, workers, workspaces } from "../api";
+import { canPreview, onPreviewState, previewCapture, previewClose, previewConsole, previewContent, previewOpen, previewPrintPDF } from "../desktop";
+import { InstallPhase, ToolSource, ToolStatus } from "../gen/blitz/v1/environment_pb";
 import { GitAction } from "../gen/blitz/v1/file_pb";
+import { ServerState } from "../gen/blitz/v1/language_pb";
+import { Decision } from "../gen/blitz/v1/turn_pb";
+import { installFakeWebPreview, uninstallFakeWebPreview } from "./fakeWebPreview";
 
 // ?fake as strict as the service: what the service refuses, the fake
 // refuses; what it keeps, the fake gives back. The fake reads its
@@ -171,5 +176,169 @@ describe("the fake service", () => {
     const addedMarket = await config.addPluginMarketplace({ url: "https://team.example.com/marketplace.toml" });
     expect(addedMarket.marketplace?.name).toBe("team");
     await config.removePluginMarketplace({ name: "team" });
+  });
+
+  // Implements: OAUTH-12, OAUTH-13, OAUTH-14
+  it("handles ConfigService OAuth provider CRUD and PKCE connect/disconnect flows", async () => {
+    const listed = await config.listOAuthProviders({});
+    expect(listed.secretStoreKind).toBe("keychain");
+    expect(listed.providers.map((p) => p.id)).toEqual(expect.arrayContaining(["google", "github", "microsoft", "slack"]));
+    expect(listed.providers.find((p) => p.id === "google")?.connected).toBe(true);
+
+    // Invalid ID and missing URLs are rejected.
+    await expect(
+      config.saveOAuthProvider({ provider: { id: "Bad ID!", displayName: "Bad", authUrl: "https://a", tokenUrl: "https://b" } }),
+    ).rejects.toThrow("lowercase");
+    await expect(
+      config.saveOAuthProvider({ provider: { id: "missing_urls", displayName: "Missing" } }),
+    ).rejects.toThrow("authorization URL");
+
+    // Save a custom OAuth provider and connect/disconnect it.
+    const saved = await config.saveOAuthProvider({
+      provider: {
+        id: "acme_idp",
+        displayName: "Acme IdP",
+        authUrl: "https://idp.acme.example/oauth/authorize",
+        tokenUrl: "https://idp.acme.example/oauth/token",
+        clientId: "acme-client-123",
+        clientSecret: "top-secret",
+        scopes: ["openid", "profile"],
+        pkce: true,
+      },
+    });
+    expect(saved.provider?.isCustom).toBe(true);
+    expect(saved.provider?.hasClientId).toBe(true);
+    expect(saved.provider?.hasClientSecret).toBe(true);
+
+    const events: { authUrl: string; done: boolean; connected?: boolean }[] = [];
+    for await (const ev of config.oAuthConnect({ providerId: "acme_idp", scopes: ["email"] })) {
+      if (!ev.authUrl && !ev.done) continue;
+      events.push({ authUrl: ev.authUrl, done: ev.done, connected: ev.status?.connected });
+    }
+    expect(events[0]?.authUrl).toContain("https://idp.acme.example/oauth/authorize");
+    expect(events.at(-1)?.done).toBe(true);
+    expect(events.at(-1)?.connected).toBe(true);
+
+    const disconnected = await config.oAuthDisconnect({ providerId: "acme_idp" });
+    expect(disconnected.status?.connected).toBe(false);
+    expect(disconnected.status?.account).toBe("");
+
+    await config.removeOAuthProvider({ id: "acme_idp" });
+    const afterRemove = await config.listOAuthProviders({});
+    expect(afterRemove.providers.some((p) => p.id === "acme_idp")).toBe(false);
+    await expect(config.removeOAuthProvider({ id: "unknown_idp" })).rejects.toThrow("not found");
+  });
+
+  // Implements: ENV-01, ENV-02, ENV-03, ENV-04, ENV-05, ENV-06, ENV-07
+  it("handles EnvironmentService and LanguageService RPCs in the fake service", async () => {
+    const ws = "/home/me/env-test";
+    const initial = await environment.checkEnvironment({ workspaceDir: ws });
+    expect(initial.preferSandbox).toBe(true);
+    expect(initial.tools.some((t) => t.id === "gopls" && t.status === ToolStatus.READY)).toBe(true);
+    expect(initial.tools.some((t) => t.id === "pyright" && t.status === ToolStatus.MISSING)).toBe(true);
+
+    // Install a missing sandboxable tool and verify streamed phases.
+    const phases: InstallPhase[] = [];
+    for await (const ev of environment.installTool({ workspaceDir: ws, toolId: "pyright", version: "1.1.396" })) {
+      if (ev.phase === InstallPhase.UNSPECIFIED) continue;
+      phases.push(ev.phase);
+    }
+    expect(phases).toEqual([
+      InstallPhase.DOWNLOADING,
+      InstallPhase.VERIFYING,
+      InstallPhase.INSTALLING,
+      InstallPhase.RESTARTING_LSP,
+      InstallPhase.DONE,
+    ]);
+
+    const afterInstall = await environment.checkEnvironment({ workspaceDir: ws });
+    const pyright = afterInstall.tools.find((t) => t.id === "pyright");
+    expect(pyright?.status).toBe(ToolStatus.READY);
+    expect(pyright?.source).toBe(ToolSource.BLITZ_SANDBOX);
+    expect(pyright?.installedVersion).toBe("1.1.396");
+
+    // Pinning a different version marks the tool as VERSION_MISMATCH and toggles preferSandbox.
+    await environment.setWorkspaceVersions({ workspaceDir: ws, preferSandbox: false, versions: { pyright: "1.1.400" } });
+    const afterPin = await environment.checkEnvironment({ workspaceDir: ws });
+    expect(afterPin.preferSandbox).toBe(false);
+    expect(afterPin.tools.find((t) => t.id === "pyright")?.status).toBe(ToolStatus.VERSION_MISMATCH);
+
+    // Uninstall resets tool to MISSING.
+    await environment.uninstallTool({ workspaceDir: ws, toolId: "pyright", version: "" });
+    const afterUninstall = await environment.checkEnvironment({ workspaceDir: ws });
+    expect(afterUninstall.tools.find((t) => t.id === "pyright")?.status).toBe(ToolStatus.MISSING);
+
+    // LanguageService reports seeded language servers cleanly.
+    const lsp = await language.getLanguageStatus({ workspace: ws });
+    expect(lsp.servers.some((s) => s.language === "go" && s.state === ServerState.READY)).toBe(true);
+    await language.trustLanguageCode({ workspace: ws, trusted: false });
+    expect((await language.getLanguageStatus({ workspace: ws })).repoCode).toBe("declined");
+  });
+
+  // Implements: SIFTU-10, SIFTU-11
+  it("seeds completed Self-Improve runs with archive nodes and unified diffs", async () => {
+    const listed = await workspaces.listSelfImproveRuns({ workspace: "/home/me/shop", limit: 10 });
+    expect(listed.runs.length).toBeGreaterThanOrEqual(1);
+    const first = listed.runs[0];
+    expect(first.status).toBe("completed");
+    expect(first.nodes.length).toBeGreaterThanOrEqual(2);
+
+    const diff = await workspaces.getSelfImproveDiff({ workspace: "/home/me/shop", runId: first.runId, nodeId: first.bestNodeId });
+    expect(diff.diff).toContain("diff --git");
+    expect(diff.changedFiles.length).toBeGreaterThan(0);
+  });
+
+  it("supports deterministic ?fake&shot=hero turns with tasks and approval card", async () => {
+    vi.stubGlobal("location", new URL("http://localhost/?fake&shot=hero"));
+    try {
+      const ws = "/home/me/hero-shop";
+      const seenCases: string[] = [];
+      const ctl = new AbortController();
+      for await (const resp of sessions.runTurn({ workspace: ws, turn: { text: "Fix coupon rounding" } }, { signal: ctl.signal })) {
+        const c = resp.event?.kind.case;
+        if (!c) continue;
+        seenCases.push(c);
+        if (c === "approvalRequest") {
+          const reqId = resp.event!.kind.value.requestId;
+          await sessions.approve({ workspace: ws, requestId: reqId, decision: Decision.DENY });
+        }
+      }
+      expect(seenCases).toContain("tasks");
+      expect(seenCases).toContain("approvalRequest");
+    } finally {
+      vi.stubGlobal("location", new URL("http://localhost/?fake"));
+    }
+  });
+
+  it("installs and cleans up the ?fake&webpreview Electron preview stand-in", async () => {
+    vi.stubGlobal("window", {});
+    try {
+      expect(canPreview()).toBe(false);
+      installFakeWebPreview();
+      expect(canPreview()).toBe(true);
+
+      const states: Array<{ id: string; url: string; title: string }> = [];
+      const off = onPreviewState((s) => states.push({ id: s.id, url: s.url, title: s.title }));
+      const url = await previewOpen("w-test", "localhost:3000");
+      expect(url).toBe("http://localhost:3000/");
+      await Promise.resolve();
+      expect(states).toEqual([{ id: "w-test", url: "http://localhost:3000/", title: "Shop · Cart" }]);
+
+      const content = await previewContent("w-test");
+      expect(content.title).toBe("Shop · Cart");
+      expect(content.html).toContain("Your cart");
+      expect((await previewConsole("w-test")).length).toBeGreaterThan(0);
+      expect((await previewCapture("w-test")).length).toBeGreaterThan(0);
+      expect((await previewPrintPDF("w-test", "Letter")).length).toBeGreaterThan(0);
+
+      await previewClose("w-test");
+      off();
+      uninstallFakeWebPreview();
+      expect(canPreview()).toBe(false);
+    } finally {
+      uninstallFakeWebPreview();
+      vi.unstubAllGlobals();
+      vi.stubGlobal("location", new URL("http://localhost/?fake"));
+    }
   });
 });

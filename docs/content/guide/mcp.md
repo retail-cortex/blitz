@@ -7,7 +7,7 @@ The [Model Context Protocol](https://modelcontextprotocol.io) lets the agent use
 
 Spec: [MCP](../about/specs/spec_009_mcp.md).
 
-For PostgreSQL, AlloyDB, SQLite and BigQuery there's no server to add: Blitz has one built in, set up in **Studio › Resources › Connectors**. See [Databases](databases.md) and [Connectors](connectors.md).
+For PostgreSQL, AlloyDB, SQLite and BigQuery there's no server to add: Blitz has one built in, set up in **Workspace Settings › Resources › Connectors**. See [Databases](databases.md) and [Connectors](connectors.md).
 
 ## Add a server
 
@@ -39,7 +39,7 @@ blitz mcp login docs
 | `blitz mcp … --workspace` (`-w`) | Any of the above for this workspace's own servers (`--dir`, else the current directory): `list -w` shows every server it runs with its scope, `disable -w` on a global one turns it off here alone |
 | `blitz mcp make-global <name>` | Moves one of this workspace's servers to the global settings, for every workspace |
 
-In a session, `/mcp` lists the servers, which are disabled, and whether their tools ask first, `/tools` shows which tools each agent gets, and `/status` names them. The desktop app has the same `/mcp`, `/tools` and `/status`. In the app, add your global servers in **Settings › Resources › Connectors › MCP servers**, and a workspace's own in **Studio › Resources › Connectors** ([one workspace's servers](#one-workspaces-servers)). The app's form has every setting below but `disabled` (that's the switch); it never shows the environment and header values you've saved (a `{secrets:…}` name aside): leave one empty to keep it.
+In a session, `/mcp` lists the servers, which are disabled, and whether their tools ask first, `/tools` shows which tools each agent gets, and `/status` names them. The desktop app has the same `/mcp`, `/tools` and `/status`. In the app, add your global servers in **Settings › Resources › Connectors › MCP servers**, and a workspace's own in **Workspace Settings › Resources › Connectors** ([one workspace's servers](#one-workspaces-servers)). The app's form has every setting below but `disabled` (that's the switch); it never shows the environment and header values you've saved (a `{secrets:…}` name aside): leave one empty to keep it.
 
 ## In the settings file
 
@@ -55,7 +55,7 @@ env = { GITHUB_TOKEN = "ghp_…" }
 # headers = { X-Team = "core" }     # sent to an HTTP server
 # tools = ["create_issue"]          # only these of its tools (their own names)
 # prefix = "gh"                     # expose them as gh__create_issue
-# agents = ["blitz", "qa"]          # who gets them; "*" for every agent
+# agents = ["conductor", "sentinel"]          # who gets them; "*" for every agent
 # auto_approve = false              # true: its tools don't ask first
 # sandbox = true                    # stdio servers run in the OS sandbox
 # shared = true                     # a global server: one for every workspace
@@ -69,10 +69,10 @@ Each server needs a unique `name` and exactly one of `command` or `url`; otherwi
 
 ## One workspace's servers
 
-A server only one project needs (its staging database, its design files) belongs to that workspace, not to every one. In the desktop app, open **Studio › Resources › Connectors**: under **MCP servers** you'll find every server the workspace runs, each saying whose it is.
+A server only one project needs (its staging database, its design files) belongs to that workspace, not to every one. In the desktop app, open **Workspace Settings › Resources › Connectors**: under **MCP servers** you'll find every server the workspace runs, each saying whose it is.
 
 - **This workspace**: its own. **+** adds one; edit, remove it, or **Make global** to move it to your global settings for every workspace.
-- **Every workspace**: your global servers, shown as they are. The switch turns one off **in this workspace only**; the gear edits it in Settings. Studio never changes what other workspaces run.
+- **Every workspace**: your global servers, shown as they are. The switch turns one off **in this workspace only**; the gear edits it in Settings. Workspace Settings never changes what other workspaces run.
 - **From the project's settings**: what the repository brings (below), shown as it is.
 
 A workspace's own servers are kept in its settings in your settings folder (`~/.blitz/workspaces/<name>-<id>/.env.toml`), never in the project, so they aren't committed and a clone can't add them. The same file lists the global servers turned off there:

@@ -48,5 +48,5 @@ Flat keyword and chunk-vector search (`search_workspace`) locates individual pas
 
 ## 4. Surfaces
 
-- **GRPH-20** **Agent tool (`graph_workspace`).** Read-only (`planReadOnlyTools["graph_workspace"] = true`), offered to `blitz`, `coder`, and `planning-agent`, supporting `operation`: `query` (Hybrid GraphRAG seeded by `search.Index` BM25/trigram/vector hits + `nodes_fts`), `neighbors`, `path`, `overview`, and `community`, returning `path:line` and `lines` windows (`SRCH-41a`).
+- **GRPH-20** **Agent tool (`graph_workspace`).** Read-only (`planReadOnlyTools["graph_workspace"] = true`), offered to `conductor`, `architect`, `sentinel`, and `arbiter`, supporting `operation`: `query` (Hybrid GraphRAG seeded by `search.Index` BM25/trigram/vector hits + `nodes_fts`), `neighbors`, `path`, `overview`, and `community`, returning `path:line` and `lines` windows (`SRCH-41a`).
 - **GRPH-21** **API, CLI & REPL.** Exposed via `api.SearchBackend.QueryGraph`, `WorkspaceService.QueryGraph` (`GRAPH_DISABLED` when off), `blitz graph [overview|query|neighbors|path|community]`, and `/graph`.

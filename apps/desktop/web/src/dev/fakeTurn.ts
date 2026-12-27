@@ -8,7 +8,7 @@ import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import type { RunTurnResponseSchema } from "../gen/blitz/v1/session_pb";
 import { ActionKind, UsageSchema } from "../gen/blitz/v1/turn_pb";
 import { SuggestionKind, type SuggestionSchema } from "../gen/blitz/v1/workspace_pb";
-import { active, msg, sleep, state, type State } from "./fakeHelpers";
+import { active, fakeParamValue, msg, sleep, state, type State } from "./fakeHelpers";
 import { fakeGit } from "./fakeWorkspaceFiles";
 
 type Out = MessageInitShape<typeof RunTurnResponseSchema>;
@@ -21,10 +21,12 @@ export async function* runTurn(dir: string, text: string, plan: boolean): AsyncG
   const sess = active(s);
   sess.messages.push(msg("user", plan ? `/plan ${text}` : text));
   if (!sess.title) sess.title = text.slice(0, 50);
+  const hero = fakeParamValue("shot") === "hero";
+  const pause = (ms: number) => (hero ? Promise.resolve() : sleep(ms));
   const ev = (kind: unknown, author = "conductor") => ({ event: { author, kind } }) as Out;
   const before = create(UsageSchema, s.usage);
   yield ev({ case: "accepted", value: {} }, "");
-  await sleep(300);
+  await pause(300);
   if (/framework/i.test(text)) {
     // A technical choice, explained (spec_005_approvals APR-40b).
     const id = `q${++nextRequest}`;
@@ -112,7 +114,7 @@ export async function* runTurn(dir: string, text: string, plan: boolean): AsyncG
   }
   for (const part of ["The user wants the rounding fixed. ", "I'll read the discount code first, then ", "write a failing test."]) {
     yield ev({ case: "text", value: { text: part, partial: true, thought: true } });
-    await sleep(120);
+    await pause(120);
   }
   yield ev({ case: "text", value: { text: "", repeat: true, thought: true } });
   const tasks = (done: number) => ({
@@ -145,15 +147,17 @@ export async function* runTurn(dir: string, text: string, plan: boolean): AsyncG
   }
   s.usage = create(UsageSchema, { ...s.usage, calls: s.usage.calls + 1, input: s.usage.input + 2280n, output: s.usage.output + 203n, lastPrompt: 13210n, costUsd: s.usage.costUsd + 0.0015 });
   yield call("1", "read_file", { path: "internal/cart/discount.go" });
-  await sleep(250);
+  await pause(250);
   yield result("1", "read_file", { content: "package cart\n…", lines: 84 });
   yield call("2", "grep", { pattern: "ApplyCoupon", path: "internal" });
-  await sleep(200);
+  await pause(200);
   yield result("2", "grep", { matches: 3 });
-  const taskId = `task-${s.tasks.size + 1}`;
-  s.tasks.set(taskId, { agent: "sentinel", prompt: "Review the cart package for other rounding bugs", sessionId: sess.id, started: Date.now() });
-  yield call("2b", "invoke_agent", { agent_name: "sentinel", prompt: "Review the cart package for other rounding bugs", background: true });
-  yield result("2b", "invoke_agent", { agent_name: "sentinel", task_id: taskId, status: "running", response: `Started in the background as ${taskId}.` });
+  if (!hero) {
+    const taskId = `task-${s.tasks.size + 1}`;
+    s.tasks.set(taskId, { agent: "sentinel", prompt: "Review the cart package for other rounding bugs", sessionId: sess.id, started: Date.now() });
+    yield call("2b", "invoke_agent", { agent_name: "sentinel", prompt: "Review the cart package for other rounding bugs", background: true });
+    yield result("2b", "invoke_agent", { agent_name: "sentinel", task_id: taskId, status: "running", response: `Started in the background as ${taskId}.` });
+  }
   yield ev(tasks(1));
 
   if (plan || s.settings.mode === "plan") {

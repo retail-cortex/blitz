@@ -11,16 +11,18 @@ The API is defined in `proto/blitz/v1` (package `blitz.v1`) and served with [Con
 
 | Proto | Service | RPCs |
 |---|---|---|
-| `session.proto`, `turn.proto` | `SessionService` | 32 |
-| `workspace.proto` | `WorkspaceService` | 175 |
-| `config.proto` | `ConfigService` | 97 |
-| `file.proto` | `FileService` | 20 |
+| `session.proto`, `turn.proto` | `SessionService` | 40 |
+| `workspace.proto` | `WorkspaceService` | 170 |
+| `config.proto` | `ConfigService` | 90 |
+| `file.proto` | `FileService` | 24 |
 | `worker.proto` | `WorkerService` | 19 |
-| `language.proto` | `LanguageService` | 12 |
+| `language.proto` | `LanguageService` | 13 |
+| `scratch.proto` | `ScratchService` | 9 |
 | `terminal.proto` | `TerminalService` | 6 |
+| `environment.proto` | `EnvironmentService` | 4 |
 | `voice.proto` | `VoiceService` | 3 |
 
-(As of 2026-11-26; the API reference below is generated and always current.)
+Total: **378 RPCs** across 10 services (the [API reference](api/_index.md) is generated from the protos and always current).
 
 The [API reference](api/_index.md) has every message, enum and RPC, with class diagrams, generated from the protos.
 
@@ -63,16 +65,16 @@ As part of URN-namespaced plugin indexing (`spec 023`), the Connect RPC API intr
 ### Search & Graph Protobuf Extensions
 
 - `SearchWorkspaceRequest.namespaces` (`repeated string`, tag 8): optional list of canonical URN namespaces (`urn:blitz:workspaces:<uuid>`, `urn:blitz:plugins:<name>`) to search or federate across via Reciprocal Rank Fusion. Defaults strictly to current workspace URN when omitted.
-- `SearchHit.namespace` (string, tag 8) & `SearchHit.urn` (string, tag 9): originating namespace and canonical resource URN of each search hit.
-- `SearchStatus.phase` (string, tag 14), `SearchStatus.progress_done` (int64, tag 15), and `SearchStatus.progress_total` (int64, tag 16): active background indexing phase (`idle`, `discovering`, `indexing_search`, `indexing_graph`, `clustering`, `embedding`, `enriching`) and progress counters.
-- `QueryGraphRequest.namespace` (string, tag 7): optional URN namespace targeting a specific plugin subgraph or workspace knowledge graph.
-- `GraphNode.namespace` (string, tag 12) & `GraphNode.urn` (string, tag 13): provenance namespace and canonical resource URN.
-- `PluginIndexCapability` message: describes declared `[index]` capabilities (`search`, `graph`, `embeddings`, `max_docs`, `reason`). Appears on `PluginManifest.index`, `PluginInstalled.index`, and `PluginShowResponse.index`.
+- `SearchHit.namespace` (string, tag 10) & `SearchHit.urn` (string, tag 11): originating namespace and canonical resource URN of each search hit.
+- `SearchStatus.phase` (string, tag 14), `SearchStatus.progress_done` (int32, tag 15), and `SearchStatus.progress_total` (int32, tag 16): active background indexing phase (`idle`, `scanning`, `embedding`, `clustering`, etc.) and progress counters.
+- `QueryGraphRequest.namespace` (string, tag 10): optional URN namespace targeting a specific plugin subgraph or workspace knowledge graph.
+- `GraphNode.namespace` (string, tag 11) & `GraphNode.urn` (string, tag 12): provenance namespace and canonical resource URN.
+- `PluginIndexCapability` message: describes declared `[index]` capabilities (`search`, `graph`, `embeddings`, `max_docs`, `reason`). Appears on `PluginReview.index`, `WorkspacePlugin.index`, and `InstalledPlugin.index`.
 
 ### Plugin Index Management RPCs
 
 In `ConfigService` (`proto/blitz/v1/config.proto`):
-- `GetPluginIndexStatus(GetPluginIndexStatusRequest) returns (GetPluginIndexStatusResponse)`: returns `PluginIndexStatus` including `enabled`, `search_enabled`, `graph_enabled`, `doc_count`, `node_count`, `edge_count`, `size_bytes`, `last_updated`, and `quotas`.
+- `GetPluginIndexStatus(GetPluginIndexStatusRequest) returns (GetPluginIndexStatusResponse)`: returns `PluginIndexStatus` including `plugin`, `namespace`, `dir`, `open`, `docs`, `nodes`, `edges`, `communities`, and `quotas`.
 - `ClearPluginIndex(ClearPluginIndexRequest) returns (ClearPluginIndexResponse)`: cleanly purges the plugin's isolated search and graph index database under `~/.blitz/plugins/<name>/index/`.
 
 ### PluginIndexBroker Lifecycle

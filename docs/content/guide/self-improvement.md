@@ -36,13 +36,13 @@ SIFT auto-scopes edits strictly to the targeted artifact's files, preventing dri
 - **Code Optimization**:
   - `code` (or named target) — User-specified source code scoped via `allow <paths>` and verified by `eval "<cmd>"` and optional `easy "<cmd>"`.
 
-## Studio Integration
+## Workspace Settings Integration
 
-In Desktop Studio, open **Studio › Self-Improve** (or click the **Self-Improve** button beside any agent, skill, rule, or eval in Studio › Resources) to configure runs visually:
+In Desktop **Workspace Settings**, open **Workspace Settings › Self-Improve** (or click the **Self-Improve** button beside any agent, skill, rule, or eval in Workspace Settings › Resources) to configure runs visually:
 
 - **Two-Mode Wizard**: Select between **Workspace (`.agents/*`)** mode and **Improve Code** mode.
 - **Live Eventing**: Monitor background runs with a live node tree, spend vs. cap meters, and real-time phase updates. Active runs display a clickable pill in the Status Bar.
-- **Safe Diff Review & Apply**: Review 3-dot merge-base diffs (`HEAD...<branch>`) against candidate branches and apply approved changes with a single click. Studio automatically reloads modified artifacts.
+- **Safe Diff Review & Apply**: Review 3-dot merge-base diffs (`HEAD...<branch>`) against candidate branches and apply approved changes with a single click. Workspace Settings automatically reloads modified artifacts.
 
 ## Common Flags
 
@@ -78,7 +78,7 @@ When a workspace has many agents, skills, and build targets, scope each `/si` ru
    ```
 
 4. **Keep `code` mode `eval` commands narrow:**
-   In `code` mode, your `eval` command runs in a worktree for each node. Because `/si` splits arguments on whitespace, pass a single-token script (or define a named target in config with `eval_cmd`) rather than a quoted multi-word command, and point it at a specific package rather than the entire monorepo:
+   In `code` mode, your `eval` command runs in a worktree for each node. `/si` uses quote-aware argument parsing, so you can pass a quoted multi-word command (such as `eval "go test ./pkg/engine/sift/..."`) or a single-token script, pointing it at a specific package rather than the entire monorepo:
    ```text
    /si run pkg-sift eval ./tools/test-sift.sh allow pkg/engine/sift/ budget 5.00 nodes 6
    ```

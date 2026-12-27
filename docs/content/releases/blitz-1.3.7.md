@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.3.7
-weight: 1
+weight: 19
 ---
 
 Blitz 1.3.7 adds an experimental optimizer for each conversation. It sends the model less: filler goes from your prompts, and noise from tool output, while the conversation itself keeps everything.

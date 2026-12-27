@@ -15,12 +15,12 @@ Available models through Antigravity include Google's Hydrogen and Flash tiers (
 
 ### In the Desktop App
 
-1. Open **Settings › Providers & keys**.
+1. Open **Settings › AI Providers › Providers & keys**.
 2. Select the **Google** tab.
 3. Switch between **Gemini** and **Google Antigravity (ACP)** using the segmented control.
 4. Set the **CLI or Binary Path** (`agy` by default, or an absolute path such as `/usr/local/bin/agy`).
 5. Choose the **Transport**:
-   - **Process stdio (`agy serve --acp`)**: Spawns the binary on demand.
+   - **Process stdio (`agy acp`)**: Spawns the binary on demand. Legacy `agy serve --acp` invocations are automatically rewritten to `agy acp`.
    - **Unix Domain Socket**: Connects to a running daemon at the specified socket path.
 6. Choose the **Default model** (e.g., `gemini-4-hydrogen-high` or `default`).
 7. Click **Use** to activate Google Antigravity as your primary provider, or click **Deactivate** to disable Antigravity and return to Google Gemini.
@@ -36,6 +36,7 @@ providers = ["gemini", "antigravity"]
 
 [llm.antigravity]
 path        = "agy"                     # CLI binary name or absolute path
+args        = ["acp"]                   # optional CLI arguments (default: ["acp"])
 transport   = "stdio"                   # "stdio" or "socket"
 # socket_path = "/path/to/agy.sock"    # required when transport = "socket"
 model       = "gemini-4-hydrogen-high"  # default model

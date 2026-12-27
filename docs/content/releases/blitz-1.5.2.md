@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.5.2
-weight: 1
+weight: 13
 ---
 
 Blitz 1.5.2 is a patch release focused on **Desktop `/` command discovery and completion**, **Gemini/Vertex and Enterprise voice support**, **Enterprise provider activation**, and **flexible Custom API model discovery**.

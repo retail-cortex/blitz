@@ -36,11 +36,16 @@ curl --unix-socket ~/.blitz/run/blitz.sock -H 'Content-Type: application/json' \
 
 | Service | What it does |
 |---|---|
-| `SessionService` | Sessions, turns (a stream of events), steering, approvals and answers |
-| `WorkspaceService` | Everything else a front end does: agents, models, settings, context, changes, skills, MCP, images, search |
-| `FileService` | The workspace's files for the desktop app: listing, finding, reading, writing, renaming and deleting them, confined to the workspace and its configured external directories |
-| `ConfigService` | The global and per-workspace settings files, and API keys (never returned, only where each comes from) |
-| `WorkerService` | Jobs: listing, enabling, running, their history |
+| `ConfigService` | Global and per-workspace settings files, API keys (never returned, only where each comes from), OAuth providers, model tiering, plugins, and organization settings |
+| `EnvironmentService` | Workspace environment detection, isolated `~/.blitz` toolchains, and installation/status for language servers and runtimes |
+| `FileService` | The workspace's files for the desktop app: listing, finding, reading, writing, renaming, and deleting them, confined to the workspace and its configured external directories |
+| `LanguageService` | Language server lifecycle, diagnostics, completions, definitions, hover info, and symbols |
+| `ScratchService` | Workspace and global scratch notes, CRUD operations, and promotion into workspace files |
+| `SessionService` | Sessions, turns (a stream of events), steering, approvals, and answers |
+| `TerminalService` | Integrated PTY terminal sessions attached to the workspace |
+| `VoiceService` | Speech-to-text transcription and text-to-speech synthesis |
+| `WorkerService` | Jobs: listing, enabling, running, and run history |
+| `WorkspaceService` | Everything else a front end does: agents, models, settings, context, changes, skills, MCP, images, search, specs, reasoning graph, and self-improvement |
 
 [Service API architecture](../architecture/service-api.md) covers the design.
 

@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.4.3
-weight: 1
+weight: 16
 ---
 
 Blitz 1.4.3 introduces **External Workspace Directories** across the Desktop UI, CLI, sandbox, search, and Knowledge Graph, adds **lossless observation recall** and **silent-reasoning recovery** to the agent engine, and ships **ADK v2.9.1**, `enterprise` provider support, and CVE updates.

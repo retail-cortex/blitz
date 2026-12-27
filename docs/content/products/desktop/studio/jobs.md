@@ -3,15 +3,15 @@ title: Jobs
 weight: 70
 ---
 
-**Studio › Jobs** runs a prompt on a schedule, unattended: a nightly dependency check, a weekly report, a morning digest. A job runs in the Blitz service, even when the app is closed, and may only do what you allowed when you enabled it.
+**Workspace Settings › Jobs** runs a prompt on a schedule, unattended: a nightly dependency check, a weekly report, a morning digest. A job runs in the Blitz service, even when the app is closed, and may only do what you allowed when you enabled it.
 
 ## Open it
 
-Choose **Studio › Jobs**. Studio's menu shows once **Show advanced** is on, in the Settings title bar.
+Click the workspace settings icon in the top bar and choose **Jobs**. All Workspace Settings entries appear once **Show advanced** is on, in the Settings title bar.
 
-![Studio › Jobs: the workspace's jobs with their state and schedule](../../../../images/desktop/studio-jobs.png)
+![Workspace Settings › Jobs: the workspace's jobs with their state and schedule](../../../../images/desktop/studio-jobs.png)
 
-Each job shows its state (**New**, **Enabled**, **Disabled**, **Changed** or **Invalid**), its schedule and what it does. Runs going on now are listed under **Running now**, each with **Stop**.
+Each job shows its state (**New**, **Enabled**, **Disabled**, **Changed** or **Invalid**), its schedule, what it does, and a **Self-Improve** action to optimize the job with SIFT ([Self-Improve](self-improvement.md)). Runs going on now are listed under **Running now**, each with **Stop**.
 
 ## Make a job
 
@@ -39,6 +39,6 @@ Ask in the chat, or use the form.
 - **Run now** runs it at once; **Disable** stops its schedule; **Edit** changes it; **Delete** removes it.
 - **Runs**: each run's outcome, how it started (scheduled or manual), its cost, the files it changed and, for a failed run, why. **Open its conversation** shows what the agent did.
 
-When a run fails, the Studio menu gets a red dot and the Overview lists it under **Needs attention**. **Settings › Jobs** sets the limits every job is held to, and lists every workspace's jobs.
+When a run fails, the workspace settings icon in the top bar gets a red dot and the Overview lists it under **Needs attention**. **Settings › Jobs** sets the limits every job is held to, and lists every workspace's jobs.
 
 More: [Jobs](../../../guide/workers.md).

@@ -11,17 +11,17 @@ load("@rules_hugo//hugo:rules.bzl", "hugo_serve", "hugo_site", "hugo_theme")
 #   bazel run //docs:serve      (a local preview at http://localhost:1313)
 
 hugo_theme(
-    name = "geekdoc",
-    srcs = ["@geekdoc//:files"],
-    theme_name = "hugo-geekdoc",
+    name = "hextra",
+    srcs = ["@hextra//:files"],
+    theme_name = "hextra",
 )
 
-# The site serves Geekdoc's styles, scripts and fonts, so it carries the
+# The site serves Hextra's styles, scripts and icons, so it carries the
 # theme's license (MIT), linked from the About page.
 copy_file(
-    name = "geekdoc_license",
-    src = "@geekdoc//:LICENSE",
-    out = "static/licenses/hugo-geekdoc.txt",
+    name = "hextra_license",
+    src = "@hextra//:LICENSE",
+    out = "static/licenses/hextra.txt",
 )
 
 # The API reference: a page per proto in proto/blitz/v1, with its
@@ -31,8 +31,10 @@ genrule(
     srcs = ["//proto/blitz/v1:srcs"],
     outs = ["content/architecture/api/%s.md" % p for p in [
         "config",
+        "environment",
         "file",
         "language",
+        "scratch",
         "session",
         "terminal",
         "turn",
@@ -56,7 +58,7 @@ genrule(
     srcs = ["CONTRIBUTING.md"],
     outs = ["content/development/contributing.md"],
     cmd = """{
-  printf -- '---\\ntitle: Contributing\\nweight: 5\\ngeekdocFilePath: CONTRIBUTING.md\\n---\\n\\n'
+  printf -- '---\\ntitle: Contributing\\nweight: 5\\neditURL: "https://github.com/retail-cortex/blitz/edit/main/docs/CONTRIBUTING.md"\\n---\\n\\n'
   sed -e '1{/^# /d;}' -e 's#](content/#](../#g' $<
 } > $@""",
 )
@@ -66,6 +68,10 @@ genrule(
 # together. Build it on its own (docs.yml does).
 hugo_site(
     name = "site",
+    assets = glob(
+        ["assets/**"],
+        allow_empty = True,
+    ),
     config = "hugo.yaml",
     content = glob(["content/**"]) + [
         ":api",
@@ -73,18 +79,22 @@ hugo_site(
     ],
     # data/coverage.json, when tools/coverage.sh (or CI) has written it, is
     # the coverage page's report. rules_hugo copies a theme's layouts,
-    # assets and static files, not its data; Geekdoc finds its
-    # fingerprinted assets through its assets.json.
+    # assets and static files, not its data; Hextra reads its built-in icons
+    # from data/icons.yaml.
     data = glob(
         ["data/**"],
         allow_empty = True,
-    ) + ["@geekdoc//:data/assets.json"],
+    ) + ["@hextra//:data/icons.yaml"],
+    i18n = glob(
+        ["i18n/**"],
+        allow_empty = True,
+    ),
     layouts = glob(["layouts/**"]),
     # Hugo's errors (a broken link, say) are only printed when not quiet.
     quiet = False,
-    static = glob(["static/**"]) + [":geekdoc_license"],
+    static = glob(["static/**"]) + [":hextra_license"],
     tags = ["manual"],
-    theme = ":geekdoc",
+    theme = ":hextra",
 )
 
 # Manual, as :site is.
@@ -167,10 +177,25 @@ go_library(
         "content/guide/workers.md",
         "content/guide/workflows.md",
         "content/guide/worktrees.md",
+        "content/guide/environment.md",
+        "content/guide/presentations-and-documents.md",
+        "content/guide/remote-control.md",
+        "content/guide/scratch-pad.md",
+        "content/guide/spec-driven-workflow.md",
         "content/products/_index.md",
         "content/products/cli.md",
         "content/products/desktop/_index.md",
-        "content/products/desktop/configure.md",
+        "content/products/desktop/configure/_index.md",
+        "content/products/desktop/configure/ai-providers.md",
+        "content/products/desktop/configure/appearance.md",
+        "content/products/desktop/configure/browser.md",
+        "content/products/desktop/configure/jobs.md",
+        "content/products/desktop/configure/permissions.md",
+        "content/products/desktop/configure/personalization.md",
+        "content/products/desktop/configure/plugins.md",
+        "content/products/desktop/configure/resources.md",
+        "content/products/desktop/configure/system.md",
+        "content/products/desktop/configure/workspace-settings.md",
         "content/products/desktop/studio/_index.md",
         "content/products/desktop/studio/agents.md",
         "content/products/desktop/studio/connectors.md",
@@ -178,10 +203,14 @@ go_library(
         "content/products/desktop/studio/guardrails.md",
         "content/products/desktop/studio/jobs.md",
         "content/products/desktop/studio/overview.md",
+        "content/products/desktop/studio/plugins.md",
         "content/products/desktop/studio/rules.md",
         "content/products/desktop/studio/secrets.md",
+        "content/products/desktop/studio/self-improvement.md",
         "content/products/desktop/studio/skills.md",
+        "content/products/desktop/studio/specs.md",
         "content/products/desktop/studio/workflows.md",
+        "content/products/jetbrains.md",
         "content/products/service.md",
         "content/products/vscode.md",
         "content/releases/_index.md",

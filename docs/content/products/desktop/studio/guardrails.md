@@ -3,13 +3,13 @@ title: Guardrails
 weight: 60
 ---
 
-**Studio › Guardrails** keeps the agent safe and within limits. Guardrails watch every step of a turn: your prompt, each tool call before it runs, what each tool brings back, and the answer. Three are built in and on by default; you can tune them, switch them off, or write your own in plain English. For the quality of the work rather than safety, use [rules](rules.md).
+**Workspace Settings › Guardrails** keeps the agent safe and within limits. Guardrails watch every step of a turn: your prompt, each tool call before it runs, what each tool brings back, and the answer. Three are built in and on by default; you can tune them, switch them off, or write your own in plain English. Each guardrail also offers **Self-Improve** to launch a SIFT run in [Self-Improve](self-improvement.md). For the quality of the work rather than safety, use [rules](rules.md).
 
 ## Open it
 
-Choose **Studio › Guardrails**. Studio's menu shows once **Show advanced** is on, in the Settings title bar.
+Click the workspace settings icon in the top bar and choose **Guardrails**. All Workspace Settings entries appear once **Show advanced** is on, in the Settings title bar.
 
-![Studio › Guardrails: the built-in guardrails, each with a switch, and your own](../../../../images/desktop/studio-guardrails.png)
+![Workspace Settings › Guardrails: the built-in guardrails, each with a switch, and your own](../../../../images/desktop/studio-guardrails.png)
 
 **Built in** lists the three, each with the stage it checks, what it does and a switch:
 

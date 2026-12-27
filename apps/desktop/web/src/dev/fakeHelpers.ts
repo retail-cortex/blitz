@@ -13,6 +13,9 @@ import { ErrorInfoSchema, UsageSchema, type Usage } from "../gen/blitz/v1/turn_p
 /** Whether the page's address has ?name (the fake's switches). */
 export const fakeParam = (name: string) => new URLSearchParams(location.search).has(name);
 
+/** Value of ?name=<value> from the page's address, or "" when absent. */
+export const fakeParamValue = (name: string) => new URLSearchParams(location.search).get(name) ?? "";
+
 /** Async delay helper for fake streaming and simulated latency. */
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -148,6 +151,7 @@ export function state(dir: string): State {
       settings: { agent: "conductor", model: "gemini-4-argon", provider: "gemini", effort: "", mode: "auto", agency: "high", locale: "en-US", style: "default" },
       pending: new Map(),
       tasks: new Map(),
+      projectTrust: fakeParamValue("shot") ? "trusted" : undefined,
       usage: create(UsageSchema, { calls: 3, input: 18234n, output: 2210n, lastPrompt: 12876n, costUsd: 0.0123, priced: true }),
     };
     states.set(dir, s);

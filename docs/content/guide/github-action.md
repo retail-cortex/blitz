@@ -5,7 +5,7 @@ weight: 110
 
 Spec: [parity](../about/specs/spec_027_parity.md) §11 (PAR-INT-01).
 
-The Blitz action runs the agent in your repository's GitHub Actions: it answers `@blitz` in issues and pull requests, reviews pull requests, or turns an issue into a pull request. It installs a Blitz release (its signature checked), runs `blitz exec` with a cost, time and turn limit, and posts the answer as a comment, or the change as a pull request.
+The Blitz action runs the agent in your repository's GitHub Actions: it answers `@blitz` in issues and pull requests, reviews pull requests, runs spec-aware PR stewardship (`mode: steward`), or turns an issue into a pull request. It installs a Blitz release (its signature checked), runs `blitz exec` (or `blitz spec steward` in `steward` mode) with a cost, time and turn limit, and posts the answer as a comment, or the change as a pull request.
 
 ## Answer mentions
 
@@ -61,6 +61,33 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
+## Spec-aware PR steward
+
+In `steward` mode, Blitz runs `blitz spec steward --base origin/<base> --format json` to verify pull requests against your repository's `.agents/specs/` specifications and post inline PR review comments. An API key is optional: without one, Blitz runs deterministic checks (`--no-critique`); when a key is provided, it also runs an LLM critique (`--critique`).
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize]
+jobs:
+  steward:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: retail-cortex/blitz/action@{{< release >}}
+        with:
+          mode: steward
+          # Optional: omit for deterministic-only checks (--no-critique)
+          gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
+```
+
+In `steward` mode, the action posts its findings and summary via `blitz-action.sh post`, sets the `result` output to `.summary.text`, and exits with `blitz spec steward`'s exit code after posting.
+
 ## Turn an issue into a pull request
 
 ```yaml
@@ -91,11 +118,11 @@ In `issue-to-pr` mode the agent may edit files (`accept-edits`); commands need `
 
 | Input | Default | |
 |---|---|---|
-| `mode` | `auto` | `auto` (answer a mention), `review`, `issue-to-pr` |
+| `mode` | `auto` | `auto` (answer a mention), `review`, `steward` (run `blitz spec steward` with inline PR review comments), `issue-to-pr` |
 | `trigger-phrase` | `@blitz` | what a comment must contain, in `auto` mode |
 | `prompt` | | a prompt of your own instead of the one made from the event |
 | `model` | the provider's | `provider/model` |
-| `gemini-api-key`, `anthropic-api-key`, `openai-api-key` | | one of them, from a secret |
+| `gemini-api-key`, `anthropic-api-key`, `openai-api-key` | | one of them, from a secret (optional in `steward` mode; omitting it passes `--no-critique`) |
 | `allow` | | permission rules to allow, one per line |
 | `max-cost-usd`, `timeout`, `max-turns` | `2`, `20m`, `60` | the run stops at the first it reaches |
 | `version` | the latest | the Blitz release to install |

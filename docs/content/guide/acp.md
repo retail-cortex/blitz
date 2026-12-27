@@ -105,14 +105,18 @@ Blitz maps ACP events to `blitzd` Connect RPCs:
 | ACP Method / Event | Behavior in Blitz | Underlying Connect RPC |
 |---|---|---|
 | `initialize` | Negotiates protocol version, returns `AgentInfo{Name: "blitz"}`, and advertises capabilities (`LoadSession`, `Image`, `EmbeddedContext`, session management) | `WorkspaceService.GetServiceInfo` |
+| `authenticate` | Authenticates the ACP client session using the configured provider credentials | `ConfigService` auth RPCs |
+| `logout` | Clears the active ACP authentication state | `ConfigService` auth RPCs |
 | `session/new` | Creates a session in the editor's workspace directory (`cwd`), advertises slash commands, modes, and models | `SessionService.NewSession`, `WorkspaceService.ListCommands` |
 | `session/load` | Loads an existing session and replays transcript history (`user_message_chunk`, `agent_message_chunk`) | `SessionService.LoadSession` |
+| `session/resume` | Resumes an existing session without replaying transcript chunks | `SessionService.LoadSession` |
 | `session/list` | Lists saved sessions for the workspace | `SessionService.ListSessions` |
 | `session/set_title` | Renames an existing session | `SessionService.RenameSession` |
+| `session/close` | Closes an active session handle | `SessionService` |
 | `session/delete` | Deletes a session and associated checkpoints | `SessionService.DeleteSession` |
 | `session/prompt` | Maps prompt text, inline images (`AddImage`), and resource blocks into turns with process table tracking (`PR-02`) | `SessionService.RunTurn`, `WorkspaceService.AddImage` |
 | `session/cancel` | Stops an active turn immediately and denies pending approvals | `SessionService.StopTurn` |
-| `session/set_mode` | Updates permission mode (`default`, `auto`, `plan`, `bypass`) | `WorkspaceService.SetSetting` |
+| `session/set_mode` | Updates permission mode (`default`, `accept-edits`, `auto`, `plan`, `dont-ask`, `bypass`) | `WorkspaceService.SetPermissionMode` |
 | `session/set_config_option` | Configures target LLM model or reasoning effort (`thought_level`) | `SessionService.SetSessionModel`, `WorkspaceService.SetSetting` |
 | `session/update` | Streams messages, reasoning thoughts, tool calls with diffs, plans, and token usage | Mapped from `pb.TurnEvent` stream |
 | `session/request_permission` | Prompts editor for tool approvals (`allow_once`, `allow_always`, `reject_once`) | `pb.TurnEvent_ApprovalRequest` → `SessionService.Approve` |

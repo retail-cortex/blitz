@@ -7,7 +7,7 @@ Specs: [monorepo](../about/specs/spec_028_monorepo.md), [release](../about/specs
 
 ## Bazel
 
-Everything builds with Bazel 9.2 (bzlmod only), which brings its own Go, Node, pnpm, buf and Hugo:
+Everything builds with Bazel 9.2.0 (bzlmod only), which brings its own Go (`go 1.27.5`), Node, pnpm, buf and Hugo:
 
 | Ruleset | For |
 |---|---|
@@ -60,11 +60,16 @@ Tagging `v*` runs the release workflow: the archives, an SPDX SBOM for each, a `
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on macOS and Linux:
+`.github/workflows/ci.yml` runs on macOS, Linux, and Windows:
 
 - Every test, Go with the race detector; the Linux job installs bubblewrap and a pinned gVisor, and fails if the sandbox or gVisor tests skip.
 - Formatting (gofmt, Gazelle's BUILD files), license headers, the dependency rules, third-party notices, and the specs' index and paths.
 - govulncheck on the built binaries; buf lint, format and breaking-change checks.
-- The release archives, compared across the two platforms.
+- The release archives, compared across macOS and Linux.
 
-`.github/workflows/docs.yml` builds this site with Bazel and publishes it to GitHub Pages from `main`.
+Other workflows:
+
+- `.github/workflows/docs.yml` builds this site with Bazel and publishes it to GitHub Pages from `main`.
+- `.github/workflows/release.yml` builds, signs, and publishes tagged releases (`v*`).
+- `.github/workflows/homebrew.yml` updates the Homebrew tap formula on release.
+- `.github/workflows/sqlite-vec-soak.yml` runs the `sqlite-vec` soak test.

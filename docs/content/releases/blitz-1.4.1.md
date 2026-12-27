@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.4.1
-weight: 1
+weight: 17
 ---
 
 Blitz 1.4.1 introduces a pure-Go **Workspace Knowledge Graph (Hybrid GraphRAG)**, upgrades Blitz's built-in programming skills to **Type 3** with LSP AST outlines and in-process static analyzers, unifies monorepo exclusion rules, hardens engine memory and workspace isolation, and eliminates false Linux sandbox scan-limit warnings.

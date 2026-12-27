@@ -31,7 +31,7 @@ One TOML file, `.env.toml`, loaded through `github.com/rrmcguinness/modenv` (hie
 
 | Section | Key | Default | Notes |
 |---|---|---|---|
-| `[blitz]` | `default_agent` | `blitz` | |
+| `[blitz]` | `default_agent` | `conductor` | |
 | | `default_model` | `""` | overrides `llm.<provider>.model` |
 | | `agency_level` | `high` | `low\|medium\|high\|extreme` |
 | | `temperature` / `max_tokens` | `0.2` / `65536` | global generation settings (`max_tokens` was 8192 until 2026-10-01: with thinking counted against it, long replies such as a file were cut off). One default for every model: when a provider rejects it as above the model's maximum and says what that is (Anthropic, OpenAI, Gemini), the request goes again at that maximum, which the model keeps (`outputcap.go`) |

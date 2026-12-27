@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.3.5
-weight: 1
+weight: 21
 ---
 
 Your agents search first and read only the lines they need. Blitz 1.3.5 pairs workspace search with ready-to-read line windows, caps first-time reads of long files at 500 lines, keeps command execution on your machine rather than a model provider's cloud container, and keeps your context meter accurate even when background reviewers run.

@@ -5,6 +5,7 @@ weight: 55
 
 What each release of Blitz brings, beyond the change list on [GitHub's releases page](https://github.com/retail-cortex/blitz/releases).
 
+- [Blitz 1.10.0](blitz-1.10.0.md): URN-namespaced plugin search and knowledge graph indexing (`urn:blitz:plugins:<plugin>`), CPU-safe phased indexing governor, schema v3 integer `rowid`-keyed graph FTS5, federated query router with strict workspace privacy isolation, plugin `[index]` capability and scoped index brokers (loopback HTTP and offline Unix sockets), and CLI/RPC/Desktop trust UI parity.
 - [Blitz 1.9.0](blitz-1.9.0.md): First-class OAuth 2.0 PKCE authentication with loopback daemon callback, presets (`google`, `github`, `microsoft`, `slack`), custom providers, Desktop Settings › AI Providers › OAuth, `blitz oauth` CLI, and scoped plugin token leases.
 - [Blitz 1.8.1](blitz-1.8.1.md): Built-in `scribe` documentation & media specialist, pruned `conductor` tool declarations with transition to `tier: "lightweight"`, bidirectional `spec-writer` skill authorization, and model tiering cost optimization.
 - [Blitz 1.8.0](blitz-1.8.0.md): Workspace-wide `pkg/` modularity & static audit across 39+ packages (including `@blitz/webui` and `pkg/service/server`), additive breaker/backoff telemetry hooks, `pkg/terminal` `-race` fix, graph/rdeps-verified `code-review` skill, and 94.9% Linux race-enabled test coverage.

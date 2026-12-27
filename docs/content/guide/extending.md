@@ -20,12 +20,12 @@ A rule can also be checked rather than followed. Give it `when: before_agent` (i
 when: after_agent
 action: revise     # block, warn or revise
 order: 10          # gates run by order
-agents: [coder]    # none: every agent
+agents: [architect]    # none: every agent
 ---
 The answer says how the change was tested.
 ```
 
-`block` stops a prompt (or marks an answer as failing), `warn` says so in the chat, and `revise` gives the agent the reason: with the prompt, or as a request to fix its answer (twice at most). A fast model judges each rule (the suggestions model). In the desktop app, **Studio › Rules** lists them in the order they run, reorders them by dragging, and has **Try it** to check a sample prompt or answer.
+`block` stops a prompt (or marks an answer as failing), `warn` says so in the chat, and `revise` gives the agent the reason: with the prompt, or as a request to fix its answer (twice at most). A fast model judges each rule (the suggestions model). In the desktop app, **Workspace Settings › Rules** lists them in the order they run, reorders them by dragging, and has **Try it** to check a sample prompt or answer.
 
 Rules are about the quality of the work. **Guardrails** are about safety and limits, and they watch every step of a turn: your prompt, each tool call before it runs, what each tool brings back, and the answer. Three are built in, and they're on by default. A file in `.agents/guardrails/` named after one (`~/.blitz/guardrails/` for every workspace) changes its settings, or switches it off with `enabled: false`; delete the file to go back to the defaults:
 
@@ -41,7 +41,7 @@ limits:
 ---
 ```
 
-Without a file, `limits` refuses force pushes (`--force`, `-f` or a `+branch`; `--force-with-lease` is allowed, since it won't overwrite commits you haven't seen), deleting `/` or your home folder (`rm -r` or `rm -rf`, with its flags in any order, `$HOME` and `/*` too, even after `sudo -u root`, `env`, `nohup` or `xargs`, inside `cd x && …`, `$(…)` or `bash -c "…"`; a push as `git -C dir push -uf` too), `mkfs` and `dd` onto a disk; a file's `commands` replaces that list, and `defaults` in it stands for that list as your version of Blitz has it, so `commands: [defaults, "dropdb *"]` adds to it and keeps up with updates (no `commands` keeps the defaults; `commands: []` refuses none). Each pattern is matched against the whole line and against each command in it. A turn also stops at 200 model calls or $10 unless the file sets `max_turns` or `max_cost_usd` under `limits:` (0: no ceiling); when it stops, it says which guardrail set the limit and where to change it, and you can send “continue” to carry on where it stopped. A refused domain, command or file says which setting refused it, and in which file. `allowed_domains` holds web fetches, the browser (its scripts are refused while it's set, and a page a click takes off the list is withheld) and workflows' API and remote agent calls; MCP servers reach what their own settings let them. A mistake in the file (a setting outside `limits:`, a setting Blitz doesn't know, such as a misspelt `allowed_domain`, an action it doesn't have) shows in Studio, and the guardrail runs with its defaults until it's fixed. `prompt_injection` watches what web pages, the browser and MCP servers return for text aimed at the agent: a fast model confirms each match first, so a page that only quotes or discusses injection passes (`judge: false` acts on the pattern alone), and then `action: redact` (the default) takes the instructions out and keeps the rest of the page, `warn` tells the agent it's data, not orders, and `block` withholds it all. `secrets` masks credentials in answers (`action: redact`, `warn` or `block`; `pii: true` adds email addresses, phone numbers, card and social security numbers). Your own guardrail is a check in plain English, judged by the suggestions model:
+Without a file, `limits` refuses force pushes (`--force`, `-f` or a `+branch`; `--force-with-lease` is allowed, since it won't overwrite commits you haven't seen), deleting `/` or your home folder (`rm -r` or `rm -rf`, with its flags in any order, `$HOME` and `/*` too, even after `sudo -u root`, `env`, `nohup` or `xargs`, inside `cd x && …`, `$(…)` or `bash -c "…"`; a push as `git -C dir push -uf` too), `mkfs` and `dd` onto a disk; a file's `commands` replaces that list, and `defaults` in it stands for that list as your version of Blitz has it, so `commands: [defaults, "dropdb *"]` adds to it and keeps up with updates (no `commands` keeps the defaults; `commands: []` refuses none). Each pattern is matched against the whole line and against each command in it. A turn also stops at 200 model calls or $10 unless the file sets `max_turns` or `max_cost_usd` under `limits:` (0: no ceiling); when it stops, it says which guardrail set the limit and where to change it, and you can send “continue” to carry on where it stopped. A refused domain, command or file says which setting refused it, and in which file. `allowed_domains` holds web fetches, the browser (its scripts are refused while it's set, and a page a click takes off the list is withheld) and workflows' API and remote agent calls; MCP servers reach what their own settings let them. A mistake in the file (a setting outside `limits:`, a setting Blitz doesn't know, such as a misspelt `allowed_domain`, an action it doesn't have) shows in Workspace Settings, and the guardrail runs with its defaults until it's fixed. `prompt_injection` watches what web pages, the browser and MCP servers return for text aimed at the agent: a fast model confirms each match first, so a page that only quotes or discusses injection passes (`judge: false` acts on the pattern alone), and then `action: redact` (the default) takes the instructions out and keeps the rest of the page, `warn` tells the agent it's data, not orders, and `block` withholds it all. `secrets` masks credentials in answers (`action: redact`, `warn` or `block`; `pii: true` adds email addresses, phone numbers, card and social security numbers). Your own guardrail is a check in plain English, judged by the suggestions model:
 
 ```markdown
 ---
@@ -52,7 +52,7 @@ tools: [run_shell_command]
 Deleting a git branch, locally or on the remote.
 ```
 
-A rule that can't be checked lets the turn go on; a guardrail that can't be checked and blocks stops what it guards. In the desktop app, **Studio › Guardrails** switches the built-ins off and on, tunes them (or resets them to their defaults), and edits your own, with **Try it**. In the limits' form, an empty ceiling follows the default (200 model calls, $10), **No limit** (or 0) turns it off, and a value that isn't a number is shown as an error instead of being saved.
+A rule that can't be checked lets the turn go on; a guardrail that can't be checked and blocks stops what it guards. In the desktop app, **Workspace Settings › Guardrails** switches the built-ins off and on, tunes them (or resets them to their defaults), and edits your own, with **Try it**. In the limits' form, an empty ceiling follows the default (200 model calls, $10), **No limit** (or 0) turns it off, and a value that isn't a number is shown as an error instead of being saved.
 
 Edit any of these, or an agent or skill in `.agents/`, while you work: the change applies from your next message, in the same conversation or a new one. Blitz checks the files' sizes and times before each message and reloads only what changed. `/reload` (in the app, **Agents › Reload agent files**) reads them all again now and says what it loaded. MCP servers in `.mcp.json` or `.agents/mcp_config.json` are the exception: open the workspace again to apply a change to them.
 
@@ -167,7 +167,7 @@ A Markdown file is a slash command: `~/.blitz/commands/fix.md` is `/fix`. In a p
 ---
 description: Fix a GitHub issue
 argument-hint: <issue>
-agent: qa                                  # run as this agent
+agent: sentinel                                  # run as this agent
 model: anthropic/claude-haiku-4-5
 allowed-tools: Read, Grep, Bash(git *)     # this turn may use only these
 mode: plan                                 # read-only
@@ -177,7 +177,7 @@ Fix issue #$1: read it with `gh issue view $1`, find the cause, fix it and add a
 
 Without `allowed-tools` the turn may use every tool; `allowed-tools: []` allows none. A key Blitz doesn't know (`allowed_tools`, say) or an `allowed-tools` it can't read is the command's problem, reported, and the command doesn't run.
 
-`/review`, `/security-review` (both read-only), `/simplify` and `/verify` are bundled, and every skill is a command too. Built-in commands win name clashes; `/help` lists the custom ones.
+All 13 bundled commands are `/agents-update`, `/configure`, `/grill-me`, `/presentation`, `/reflect`, `/review` (read-only), `/rules-update`, `/security-review` (read-only), `/setup`, `/simplify`, `/skills-update`, `/spec`, and `/verify`, and every skill is a command too. Built-in commands win name clashes; `/help` lists the custom ones.
 
 ## Plugins
 

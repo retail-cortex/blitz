@@ -43,7 +43,7 @@ Agents can run on different models, for example a cheaper one for reviews:
 
 ```toml
 [agent_models]
-qa = "anthropic/claude-haiku-4-5"
+sentinel = "anthropic/claude-haiku-4-5"
 ```
 
 A pin wins over an agent's own `default_model`, and both win over the configured model. Pinned agents keep the fallback chain. `/pin_model` and `/unpin` change pins and save them in the workspace's own settings (`~/.blitz/workspaces/<name>-<hash>/.env.toml`), so each workspace keeps its own: a pin there wins over one in the global settings, and `/unpin` of an agent the global settings pin saves `agent = ""`, which masks the global pin in that workspace only. Pins in the global `.env.toml` apply to every workspace that doesn't set its own.
@@ -70,11 +70,31 @@ The key is the model name. Every model uses its own settings: the main model, pi
 
 ## The optimizer
 
-The optimizer is experimental and off by default. `/optimize coding` (or `/optimize on`), in the terminal or the desktop app, turns it on for the current conversation, and Blitz warns that it may reduce the agent's accuracy. From the next model call it sends less:
-- **Prompts** lose filler such as "Hi, could you please…", "Thanks so much!" and a closing ", please". In `general` mode, runs of whitespace in prose also collapse and JSON is minified. In `coding` mode only trailing spaces go besides the filler. Code blocks, inline code, stack traces, file paths and pasted content are never changed.
-- **Tool output** from shell commands, background processes, `web_fetch` and MCP tools loses terminal colour codes, progress-bar redraws, extra blank lines and repeated lines. Output over the budget keeps its first 30% and last 70%, so an error at the end survives. `read_file`, search and edit results are left alone.
+The session-scoped prompt and context optimizer is experimental and **off by default**. It shrinks a copy of each outgoing model request before sending (never mutating stored conversation history), so turning it off restores full fidelity on the next call.
 
-`/optimize tokens 4000` sets the tool output budget in estimated tokens (2000 by default), `/optimize filler off` keeps prompts' wording, and `/optimize` shows the settings. Only what is sent changes: the conversation keeps everything, so `/optimize off` restores the full context from the next call. Each conversation keeps its own settings, and snapshots carry them. With telemetry on, `blitz.optimizer.chars_saved` counts what was saved.
+### Commands and settings
+
+Run `/optimize [status|on|off|coding|general] [tokens N] [filler on|off]` in the terminal or desktop composer (backed by `SessionService.GetSessionOptimizer` / `SetSessionOptimizer`). Settings are stored per session and carried into sub-agent runs:
+
+| Metadata key | Default | Meaning |
+|---|---|---|
+| `opt:enabled` | `false` | Master switch for the session (enabling from off shows a one-time experimental accuracy warning) |
+| `opt:mode` | `general` | Optimization profile: `general` or `coding` |
+| `opt:max_tool_tokens` | `2000` | Estimated-token budget (`chars/4`) for each top-level tool output value before head/tail truncation |
+| `opt:strip_filler` | `true` | Strip conversational filler openers/sign-offs at sentence boundaries |
+
+### Profiles and protection rules
+
+- **`coding` profile**: Strips trailing spaces/tabs and conversational filler on prose lines only, preserving indentation, newlines, and stop-words. Protected spans pass through byte-for-byte: fenced blocks (```` ``` ```` / `~~~`, including unclosed fences), XML-style pasted blocks (`<added-content>`), inline `` `code` `` spans, stack-trace lines, and file-path lines.
+- **`general` profile**: Strips filler, collapses prose whitespace runs to single spaces, minifies valid JSON objects/arrays in prose (then protects them), and still protects fenced and inline code.
+- **Tool output pruning (both profiles)**: Applies to top-level string values from `run_shell_command`, background command output, `web_fetch`, and MCP tools (`read_file`, edit/write tools, search, grep, glob, and `error`/`path`/`diagnostics` keys are untouched). It strips ANSI CSI/OSC escape codes, keeps only the last redraw on carriage-return progress lines, collapses 3+ blank lines to 2, folds repeated consecutive lines, and truncates over-budget output keeping the **first 30% and last 70%** on UTF-8 boundaries.
+
+### Savings telemetry
+
+With telemetry enabled, each optimized call records:
+
+- Counter **`blitz.optimizer.chars_saved`** (attributes: `mode`, `kind` = `prompt` or `tool`).
+- An `optimizer` span event carrying sizes only (`opt.enabled`, `opt.mode`, `opt.chars_saved`, `opt.tokens_saved_est`) — never prompt or tool content.
 
 ## What Blitz learns about a model
 

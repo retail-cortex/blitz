@@ -15,7 +15,7 @@ Blitz is an AI agent built for speed and focus, for code and everything around i
 
 ## The specifications
 
-Blitz is specified in a set of documents, written from the code and kept with it: each has numbered requirements (`CLI-01`, `FS-30`, …) that trace to the code and its tests, and its known gaps. They're numbered in build order, from project setup to release, so reading them in order rebuilds the system bottom-up. A check in CI (`//tools/specs`) keeps the index complete and every path they name real.
+Blitz is specified in a set of documents, written from the code and kept with it: each has numbered requirements (`CLI-01`, `FS-30`, …) that trace to the code and its tests, and its known gaps. They're numbered in build order, from project setup to release, so reading them in order rebuilds the system bottom-up. A check in CI (`//tools/specs`) verifies that every `spec_*.md` file matches `spec_<NNN>_<name>.md`, is linked from the specs index (`_index.md`), and that every backticked repository path it names exists (excluding examples and `(planned)` paths; it flags legacy layout paths such as `internal/` or `cmd/`).
 
 A few to start with:
 
@@ -32,4 +32,4 @@ Blitz is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github
 
 Blitz began as a Go port of [Code Puppy](https://github.com/mpfaffenberger/code_puppy) by Mike Pfaffenberger (MIT). The Python implementation was removed after the port and is kept at the `python-final` tag of the former repository, `rmcguinness/code_puppy`; this repository starts from a fresh history.
 
-This site is built with [Hugo](https://gohugo.io) and the [Geekdoc](https://geekdocs.de) theme by Robert Kaussow, under the MIT License ([its license](../licenses/hugo-geekdoc.txt); the theme's icons are under [their own licenses](https://github.com/thegeeklab/hugo-geekdoc#license)).
+This site is built with [Hugo](https://gohugo.io) and the [Hextra](https://imfing.github.io/hextra/) theme, under the MIT License ([its license](../licenses/hextra.txt)).

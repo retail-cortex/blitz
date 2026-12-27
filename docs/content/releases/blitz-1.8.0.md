@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.8.0
-weight: 1
+weight: 4
 ---
 
 Blitz 1.8.0 delivers **in-app toolchain & LSP management (including Starlark `starpls`)**, **orthogonal 6-agent consolidation and progressive skills with execution-tree validation**, **Gemini Nano Banana 3 (8K) & model deprecation indicators**, **Desktop Settings, MenuBar, About & Studio refinements (SIFT run deletion, dynamic plugin parameters, pane ordering)**, a **workspace-wide `pkg/` modularity pass**, **circuit-breaker and backoff observability hooks**, and **PTY terminal `-race` hardening**.

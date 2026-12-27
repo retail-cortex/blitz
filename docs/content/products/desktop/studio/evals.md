@@ -3,15 +3,15 @@ title: Evals
 weight: 30
 ---
 
-**Studio › Resources › Agents › Evals** checks that your agents still answer as they should. An eval is a set of cases, each a prompt and the answer you expect; a run gives each prompt to the agents you choose, without changing files, and compares their answers with yours. Write evals right after an agent, and run them whenever you change it: a model update or a tidied prompt can quietly break an agent that worked last week.
+**Workspace Settings › Resources › Evals** checks that both your agents and your skills still answer as they should. An eval is a set of cases, each a prompt and the answer you expect; a run gives each prompt to the agents or skills you choose, without changing files, and compares their answers with yours. Write evals right after an agent or skill, and run them whenever you change it: a model update or a tidied prompt can quietly break an agent or skill that worked last week.
 
 ## Open it
 
-Choose **Studio › Resources › Agents › Evals**. Studio's menu shows once **Show advanced** is on, in the Settings title bar.
+Click the workspace settings icon in the top bar and choose **Resources › Evals**. The full **Resources** tabs show once **Show advanced** is on, in the Settings title bar.
 
-![Studio › Resources › Agents › Evals: the evals with their last run, and the agents that have none](../../../../images/desktop/studio-evals.png)
+![Workspace Settings › Resources › Evals: the evals with their last run, and the agents and skills that have none](../../../../images/desktop/studio-evals.png)
 
-Each eval shows its cases, its last run (passed, warnings, cost) and ▶ to run it. **Agents and skills without evals** lists your agents and skills that nothing checks yet, each with **Draft evals**.
+Each eval shows its cases, its last run (passed, warnings, cost) and ▶ to run it. **Agents and skills without evals** lists your agents and skills that nothing checks yet, each with **Draft evals**. You can jump straight to a specific agent's or skill's evals from its row in **Resources › Agents** or **Resources › Skills**.
 
 ## Draft evals for an agent or skill
 
@@ -34,8 +34,8 @@ An eval has three tabs:
 
 ## Run it, and refine the agent or skill
 
-1. Choose **Run** (or ▶ in the list). The run goes on in the background: leave the eval, or close Studio, and it carries on. Open the eval again to follow it, or **Stop** it.
-2. When the agent or skill misses cases, choose **Refine instructions**. The model rewrites the instructions with the failed cases in hand; you review the change, and it's saved. You can also launch **Self-Improve with SIFT** directly from the failure card to optimize the prompt using tree-search.
+1. Choose **Run** (or ▶ in the list). The run goes on in the background: leave the eval, or close Workspace Settings, and it carries on. Open the eval again to follow it, or **Stop** it.
+2. When the agent or skill misses cases, choose **Refine instructions**. The model rewrites the instructions with the failed cases in hand; you review the change, and it's saved. You can also launch **Self-Improve with SIFT** directly from the failure card to optimize the prompt using tree-search in [Self-Improve](self-improvement.md).
 3. Run it again.
 
 From then on, saving the agent offers to run its evals again. In CI, `blitz eval <name>` runs an eval and fails on a **Fail** case.

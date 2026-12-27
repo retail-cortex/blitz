@@ -3,6 +3,8 @@ title: "Roadmap"
 weight: 30
 ---
 
+> **Historical record (v0.1–v0.6).** This roadmap preserves the early build-out plan and completed milestones from the initial Go port through v0.6. For newer capabilities and releases, see [Release notes](../releases/_index.md) and [Specifications](specs/_index.md).
+>
 > **Paths.** Entries written before 2026-09-27 use the layout of the time (`cmd/blitz`, `cmd/blitz-desktop`, `internal/…`, `web/desktop`, `api/`). The repository is now a monorepo: see the map in [Development](../development/_index.md#layout); `internal/app` became `pkg/engine`, the other engine packages `pkg/engine/…`, the shared ones `pkg/…`, the REPL `apps/cli/internal/tui`, the service `apps/service` (`blitzd`).
 
 Status key: ✅ done · 🔜 next · 📋 planned · 🔍 needs investigation first

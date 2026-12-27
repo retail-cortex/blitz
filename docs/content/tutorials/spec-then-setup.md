@@ -11,13 +11,13 @@ It runs in the desktop app and in the terminal. In the desktop app, use a new wo
 
 Blitz needs a model before anything else, so set up the provider you have access to first.
 
-**In the desktop app**, open **Settings** (the gear at the top right, or ⌘,) › **Providers & keys**:
+**In the desktop app**, open **Settings** (the gear at the top right, or ⌘,) › **AI Providers** › **Providers & keys**:
 
 1. Choose the **Provider**. Gemini is the default; Anthropic, OpenAI, Ollama and your company's gateway (**API**) are there too.
 2. Paste its API key (it goes into your keychain), or sign in with an account under **Sign in with**.
 3. Press **Save**. If the model isn't available, the form says why.
 
-![Settings › Providers & keys, with the Gemini key in the keychain](../../images/desktop/settings-providers.png)
+![Settings › AI Providers › Providers & keys, with the Gemini key in the keychain](../../images/desktop/settings-providers.png)
 
 **In the terminal**:
 
@@ -26,7 +26,7 @@ blitz config set-key gemini   # or anthropic, openai: reads the key, stores it i
 blitz doctor                  # checks the provider, the key and the model
 ```
 
-Amazon Bedrock, Azure, Claude on Vertex AI, Ollama and company gateways are in [Providers](../guide/providers.md), with every way to sign in.
+Amazon Bedrock, Azure, Claude on Vertex AI, Ollama, Enterprise, Antigravity, Claude ACP and company gateways are in [Providers](../guide/providers.md), with every way to sign in.
 
 ## How the two fit together
 
@@ -142,7 +142,7 @@ Choose **Something else** and describe it in your own words: the specification a
 
 Plans change. Keep the specs ahead of the work:
 
-1. **Change the spec first.** Edit a file in `.agents/specs/` (in the desktop app, **Studio › Specs** lists them in order and edits each one, rendered or as text, with **Redraft**), or tell `/spec` what changed (`/spec we're adding a second dataset from the 2025 survey`): it asks what it can't work out and updates the specs it touches, keeping their IDs. A new stage takes the next free number; it renumbers only after asking.
+1. **Change the spec first.** Edit a file in `.agents/specs/` (in the desktop app, **Workspace Settings › Specs** lists them in order and edits each one, rendered or as text, with **Redraft**), or tell `/spec` what changed (`/spec we're adding a second dataset from the 2025 survey`): it asks what it can't work out and updates the specs it touches, keeping their IDs. A new stage takes the next free number; it renumbers only after asking.
 2. **Bring the helpers in line.** `/skills update` and `/agents update` compare the skills and agents with the specs and offer what to add, change or retire; nothing changes until you pick. In the desktop app, the welcome screen shows **The specification changed: update the skills and agents** when a spec is newer than them.
 3. **Then the work.** Ask the agent to work on a numbered item ("EXP-02 from `005-experiments.md`"), so the request, the result and any review name the same thing.
 

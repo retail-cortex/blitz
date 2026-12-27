@@ -15,7 +15,7 @@ Blitz keeps an index of each workspace and its mounted external directories so y
 
 Dotfiles (`.agents/`, `.github/`) and, with **Include files left out of version control** on, ignored files such as data are indexed but hidden: they show in results when the Files shelf shows hidden files (`blitz search --hidden`); agents always see them. A CSV's first megabyte is indexed whatever its size, and with **Describe files** on, a model says what each of its columns holds, so "salinity" finds the table whose column is `Salnty`.
 
-Type words or `"a phrase"`: every term must match, word forms count (`indexing` finds `indexed`), and parts of identifiers match too (`turnsMu`). The index lives in `~/.blitz/workspaces/`, never in your folder, and catches up by itself: when the workspace opens, after each turn, and a minute after the last scan while you're idle. `/search reindex`, in the terminal or the desktop app (or **Scan the workspace again** in the Search dialog), brings it up to date now; `/search status` says how the index is, and `/search <terms>` (or `/search files|documents|chats|notes|all <terms>`) searches, in the desktop app by opening the Search dialog with them. In the desktop app, **Studio › Settings › Search** turns it off or on, picks where a search looks by default, and turns on the two extras below, for that workspace, at once; in the settings file, that's `search.enabled`, `search.sources`, `search.embedding_model` and `search.enrich`.
+Type words or `"a phrase"`: every term must match, word forms count (`indexing` finds `indexed`), and parts of identifiers match too (`turnsMu`). The index lives in `~/.blitz/workspaces/`, never in your folder, and catches up by itself: when the workspace opens, after each turn, and a minute after the last scan while you're idle. `/search reindex`, in the terminal or the desktop app (or **Scan the workspace again** in the Search dialog), brings it up to date now; `/search status` says how the index is, and `/search <terms>` (or `/search files|documents|chats|notes|all <terms>`) searches, in the desktop app by opening the Search dialog with them. In the desktop app, **Workspace Settings › Settings › Search** turns it off or on, picks where a search looks by default, and turns on the two extras below, for that workspace, at once; in the settings file, that's `search.enabled`, `search.sources`, `search.embedding_model` and `search.enrich`.
 
 Search is local: nothing leaves your machine, unless you turn on either of these, which send your files to a model provider:
 
@@ -33,7 +33,7 @@ Background indexing runs cooperatively to keep your machine responsive and preve
 - **Turn pause/resume:** Whenever a user or agent turn starts, active indexing immediately yields and pauses. Committed batches are saved, and indexing resumes once the turn finishes.
 - **Phases & progress:** Indexing runs across discrete, observable phases (`idle`, `discovering`, `indexing_search`, `indexing_graph`, `clustering`, `embedding`, `enriching`). `blitz search --status` and desktop status indicators show the active phase, `progress_done`, and `progress_total`.
 
-Configure CPU pacing in `~/.blitz/settings.toml` or workspace settings:
+Configure CPU pacing in `~/.blitz/.env.toml` or workspace settings:
 
 ```toml
 [search]

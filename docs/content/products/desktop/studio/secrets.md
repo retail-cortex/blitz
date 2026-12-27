@@ -3,13 +3,13 @@ title: Secrets
 weight: 90
 ---
 
-**Workspace Settings (Studio) › Secrets** keeps tokens and passwords for this workspace in your system's keychain, so they never land in a prompt, a file, a conversation or a log. You name a secret where it's needed, such as `{secrets:staging_token}` in a workflow's API call, and Blitz puts the value in only as it's used.
+**Workspace Settings › Secrets** keeps tokens and passwords for this workspace in your system's keychain, so they never land in a prompt, a file, a conversation or a log. You name a secret where it's needed, such as `{secrets:staging_token}` in a workflow's API call, and Blitz puts the value in only as it's used.
 
 ## Open it
 
-Open a workspace, click the **Workspace Settings** (sliders) icon in the menu bar, and choose **Secrets** (shown when **Show advanced** is on in global Settings).
+Open a workspace, click the **Workspace Settings** (sliders) icon in the top bar, and choose **Secrets** (shown when **Show advanced** is on in global Settings).
 
-![Studio › Secrets: add a secret by name and value](../../../../images/desktop/studio-secrets.png)
+![Workspace Settings › Secrets: add a secret by name and value](../../../../images/desktop/studio-secrets.png)
 
 ## Add a secret
 

@@ -9,7 +9,7 @@ Databases are the first of Blitz's [connectors](connectors.md). Spec: [databases
 
 ## Connect one
 
-In the desktop app, open **Studio › Resources › Connectors** for one this workspace has (saved in `.agents/connectors/databases`, so you can commit it for your team), or **Settings › Resources › Connectors** for one every workspace has (`~/.blitz/connectors/databases`), and press **+** by **Databases**. Any workspace can switch a global one off ([what each workspace can reach](connectors.md#choose-what-each-workspace-can-reach)).
+In the desktop app, open **Workspace Settings › Resources › Connectors** for one this workspace has (saved in `.agents/connectors/databases`, so you can commit it for your team), or **Settings › Resources › Connectors** for one every workspace has (`~/.blitz/connectors/databases`), and press **+** by **Databases**. Any workspace can switch a global one off ([what each workspace can reach](connectors.md#choose-what-each-workspace-can-reach)).
 
 1. Give it a **name** (`shop`) and say **what it holds** ("The shop's orders and customers"). The agents read that to know when to use it.
 2. Choose the **kind** and fill in its settings:
@@ -68,9 +68,10 @@ blitz data list                                      # the databases and their s
 blitz data query shop "SELECT id, total FROM orders ORDER BY total DESC" --max-rows 20
 blitz data query shop "SELECT * FROM orders WHERE customer = ?" --params '["Ada"]' --csv > ada.csv
 blitz data query shop --query top_customers --params '{"since": "2026-01-01"}' --json
+blitz data query shop "SELECT * FROM orders" --xlsx orders.xlsx
 ```
 
-It prints the table with each column's type, then how many rows (and whether `--max-rows`, 1,000 by default, cut them). `--json` prints the columns described and the rows, `--csv` a header row and the rows. `--params` is a JSON array in order for SQL, or an object by name for a saved query. A statement that writes is refused, and so is a connection that's off, not trusted or can't be read; the command exits 1 and says why.
+It prints the table with each column's type, then how many rows (and whether `--max-rows`, 1,000 by default, cut them). `--json` prints the columns described and the rows, `--csv` a header row and the rows, and `--xlsx <path>` exports the result to an Excel workbook. `--params` is a JSON array in order for SQL, or an object by name for a saved query. A statement that writes is refused, and so is a connection that's off, not trusted or can't be read; the command exits 1 and says why.
 
 ## Read-only, and what asks first
 
@@ -97,7 +98,7 @@ SELECT rowid, distance FROM notes_vec WHERE embedding MATCH ? AND k = 5 ORDER BY
 
 ## The files
 
-A connection is a [Toolbox YAML](https://googleapis.github.io/genai-toolbox/resources/) file. Studio writes it, and you can write or edit one yourself. Blitz picks up a change within a couple of seconds:
+A connection is a [Toolbox YAML](https://googleapis.github.io/genai-toolbox/resources/) file. Workspace Settings writes it, and you can write or edit one yourself. Blitz picks up a change within a couple of seconds:
 
 ```yaml
 # kind: postgres
@@ -126,6 +127,6 @@ parameters:
     description: How many
 ```
 
-`${NAME}` is the Blitz secret `NAME` (this workspace's, else the global one), never an environment variable. Its value goes in whole, whatever it holds: a password with `#`, `: `, quotes or a newline in it stays one value. In quotes it's always text; unquoted, a value such as `5432` reads as a number. A file that came with the workspace (one you didn't save in Studio) gets only this workspace's secrets, and its tools ask first, until you open it and press **Save and trust**. A file with more than Studio's form describes, such as several sources or other Toolbox tools, still works: Studio lists it as **Custom file** and lets you edit the text.
+`${NAME}` is the Blitz secret `NAME` (this workspace's, else the global one), never an environment variable. Its value goes in whole, whatever it holds: a password with `#`, `: `, quotes or a newline in it stays one value. In quotes it's always text; unquoted, a value such as `5432` reads as a number. A file that came with the workspace (one you didn't save in Workspace Settings) gets only this workspace's secrets, and its tools ask first, until you open it and press **Save and trust**. A file with more than Workspace Settings' form describes, such as several sources or other Toolbox tools, still works: Workspace Settings lists it as **Custom file** and lets you edit the text.
 
-All the files together are one MCP server, **databases**, which `/mcp` lists with its state. It connects the first time an agent needs it; if a database can't be reached, `/mcp` and Studio say why.
+All the files together are one MCP server, **databases**, which `/mcp` lists with its state. It connects the first time an agent needs it; if a database can't be reached, `/mcp` and Workspace Settings say why.

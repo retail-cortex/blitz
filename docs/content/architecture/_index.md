@@ -3,7 +3,16 @@ title: Architecture
 weight: 40
 ---
 
-Blitz is a monorepo of its programs (the CLI, the service, the tray, the Electron desktop app and the VS Code extension) over shared Go packages, in one Go module (`github.com/retail-cortex/blitz`) built with Bazel. Spec: [monorepo](../about/specs/spec_028_monorepo.md).
+Blitz is a monorepo of its applications (the CLI, the service daemon, the tray, the Electron desktop app, the VS Code extension, and the JetBrains plugin) over shared Go packages, in one Go module (`github.com/retail-cortex/blitz`) built hermetically with Bazel. Spec: [monorepo](../about/specs/spec_028_monorepo.md).
+
+## Explore the Architecture
+
+{{< cards >}}
+  {{< card link="engine.md" title="The Engine" icon="cube" subtitle="Workspaces, phased execution loops, tools, and subagents." >}}
+  {{< card link="service-api.md" title="Service API" icon="server" subtitle="Connect RPC protocol, streaming turns, and process boundaries." >}}
+  {{< card link="security.md" title="Security & Sandboxing" icon="shield-check" subtitle="Bubblewrap, gVisor, permission policies, and credential security." >}}
+  {{< card link="build.md" title="Hermetic Build" icon="cog" subtitle="Bazel 9.2 rules, reproducible binaries, and automated code generation." >}}
+{{< /cards >}}
 
 ## Layers
 
@@ -32,10 +41,12 @@ flowchart TB
 
 ## The dependency rules
 
-- Apps depend on `pkg/`, never on each other. (Tests may run the service through `pkg/service/servicetest`.)
+{{< callout type="warning" emoji="⚠️" >}}
+**Strict architectural isolation**:
+- Apps depend on `pkg/`, never on each other.
 - Front ends (the REPL, the desktop app), `pkg/api`, `pkg/client` and `pkg/socket` never reach the engine. Only the service and the CLI's `--local` mode link it.
-
-The rules are enforced twice: the engine's Bazel `visibility` lists only who may use it, and `bazel run //tools:check_deps` (in CI) queries the build graph and fails on any library that breaks them.
+- Desktop front ends must never depend on `pkg/engine` (enforced via Bazel visibility and `bazel run //tools:check_deps`).
+{{< /callout >}}
 
 ## One interface, two implementations
 
@@ -47,12 +58,3 @@ A front end holds an `api.Backend` and doesn't know which it has:
 | `*client.Remote` | In the service, over the socket | The CLI when the service runs |
 
 The desktop app is a third client: its page calls the service's Connect API directly, through the socket proxy of its host (`blitz-tray --serve`, `pkg/pagehost`), with a generated TypeScript client.
-
-This is why the CLI behaves the same attached or local, and why a session started in the terminal can continue in the desktop app.
-
-## Where to read next
-
-- [The engine](engine.md): a workspace, a turn, and the ADK.
-- [The service API](service-api.md): the protos, streaming turns, approvals across processes; and the [API reference](api/_index.md), generated from them.
-- [Sandboxing and trust](security.md): the layers between the model and your machine.
-- [The build](build.md): Bazel, generated code, static analysis, reproducible releases.

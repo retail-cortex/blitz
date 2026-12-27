@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.5.3
-weight: 1
+weight: 12
 ---
 
 Blitz 1.5.3 focuses on **eliminating the duplicate context tax during model switching and workflows** (`TIER-05`, `TIER-06`, `TIER-08`, `TIER-09`, `TIER-11`, `TIER-13`, `WF-04a`) and **ACP registry authentication with `blitz login`** (`ACP-02`, `CLI-08`).

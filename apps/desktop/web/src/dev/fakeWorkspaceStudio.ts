@@ -3,14 +3,15 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
+import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type ServiceImpl } from "@connectrpc/connect";
 import { parseMessages } from "../a2ui/model";
 import { ActionKind } from "../gen/blitz/v1/turn_pb";
-import { AgentScope, type WorkspaceService } from "../gen/blitz/v1/workspace_pb";
+import { AgentScope, SelfImproveEventSchema, SelfImproveRunSchema, type WorkspaceService } from "../gen/blitz/v1/workspace_pb";
 import { builtinLimits, checkAnswer, guardrailProblems, ruleProblems } from "./fakeChecks";
 import { fakeAgentsOff, fakeMCP } from "./fakeConfigData";
 import { backgroundRuns, fakeFlowFile, fakeFlows, fakeReceipts, fakeTasks, runStopped, summary, receiptsFor, watchFakeRun, watchFakeRuns, watchFakeTasks, type FakeFlow } from "./fakeFlows";
-import { fakeAlertsState, fakeError, fakeInvalid, fakeOrg, notFound, sleep, state } from "./fakeHelpers";
+import { fakeAlertsState, fakeError, fakeInvalid, fakeOrg, notFound, now, sleep, state } from "./fakeHelpers";
 import {
   agentFolder,
   en,
@@ -34,6 +35,8 @@ import {
   fakeProjectSkills,
   fakeRuleList,
   fakeRules,
+  fakeSelfImproveDiffs,
+  fakeSelfImproveRuns,
   fakeSkillFile,
   fakeSkillInfo,
   followFakeEval,
@@ -281,7 +284,7 @@ export function fakeWorkspaceStudioHandlers(): StudioMethods {
       };
     },
     startSelfImprove: async function* ({ workspace, target, mode, settings, allowPaths, background }) {
-      const run = {
+      const run = create(SelfImproveRunSchema, {
         runId: `si-${Date.now().toString(36)}`,
         workspace,
         target: target || "habits",
@@ -294,55 +297,99 @@ export function fakeWorkspaceStudioHandlers(): StudioMethods {
         judgeBestId: 0,
         nodes: [{ id: 0, parentId: -1, branch: "sift/node-0", summary: "Baseline", changedFiles: [], btScore: 0, accuracy: 0.75, rawAccuracies: [0.75], evalDone: true, failedGate: false, visits: 1, btRank: 1, accRank: 1 }],
         cost: { maxCostUsd: settings?.maxCostUsd || 5, totalUsd: 0.12, reservedUsd: 0, expandUsd: 0.05, judgeUsd: 0.03, evalUsd: 0.04, expandCalls: 1, judgeCalls: 1, evalCalls: 1, unpricedCalls: 0 },
+        createdAt: now(),
+        updatedAt: now(),
         active: true,
         background,
         progress: { phase: "expanding", activeNodes: 1, elapsedSeconds: 2, latestNodeSummary: "Baseline" },
-      };
+      });
+      fakeSelfImproveRuns.unshift(run);
       yield { run, done: false, event: run.progress };
       await sleep(300);
-      const finished = { ...run, status: "completed", active: false, progress: { phase: "completed", activeNodes: 0, elapsedSeconds: 5, latestNodeSummary: "Completed" } };
+      const finished = create(SelfImproveRunSchema, {
+        ...run,
+        status: "completed",
+        updatedAt: now(),
+        active: false,
+        progress: create(SelfImproveEventSchema, { phase: "completed", activeNodes: 0, elapsedSeconds: 5, latestNodeSummary: "Completed" }),
+      });
+      const idx = fakeSelfImproveRuns.findIndex((r) => r.runId === run.runId);
+      if (idx >= 0) fakeSelfImproveRuns[idx] = finished;
       yield { run: finished, done: true, event: finished.progress };
     },
     watchSelfImproveRun: async function* ({ workspace, runId }) {
+      const found = fakeSelfImproveRuns.find((r) => r.runId === runId);
       yield {
-        run: {
-          runId,
-          workspace,
-          target: "habits",
-          mode: "harness",
-          status: "completed",
-          stopReason: "",
-          allowPaths: [".agents/EXPERIENCE.md"],
-          bestNodeId: 0,
-          judgeBestId: 0,
-          nodes: [],
-          active: false,
-          background: true,
-        },
+        run: found
+          ? create(SelfImproveRunSchema, { ...found, workspace: workspace || found.workspace })
+          : create(SelfImproveRunSchema, {
+              runId,
+              workspace,
+              target: "habits",
+              mode: "harness",
+              status: "completed",
+              stopReason: "",
+              allowPaths: [".agents/EXPERIENCE.md"],
+              bestNodeId: 0,
+              judgeBestId: 0,
+              nodes: [],
+              active: false,
+              background: true,
+            }),
         done: true,
       };
     },
-    stopSelfImprove: ({ workspace, runId }) => ({
-      run: { runId, workspace, target: "habits", mode: "harness", status: "stopped", stopReason: "stopped", allowPaths: [], bestNodeId: 0, judgeBestId: 0, nodes: [], active: false, background: true },
+    stopSelfImprove: ({ workspace, runId }) => {
+      const found = fakeSelfImproveRuns.find((r) => r.runId === runId);
+      if (found) {
+        found.status = "stopped";
+        found.stopReason = "stopped";
+        found.active = false;
+        found.updatedAt = now();
+      }
+      return {
+        run: found
+          ? create(SelfImproveRunSchema, { ...found, workspace: workspace || found.workspace })
+          : create(SelfImproveRunSchema, { runId, workspace, target: "habits", mode: "harness", status: "stopped", stopReason: "stopped", allowPaths: [], bestNodeId: 0, judgeBestId: 0, nodes: [], active: false, background: true }),
+      };
+    },
+    deleteSelfImproveRun: ({ runId }) => {
+      const idx = fakeSelfImproveRuns.findIndex((r) => r.runId === runId);
+      if (idx < 0) return { stopped: false };
+      const wasActive = fakeSelfImproveRuns[idx].active;
+      fakeSelfImproveRuns.splice(idx, 1);
+      return { stopped: wasActive };
+    },
+    listSelfImproveRuns: ({ workspace }) => ({
+      runs: fakeSelfImproveRuns.map((r) => create(SelfImproveRunSchema, { ...r, workspace: workspace || r.workspace })),
     }),
-    deleteSelfImproveRun: () => ({ stopped: false }),
-    listSelfImproveRuns: () => ({ runs: [] }),
-    getSelfImproveDiff: ({ runId, nodeId }) => ({
-      runId,
-      nodeId,
-      branch: `sift/${runId}/node-${nodeId}`,
-      summary: "Refined candidate instructions",
-      changedFiles: [".agents/EXPERIENCE.md"],
-      diff: "diff --git a/.agents/EXPERIENCE.md b/.agents/EXPERIENCE.md\n--- a/.agents/EXPERIENCE.md\n+++ b/.agents/EXPERIENCE.md\n@@ -1 +1,2 @@\n # Experience\n+- Prefer concise diffs.\n",
-    }),
-    applySelfImproveNode: ({ runId, nodeId }) => ({
-      runId,
-      nodeId,
-      branch: `sift/${runId}/node-${nodeId}`,
-      summary: "Refined candidate instructions",
-      changedFiles: [".agents/EXPERIENCE.md"],
-      diff: "",
-    }),
+    getSelfImproveDiff: ({ runId, nodeId }) => {
+      const key = `${runId}:${nodeId}`;
+      const seeded = fakeSelfImproveDiffs[key];
+      if (seeded) return { runId, nodeId, ...seeded };
+      const run = fakeSelfImproveRuns.find((r) => r.runId === runId);
+      const node = run?.nodes.find((n) => n.id === nodeId);
+      return {
+        runId,
+        nodeId,
+        branch: node?.branch ?? `sift/${runId}/node-${nodeId}`,
+        summary: node?.summary ?? "Refined candidate instructions",
+        changedFiles: node?.changedFiles.length ? [...node.changedFiles] : [".agents/EXPERIENCE.md"],
+        diff: "diff --git a/.agents/EXPERIENCE.md b/.agents/EXPERIENCE.md\n--- a/.agents/EXPERIENCE.md\n+++ b/.agents/EXPERIENCE.md\n@@ -1,3 +1,5 @@\n # Experience\n+\n+- Group user-facing release notes by impact and verify every command against tests.\n - Prefer concise diffs.\n",
+      };
+    },
+    applySelfImproveNode: ({ runId, nodeId }) => {
+      const key = `${runId}:${nodeId}`;
+      const seeded = fakeSelfImproveDiffs[key];
+      return {
+        runId,
+        nodeId,
+        branch: seeded?.branch ?? `sift/${runId}/node-${nodeId}`,
+        summary: seeded?.summary ?? "Refined candidate instructions",
+        changedFiles: seeded?.changedFiles ?? [".agents/EXPERIENCE.md"],
+        diff: "",
+      };
+    },
     runEval: async function* ({ name, background }, ctx) {
       const sk = name.startsWith("skill:") ? fakeProjectSkills.find((k) => k.name === name.slice(6)) : undefined;
       const e = sk ? ({ name, description: "", agents: [], skills: [], near: "judge", allow: [], cases: (sk.scenarios ?? []).map((sc) => ({ id: sc.name, name: sc.description, prompt: sc.prompt, output: sc.outcome, type: "near", threshold: sc.threshold, scope: "fail" })) } as FakeEval) : fakeEvals.find((x) => x.name === name);

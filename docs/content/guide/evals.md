@@ -9,11 +9,11 @@ Spec: [evals](../about/specs/spec_042_evals.md).
 
 ## From an agent to its evals
 
-Evals belong with making an agent, so in Studio they're **Agents**' second tab, and each agent's row says how many evals cover it:
+Evals belong with making an agent, so in Workspace Settings they're **Agents**' second tab, and each agent's row says how many evals cover it:
 
 1. **Write the agent or skill** (or let another agent write it).
-2. **Draft its evals and scenarios.** Studio › Resources › Agents › Evals lists your agents and skills without evals or scenarios with **Draft evals**: a model reads the instructions and triggers and proposes cases. In a skill's **Scenarios** tab, **Draft scenarios** synthesizes positive and negative triggers and expected outcomes. Edit them, then save.
-3. **Run them.** A run goes on in the background: leave the eval or scenario list, or close Studio, and it carries on. Open the eval or skill again to follow it, or **Stop** it.
+2. **Draft its evals and scenarios.** Workspace Settings › Resources › Agents › Evals lists your agents and skills without evals or scenarios with **Draft evals**: a model reads the instructions and triggers and proposes cases. In a skill's **Scenarios** tab, **Draft scenarios** synthesizes positive and negative triggers and expected outcomes. Edit them, then save.
+3. **Run them.** A run goes on in the background: leave the eval or scenario list, or close Workspace Settings, and it carries on. Open the eval or skill again to follow it, or **Stop** it.
 4. **Refine.** When cases or scenarios fail, choose **Refine instructions** to have the model rewrite them with failed cases in hand, or launch **Self-Improve with SIFT** (`skill:<name>` or `agent:<name>`) directly.
 5. **Run again.** Later, saving an agent or skill offers to run its evals and scenarios again.
 
@@ -54,7 +54,7 @@ Each case runs in a throwaway session, unattended. It can read the workspace, bu
 
 ## Running one
 
-In the desktop app, **Studio › Resources › Agents › Evals** lists the evals with their last run; ▶ runs one. An eval's **Cases** tab edits its cases (each opens into its editor), **Settings** its agents, skills and scoring, and **Runs** shows the run as each case is scored, with what it has cost so far (each case's agent calls and the judge's scoring), then past runs and their cost: open a result to see the expected answer beside the agent's, and why.
+In the desktop app, **Workspace Settings › Resources › Agents › Evals** lists the evals with their last run; ▶ runs one. An eval's **Cases** tab edits its cases (each opens into its editor), **Settings** its agents, skills and scoring, and **Runs** shows the run as each case is scored, with what it has cost so far (each case's agent calls and the judge's scoring), then past runs and their cost: open a result to see the expected answer beside the agent's, and why.
 
 From the shell, for CI:
 

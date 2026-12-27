@@ -19,7 +19,7 @@ Spec: [agents](../about/specs/spec_014_agents.md).
 An agent runs on the session's model unless something more specific says otherwise, in this order: a **pin** for that agent, the agent's own `default_model`, then the configured model.
 
 - `/pin_model sentinel anthropic/claude-haiku-4-5` pins `sentinel` to a cheaper model in this workspace; `/pin_model` alone lists the pins, and `/unpin sentinel` removes one.
-- In the desktop app, pins are in the workspace's **Workspace settings** (**Studio › Settings**).
+- In the desktop app, pins are in the workspace's **Workspace Settings** (**Workspace Settings › Settings**).
 - `/model` changes every agent that isn't pinned.
 
 ### How much it does on its own
@@ -33,7 +33,7 @@ The **agency level** says how much the agent does before checking in with you:
 | `high` (default) | Completes the task, asking only when blocked or before something irreversible |
 | `extreme` | Completes it with maximal persistence, waiting out background work rather than stopping |
 
-Set it with `--agency`, `BLITZ_AGENCY`, `/set agency=medium`, `blitz.agency_level`, or the desktop app's **Workspace settings** (**Studio › Settings**). Agency is separate from approvals: what may run without asking is the [permission mode and rules](safety.md). `/effort` (or `--effort`) sets how hard the model thinks.
+Set it with `--agency`, `BLITZ_AGENCY`, `/set agency=medium`, `blitz.agency_level`, or the desktop app's **Workspace Settings** (**Workspace Settings › Settings**). Agency is separate from approvals: what may run without asking is the [permission mode and rules](safety.md). `/effort` (or `--effort`) sets how hard the model thinks.
 
 ### Personality
 
@@ -51,7 +51,7 @@ A **personality** changes how the agent you talk to sounds: warm, direct, a pati
 
 - **Choose your default** in **Settings › Personality**, where **Try it** shows a sample answer before you pick. In the settings file it's `[ui] personality`.
 - **Choose one for a workspace** in its **Workspace settings**, from the status bar's agent menu, or with `/personality <name>` (in the app and the CLI). `/personality` lists them.
-- **Write your own**: **New personality** or **Duplicate** in Settings › Personality, or a Markdown file in `~/.blitz/personalities/<name>.md` (an optional `description` and `voice` in its frontmatter, then how it should sound, at most 2,000 characters). A project's settings can pick a personality by name but can't bring its own text.
+- **Write your own**: **New personality** or **Duplicate** in Settings › AI Personalization › Personality, or a Markdown file in `~/.blitz/personalities/<name>.md` (optional `description`, `voice`, `locale`, `speed`, and `pitch` frontmatter fields, then how it should sound).
 - **With [voice](voice.md)**, the voice speaks with the same personality, in its voice when it has one.
 - **About you**, at the top of Settings › Personality: your name, gender and pronouns, for how Blitz addresses you and refers to you, in writing and out loud (`[profile]` in the settings file). Left empty, Blitz uses gender-neutral words; it never guesses from your name or your voice.
 
@@ -59,7 +59,7 @@ A **personality** changes how the agent you talk to sounds: warm, direct, a pati
 
 | Agent | Tier | For |
 |---|---|---|
-| `conductor` | `lightweight` | Default workspace agent & orchestrator: owns the session, runs sequential workflow skills in-context (`planning`, `project-setup`, `spec-writer`, `agent-creator`, `harness-maintain`, `blitz-config`, `git-workflow`, `mermaid`), makes small edits itself, and delegates specialized work across orthogonal sub-agents |
+| `conductor` | `lightweight` | Default workspace agent & orchestrator: owns the session, runs sequential workflow skills in-context (`planning`, `project-setup`, `spec-writer`, `agent-creator`, `harness-maintain`, `blitz-config`, `git-workflow`), makes small edits itself, and delegates specialized work across orthogonal sub-agents |
 | `architect` | `mid` | Production code changes: reads, designs testable seams, changes, runs and verifies workspace code, loading stack skills (`go`, `python`, `typescript`, `react`, `r`, `sql`, `playwright`, `testing-tdd`, `code-review`) |
 | `sentinel` | `mid` | Fresh-context independent verification: test-driven development, regression/edge-case suites, live browser + `@playwright/test` E2E verification, and empirical code/security reviews (`testing-tdd`, `code-review`, `playwright`, stack `audit` scripts) |
 | `fabricator` | `mid` | Dynamic runtime tool forging: builds, verifies and runs persistent executable utilities via `universal_constructor` (`~/.blitz/uc_tools`) without modifying application packages |
@@ -76,7 +76,7 @@ An agent is a Markdown file: front matter, then the system prompt.
 | Where | Who gets it |
 |---|---|
 | `~/.blitz/agents/*.md` | You, in every workspace (desktop: **Settings › Resources › Agents**) |
-| `.agents/agents/*.md` in the project | Everyone who works in it (desktop: **Studio › Resources › Agents**) |
+| `.agents/agents/*.md` in the project | Everyone who works in it (desktop: **Workspace Settings › Resources › Agents**) |
 | A plugin's `agents/` folder | Whoever enables the plugin |
 
 In the desktop app both are with the advanced settings (**Show advanced** (in the Settings title bar)): **New agent**, fill in the name, description and instructions, and open **Advanced** for the rest. `/setup` and `/agents update` also write project agents for you, and the `agent-creator` skill writes one from a description.
@@ -112,6 +112,7 @@ and report problems with file and line. {agency_instructions}
 | `background` | `true`: run in the background when invoked, unless the call says otherwise |
 | `isolation` | `worktree`: run in its own git worktree (needs `background: true`) |
 | `temperature`, `top_p`, `max_tokens`, `effort`, `thinking_budget` | Model settings for this agent only, over the model's and the session's |
+| `lock`, `groups` | Lock an agent against override (`lock: true`) and organize agents into named groups (`groups: [...]`) |
 
 A key that isn't in this table (a misspelling such as `permissionMode`, or a command's `model`) stops the agent loading, and the desktop app shows why: a typo would otherwise leave it with settings you didn't mean.
 
@@ -158,5 +159,9 @@ These are the names to list in an agent's `tools`. Some exist only when their fe
 | `list_agents`, `invoke_agent`, `list_tasks`, `task_output`, `stop_task` | Delegation and background tasks |
 | `list_mcp_resources`, `read_mcp_resource` | An MCP server's resources |
 | `universal_constructor` | Builds tools, saved in `~/.blitz/uc_tools` and reloaded on start |
+| `blitz` | Runs Blitz's own configuration, connector, spec, and Workspace Settings commands (`blitz do` equivalent) |
+| `open_file`, `open_page` | Opens a workspace file in the editor or a URL in the browser / web preview |
+| `run_plugin_command` | Executes an authorized plugin CLI command inside the plugin sandbox |
+| Jobs & harness tools | Scheduled jobs, evals, specs, and self-improvement tools exposed where enabled |
 
 The main agent always has `todo` (its task list) and `exit_plan_mode`, whatever its list says. **MCP tools** aren't listed here: a server's `agents` setting says which agents get its tools ([MCP servers](mcp.md)). `/tools` lists the active agent's tools and which are allowed in plan mode.

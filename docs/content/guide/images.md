@@ -60,6 +60,7 @@ In the desktop app, **Export › Export as PDF** in a Markdown file's bar prints
 - Links stay links, including links to a heading in the same file; pictures the file shows in the workspace are embedded, SVG and HTML `<img>` tags included.
 - Maths (`$…$` and `$$…$$`) becomes Word equations you can edit.
 - From the desktop app, Mermaid diagrams are drawn into the document; the agent's `export_docx` and `/export` keep a diagram as its code. Other raw HTML is left out.
+- For spreadsheets, slide decks, and interactive HTML presentations, see `export_xlsx`, `export_pptx`, and `export_html_slides` in [Presentations and documents](presentations-and-documents.md).
 
 ## Audio
 
@@ -98,7 +99,7 @@ In the desktop app it's **Image model** in a workspace's settings, under **Agent
 
 - The picture goes into the workspace (`images/poster.png`) and shows in the conversation, with **Save**. The agent sees it too, so you can ask for changes.
 - To change a picture or match its style, mention it: "make @logo.png blue". PNG, JPEG or WebP pictures go with the request, as many as the model takes (14 with Gemini's larger models, 16 with OpenAI's; Imagen takes none).
-- The agent can ask for any shape and size the model makes (panoramic 4:1 and 8:1 too, 0.5K to 4K; larger costs more), and with Imagen or OpenAI's models for up to four pictures at once, written beside each other (`poster.png`, `poster-2.png`). Imagen works here too (`model = "gemini/imagen-4.0-generate-preview"`).
+- The agent can ask for any shape and size the model makes (panoramic 4:1 and 8:1 too, 0.5K to 8K depending on the model; larger costs more), and with Imagen or OpenAI's models for up to four pictures at once, written beside each other (`poster.png`, `poster-2.png`). Imagen works here too (`model = "gemini/imagen-4.0-generate-preview"`).
 - What it draws is kept as a Pictures session as well: **Open in Pictures** beside the picture in the conversation opens it in the panel, where you can refine it.
 - It asks first (it sends the prompt, and any pictures, to Google or your organization's service), and its cost goes in the session's `/cost`: about $0.07 a 1K picture with 3.1 Flash Image, $0.13 with 3 Pro Image. With `sandbox.allow_network = false` it's refused.
 

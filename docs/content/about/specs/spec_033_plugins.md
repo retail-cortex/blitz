@@ -58,7 +58,7 @@ A plugin bundles what extends Blitz (skills, commands, agents, hooks, MCP server
   reason = "Index documentation and API endpoints"
   ```
   Commands in `cli.toml`, hooks in `hooks.toml`, and MCP servers in `mcp.toml` declare granular permissions via `index = ["read", "write"]` (or `["read"]`). Declaring `index` permissions without the corresponding `[index]` capability in `plugin.toml`, or specifying unknown capability keys, fails validation (`PLG-43`).
-- **PLG-58** *PluginIndexBroker & offline Unix socket sandboxing.* During plugin execution, the engine instantiates `PluginIndexBroker` (`pkg/engine/pluginindex.Broker`), issuing revocable 32-byte constant-time bearer tokens bound strictly to `urn:blitz:plugins:<plugin>`. Tokens are registered with `pkg/redact.Remember` to prevent leakage into logs.
+- **PLG-58** *PluginIndexBroker & offline Unix socket sandboxing.* During plugin execution, the engine instantiates `PluginIndexBroker` (`Broker` in `pkg/engine/pluginindex`), issuing revocable 32-byte constant-time bearer tokens bound strictly to `urn:blitz:plugins:<plugin>`. Tokens are registered with `Remember` in `pkg/redact` to prevent leakage into logs.
   - Injects environment variables: `BLITZ_INDEX_URL` (loopback HTTP), `BLITZ_INDEX_SOCKET` (isolated per-lease Unix domain socket), `BLITZ_INDEX_BROKER_TOKEN` (bearer auth), and `BLITZ_INDEX_NAMESPACE` (`urn:blitz:plugins:<name>`).
   - For offline sandboxed executions (`network = false`), sandbox runners (`ossandbox`, `bwrap`, `scriptbox`) bind-mount only the per-lease socket (`BLITZ_INDEX_SOCKET`) without exposing `~/.blitz/run` or network access.
   - Enforces payload limits (`MaxBrokerRequestBytes = 4 MiB`) and token bucket rate limits (`DefaultBrokerRateLimit = 60 rps`, `burst = 120`).

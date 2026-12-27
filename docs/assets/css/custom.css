@@ -1,0 +1,172 @@
+/*
+ * Copyright (c) 2026 Ryan McGuinness
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
+ */
+
+/*
+ * Custom styling to align the Hextra documentation site with Blitz desktop's
+ * Material 3 and One Dark/Light palette aesthetics:
+ * - Google Sans / system font hierarchy
+ * - M3 primary blue (#0b57d0 in light, #a8c7fa in dark)
+ * - M3 neutral surfaces and containers
+ * - Polished code blocks, cards, steps, tabs, and callouts
+ */
+
+:root {
+  /* Blitz Light Theme Palette (derived from Material 3 / Google blue #0b57d0) */
+  --primary-hue: 217deg;
+  --primary-saturation: 89%;
+  --primary-lightness: 43%;
+
+  --blitz-font: "Google Sans Text", "Google Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --blitz-font-display: "Google Sans", "Google Sans Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --blitz-font-mono: "Google Sans Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --blitz-bg: #ffffff;
+  --blitz-surface: #f8fafd;
+  --blitz-surface-container: #f0f4f9;
+  --blitz-surface-high: #e9eef6;
+  --blitz-border: #dde3ea;
+  --blitz-text: #1f1f1f;
+  --blitz-text-muted: #444746;
+  --blitz-accent-gradient: linear-gradient(135deg, #1a73e8, #00838f);
+}
+
+html.dark {
+  /* Blitz Dark Theme Palette (derived from Material 3 dark #131314 / #a8c7fa) */
+  --primary-hue: 217deg;
+  --primary-saturation: 90%;
+  --primary-lightness: 82%;
+
+  --blitz-bg: #131314;
+  --blitz-surface: #1b1b1b;
+  --blitz-surface-container: #1e1f20;
+  --blitz-surface-high: #282a2c;
+  --blitz-border: #333537;
+  --blitz-text: #e3e3e3;
+  --blitz-text-muted: #c4c7c5;
+  --blitz-accent-gradient: linear-gradient(135deg, #a8c7fa, #6dd58c);
+}
+
+/* Base typography */
+body {
+  font-family: var(--blitz-font);
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: 0.1px;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--blitz-font-display);
+  letter-spacing: -0.01em;
+}
+
+code, kbd, samp, pre {
+  font-family: var(--blitz-font-mono) !important;
+}
+
+/* Background & container colors matching desktop app */
+body {
+  background-color: var(--blitz-bg);
+  color: var(--blitz-text);
+}
+
+html.dark body {
+  background-color: var(--blitz-bg);
+  color: var(--blitz-text);
+}
+
+/* Navbar polish */
+.hextra-nav-container-blur {
+  background-color: color-mix(in srgb, var(--blitz-bg) 85%, transparent) !important;
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--blitz-border);
+}
+
+/* Sidebar polish */
+.hextra-sidebar-container {
+  font-family: var(--blitz-font);
+}
+
+.hextra-sidebar-active-item {
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+/* Screenshots light/dark mode display */
+.shot-dark {
+  display: none;
+}
+html.dark .shot-light {
+  display: none;
+}
+html.dark .shot-dark {
+  display: inline;
+}
+
+.content img.shot-light,
+.content img.shot-dark {
+  border-radius: 8px;
+  border: 1px solid var(--blitz-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+html.dark .content img.shot-dark {
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+}
+
+/* Cards shortcode refinement (desktop app card look) */
+.hextra-card {
+  border: 1px solid var(--blitz-border) !important;
+  border-radius: 10px !important;
+  background-color: var(--blitz-surface) !important;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.hextra-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, hsl(var(--primary-hue) var(--primary-saturation) var(--primary-lightness)) 50%, var(--blitz-border)) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
+}
+
+html.dark .hextra-card {
+  background-color: var(--blitz-surface-container) !important;
+}
+
+html.dark .hextra-card:hover {
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+}
+
+/* Steps shortcode refinement */
+.hextra-steps h3 {
+  font-family: var(--blitz-font-display);
+}
+
+/* Tabs shortcode refinement */
+.hextra-tabs-panel {
+  border-radius: 8px;
+  border: 1px solid var(--blitz-border);
+  padding: 1rem;
+  background-color: var(--blitz-surface);
+}
+
+html.dark .hextra-tabs-panel {
+  background-color: var(--blitz-surface-container);
+}
+
+/* Callout refinement */
+.content blockquote,
+.hextra-callout {
+  border-radius: 8px;
+}
+
+/* Mermaid diagrams */
+.mermaid {
+  margin: 1.5rem 0;
+  text-align: center;
+}
+
+/* Search dialog refinement */
+.hextra-search-dialog {
+  border-radius: 12px;
+  border: 1px solid var(--blitz-border);
+}

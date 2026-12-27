@@ -4,16 +4,22 @@
 # Hugo's settings for the documentation site (docs/BUILD.bazel builds it).
 baseURL: https://retail-cortex.github.io/blitz/
 title: Blitz
-theme: hugo-geekdoc
-locale: en
+theme: hextra
+locale: en-us
+defaultContentLanguage: en
 enableGitInfo: false
 enableRobotsTXT: true
 pluralizeListTitles: false
 
+module:
+  hugoVersion:
+    extended: true
+    min: "0.146.0"
+
 markup:
   goldmark:
     renderer:
-      # Geekdoc's shortcodes emit HTML.
+      # Shortcodes and image hooks emit HTML.
       unsafe: true
   highlight:
     noClasses: false
@@ -21,16 +27,81 @@ markup:
     startLevel: 2
     endLevel: 3
 
+menu:
+  main:
+    - name: Getting started
+      pageRef: /getting-started
+      weight: 1
+    - name: Guide
+      pageRef: /guide
+      weight: 2
+    - name: Products
+      pageRef: /products
+      weight: 3
+    - name: Architecture
+      pageRef: /architecture
+      weight: 4
+    - name: Releases
+      pageRef: /releases
+      weight: 5
+    - name: Search
+      weight: 6
+      params:
+        type: search
+    - name: GitHub
+      weight: 7
+      url: "https://github.com/retail-cortex/blitz"
+      params:
+        icon: github
+
 params:
-  geekdocRepo: https://github.com/retail-cortex/blitz
-  geekdocEditPath: edit/main/docs
-  geekdocSearch: true
-  geekdocBreadcrumb: true
-  geekdocToC: 3
-  geekdocNextPrev: true
-  geekdocDarkModeToggle: true
-  geekdocCollapseSection: false
-  geekdocFileTreeSortBy: weight
-  geekdocContentLicense:
-    name: MIT + NO CLAUDE License (MITNC-1.0)
-    link: https://github.com/retail-cortex/blitz/blob/main/LICENSE
+  description: The zero-gimmick, high-performance Go coding agent.
+  externalLinkDecoration: true
+
+  navbar:
+    displayTitle: true
+    displayLogo: true
+    logo:
+      path: brand.svg
+      dark: brand.svg
+      width: 24
+      height: 24
+    width: wide
+
+  theme:
+    # light | dark | system
+    default: system
+    displayToggle: true
+
+  footer:
+    enable: true
+    displayCopyright: true
+    displayPoweredBy: false
+    width: wide
+
+  search:
+    enable: true
+    type: flexsearch
+    flexsearch:
+      index: content
+      tokenize: forward
+
+  editURL:
+    enable: true
+    base: "https://github.com/retail-cortex/blitz/edit/main/docs/content"
+
+  toc:
+    displayTags: false
+
+  highlight:
+    copy:
+      enable: true
+      display: hover
+
+  page:
+    # full (100%), wide (90rem), normal (80rem)
+    width: wide
+    displayPagination: true
+
+  imageZoom:
+    enable: true

@@ -13,9 +13,9 @@ Ask the agent to change Blitz itself, in words: "create a SQLite database of my 
 | `settings` | `show`, `set` (the model, image or speech model, effort, the permission mode, only ever stricter, and this workspace's look, search and models), `reference` (what every setting does, and which the agent may set) |
 | `doctor` | what works here and what doesn't: the model, the providers, Ollama, the mode, the sandbox, MCP servers, connections, language servers |
 | `org` | `policy` (what your organization allows and locks), `status` |
-| `open` | `file` (in the editor), `studio`, `settings`, `view` (changes, processes, Pictures); a web page is the agent's `open_page` |
+| `open` | `file` (in the editor), `studio` (Workspace Settings), `settings`, `view` (changes, processes, Pictures), `url` (opens a URL in the browser or web preview) |
 | `picture` | opens Pictures with the prompt, where you see the cost and make it |
-| `eval`, `spec`, `job` | run an agent's evals (asked first: they cost), check, verify and plan a spec, list and create jobs |
+| `eval`, `spec`, `job`, `si` | run an agent's evals (asked first: they cost), check, verify and plan a spec, list and create jobs, or inspect self-improvement (`si status`, `si recommend`) |
 | `memory`, `chat`, `process`, `approval`, `secret` | what Blitz remembers, new and past chats, background processes, saved approvals, secrets' names (`secret remove` takes one out) |
 | `workflow`, `agent`, `skill`, `rule`, `guardrail`, `command` | list them, add or change this workspace's (a change shows what it changes), and remove an agent, workflow, skill, rule or guardrail |
 | `mcp`, `hook`, `plugin` | list them; add an MCP server with its environment or headers (a secret you type yourself), change, test or remove one, or turn one on or off |
@@ -31,7 +31,7 @@ Ask the agent to change Blitz itself, in words: "create a SQLite database of my 
 - **What runs code is always asked:** adding an MCP server or turning one on shows exactly what it runs, even in auto mode or where a rule would allow it.
 - **The permission mode only goes stricter** through the agent. Loosening it is yours: the status bar's mode, or `/mode`.
 - **Your organization's policy applies.** Where it doesn't allow your own connections or MCP servers, the command says so.
-- **A connection approved in the card is trusted**, as **Save and trust** in Studio would, and turned on in this workspace.
+- **A connection approved in the card is trusted**, as **Save and trust** in Workspace Settings would, and turned on in this workspace.
 
 Plan mode runs only the commands that read or open something. A job runs a command only when its permissions name it: `blitz:connector list`, or `blitz:connector *` for the group.
 

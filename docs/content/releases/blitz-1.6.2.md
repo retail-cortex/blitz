@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.6.2
-weight: 1
+weight: 8
 ---
 
 Blitz 1.6.2 introduces **budget-constrained SIFT recursive self-improvement (`/si`)** (`SIFT-01`–`SIFT-16`), combining pairwise full-file LLM judging with regularized Bradley–Terry ranking, a disaggregated worktree search loop, workspace habit and prompt-template optimization, and shared `code-review` skill and `/tiers verify` feedback integration.

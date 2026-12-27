@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.6.1
-weight: 1
+weight: 9
 ---
 
 Blitz 1.6.1 upgrades tabular data across the engine, Desktop IDE, and CLI with **multi-format spreadsheet viewing, formulas, and inline editing**, **typed Excel (`.xlsx`) export**, **lazy-loaded Vega-Lite data visualization**, and **inline expandable review comment threads**.

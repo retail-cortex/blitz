@@ -121,7 +121,7 @@ Blitz never mutates `thinking_budget` mid-conversation, preserving prompt caches
 
 ## Potential Savings Analysis
 
-All estimates below use Blitz's built-in list prices (`pkg/config/features.go`):
+All estimates below use Blitz's built-in list prices (`pkg/config/features_pricing.go`):
 
 - **Anthropic**: Haiku 4.5 (`$1.00` in / `$5.00` out / `$0.10` cached), Sonnet 5 (`$2.00` in / `$10.00` out / `$0.20` cached), Opus 5 (`$5.00` in / `$25.00` out / `$0.50` cached)
 - **Gemini**: 3.8 Flash (`$0.75` in / `$3.75` out / `$0.075` cached), 4 Hydrogen (`$1.50` in / `$7.50` out / `$0.075` cached), 4 Neon (`$3.00` in / `$15.00` out / `$0.15` cached)
@@ -208,5 +208,6 @@ Model tiering is instrumented end-to-end so you can verify whether tier choices 
   - `blitz.task.cost_usd` (histogram, USD) and `blitz.task.calls` (histogram, calls) tagged by `agent`, `tier`, `escalated`, and `outcome` (`ok`, `error`, `limit`, `canceled`)
   - `blitz.tier.calls` (counter, by `tier`, `agent`, `model`)
   - `blitz.tier.escalations` (counter, by `from_tier`, `to_tier`, `reason`)
+  - `blitz.tier.switch_cache_tax` (counter/histogram, tracking prompt-cache invalidation cost when switching tiers)
   - `blitz.cache.hit_ratio` and `blitz.model.ttft` to verify prompt caches stay warm across turns
 - **Audit log & `/reflect`**: Each finished turn and sub-agent writes a numeric `task_outcome` audit record (never prompt content). `harness_evidence` aggregates recent runs by `(agent, tier)` into a **Task Economics** summary (task count, average USD/task, average calls/task, escalation rate, failure rate), allowing `/reflect` to flag agents whose lower tier is burning retries and recommend adjusting `[tiers]` thresholds or agent `tier` assignments.

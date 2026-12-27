@@ -10,7 +10,7 @@ This tutorial builds a small program from an empty folder: **linkr**, a URL shor
 2. [Run the wizard](#2-run-the-wizard)
 3. [Create your skills](#3-create-your-skills)
 4. [Create your agents](#4-create-your-agents)
-5. [Create your specs](#5-create-your-specs)
+5. [Refine your specs](#5-refine-your-specs)
 6. [Build your software](#6-build-your-software)
 
 The first four steps give the agent what it needs to work the way you want. The last two are the work itself: every feature is written down before it's built, and the agent builds it from what's written.
@@ -21,13 +21,13 @@ You need Blitz installed ([Getting started](../getting-started/_index.md)); step
 
 Blitz needs a model before anything else, so set up the provider you have access to first.
 
-**In the desktop app**, open **Settings** (the gear at the top right, or ⌘,) › **Providers & keys**:
+**In the desktop app**, open **Settings** (the gear at the top right, or ⌘,) › **AI Providers** › **Providers & keys**:
 
 1. Choose the **Provider**. Gemini is the default; Anthropic, OpenAI, Ollama and your company's gateway (**API**) are there too.
 2. Paste its API key (it goes into your keychain), or sign in with an account under **Sign in with**.
 3. Press **Save**. If the model isn't available, the form says why.
 
-![Settings › Providers & keys, with the Gemini key in the keychain](../../images/desktop/settings-providers.png)
+![Settings › AI Providers › Providers & keys, with the Gemini key in the keychain](../../images/desktop/settings-providers.png)
 
 **In the terminal**:
 
@@ -36,7 +36,7 @@ blitz config set-key gemini   # or anthropic, openai: reads the key, stores it i
 blitz doctor                  # checks the provider, the key and the model
 ```
 
-Amazon Bedrock, Azure, Claude on Vertex AI, Ollama and company gateways are in [Providers](../guide/providers.md), with every way to sign in.
+Amazon Bedrock, Azure, Claude on Vertex AI, Ollama, Enterprise, Antigravity, Claude ACP and company gateways are in [Providers](../guide/providers.md), with every way to sign in.
 
 ## 1. Choose a directory
 
@@ -108,9 +108,9 @@ Skills can carry Python or TypeScript scripts, run in a sandbox that reads the w
 
 ## 4. Create your agents
 
-An agent is a role: its own instructions, the tools it may use, its model, and how freely it acts. Blitz comes with general agents (`blitz`, `coder`, `qa`, and others, see [Agents and tools](../guide/agents.md)); your own add the roles this project needs. The wizard offers up to four, such as a reviewer, a test writer or a specialist for the riskiest part of the code.
+An agent is a role: its own instructions, the tools it may use, its model, and how freely it acts. Blitz comes with seven built-in agents (`conductor`, `architect`, `sentinel`, `fabricator`, `seeker`, `scribe`, and `arbiter`; see [Agents and tools](../guide/agents.md)); your own add the roles this project needs. The wizard offers up to four, such as a reviewer, a test writer or a specialist for the riskiest part of the code.
 
-- **Desktop:** turn on **Show advanced** (in the Settings title bar), then **Agents › Add agent**. Fill in a name, a description, and the system instructions; under **Advanced**, the model, agency, permission mode and tools.
+- **Desktop:** turn on **Show advanced** (in the Settings title bar), then open **Workspace Settings › Resources › Agents** and add an agent (or **Settings › Resources › Agents** for a global agent across every workspace). Fill in a name, a description, and the system instructions; under **Advanced**, the model, agency, permission mode and tools.
 - **By hand:** a Markdown file in `.agents/agents/`, the frontmatter for its settings and the body for its instructions.
 
 A reviewer that reads and reports but never edits:
@@ -198,7 +198,7 @@ Then the next requirements, and the next spec. When a change of plan comes up mi
 Two habits keep this working as the project grows:
 
 - **Short sessions.** A new chat per feature (**+** in the chat, or `/new`) keeps the context on the task. The spec carries what matters from one session to the next, so nothing is lost.
-- **Jobs for the chores.** A job is a workflow the service runs on a schedule, unattended and with only the permissions you give it: a nightly dependency check, a weekly report. With advanced settings on, **Jobs › Add job**; see [the service](../products/service.md).
+- **Jobs for the chores.** A job is a workflow the service runs on a schedule, unattended and with only the permissions you give it: a nightly dependency check, a weekly report. With advanced settings on, **Workspace Settings › Jobs**; see [the service](../products/service.md).
 
 ## How this repository does it
 

@@ -15,7 +15,7 @@ weight: 28
 
 ## 1. Purpose
 
-Blitz is independent apps (the CLI, the service, the desktop app; since, also the tray and the VS Code extension) over shared packages, built, tested and packaged by Bazel. The owner's decisions (2026-09-27): apps under `apps/`, shared packages under `pkg/` with the engine under `pkg/engine/`, the service its own binary (`blitzd`), Bazel builds everything including the desktop page, protos are always generated (never committed), Bazel manages the tools, and Make goes. They reverse the earlier "No Bazel" decision (2026-09-26): the engine had bled into the front ends, and one build over Go, TypeScript, protos and packages keeps it apart.
+Blitz is independent apps (the CLI, the service, the desktop app, the tray, the VS Code extension, and the JetBrains plugin) over shared packages, built, tested and packaged by Bazel. The owner's decisions (2026-09-27): apps under `apps/`, shared packages under `pkg/` with the engine under `pkg/engine/`, the service its own binary (`blitzd`), Bazel builds everything including the desktop page, protos are always generated (never committed), Bazel manages the tools, and Make goes. They reverse the earlier "No Bazel" decision (2026-09-26): the engine had bled into the front ends, and one build over Go, TypeScript, protos and packages keeps it apart.
 
 ## 2. Layout and dependency rules
 
@@ -26,6 +26,8 @@ Blitz is independent apps (the CLI, the service, the desktop app; since, also th
 | `apps/desktop/web` | The desktop page (until v0.6.5 inside the Wails app, `apps/desktop`) |
 | `apps/electron` | The desktop app (Electron, since v0.7.0: [spec_038_electron](spec_038_electron.md)); `apps/electron/packaging` its packages |
 | `apps/tray` | `blitz-tray`, the service in the system tray, and the Electron app's host (`--serve`) |
+| `apps/vscode` | The VS Code extension (`spec_034_vscode`) |
+| `apps/jetbrains` | The JetBrains plugin (IntelliJ 2024.3+ JCEF tool window, native diff viewer, Connect RPC / ACP) |
 | `pkg/api` | The contract between front ends and the engine: `Backend` and what crosses it |
 | `pkg/client`, `pkg/socket` | `Backend` over the service's API; where the service listens |
 | `pkg/engine`, `pkg/engine/…` | The engine (`engine.Open` → `Workspace`, implementing `api.Backend`) |
@@ -42,7 +44,7 @@ Blitz is independent apps (the CLI, the service, the desktop app; since, also th
 
 ## 3. Build
 
-- **MR-10** Bazel 9.2 (`.bazelversion`; Bazelisk picks it), bzlmod only: rules_go and Gazelle (Go from `go.mod`, dependencies through `go_deps`), protobuf, rules_buf, aspect_rules_js with rules_nodejs (Node 22, npm packages from the page's pnpm lockfile), bazel_lib, rules_pkg, rules_shell, apple_support, platforms. `MODULE.bazel.lock` is committed.
+- **MR-10** Bazel 9.2.0 (`.bazelversion`; Bazelisk picks it), bzlmod only: rules_go and Gazelle (Go from `go.mod`, dependencies through `go_deps`), protobuf, rules_buf, aspect_rules_js with rules_nodejs (Node 22, npm packages from the page's pnpm lockfile), bazel_lib, rules_pkg, rules_shell, apple_support, platforms. `MODULE.bazel.lock` is committed.
 - **MR-11** `bazel run //:gazelle` writes the Go rules. Directives in `BUILD.bazel`: the prefix; protos have hand-written rules; `apps/desktop/web`, `apps/vscode` and `.bazelbsp` aren't Go. `bazel run //tools:tidy` is the dependency upkeep: `go mod tidy -e` with Bazel's Go (`-e`: the generated proto package has no files outside the build), `bazel mod tidy`, Gazelle. Plain `go`, `pnpm` or `buf` on the host are a last resort; `bazel run @rules_go//go -- …` is the go command, and `bazel run -- @pnpm//:pnpm --dir "$PWD/apps/desktop/web" add --save-exact <package>` changes the page's packages (rules_js's pnpm, the version in `package.json`). The npm workspace is the repository's root (`pnpm-workspace.yaml`: the page and `apps/vscode`, one `pnpm-lock.yaml`); after editing a `package.json` by hand, `bazel run -- @pnpm//:pnpm --dir "$PWD" install --lockfile-only`.
 - **MR-12** Protos: `//proto/blitz/v1:blitzv1_go_proto` generates one Go package, `github.com/retail-cortex/blitz/proto/blitz/v1` (`blitzv1`), with the messages and Connect's clients and handlers (`protoc-gen-connect-go` with `package_suffix=`, `//build:connect_go`). `//apps/desktop/web:api_ts` generates the page's TypeScript with `protoc-gen-es` from the same `proto_library` (`build/es_proto.bzl`, protoc from protobuf's toolchain, from the sources so comments survive). Nothing generated is committed; plain `go build` doesn't work. Editors use `tools/gopackagesdriver.sh` (gopls) and tsconfig's `rootDirs` (after `bazel build //apps/desktop/web:api_ts`).
 - **MR-13** The page: `//apps/desktop/web:page` runs Vite (outside Bazel's sandbox: Vite resolves `index.html` to its real path, which the sandbox links outside itself); `:test` runs vitest and `:typecheck` runs `tsc`; `:dev` serves it for development. The pnpm workspace file declares that no dependency runs install scripts. The Electron app carries the page built for the host platform, and the Windows tray embeds it (`platform_transition_filegroup`), whatever platform the binary is for.

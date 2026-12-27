@@ -11,6 +11,7 @@ A provider is where Blitz's models come from, and setting one up is the first th
 |---|---|---|---|
 | Google Gemini (the default) | `gemini` | API key, Google Cloud (ADC) or a Google account | Gemini, on the Gemini API or Vertex AI |
 | Google Antigravity | `antigravity` | Local CLI (`agy` / `antigravity`) or socket via ACP | Gemini and Antigravity models (see [Antigravity](agy.md)) |
+| Claude (ACP) | `claude-acp` | Local Claude CLI over ACP | Claude models via your existing CLI sign-in |
 | Anthropic | `anthropic` | API key or an Anthropic account | Claude |
 | Claude on Vertex AI | `vertex-anthropic` | Google Cloud (ADC) | Claude, in your Google Cloud project |
 | OpenAI and compatible APIs | `openai` | API key | OpenAI's, or any OpenAI-compatible API's (OpenRouter, vLLM, …) |

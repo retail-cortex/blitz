@@ -1,7 +1,8 @@
 ---
 title: "Specifications"
 weight: 40
-geekdocCollapseSection: true
+sidebar:
+  open: false
 ---
 
 Reverse-engineered from the source at commit `53f8c53`. Specs 001–025 describe behaviour as implemented, with numbered requirements (`CLI-01`, `FS-30`, …) that can be traced to code and tests, plus known gaps; 026 and 027 collect what's missing — Blitz's own gaps, and gaps against Claude Code and Antigravity — as requirements to close before new features.
@@ -46,10 +47,10 @@ Files are named `spec_NNN_<name>.md`, where `NNN` is the order of execution (fir
 | 034 | [vscode](spec_034_vscode.md) | The VS Code extension: the desktop app's chat in a view, attached to the service through a local proxy, approvals in the diff view, the selection and files as context |
 | 035 | [search](spec_035_search.md) | Workspace search: an index of the files, PDFs and notebooks, chats and notes, kept up by scans, searched by words (FTS5, BM25) from the desktop app, the CLI and the agent |
 | 036 | [windows](spec_036_windows.md) | Blitz on Windows: the tray runs the service; until v0.7.1 it also served the desktop page to an Edge app window |
-| 037 | [visual editor](spec_037_visual_editor.md) | Draft: Markdown edited in its rendered form (TipTap), code blocks as CodeMirror editors, and language servers (gopls first) for the editor through a `LanguageService` on the service |
+| 037 | [visual editor](spec_037_visual_editor.md) | Markdown edited in its rendered form (TipTap), code blocks as CodeMirror editors, and language servers for the editor through `LanguageService` |
 | 038 | [electron](spec_038_electron.md) | The desktop app in Electron (one engine on every platform, a real app on Windows) over the page and `blitz-tray --serve` as its host; since v0.7.0 |
 | 039 | [secrets](spec_039_secrets.md) | The user's secrets in the system's keychain, named in prompts and settings as `{secrets:key}`; since v0.7.1 |
-| 040 | [studio](spec_040_studio.md) | What a workspace's .agents folder holds, each kind listed and edited in the desktop app; since v0.7.1 |
+| 040 | [workspace settings](spec_040_studio.md) | What a workspace's `.agents` folder holds, each kind listed and edited in the desktop app's **Workspace Settings** drawer; since v0.7.1 |
 | 041 | [gates](spec_041_gates.md) | Rules that gate an agent's turn, checked before it runs and after it answers, and guardrails at every step of it; since v0.7.1 |
 | 042 | [evals](spec_042_evals.md) | Cases that check an agent still answers as it should, run and scored exactly or by meaning; since v0.7.1 |
 | 043 | [workflows](spec_043_workflows.md) | Steps joined into a graph, run as one turn (/name) and built on a canvas; since v0.7.1 |
@@ -78,6 +79,6 @@ Files are named `spec_NNN_<name>.md`, where `NNN` is the order of execution (fir
 | 066 | [reasoning](spec_066_reasoning.md) | Built: a turn as a graph in the desktop app (an icon beside History): its model calls on a spine, each call's shared reasoning to its left and its tools, sub-agents and words to its right, live as the turn runs and for every past turn (`GetReasoning`, from the saved events); the top menu stays usable over every view |
 | 067 | [CLI parity](spec_067_cli_parity.md) | Planned: the CLI as a first-class Blitz — a Blitz banner powered by Retail Cortex, one command tree feeding a completion menu (sub-commands, values, fuzzy) and shell completion, help from the tree and the embedded docs with **ask Blitz** (offline fallback), configuration by asking the agent (MCP from a web page, with secrets hidden), every desktop setting and Studio item as `blitz <noun> <verb>` with `--json`, and one meaning per name and flag |
 | 068 | [workspace knowledge graph & Hybrid GraphRAG](spec_068_graph_rag.md) | Built: pure-Go workspace knowledge graph (`graph.db`, Go/Markdown/Python/TS/SQL/Proto extractors, Louvain clustering, Brandes bridges, `graph_workspace` tool, `blitz graph`, `/graph`) and unified monorepo cache/trace/log/data exclusion (`pkg/engine/ignore`) |
-| 069 | [Agent Client Protocol (ACP)](spec_069_acp.md) | Implementing: stdio JSON-RPC 2.0 ACP server (`blitz acp`), `coder/acp-go-sdk` v1 + v2-ready bridge core, session lifecycle, streaming, fail-closed permissions, OS-sandboxed execution, and stdout hygiene |
+| 069 | [Agent Client Protocol (ACP)](spec_069_acp.md) | Built: stdio JSON-RPC 2.0 ACP server (`blitz acp`), `coder/acp-go-sdk` v1 + v2-ready bridge core, session lifecycle, streaming, fail-closed permissions, OS-sandboxed execution, and stdout hygiene |
 
-Background and history: [the roadmap](../roadmap.md), [where to pick up](../../development/next-steps.md), [development](../../development/_index.md).
+Design specifications for newer capabilities (001–023) live in `.agents/specs/`. Background and history: [the roadmap](../roadmap.md), [where to pick up](../../development/next-steps.md), [development](../../development/_index.md).

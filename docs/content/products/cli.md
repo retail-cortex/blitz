@@ -31,14 +31,15 @@ The flags a run takes, on `blitz` and on `blitz exec`:
 | Flag | |
 |---|---|
 | `-d, --dir DIR`, `-c, --config DIR` | The workspace (default the current directory) and the folder of the settings file (default `~/.blitz`); every command takes them |
+| `-v, --version` | Print the Blitz version and exit |
 | `-p, --prompt TEXT` (`-` reads stdin), `-i, --interactive` | A one-shot prompt; `-i` (on `blitz`, not `exec`) opens the interactive session even when a prompt is given |
 | `-q, --quiet`, `--color auto\|always\|never` | Open the interactive session without the banner; colour the output on a terminal (`auto`, the default, also honours `NO_COLOR`, `CLICOLOR_FORCE`, `FORCE_COLOR` and `TERM=dumb`) |
-| `-a, --agent NAME`, `-m, --model REF`, `--agency LEVEL`, `--effort LEVEL` | The agent, the model, how much it does on its own (`low`…`extreme`), and the reasoning effort |
+| `--agent NAME` (`-a` deprecated), `-m, --model REF`, `--agency LEVEL`, `--effort LEVEL` | The agent, the model, how much it does on its own (`low`…`extreme`), and the reasoning effort (`-a` will mean `--all`) |
 | `-r, --resume [ID\|NAME]`, `-C, --continue`, `--fork`, `--name TITLE` | Resume a session (or start one from a snapshot), continue the latest; `--fork` continues in a copy of it, leaving it as it was; `--name` names the new session |
 | `--allow RULE`, `--deny RULE` | A [permission rule](../guide/safety.md) for this run only, such as `--allow "shell(go test *)"` or `--deny "shell(git push *)"` (repeatable) |
 | `--permission-mode MODE` | Start in `auto` (the default), `default`, `accept-edits`, `plan`, `dont-ask` or `bypass` (needs the OS sandbox) |
 | `--plan`, `--image FILE`, `--bg` | A plan-only run; an image for the first prompt (repeatable); a background run in the service |
-| `--worktree[=NAME]`, `--ref REF` (`-w` too, for a release: it will mean `--workspace`) | Start in a new git worktree, from `REF` |
+| `--worktree[=NAME]` (`-w` deprecated), `--ref REF` | Start in a new git worktree, from `REF` (`-w` will mean `--workspace`) |
 | `--add-dir DIR`, `--plugin-dir DIR`, `--append-system-prompt[-file]`, `--local`, `--trust-project` | Settings of the run's own: they run in a private service (above) |
 | `--output-format`, `--input-format`, `--json-schema`, `--max-turns`, `--max-cost-usd`, `--timeout`, `--no-session-persistence` | [Scripting](#scripting) |
 
@@ -93,6 +94,13 @@ Decisions are `once`, `session`, `always` or `deny`; a question is answered with
 
 | Command | |
 |---|---|
+| `blitz acp [--cwd DIR] [--log-file FILE] [--verbose] [--local]` | Serve Blitz as an [Agent Client Protocol (ACP)](../guide/acp.md) agent over stdio backed by `blitzd` (`stdout` carries JSON-RPC frames only) |
+| `blitz login [--method M] [--provider P] [--model M] [--enterprise URL] [--browser] [--project ID] [--location LOC] [--profile P] [--no-check] [-w]` | Interactive or flag-driven first-time setup for API keys (`gemini`, `anthropic`, `openai`), cloud sign-in (`google`, `aws`, `azure`), Enterprise, or local Ollama |
+| `blitz thread start\|send <session-id> <prompt…>\|show [session-id]\|list [--all] [--json]` | Start, drive (`--wait`, `--plan`, `--max-turns`, `--max-cost-usd`), inspect (`--limit`), and list Blitz threads over `SessionService` |
+| `blitz do <command> [name=value…] [--args JSON] [--yes] [--json]` | Run one of Blitz's own commands from the same catalog as the agent's `blitz` tool (`blitz do help` lists them) |
+| `blitz graph <overview\|query\|neighbors\|path\|community> [args] [--namespace\|--urn U] [--target T] [--relation R] [--mode bfs\|dfs] [--depth N] [--budget N] [--json]` | Explore the workspace knowledge graph, or a trusted plugin's isolated URN graph (`urn:blitz:plugins:<name>`) |
+| `blitz oauth list\|login <provider>\|logout <provider>\|add <id>\|remove <id>` | Manage built-in and custom OAuth 2.0 providers and plugin accounts stored in the OS keychain (`--scope`, `--no-browser`, `--client-secret-stdin`, `--no-pkce`) |
+| `blitz serve` *(hidden)* | Runs `blitzd` directly; kept for login items installed before the service became its own binary |
 | `blitz security`, `blitz security fix-apparmor` | Whether the OS sandbox for the agent's commands works here; on Linux, where AppArmor stops bubblewrap, install an AppArmor profile that lets bwrap alone through (asks for your password with sudo) |
 | `blitz security scan-secrets --staged`, `blitz security scan-secrets <file>…` | Look for API keys and other secrets in what the commit being made adds, or in the files named; exits 1 naming each file and line (the value masked). The pre-commit hook runs it |
 | `blitz security install-hook [dir]` | Add the pre-commit hook that stops commits adding secrets (`.githooks/pre-commit`, `core.hooksPath`) to the repository, unless it uses other hooks |
@@ -100,7 +108,16 @@ Decisions are `once`, `session`, `always` or `deny`; a question is answered with
 | `blitz docs [page\|words]`, `blitz help "<question>"` | Read the docs of your release, offline: a page (`blitz docs mcp`) or the sections that match; ask how to do something, answered from the docs by your model (or, without one, the matching sections and commands) |
 | `blitz doctor [--online]` | Checks the settings, credentials, sandbox, MCP servers, hooks, toolchains and skills; `--online` also calls each model and a test search |
 | `blitz env status \| install [tool[@version]] \| uninstall <tool>[@version] \| pin <tool> <version> \| unpin <tool>` | Detects workspace version pins and manages isolated toolchains and language servers (including Starlark `starpls`) under `~/.blitz/tools` and `~/.blitz/bin` |
-| `blitz scratch list \| new <ext> \| path <name>` | Lists, creates, or prints the path to persistent typed scratch files (workspace or global) |
+| `blitz scratch list [--global] \| new <ext> [--global] [--edit] \| path <name> [--global]` | Lists, creates (`--edit` opens in `$VISUAL`, `$EDITOR`, or `vi`), or prints the path to persistent typed scratch files (workspace or global `~/.blitz/scratches/`) |
+| `blitz skills registry add\|list\|remove`, `blitz skills search\|install\|update\|uninstall\|list` | Skills from registries such as Castor, hash-checked ([skills](../guide/skills.md#skills-from-a-registry)) |
+| `blitz plugin install\|list\|show\|enable\|disable\|remove\|update`, `blitz plugin marketplace add\|list\|remove`, `blitz plugin import claude\|gemini <dir>`, `blitz plugin run <name> [subcmd] [args…]`, `blitz plugin trust <name>`, `blitz plugin config <name>`, `blitz plugin index status\|clear <name>` | Plugins: skills, commands, agents, hooks, MCP servers, micro-CLIs, trust, config, and URN knowledge graph indexing ([extending](../guide/extending.md#plugins)) |
+| `blitz runs [--all]`, `blitz runs attach <id>`, `blitz runs logs <id> [-f]`, `blitz runs stop <id>` (`blitz agents`, `attach`, `logs` and `stop` work for a release; then `blitz agents` lists your agents) | The background runs in every workspace; follow one in the REPL, answering what it asks, then carry on in its session; show what it has done; stop it |
+| `blitz update [--check]` | Install the latest release over this one, its signature and checksum checked |
+| `blitz models [provider…]` | The models your providers offer, with the prices Blitz knows |
+| `blitz picture "<prompt>"` (or `-` / a pipe for stdin), `blitz picture models\|list`, `blitz picture show\|delete <session>` | [Make pictures](../guide/images.md#pictures-from-the-terminal) with an image model, as the desktop's Pictures does: `--model`, `--ratio`, `--size`, `-n/--count`, `--ref path[:character\|object\|style]`, `--thinking`, `--search[=image]`, `--avoid`, `--people`, `--format`, `--quality`, `--seed`, `--enhance`, `-o/--out`, `--continue <session>`; prints each saved picture and the cost. `show` prints a session's turns (`--json` for JSON) |
+| `blitz memory list\|show\|edit\|forget <name>` | The notes the agent saved in the workspace with its `remember` tool |
+| `blitz spec list`, `blitz spec review [file…] [--judge]`, `blitz spec approve <file> [--force]`, `blitz spec verify [file…] [--judge [--yes]]`, `blitz spec impact <file> [--judge [--yes]]`, `blitz spec implement <file>`, `blitz spec steward [file…]` | [The project's specification](../about/specs/spec_057_spec_driven.md) (`.agents/specs`) in order, with each spec's status and what the checks found; `review` checks specs (`--judge` adds model review); `approve` records in `.agents/.ledger`; `verify` checks requirement tracing (`--ci` exits 1 on drift); `impact` scans changed approved specs; `implement` prints the prompt for what's left; `steward` runs PR/branch spec stewardship review |
+| `blitz worktrees list\|remove <name>\|prune` | Manage git worktrees created with `--worktree[=name]` (`.blitz/worktrees/<name>`, branch `blitz/<name>`) |
 | `blitz config init\|show\|path` | Writes, shows or locates the settings file |
 | `blitz config get <key>`, `blitz config set <key> <value> [-w]`, `blitz config reference [key]` | One setting: its value here (`--json`), changed for every workspace or (`-w`) this one and taken up at once by the open workspaces, or what each does with its type and default |
 | `blitz config edit [-w]`, `blitz config check [file]` | Open the settings file in `$EDITOR` and check it when you save (with a second go when it has errors), or just check it, by line |
@@ -168,43 +185,36 @@ Decisions are `once`, `session`, `always` or `deny`; a question is answered with
 | `/undo [--force]` | Revert this session's last turn's file changes, not another chat's (checkpoints are kept between runs) |
 | `/rewind [n [mode]] [--force]` | Go back to before an earlier prompt: its files, the conversation, or both, or summarize from or up to it |
 | `/checkpoints`, `/diff [git]` | Turns that changed files; everything tools changed in this session, a file at a time (or `git diff`) |
-| `/cost`, `/context` | Token usage, estimated cost (by model and by purpose when there's more than one), context size against the compaction threshold and what it's made of |
+| `/cost` *(alias: `/usage`)*, `/context` | Token usage, estimated cost (by model and by purpose when there's more than one), context size against the compaction threshold and what it's made of |
+| `/reasoning [<turn>\|all\|turns] [--full] [--all] [--skills] [--skill-type 1\|2\|3] [--tier lightweight\|mid\|frontier\|escalated] [--failed]` | Render a turn's (or every turn's) reasoning tree, tool calls, skill invocations, tier decisions, and failures |
 | `/status` | Version, workspace, session, agent, model, mode, sandbox, MCP servers, settings files |
-| `/config [key=value [--save]]`, `/set` | The session's settings; change one, and keep it with `--save` |
+| `/config [key=value [--save]]` *(aliases: `/set`, `/show`)* | The session's settings; change one, and keep it with `--save` |
 | `/theme [name [--save]]` | Markdown and diff colours: `auto`, `dark`, `light`, `dracula`, `tokyo-night`, `pink`, `ascii`, `notty` |
 | `/copy [n]` | Copy the last answer (or the nth from last) to the clipboard; OSC 52 over SSH |
 | `/compact [focus]` | Summarize everything before the latest turn now |
 | `/reload` | Read the agents, skills, instructions and rules again (each message already picks up changes) |
 | `/clear` | Clear the terminal screen |
-| `/memory [reload\|add <note>\|notes\|forget <name>]`, `/init` | Project instructions and the agent's notes; `/init` runs `/setup` |
+| `/memory [show\|reload\|add <note>\|notes\|forget <name>]`, `/init` | Project instructions and the agent's notes (`show` prints them); `/init` runs `/setup` |
 | `/approvals [revoke <n>\|clear]` | Remembered approval rules |
 | `/hooks` | The hooks, where they come from, and their recent failures |
 | `/fork [n]` | Continue in a copy of the session, up to prompt `n` |
 | `/export [file] [--force]` | The session as Markdown, or a Word document for a `.docx` name: prompts, answers, tool calls (`blitz sessions export <id>` from the shell). An existing file is kept unless `--force` |
-| `/style [name]` | How the agent writes its answers: `default`, `concise`, `explanatory`, or yours in `~/.blitz/styles` |
-| `/session list [--all]\|new\|load <id\|name>\|save <name>`, `/resume`, `/rename` | Sessions and snapshots, scoped to the workspace |
-| `blitz skills registry add\|list\|remove`, `blitz skills search\|install\|update\|uninstall\|list` | Skills from registries such as Castor, hash-checked ([skills](../guide/skills.md#skills-from-a-registry)) |
-| `blitz plugin install\|list\|show\|enable\|disable\|remove\|update`, `blitz plugin marketplace add\|list\|remove`, `blitz plugin import claude\|gemini <dir>`, `--plugin-dir <dir>` | Plugins: skills, commands, agents, hooks and MCP servers in one bundle ([extending](../guide/extending.md#plugins)) |
-| `blitz --bg "<prompt>"` | Start the prompt as a background run in the Blitz service and return |
-| `blitz runs [--all]`, `blitz runs attach <id>`, `blitz runs logs <id> [-f]`, `blitz runs stop <id>` (`blitz agents`, `attach`, `logs` and `stop` work for a release; then `blitz agents` lists your agents) | The background runs in every workspace; follow one in the REPL, answering what it asks, then carry on in its session; show what it has done; stop it |
-| `blitz update [--check]` | Install the latest release over this one, its signature and checksum checked |
-| `blitz models [provider…]` | The models your providers offer, with the prices Blitz knows |
-| `blitz picture "<prompt>"` (or `-` / a pipe for stdin), `blitz picture models\|list`, `blitz picture show\|delete <session>` | [Make pictures](../guide/images.md#pictures-from-the-terminal) with an image model, as the desktop's Pictures does: `--model`, `--ratio`, `--size`, `-n/--count`, `--ref path[:character\|object\|style]`, `--thinking`, `--search[=image]`, `--avoid`, `--people`, `--format`, `--quality`, `--seed`, `--enhance`, `-o/--out`, `--continue <session>`; prints each saved picture and the cost. `show` prints a session's turns (`--json` for JSON) |
-| `blitz memory list\|show\|edit\|forget <name>` | The notes the agent saved in the workspace with its `remember` tool |
-| `blitz spec list`, `blitz spec review [file…] [--judge]`, `blitz spec approve <file> [--force]`, `blitz spec verify [file…] [--judge [--yes]]`, `blitz spec impact <file> [--judge [--yes]]`, `blitz spec implement <file>` | [The project's specification](../about/specs/spec_057_spec_driven.md) (`.agents/specs`) in order, with each spec's status and what the checks found; review prints each finding as `path:line`, adds the model's review with `--judge` (and what it cost), and exits 1 when a check finds an error, for CI; approve records the spec in `.agents/.ledger` (`--force` with errors or open questions); verify finds each requirement's ID in the files and commits (traced, untraced) and with `--judge` has the model judge it, printing the estimate unless `--yes`; impact records a changed approved spec (`Status: changed`, a diff in the ledger) and lists the declarations and places its changes reach, and with `--judge --yes` writes the fix's steps to `.agents/.ledger/impact`; `verify --ci` exits 1 when an approved requirement drifted; implement prints the prompt for what's left (`blitz "$(blitz spec implement 002-orders.md)"`) |
-| `blitz --worktree[=name] [--ref r]` (the name after `=`: a word after a space is the prompt), `blitz worktrees list\|remove <name>\|prune` | Work in a new git worktree and branch (`.blitz/worktrees/<name>`, `blitz/<name>`), with `.worktreeinclude`'s files copied in; list and remove them |
+| `/personality [name]`, `/style [name]` | Active assistant personality and writing style (`default`, `concise`, `explanatory`, or yours in `~/.blitz/styles`) |
+| `/session list [--all]\|new\|load <id\|name>\|save <name>`, `/resume`, `/rename` | Sessions and snapshots, scoped to the workspace (`load` also accepts `resume`) |
 | `/cd [path]` | Move the session to another workspace: it opens from scratch (its settings, trust question, sandbox, MCP servers), background work is dealt with as at exit, and `--continue` there finds the session; earlier prompts can't be rewound or undone from the new one |
 | `/tasks [show\|stop <id>]` | Background tasks (`invoke_agent` in the background) |
-| `/processes [all\|log <id>\|stop <id>…\|stop flagged\|stop all]` | The agents' background processes, what they use and the ones that look bad ([Safety](../guide/safety.md#background-processes)) |
+| `/processes [all\|log <id>\|stop <id>…\|stop flagged\|stop all]` *(alias: `/ps`)* | The agents' background processes, what they use and the ones that look bad ([Safety](../guide/safety.md#background-processes)) |
 | `/trust` | The workspace's project settings (`.blitz/settings.toml`), and trusting them |
-| `/agents`, `/agent <name>`, `/model <name>` | Agents and models; `/model anthropic/claude-sonnet-5` can switch provider |
-| `/pin_model`, `/unpin`, `/model_settings`, `/effort` | Per-agent models, per-model settings, reasoning effort ([models](../guide/models.md)) |
+| `/agents [update]`, `/agent <name>`, `/model [name] [--new] \| --refresh` | Agents and models; `--new` starts a new session with the selected model, `--refresh` reloads provider model catalogs |
+| `/pin_model` *(alias: `/pin`)*, `/unpin`, `/model_settings`, `/effort [minimal\|low\|medium\|high\|max\|auto]` | Per-agent models, per-model settings, reasoning effort ([models](../guide/models.md)) |
 | `/optimize [status\|on\|off\|coding\|general] [tokens N] [filler on\|off]` | Experimental: shrink what this conversation sends the model, with prompts' filler stripped and noisy tool output trimmed ([models](../guide/models.md#the-optimizer)) |
-| `/mode [name]`, `/permissions …` | Permission mode and rules ([safety](../guide/safety.md)) |
+| `/mode [auto\|default\|accept-edits\|plan\|dont-ask\|bypass\|unsafe]`, `/permissions …` *(alias: `/perms`)* | Permission mode (including `unsafe`) and rules (`allow\|ask\|deny\|remove` with `--save`) ([safety](../guide/safety.md)) |
 | `/plan <goal>` | A plan for approval, without changing anything |
 | `/presentation [topic]` | Interviews you on audience, length and theme, then generates a 16:9 PowerPoint (`.pptx`) and/or standalone interactive HTML slide deck via `scribe` |
-| `/tiers [on\|off\|status\|…]` | Manages complexity-based model tiering and shows active lightweight/mid/frontier models ([model tiering](../guide/model-tiering.md)) |
-| `/si …` | Runs SIFT recursive self-improvement in an isolated worktree ([self-improvement](../guide/self-improvement.md)) |
+| `/tiers [status\|on\|off\|lightweight <model>\|mid <model>\|frontier <model>\|escalate on\|off\|compress on\|off\|verify on\|off\|effort on\|off]` | Manages complexity-based model tiering, active lightweight/mid/frontier models, escalation, compression, diff verification, and dynamic effort ([model tiering](../guide/model-tiering.md)) |
+| `/si [status\|on\|off\|nudge on\|off\|skills on\|off\|budget <usd>\|coding <model>\|expand <model>\|judge <model>\|recommend [target]\|run <target>\|stop\|results\|diff\|apply <node>]` | Runs SIFT recursive self-improvement in an isolated worktree ([self-improvement](../guide/self-improvement.md)) |
+| `/graph [overview\|query\|neighbors\|path\|community] [args]` | Query the workspace knowledge graph inside the REPL |
+| `/plugin [list\|<name> [subcmd] [args…]]` | List loaded plugins or run a plugin's micro-CLI subcommand |
 | `/grill-me <task>` | The agent asks you clarifying questions first, then proposes an approach; it changes nothing |
 | `/spec [what you're working on, or what changed]` | Write or revise the project's specification, for software, research, data analysis or writing: the spec agent asks what kind of project it is, then what it's for and what that kind needs (for software its users, performance, platform and sign-in; for research the question, data, methods, compute, ethics and outputs), then writes numbered specs in `.agents/specs/` (`001-overview.md`, then each deliverable in the order it's built). Run it before `/setup`, which reads it |
 | `/skills update [focus]`, `/agents update [focus]`, `/rules update [focus]` | Revisit the project's skills, agents, or rules and guardrails against its specification and what happened in its runs, and add, change or retire the ones you choose; run them after a spec changes |
@@ -219,7 +229,7 @@ Decisions are `once`, `session`, `always` or `deny`; a question is answered with
 | `!<command>` | Run a command yourself, outside the agent's sandbox; the audit log records it |
 | `/attach [path\|clear]`, `/paste` | Queue an [attachment](../guide/images.md) (an image, a PDF, a text file, audio or video, as the model takes them) for the next message |
 | `/sandbox`, `/mcp`, `/tools`, `/skills …`, `/envs …` | The active policy, MCP servers, the agent's tools, skills and their Python environments |
-| `/locale [code]` | The [interface language](../guide/language.md) |
-| `/license`, `/help`, `/exit` | |
+| `/locale [code]` *(aliases: `/lang`, `/language`)* | The [interface language](../guide/language.md) |
+| `/license [full\|third-party]`, `/help [command\|keys\|question]`, `/exit` *(alias: `/quit`)* | License terms, command/docs help, and exit |
 
 Every [custom command](../guide/extending.md#custom-commands) and skill is also a slash command.

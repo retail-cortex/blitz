@@ -101,4 +101,4 @@ A resource name fixes that. Each thing has one name made only of IDs, which neve
 
 ## 6. On this computer
 
-- **RN-40** Blitz itself reads and writes names only for things it gets from an organization's service: a run's artifacts, a job, a workspace it syncs. It doesn't give names to things kept only on this computer; a local kind, if one is wanted, is added here first (RN-13).
+- **RN-40** Aside from the local `plugins` kind registered in RN-14 (and workspace URN qualification for local search/graph indexing), Blitz itself reads and writes names only for things it gets from an organization's service: a run's artifacts, a job, a workspace it syncs. Any further local kind is added here first (RN-13).

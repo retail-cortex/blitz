@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.7.1
-weight: 1
+weight: 5
 ---
 
 Blitz 1.7.1 makes skill usage and model-routing decisions first-class, measurable signals across the **Session Manager**, **Reasoning View**, **CLI/TUI**, and **OpenTelemetry** (`RSN-16`–`RSN-18`, [Spec 066](../about/specs/spec_066_reasoning.md)).

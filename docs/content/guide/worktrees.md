@@ -31,7 +31,7 @@ Worktree controls are tucked under **Show advanced** in **Settings** so the inte
 
 If you use `blitz` in a terminal:
 
-- Start a new session in its own worktree: `blitz -w` (or `blitz --worktree=my-idea`)
+- Start a new session in its own worktree: `blitz --worktree=my-idea` (the short flag `blitz -w` is deprecated)
 - List worktrees: `blitz worktrees list`
 - Remove one: `blitz worktrees remove <name>`
 - Clean up unused ones: `blitz worktrees prune`

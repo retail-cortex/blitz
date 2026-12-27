@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.3.4
-weight: 2
+weight: 22
 ---
 
 Long sessions stay lean. Blitz 1.3.4 trims the repeated listings, huge search dumps and stale tool outputs that used to pile up across turns, caches your conversation history with Claude from turn to turn, and stops runaway loops before they burn through your tokens.

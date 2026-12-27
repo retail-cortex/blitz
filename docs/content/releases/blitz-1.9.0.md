@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.9.0
-weight: 1
+weight: 2
 ---
 
 Blitz 1.9.0 delivers first-class **OAuth 2.0 provider integration and plugin runtime authentication** ([Spec 022](https://github.com/retail-cortex/blitz/blob/main/.agents/specs/022-oauth-providers.md), `OAUTH-01`–`OAUTH-15`), including **built-in presets (`google`, `github`, `microsoft`, `slack`)**, **custom user-defined providers**, **loopback PKCE authentication with OS keychain persistence**, **Desktop UI under Settings › AI Providers › OAuth**, full **CLI management (`blitz oauth`)**, and **scoped token broker leases for sandboxed plugins and MCP servers**.

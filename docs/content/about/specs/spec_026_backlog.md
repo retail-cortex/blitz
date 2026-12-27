@@ -8,7 +8,7 @@ weight: 26
 
 | | |
 |---|---|
-| Status | **Partly implemented:** 23 of its 49 requirements done (counted 2026-09-29); the rest open. Forward-looking requirements, collected 2026-09-26 from the known-gaps sections of specs 001–025, the roadmap (`docs/content/about/roadmap.md`) (item gaps, the Antigravity review's candidates) and `.agents/NEXT_STEPS.md` |
+| Status | **Historical / mostly implemented.** Counted 2026-09-29 as 23 of 49 done; many remaining items shipped in v0.7–v1.10 (see `spec_028`–`spec_069` and `.agents/specs/001`–`023`). Forward-looking requirements collected 2026-09-26 from specs 001–025, `docs/content/about/roadmap.md`, and `.agents/NEXT_STEPS.md`. |
 | Depends on | Everything before it: each item extends the spec named in its **Extends** line |
 
 ## 1. Purpose
@@ -161,4 +161,4 @@ Recorded so they aren't re-proposed; change only with a new reason. From ROADMAP
 - Google search returns the pages Gemini cited; Vertex AI credentials aren't supported for search; no Google Custom Search API (shuts down 2027-01-01); no Anthropic server-side web search.
 - The OpenAI-compatible adapter never streams (text-encoded tool calls need complete responses).
 - `/truncate`, `/tutorial`, model catalogs (`/add_model`, `/refresh_models`), full-screen overlays in the REPL (they belong in the desktop app), `/boost` and `/teamwork-preview` (deferred until background sub-agents exist), a one-word `--dangerously-skip-permissions` flag (a sandbox-only `bypass` mode replaces it). `/cd`, `bypass` and project configuration were decided on 2026-09-26 and are requirements in [spec_027_parity](spec_027_parity.md) §12, automatic complexity-based model routing, `/open`, `/usage`.
-- No shared event bus; no Bazel; one engine service per user; snapshots are never continued in place; `fallback_models` switch only before any output.
+- No shared event bus; one engine service per user; snapshots are never continued in place; `fallback_models` switch only before any output. *(Note: the earlier "no Bazel" decision was reversed on 2026-09-27; see [spec_028_monorepo](spec_028_monorepo.md).)*

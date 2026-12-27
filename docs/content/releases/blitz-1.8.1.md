@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.8.1
-weight: 1
+weight: 3
 ---
 
 Blitz 1.8.1 delivers the new built-in **`scribe`** documentation and presentation specialist agent, **pure-Go PowerPoint (`.pptx`) and interactive HTML slide generation**, the **`/presentation` command with automatic workspace branding detection**, **pruned `conductor` tool declarations with transition to `tier: "lightweight"`**, **bidirectional `spec-writer` skill authorization**, and **model tiering cost optimization** saving up to 80% on root conversational and triage turns.

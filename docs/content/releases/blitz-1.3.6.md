@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.3.6
-weight: 1
+weight: 20
 ---
 
 Blitz 1.3.6 adds support for external agent runners via Agent Client Protocol (Google Antigravity and Claude Code ACP), introduces an intelligent change detector for Blitz service restarts, and optimizes file scanning across large repositories.

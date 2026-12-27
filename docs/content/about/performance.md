@@ -5,9 +5,9 @@ weight: 10
 
 Blitz is compiled Go: the CLI and the service are static binaries with no runtime to install, start in tens of milliseconds, and idle in a few tens of megabytes. The time a turn takes is the model's; Blitz's aim is to add nothing noticeable to it and never to block on its own bookkeeping.
 
-## Measured
+## Measured (2026-09-27 baseline)
 
-Release builds (`--config=release`) of commit `ab35739`, measured 2026-09-27 on an Apple M2 Max, macOS 27.0, warm file cache, with an empty home directory and no API keys.
+> **Historical pre-Electron baseline.** These startup, memory, and archive-size measurements were taken on 2026-09-27 from commit `ab35739` (`--config=release`) on an Apple M2 Max, macOS 27.0, warm file cache, with an empty home directory and no API keys. Current v1.x Electron desktop builds and newer binary sizes have not been re-measured on this table.
 
 | | Median | Peak memory (RSS) |
 |---|---|---|
@@ -30,7 +30,7 @@ The release archives, each holding `blitz`, `blitzd`, `blz` and the license file
 
 The binaries are already stripped. Most of their size is dependencies, the largest being the OpenAI and Anthropic SDKs (about 5 MB and 3 MB of code); Blitz's own code is about 1 MB.
 
-The desktop app for macOS, `Blitz.app`, is universal (both architectures in each binary): about 280 MB, of which the bundled `blitz` and `blitzd` are 137 MB and 118 MB and the app itself 24 MB. Its page is 1.4 MB of JavaScript (441 kB gzipped), with the editor's language support in 117 smaller chunks loaded only when a file in that language opens.
+The macOS desktop app (`Blitz.app`) now ships as per-architecture installers (`arm64` and `x64` `.dmg` files) built on Electron (`spec_038_electron`). At the 2026-09-27 baseline above, the earlier pre-Electron universal bundle was about 280 MB (137 MB `blitz`, 118 MB `blitzd`, 24 MB shell, and 1.4 MB / 441 kB gzipped frontend JS).
 
 ## By design
 

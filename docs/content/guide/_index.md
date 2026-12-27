@@ -15,29 +15,40 @@ So "workspace settings" are yours and private; "project settings" travel with th
 
 | Page | |
 |---|---|
-| [Providers](providers.md) | Where models come from, set up first: Gemini, Anthropic, OpenAI, Ollama, Bedrock, Azure, Vertex AI or your company's gateway, with a key or a sign-in |
+| [Providers](providers.md) | Where models come from, set up first: Gemini, Anthropic, OpenAI, Ollama, Bedrock, Azure, Vertex AI, Antigravity, Claude ACP or your company's gateway, with a key or a sign-in |
+| [Google Antigravity (ACP)](agy.md) | Connecting Blitz to your local Antigravity installation via ACP |
+| [Organization & enterprise](organization.md) | Organization policies, managed models, shared libraries, and service-run jobs |
+| [Privacy](privacy.md) | What leaves your machine, local storage, and data boundaries |
 | [Configuration](configuration.md) | Where settings live, sharing settings with your team, per-workspace settings |
+| [Environment and toolchains](environment.md) | Isolated `~/.blitz` runtimes and language servers, version pins, and `blitz env` |
 | [Safety](safety.md) | Approvals, permission modes and rules, the sandboxes, checkpoints, the audit log |
 | [OAuth 2.0](oauth.md) | Built-in presets (Google, GitHub, Microsoft, Slack) and custom providers, loopback daemon, Desktop settings, CLI, and plugin token broker |
-| [Models](models.md) | Retries, fallback models, per-agent models, per-model settings, cost |
+| [Models](models.md) | Retries, fallback models, per-agent models, per-model settings, prompt optimizer, cost |
 | [Model tiering & savings](model-tiering.md) | Complexity-based tier routing, dynamic effort dialing, escalation, edge compression, and cost-per-task savings |
+| [Reasoning](reasoning.md) | Thinking budgets, effort levels, and the reasoning graph |
+| [Self-improvement (SIFT)](self-improvement.md) | Opt-in worktree-isolated improvement runs over harness items or code (`/si`) |
+| [Spec-driven workflow](spec-driven-workflow.md) | `.agents/specs/`, inline review comments, `blitz spec steward`, and background knowledge distillation |
 | [Agents and tools](agents.md) | Using and switching agents, agency, a model per agent, writing your own, delegation, the tools |
 | [Working in parallel (worktrees)](worktrees.md) | Give a chat its own separate copy of your project so you can run tasks in parallel without touching your main folder |
+| [Scratch pad](scratch-pad.md) | Persistent typed scratch files (workspace & global), rotating buffers, and promotion |
+| [Remote control bridge](remote-control.md) | Slack Socket Mode, direct mTLS, org-relay, scoped approvals, and offline resilience |
 | [MCP servers](mcp.md) | Adding a server's tools, its approvals, prompts and resources, and what to do when one misbehaves |
 | [Agent Client Protocol](acp.md) | Driving Blitz from ACP-compatible editors (Zed, JetBrains, Neovim, Conductor) over standard I/O |
-| [Connectors](connectors.md) | The systems your agents reach, set up in Studio; add your own kinds with a YAML descriptor |
+| [Connectors](connectors.md) | The systems your agents reach, set up in Workspace Settings; add your own kinds with a YAML descriptor |
 | [Plugins](plugins.md) | Bundles of skills, commands, agents, hooks, MCP servers, and executable micro-CLIs; installation, trust, sandboxing, and preferences |
-| [Asking Blitz to set itself up](blitz-commands.md) | The agent's `blitz` tool and `blitz do`: connections, settings, doctor, your organization's policy, Studio's items and MCP servers, changed in words and approved first |
+| [Asking Blitz to set itself up](blitz-commands.md) | The agent's `blitz` tool and `blitz do`: connections, settings, doctor, your organization's policy, Workspace Settings' items and MCP servers, changed in words and approved first |
 | [Databases](databases.md) | PostgreSQL, AlloyDB, SQLite (with vectors) and BigQuery for your agents, read-only unless you say otherwise, with a query builder |
+| [Presentations and documents](presentations-and-documents.md) | Tabular data grids, Vega-Lite charts, and `.xlsx`/`.pptx`/HTML slides/`.docx` export & preview |
 | [Extending](extending.md) | Project memory, hooks, custom commands, plugins |
 | [Jobs](workers.md) | Prompts on a schedule, unattended, with only the permissions you give them |
 | [Workflows](workflows.md) | Steps run in order, each one's output the next one's input: `/name` in the chat, or built on a canvas |
-| [Workspace health](health.md) | Studio's Overview: what the workspace holds, how its runs go, and each item's grade, judged on the evidence |
-| [Evals](evals.md) | Cases that check your agents still answer as they should, from Studio or `blitz eval` in CI |
+| [Workspace health](health.md) | Workspace Settings' Overview: what the workspace holds, how its runs go, and each item's grade, judged on the evidence |
+| [Evals](evals.md) | Cases that check your agents still answer as they should, from Workspace Settings or `blitz eval` in CI |
 | [Packages](packages.md) | Agents, skills and workflows added from your organization's registry, GitHub or a folder, locked and verified; `blitz pkg` |
 | [Skills](skills.md) | Agent Skills, the skills policy, sandboxed scripts |
 | [Search](search.md) | Web search providers, `/search web` and `/search session` |
 | [Images](images.md) | Attaching screenshots and pictures |
+| [Voice](voice.md) | Speech input, voice output, and personality-matched narration |
 | [Language](language.md) | The interface and reply languages |
 | [Logs and telemetry](telemetry.md) | The diagnostic log and OpenTelemetry |
-| [GitHub Action](github-action.md) | Blitz in GitHub Actions: answering mentions, reviewing pull requests, issues into pull requests |
+| [GitHub Action](github-action.md) | Blitz in GitHub Actions: answering mentions, reviewing pull requests, spec stewardship, issues into pull requests |

@@ -10,7 +10,9 @@
 import { createRouterTransport } from "@connectrpc/connect";
 import { setTransport } from "../api";
 import { ConfigService } from "../gen/blitz/v1/config_pb";
+import { EnvironmentService } from "../gen/blitz/v1/environment_pb";
 import { FileService } from "../gen/blitz/v1/file_pb";
+import { LanguageService } from "../gen/blitz/v1/language_pb";
 import { ScratchScope, ScratchService } from "../gen/blitz/v1/scratch_pb";
 import { SessionService } from "../gen/blitz/v1/session_pb";
 import { TerminalService } from "../gen/blitz/v1/terminal_pb";
@@ -19,18 +21,21 @@ import { WorkerService } from "../gen/blitz/v1/worker_pb";
 import { WorkspaceService } from "../gen/blitz/v1/workspace_pb";
 import { fakePersonalities, fakePersonalityIn } from "./fakeConfigData";
 import { fakeConfigService } from "./fakeConfigService";
+import { fakeEnvironmentService, fakeLanguageService } from "./fakeEnvironment";
 import { fakeFileService } from "./fakeFileService";
-import { keepalivesFor } from "./fakeHelpers";
+import { fakeParam, keepalivesFor } from "./fakeHelpers";
 import { fakeScratchService } from "./fakeScratchService";
 import { fakeSessionService } from "./fakeSessionService";
 import { fakeTerminals } from "./fakeTerminal";
 import { fakeVoice } from "./fakeVoice";
+import { installFakeWebPreview } from "./fakeWebPreview";
 import { fakeWorkerService } from "./fakeWorkerService";
 import { fakeFiles } from "./fakeWorkspaceFiles";
 import { fakeExternalRootsFor, fakeWorkspaceService, type FakeExternalDirEntry } from "./fakeWorkspaceService";
 
 /** Replaces the service with the in-page fake (development: ?fake). */
 export function installFake() {
+  if (fakeParam("webpreview")) installFakeWebPreview();
   setTransport(
     createRouterTransport((router) => {
       // Every server stream with the page server's keepalives in it.
@@ -39,6 +44,8 @@ export function installFake() {
       service(SessionService, fakeSessionService());
       service(WorkspaceService, fakeWorkspaceService({ externalDirs }));
       service(ConfigService, fakeConfigService());
+      service(EnvironmentService, fakeEnvironmentService());
+      service(LanguageService, fakeLanguageService());
       service(TerminalService, fakeTerminals());
       service(
         VoiceService,

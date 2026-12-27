@@ -3,7 +3,7 @@ title: Connectors
 weight: 45
 ---
 
-**Connectors** are the systems your agents reach, set up in **Studio › Resources › Connectors** (a workspace's) and **Settings › Resources › Connectors** (every workspace's) rather than installed: [databases](databases.md) today, more categories to come. Every connection that's on in a workspace has its tools offered to the agents there, named after its category (`db__shop_top_customers`), with the same approvals as any tool.
+**Connectors** are the systems your agents reach, set up in **Workspace Settings › Resources › Connectors** (a workspace's) and **Settings › Resources › Connectors** (every workspace's) rather than installed: [databases](databases.md) today, more categories to come. Every connection that's on in a workspace has its tools offered to the agents there, named after its category (`db__shop_top_customers`), with the same approvals as any tool.
 
 Spec: [connectors](../about/specs/spec_047_connectors.md).
 
@@ -24,23 +24,23 @@ New connections are read-only where the kind can be. Tool names (`db__orders_exe
 
 | | This workspace | Every workspace |
 |---|---|---|
-| Set up in | **Studio › Resources › Connectors** | **Settings › Resources › Connectors** (shown without advanced settings too) |
+| Set up in | **Workspace Settings › Resources › Connectors** | **Settings › Resources › Connectors** (shown without advanced settings too) |
 | Connections | `.agents/connectors/<category>/<name>.yaml` | `~/.blitz/connectors/<category>/<name>.yaml` |
 | Your own kinds | `.agents/connectors/kinds/<id>.yaml` | `~/.blitz/connectors/kinds/<id>.yaml` |
 
-A workspace's Studio only changes that workspace's connections. Your global ones are listed there too, so you can see what's in scope and switch each on or off, but you change them in Settings. To share one of the workspace's with every workspace, open it in Studio and press **Make global**: it moves to `~/.blitz/connectors`, its password with it, and leaves the workspace's `.agents` folder (if that's committed, your teammates lose it with your next commit). A kind you described in the workspace's own `.agents/connectors/kinds` can't go global until you add its descriptor to `~/.blitz/connectors/kinds`.
+A workspace's Workspace Settings only changes that workspace's connections. Your global ones are listed there too, so you can see what's in scope and switch each on or off, but you change them in Settings. To share one of the workspace's with every workspace, open it in Workspace Settings and press **Make global**: it moves to `~/.blitz/connectors`, its password with it, and leaves the workspace's `.agents` folder (if that's committed, your teammates lose it with your next commit). A kind you described in the workspace's own `.agents/connectors/kinds` can't go global until you add its descriptor to `~/.blitz/connectors/kinds`.
 
 Passwords and other secret settings go into your system's keychain as [secrets](../about/specs/spec_039_secrets.md), never into the file, so a workspace's connections are safe to commit.
 
-**A connection that came with the workspace**, one you didn't save yourself, is served, but it can use only this workspace's secrets, and every tool asks before it runs. Open it in Studio and press **Save and trust** once you've read it; trusting the project's settings trusts it too. That way a cloned repository can't point one of your passwords at a server of its own. The same goes for **Test**, **Try it** and **Read the tables** on it. A file of the workspace's that doesn't load is left out with a warning, and your other connections are still served.
+**A connection that came with the workspace**, one you didn't save yourself, is served, but it can use only this workspace's secrets, and every tool asks before it runs. Open it in Workspace Settings and press **Save and trust** once you've read it; trusting the project's settings trusts it too. That way a cloned repository can't point one of your passwords at a server of its own. The same goes for **Test**, **Try it** and **Read the tables** on it. A file of the workspace's that doesn't load is left out with a warning, and your other connections are still served.
 
 ## Choose what each workspace can reach
 
-Every connection, your global ones too, has a switch in Studio › Resources › Connectors. Turn one **off** and the agents in this workspace no longer get its tools, so they can't draw on that data here; other workspaces aren't changed. That's how you keep a project's answers to the sources that belong to it: your sales warehouse on for the analysis workspace, off for the website.
+Every connection, your global ones too, has a switch in Workspace Settings › Resources › Connectors. Turn one **off** and the agents in this workspace no longer get its tools, so they can't draw on that data here; other workspaces aren't changed. That's how you keep a project's answers to the sources that belong to it: your sales warehouse on for the analysis workspace, off for the website.
 
 The tray has the same switches: each workspace's submenu ends with **Connectors**, every connection it reaches ticked while it's on there, so you can put a data source in or out of scope without opening the app.
 
-A connection that's off keeps its file and its password, and you can still test it, try its queries and read its tables in Studio. The switch is yours, kept in your settings folder rather than the project, so cloning a repository never turns one of your connections on.
+A connection that's off keeps its file and its password, and you can still test it, try its queries and read its tables in Workspace Settings. The switch is yours, kept in your settings folder rather than the project, so cloning a repository never turns one of your connections on.
 
 ## Add a kind of your own
 
@@ -81,7 +81,7 @@ A descriptor that can't be used (an unknown backend, a capability the backend la
 
 ## Capabilities
 
-| Capability | What Studio offers |
+| Capability | What Workspace Settings offers |
 |---|---|
 | `test` | **Test and save** for a new connection; **Test** for a saved one: connect as the form is and list the tools the agents would get |
 | `try` | **Try it** on a query |
@@ -93,4 +93,4 @@ A kind lists the ones it has, and its backend must be able to: the **toolbox** b
 
 ## MCP servers
 
-**Settings › Resources › Connectors** also holds your global [MCP servers](mcp.md) (with advanced settings): any MCP server's tools, for every workspace. **Studio › Resources › Connectors** holds a workspace's own, beside your global ones (each can be switched off there) and the project's ([one workspace's servers](mcp.md#one-workspaces-servers)).
+**Settings › Resources › Connectors** also holds your global [MCP servers](mcp.md) (with advanced settings): any MCP server's tools, for every workspace. **Workspace Settings › Resources › Connectors** holds a workspace's own, beside your global ones (each can be switched off there) and the project's ([one workspace's servers](mcp.md#one-workspaces-servers)).

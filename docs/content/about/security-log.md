@@ -9,6 +9,8 @@ The threat model is in [sandboxing and trust](../architecture/security.md): abov
 
 | ID | Severity | Status | What |
 |---|---|---|---|
+| [SEC-2026-10](#sec-2026-10) | High/Medium | Fixed 2026-11-21 | Security review of file, shell, git, SQLite, LSP, and trust boundaries (see specs below) |
+| [SEC-2026-09](#sec-2026-09) | Medium | Fixed 2026-11-05 | `N26-*` command-policy and safety hardening (`GT-30` and related checks) |
 | [SEC-2026-08](#sec-2026-08) | High | Fixed 2026-10-01 | The sweep of stale ADC copies followed a link planted from the sandbox |
 | [SEC-2026-07](#sec-2026-07) | Medium | Fixed 2026-10-01 | On a stock Ubuntu 24.04, Linux's sandbox was off and commands ran unsandboxed |
 | [SEC-2026-06](#sec-2026-06) | Medium | Fixed 2026-10-01 | Commands the model ran could read Blitz's own sign-ins |
@@ -19,6 +21,19 @@ The threat model is in [sandboxing and trust](../architecture/security.md): abov
 | [SEC-2026-01](#sec-2026-01) | Low | Fixed 2026-09-30 | Undo snapshots checked a symlink's size, not its target's |
 
 ## Fixed
+
+### SEC-2026-10
+
+**2026-11-21 tool, file, database, LSP, and trust-boundary security review.** High/Medium. Fixed across multiple specs on 2026-11-21:
+
+- **Git & config protection (`SH-23b`, `SH-23c`)**: protected `.git/config`, `config.worktree`, `hooks/`, and `info/attributes` (plus submodule equivalents) and blocked settings files under `Config.Dir` even when `MODENV_PREFIX` or `--config` overrides `~/.blitz`.
+- **File operations & trash safety (`FS-80a`, `FIL-37b`, `FIL-61a`, `FIL-61b`, `FIL-33c`)**: prevented unintended overwrites, verified device/inode identity when moving files to OS trash, prevented symlink traversal in `.blitz/trash`, restricted **Save to Pictures** paths, and capped concurrent file watches at 16.
+- **Database read-only hardening (`DB-21a`, `DB-21b`, `DB-21c`)**: disabled `ATTACH`/`DETACH` and enforced `query_only`, capped SQLite value size at 16 MB and total result memory at 32 MB, and tightened read-only SQL checks (`INTO`, `PRAGMA` calls).
+- **LSP, MCP, policy, and terminal isolation (`VE-43a`, `MCP-35b`, `MDL-108a`, `PRJ-41b`, `PRJ-41c`, `SVC-14a`, `SH-24d`)**: restricted workspace-local LSP drivers/interpreters to trusted workspaces, scoped MCP resources to server `agents`, redacted refreshed org tokens, prevented removing org `tools.off` deny rules, scoped `RemovePermissionRule` by `effect`, avoided killing running terminals on project trust reopen, and surfaced sandbox scan-limit warnings.
+
+### SEC-2026-09
+
+**2026-11-05 `N26-*` command-policy and safety audit.** Medium. Recorded in `spec_041_gates.md` (`GT-30`) and related specs on 2026-11-05. Hardened `CommandDenied` to inspect commands inside `$(…)`, backticks, and `sh -c`/`bash -c`/`zsh -c`/`dash -c`/`ksh -c` wrappers, and to strip wrapper prefixes (`sudo`, `env`, `nice`, `nohup`, `time`, and later `xargs`) with their options before matching deny rules.
 
 ### SEC-2026-08
 

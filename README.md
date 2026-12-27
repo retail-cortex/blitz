@@ -10,7 +10,7 @@
 
 > **The zero-gimmick, high-performance Go coding agent.**
 
-Blitz reads your workspace, makes the change, checks it, and gets out of the way: no persona, no filler, no chatter. It's written in Go on Google's Agent Development Kit and runs Gemini, Claude, OpenAI-compatible or Ollama models.
+Blitz reads your workspace, makes the change, checks it, and gets out of the way: no persona, no filler, no chatter. It's written in Go on Google's Agent Development Kit and supports 11 model providers: `gemini`, `anthropic`, `openai`, `ollama`, `bedrock`, `azure`, `vertex-anthropic`, `api`, `enterprise`, `antigravity`, and `claude-acp`.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/static/images/desktop-light.png">
@@ -29,7 +29,14 @@ Blitz reads your workspace, makes the change, checks it, and gets out of the way
 
 ## Install
 
-Download the archive for your platform from the [releases](https://github.com/retail-cortex/blitz/releases): macOS (`darwin_arm64`, `darwin_amd64`), Linux (`linux_amd64`, `linux_arm64`) or Windows (`windows_amd64`). Each holds `blitz`, `blitzd`, the `blz` shortcut (a link to `blitz`; not on Windows) and the license files; put its folder on your `PATH`. The desktop app is `Blitz_<version>_macos_universal.dmg`, `blitz-desktop_<version>_<arch>.deb` for Ubuntu 24.04, Debian 13 and later, or `blitz-desktop-<version>-1-<arch>.pkg.tar.zst` for Arch Linux (`sudo pacman -U ./blitz-desktop-<version>-1-x86_64.pkg.tar.zst`).
+Download the archive for your platform from the [releases](https://github.com/retail-cortex/blitz/releases): macOS (`darwin_arm64`, `darwin_amd64`), Linux (`linux_amd64`, `linux_arm64`) or Windows (`windows_amd64`). Each holds `blitz`, `blitzd`, the `blz` shortcut (a link to `blitz`; not on Windows) and the license files; put its folder on your `PATH`.
+
+Desktop app installers and IDE extensions are published on the same release page:
+
+- **macOS:** `Blitz_<version>_macos_arm64.dmg` (Apple silicon) or `Blitz_<version>_macos_x64.dmg` (Intel)
+- **Windows:** `Blitz_<version>_windows_x64_setup.exe` (no administrator needed) or `Blitz_<version>_windows_x64.zip`
+- **Linux:** `blitz-desktop_<version>_<arch>.deb` (Ubuntu 24.04, Debian 13 and later), `blitz-desktop_<version>_<arch>.snap`, `blitz-desktop_<version>_linux_<arch>.tar.gz`, or `blitz-desktop-<version>-1-<arch>.pkg.tar.zst` for Arch Linux (`sudo pacman -U ./blitz-desktop-<version>-1-x86_64.pkg.tar.zst`)
+- **VS Code:** `blitz_<version>_vscode.vsix`
 
 **On Linux, the shell sandbox is required.** Install bubblewrap (`sudo apt install bubblewrap`) and run `blitz security`: it says whether bubblewrap runs. On Ubuntu 24.04 and later, AppArmor restricts the user namespaces it needs; `blitz security fix-apparmor` (or **Allow bubblewrap** in the desktop app) installs an AppArmor profile that lets bwrap alone have them, asking for your password once. Until the sandbox works, workspaces don't open; to run the agent's commands unsandboxed instead, set `[sandbox] shell = "auto"` in `~/.blitz/.env.toml`.
 
