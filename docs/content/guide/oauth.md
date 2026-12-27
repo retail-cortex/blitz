@@ -5,7 +5,7 @@ weight: 22
 
 Blitz provides first-class OAuth 2.0 authentication for identity providers and third-party APIs. Built-in provider presets (`google`, `github`, `microsoft`, `slack`) and user-defined custom providers allow plugins, hooks, and MCP servers to access external services securely on your behalf, without ever exposing long-lived refresh tokens or raw credentials to plugin code.
 
-Spec: [OAuth 2.0 Providers & Plugin Runtime Integration](../about/specs/022-oauth-providers.md) (`OAUTH-01`–`OAUTH-15`).
+Spec: [OAuth 2.0 Providers & Plugin Runtime Integration](https://github.com/retail-cortex/blitz/blob/main/.agents/specs/022-oauth-providers.md) (`OAUTH-01`–`OAUTH-15`).
 
 ## How it works
 
