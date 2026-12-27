@@ -664,6 +664,7 @@ export function EditorPane({
       aria-label={t("desktop.files.editor")}
       style={{ "--zoom": zoom / 100 } as CSSProperties}
       data-doc-width={prefs.doc_width}
+      onMouseDown={() => onFocusGroup?.()}
       onMouseDownCapture={() => onFocusGroup?.()}
       onFocusCapture={() => onFocusGroup?.()}
     >
