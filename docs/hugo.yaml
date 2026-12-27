@@ -85,6 +85,10 @@ params:
     flexsearch:
       index: content
       tokenize: forward
+      js: js/vendor/flexsearch.bundle.min.js
+
+  mermaid:
+    js: js/vendor/mermaid.min.js
 
   editURL:
     enable: true
@@ -105,3 +109,4 @@ params:
 
   imageZoom:
     enable: true
+    js: js/vendor/medium-zoom.min.js

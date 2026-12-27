@@ -21,6 +21,7 @@ fi
 # Generated code ("Code generated … DO NOT EDIT") is skipped by addlicense.
 git ls-files -z --cached --others --exclude-standard | xargs -0 "$tool" "${mode[@]}" -f tools/license_header.txt \
 	-ignore '**/testdata/**' -ignore '**/*.lock' -ignore '**/pnpm-lock.yaml' \
+	-ignore '**/vendor/**' \
 	>"${TMPDIR:-/tmp}/license_headers.$$" 2>&1 || {
 	status=$?
 	if [ ${#mode[@]} -gt 0 ]; then
