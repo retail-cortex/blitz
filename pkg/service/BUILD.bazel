@@ -24,6 +24,7 @@ go_library(
         "//pkg/engine/workers",
         "//pkg/enterprise",
         "//pkg/jobspec",
+        "//pkg/oauth",
         "//pkg/observability",
         "//pkg/remote",
         "//pkg/runmerge",

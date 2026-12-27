@@ -3,11 +3,12 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-// Implements: DESK-12, DSK-128
+// Implements: DESK-12, DSK-128, OAUTH-10
 
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  mdiAccountKeyOutline,
   mdiAlertCircleOutline,
   mdiCheck,
   mdiCodeBraces,
@@ -22,7 +23,7 @@ import { Button, Chip, Dialog, Icon, useSnackbar } from "@blitz/webui";
 import { config, workspaces } from "./api";
 import { DiffView } from "./DiffView";
 import { message } from "./errors";
-import type { ApplyPluginChangesResponse, PluginCLI, PluginCLICommand, PluginReview, RunPluginCommandResponse } from "./gen/blitz/v1/workspace_pb";
+import type { ApplyPluginChangesResponse, PluginCLI, PluginCLICommand, PluginOAuthRequirement, PluginReview, RunPluginCommandResponse } from "./gen/blitz/v1/workspace_pb";
 import { t, tn } from "./i18n";
 import { parseDiff, type FileDiff } from "./turns";
 
@@ -44,6 +45,37 @@ function AuditListRow({ label, items }: { label: string; items: string[] }) {
     <div className="stack" style={{ gap: 2 }}>
       <span className="t-label muted">{label}</span>
       <span className="t-body-sm mono">{items.join(", ")}</span>
+    </div>
+  );
+}
+
+/** Declared OAuth 2.0 provider requirements for a plugin (Implements: OAUTH-10). */
+export function PluginOAuthRequirements({ requirements }: { requirements: readonly PluginOAuthRequirement[] }) {
+  if (requirements.length === 0) return null;
+  return (
+    <div className="card stack" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 8 }}>
+        <Icon path={mdiAccountKeyOutline} size="sm" />
+        <span className="t-label muted">{t("desktop.plugin.audit_oauth")}</span>
+      </div>
+      <div className="list">
+        {requirements.map((req) => (
+          <div key={req.provider} className="list-item static">
+            <div className="stack spacer" style={{ gap: 2, minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <code className="t-body-sm">{req.provider}</code>
+                <Chip className="static" tone={req.required ? "warn" : undefined}>
+                  {t(req.required ? "desktop.plugin.oauth_required" : "desktop.plugin.oauth_optional")}
+                </Chip>
+              </div>
+              {req.scopes.length > 0 && (
+                <span className="t-body-sm muted mono">{t("desktop.plugin.oauth_scopes", { scopes: req.scopes.join(", ") })}</span>
+              )}
+              {req.reason && <span className="t-body-sm muted">{req.reason}</span>}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -77,6 +109,7 @@ export function PluginAuditDetails({ review }: { review?: PluginReview }) {
         <AuditRow label={t("desktop.plugin.audit_dir")} value={review.dir} />
         <AuditRow label={t("desktop.plugin.audit_hash")} value={review.hash} />
       </div>
+      <PluginOAuthRequirements requirements={review.oauth} />
       {review.cli && <PluginCliPreview cli={review.cli} />}
       {hasComponents && (
         <div className="card stack" style={{ gap: 6 }}>
@@ -106,6 +139,11 @@ function PluginCliCommandRow({ cmd }: { cmd: PluginCLICommand }) {
           {cmd.network && (
             <Chip className="static" tone="warn">
               {t("desktop.plugin.cap_network")}
+            </Chip>
+          )}
+          {cmd.oauth.length > 0 && (
+            <Chip className="static" icon={mdiAccountKeyOutline} tone="warn">
+              {t("desktop.plugin.cap_oauth", { providers: cmd.oauth.join(", ") })}
             </Chip>
           )}
           {cmd.reloadWorkspace && <Chip className="static">{t("desktop.plugin.cap_reload")}</Chip>}

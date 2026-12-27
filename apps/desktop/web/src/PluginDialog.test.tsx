@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-// Implements: DESK-12, DSK-128
+// Implements: DESK-12, DSK-128, OAUTH-10
 import { create } from "@bufbuild/protobuf";
 import { createRouterTransport } from "@connectrpc/connect";
 import { Window } from "happy-dom";
@@ -15,6 +15,7 @@ import {
   ApplyPluginChangesResponseSchema,
   PluginCLICommandSchema,
   PluginCLISchema,
+  PluginOAuthRequirementSchema,
   PluginReviewSchema,
   RunPluginCommandResponseSchema,
   WorkspaceService,
@@ -26,6 +27,7 @@ win.document.write("<!doctype html><html><head></head><body></body></html>");
 let setTransport: typeof import("./api").setTransport;
 let PluginTrustDialog: typeof import("./PluginDialog").PluginTrustDialog;
 let PluginDiffDialog: typeof import("./PluginDialog").PluginDiffDialog;
+let InstallPreviewDialog: typeof import("./PluginMarketplacesSection").InstallPreviewDialog;
 let SnackbarProvider: typeof import("@blitz/webui").SnackbarProvider;
 let createRoot: typeof import("react-dom/client").createRoot;
 
@@ -58,6 +60,7 @@ beforeAll(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   ({ setTransport } = await import("./api"));
   ({ PluginTrustDialog, PluginDiffDialog } = await import("./PluginDialog"));
+  ({ InstallPreviewDialog } = await import("./PluginMarketplacesSection"));
   ({ SnackbarProvider } = await import("@blitz/webui"));
   ({ createRoot } = await import("react-dom/client"));
 }, 60_000);
@@ -383,5 +386,82 @@ describe("PluginTrustDialog & PluginDiffDialog (DESK-12, DSK-128)", () => {
     dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.textContent).toContain("empty-cli");
     expect(dialog.textContent).toContain("go");
+  });
+
+  // Implements: OAUTH-10
+  it("surfaces declared OAuth requirements (provider, scopes, reason, required/optional) in both Review & Trust and Install Preview dialogs", async () => {
+    const reviewWithOAuth = create(PluginReviewSchema, {
+      name: "mail-assistant",
+      version: "2.0.0",
+      hash: "sha256:oauth123",
+      runsCode: true,
+      oauth: [
+        create(PluginOAuthRequirementSchema, {
+          provider: "google",
+          scopes: ["gmail.readonly", "userinfo.email"],
+          required: true,
+          reason: "Reads recent inbox threads for triage.",
+        }),
+        create(PluginOAuthRequirementSchema, {
+          provider: "slack",
+          scopes: ["chat:write"],
+          required: false,
+          reason: "Optional digest notifications.",
+        }),
+      ],
+      cli: create(PluginCLISchema, {
+        runtime: "python",
+        commands: [
+          create(PluginCLICommandSchema, {
+            name: "sync",
+            usage: "sync",
+            network: true,
+            oauth: ["google"],
+          }),
+        ],
+      }),
+    });
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+
+    // 1. Review & Trust dialog
+    await act(async () => {
+      root!.render(
+        <SnackbarProvider>
+          <PluginTrustDialog review={reviewWithOAuth} onDone={vi.fn()} />
+        </SnackbarProvider>,
+      );
+      await new Promise<void>((r) => setTimeout(r, 20));
+    });
+    let dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    for (const expected of [
+      "OAuth access",
+      "google",
+      "Required",
+      "gmail.readonly, userinfo.email",
+      "Reads recent inbox threads for triage.",
+      "slack",
+      "Optional",
+      "chat:write",
+      "Optional digest notifications.",
+      "OAuth: google",
+    ]) {
+      expect(dialog.textContent).toContain(expected);
+    }
+
+    // 2. Install Preview dialog
+    await act(async () => {
+      root!.render(
+        <SnackbarProvider>
+          <InstallPreviewDialog review={reviewWithOAuth} busy={false} onCancel={vi.fn()} onConfirm={vi.fn()} />
+        </SnackbarProvider>,
+      );
+      await new Promise<void>((r) => setTimeout(r, 20));
+    });
+    dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("OAuth access");
+    expect(dialog.textContent).toContain("google");
+    expect(dialog.textContent).toContain("Reads recent inbox threads for triage.");
   });
 });

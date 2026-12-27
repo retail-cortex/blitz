@@ -262,5 +262,6 @@ func reviewFromPlugin(p *plugins.Plugin, source, hash string, trusted, hashChang
 		Agents:          p.Agents,
 		Hooks:           p.HookDescriptions(),
 		McpServers:      p.MCPDescriptions(),
+		Oauth:           pluginSpecOAuthToProto(p.OAuth),
 	}
 }

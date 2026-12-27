@@ -257,6 +257,18 @@ type registryOptions struct {
 	sharedProcesses *ProcessManager
 	pluginRunner    *PluginCLI
 	pluginProvider  PluginCommandProvider
+	oauthResolver   OAuthTokenResolver
+	oauthBroker     OAuthBroker
+}
+
+// WithOAuth attaches an OAuthTokenResolver and OAuthBroker to the registry's
+// MCP manager and script hooks for plugin OAuth credential delivery
+// (Implements: OAUTH-11, OAUTH-12).
+func WithOAuth(resolver OAuthTokenResolver, broker OAuthBroker) RegistryOption {
+	return func(o *registryOptions) {
+		o.oauthResolver = resolver
+		o.oauthBroker = broker
+	}
 }
 
 // WithSharedProcesses shares pm with the constructed Registry (e.g. for an
@@ -813,12 +825,14 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		return nil, err
 	}
 	r.mcp.Ask = r.hooks.askUser
+	r.mcp.SetOAuth(o.oauthResolver, o.oauthBroker)
 	// Hooks are the user's own trusted scripts from config: they keep the
 	// process guard but run outside the OS sandbox with the full environment.
 	if r.scripts, err = NewScriptHooks(cfg.Hooks, &ExecEnv{Shell: shell}, ws.Dir(), nil); err != nil {
 		r.Close()
 		return nil, err
 	}
+	r.scripts.SetOAuth(o.oauthResolver)
 	// What commands aren't given, an HTTP hook's headers don't carry
 	// either (N26 api-client-config#2).
 	r.scripts.HeaderScrub = sb.ScrubEnv

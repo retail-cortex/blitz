@@ -23,8 +23,10 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/engine/workers"
+	"github.com/retail-cortex/blitz/pkg/oauth"
 	"github.com/retail-cortex/blitz/pkg/observability"
 	"github.com/retail-cortex/blitz/pkg/remote"
+	"github.com/retail-cortex/blitz/pkg/secrets"
 	"github.com/retail-cortex/blitz/pkg/service/server"
 	"github.com/retail-cortex/blitz/pkg/shellpath"
 	"github.com/retail-cortex/blitz/pkg/socket"
@@ -211,6 +213,19 @@ func newServiceServer(
 	stop context.CancelFunc,
 	remoteTracker *remote.StatusTracker,
 ) *server.Server {
+	// One shared OAuth 2.0 token manager and scoped loopback token broker per
+	// blitzd process, shared across all workspaces (Implements: OAUTH-11, OAUTH-13).
+	oauthMgr := oauth.NewManager(
+		oauth.WithStore(secrets.Default(config.ConfigDir(o.Config))),
+		oauth.WithConfigLoader(func() config.OAuthConfig {
+			if loaded, err := config.Load(o.Config); err == nil {
+				return loaded.OAuth
+			}
+			return config.OAuthConfig{}
+		}),
+	)
+	oauthBroker := oauth.NewTokenBroker(oauthMgr)
+
 	// Each workspace gets its own configuration: a workspace owns and
 	// changes it.
 	var s *server.Server
@@ -227,6 +242,8 @@ func newServiceServer(
 			Streaming:          true,
 			Warn:               func(msg string) { slog.Warn(msg, "workspace", dir) },
 			Workers:            store,
+			OAuth:              oauthMgr,
+			OAuthBroker:        oauthBroker,
 			TrustProject:       o.Run.TrustProject,
 			AppendSystemPrompt: o.Run.AppendSystemPrompt,
 		})
@@ -248,6 +265,7 @@ func newServiceServer(
 		server.WithLogDir(logDir(cfg)),
 		server.WithShutdown(stop),
 		server.WithUse(use),
+		server.WithOAuth(oauthMgr, oauthBroker),
 		server.WithRemoteStatus(func() *pb.RemoteBridgeStatus { return BridgeStatusProto(remoteTracker.Snapshot()) }),
 	)
 	return s

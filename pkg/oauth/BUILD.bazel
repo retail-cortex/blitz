@@ -1,0 +1,49 @@
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "oauth",
+    srcs = [
+        "broker.go",
+        "callback.go",
+        "defaults.go",
+        "exchange.go",
+        "manager.go",
+        "presets.go",
+        "store.go",
+        "types.go",
+    ],
+    importpath = "github.com/retail-cortex/blitz/pkg/oauth",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/config",
+        "//pkg/redact",
+        "//pkg/secrets",
+        "//pkg/signedin",
+        "@org_golang_x_oauth2//:oauth2",
+    ],
+)
+
+go_test(
+    name = "oauth_test",
+    size = "small",
+    srcs = [
+        "broker_test.go",
+        "leak_test.go",
+        "manager_edge_test.go",
+        "manager_test.go",
+        "presets_test.go",
+    ],
+    embed = [":oauth"],
+    deps = [
+        "//pkg/config",
+        "//pkg/redact",
+        "//pkg/secrets",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_x_oauth2//:oauth2",
+        "@org_uber_go_goleak//:goleak",
+    ],
+)

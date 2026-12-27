@@ -30,6 +30,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/engine/workers"
 	"github.com/retail-cortex/blitz/pkg/i18n"
+	"github.com/retail-cortex/blitz/pkg/oauth"
 	"github.com/retail-cortex/blitz/pkg/observability"
 	"github.com/retail-cortex/blitz/pkg/plugins"
 	"github.com/retail-cortex/blitz/pkg/terminal"
@@ -70,6 +71,12 @@ type Options struct {
 	// Toolchain optionally replaces the toolchain manager used by environment
 	// checks and sandbox tool installations (Implements: ENV-02, ENV-04).
 	Toolchain *toolchain.Manager
+	// OAuth optionally supplies the shared OAuth 2.0 token manager used to
+	// deliver short-lived access tokens to plugins (Implements: OAUTH-11).
+	OAuth *oauth.Manager
+	// OAuthBroker optionally supplies the shared scoped loopback token broker
+	// for long-running plugins and network micro-CLIs (Implements: OAUTH-11).
+	OAuthBroker *oauth.TokenBroker
 }
 
 // Workspace is a folder opened in Blitz: everything a session needs.
@@ -271,6 +278,10 @@ type Workspace struct {
 	index fileIndex
 	// toolchain manages ~/.blitz sandbox checks and installations (Implements: ENV-02, ENV-04).
 	toolchain *toolchain.Manager
+	// oauth and oauthBroker are shared daemon-owned OAuth 2.0 services wired
+	// into plugin micro-CLIs, hooks, and MCP servers (Implements: OAUTH-11).
+	oauth       *oauth.Manager
+	oauthBroker *oauth.TokenBroker
 }
 
 // Open wires registries, tools, the model and the engine for the workspace
@@ -282,7 +293,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 		o.Warn = func(string) {}
 	}
 	observability.RememberSecrets(cfg) // the process's log and telemetry mask this workspace's keys too
-	w := &Workspace{cfg: cfg, locales: SetupLocale(cfg, o.Warn), warn: o.Warn}
+	w := &Workspace{cfg: cfg, locales: SetupLocale(cfg, o.Warn), warn: o.Warn, oauth: o.OAuth, oauthBroker: o.OAuthBroker}
 	w.reply = i18n.Current()
 	w.newVoiceModel = o.NewVoiceModel
 	w.newCloudVoice = o.NewCloudVoice
@@ -360,7 +371,19 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 	written := cfg.MCP.Servers
 	w.mcpLive = w.withConnectors(mcpWithSecrets(written, dir), cfg.Dir, dir, o.Warn)
 	cfg.MCP.Servers = w.mcpLive
-	w.tools, err = tools.NewRegistry(cfg, w.agents, w.skills)
+	var regOpts []tools.RegistryOption
+	if w.oauth != nil || w.oauthBroker != nil {
+		var resolver tools.OAuthTokenResolver
+		if w.oauth != nil {
+			resolver = w.oauth
+		}
+		var broker tools.OAuthBroker
+		if w.oauthBroker != nil {
+			broker = w.oauthBroker
+		}
+		regOpts = append(regOpts, tools.WithOAuth(resolver, broker))
+	}
+	w.tools, err = tools.NewRegistryWithOptions(cfg, w.agents, w.skills, regOpts...)
 	cfg.MCP.Servers = written
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize tools: %w", err)

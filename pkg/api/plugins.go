@@ -37,9 +37,18 @@ var (
 	ErrPluginApplyExpired = errors.New("staged plugin changes not found or expired")
 )
 
+// PluginOAuthRequirement describes an OAuth 2.0 provider credential declared in
+// a plugin's plugin.toml [[oauth]] table (Implements: OAUTH-09, OAUTH-10).
+type PluginOAuthRequirement struct {
+	Provider string
+	Scopes   []string
+	Required bool
+	Reason   string
+}
+
 // PluginCLICommand describes one subcommand declared in a plugin's cli.toml
 // (spec_033_plugins PLG-50).
-// Implements: SRV-09, PLG-50
+// Implements: SRV-09, PLG-50, OAUTH-09
 type PluginCLICommand struct {
 	Name            string
 	Summary         string
@@ -48,6 +57,7 @@ type PluginCLICommand struct {
 	WriteScope      []string
 	Network         bool
 	ReloadWorkspace bool
+	OAuth           []string
 }
 
 // PluginCLI describes the micro-CLI manifest declared in a plugin's cli.toml
@@ -90,11 +100,12 @@ type PluginStatus struct {
 	MCPServers      []string
 	Summary         []string
 	CLI             *PluginCLI
+	OAuth           []PluginOAuthRequirement
 }
 
 // PluginReview is the full trust audit card shown to the user before installing
 // or manually trusting a plugin (spec_033_plugins PLG-52, PLG-55).
-// Implements: SRV-09, PLG-52, PLG-55
+// Implements: SRV-09, PLG-52, PLG-55, OAUTH-10
 type PluginReview struct {
 	Name            string
 	Version         string
@@ -112,6 +123,7 @@ type PluginReview struct {
 	AllowAgentTools bool
 	Summary         []string
 	CLI             *PluginCLI
+	OAuth           []PluginOAuthRequirement
 	Skills          []string
 	Commands        []string
 	Agents          []string

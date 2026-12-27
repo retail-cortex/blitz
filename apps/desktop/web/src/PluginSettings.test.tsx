@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-// Implements: DESK-12, DSK-126, PLG-55
+// Implements: DESK-12, DSK-126, PLG-55, OAUTH-10
 import { create } from "@bufbuild/protobuf";
 import { createRouterTransport } from "@connectrpc/connect";
 import { Window } from "happy-dom";
@@ -11,7 +11,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConfigService, InstalledPluginSchema, PluginMarketplaceEntrySchema, PluginMarketplaceSchema } from "./gen/blitz/v1/config_pb";
-import { PluginCLICommandSchema, PluginCLISchema, PluginReviewSchema } from "./gen/blitz/v1/workspace_pb";
+import { PluginCLICommandSchema, PluginCLISchema, PluginOAuthRequirementSchema, PluginReviewSchema } from "./gen/blitz/v1/workspace_pb";
 
 const win = new Window({ url: "http://localhost/" });
 win.document.write("<!doctype html><html><head></head><body></body></html>");
@@ -367,5 +367,47 @@ describe("PluginSettings (DESK-12, DSK-126, PLG-55)", () => {
     await act(async () => setInputValue(sourceInput, "some-plugin"));
     await clickAndFlush(findButton(rootEl, "Preview & install"));
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  // Implements: OAUTH-10
+  it("highlights declared OAuth providers on InstalledPluginCard and expands full OAuth details", async () => {
+    const oauthPlugin = create(InstalledPluginSchema, {
+      name: "gmail-sync",
+      version: "1.0.0",
+      hash: "sha256:gmail123",
+      enabled: true,
+      trusted: true,
+      oauth: [
+        create(PluginOAuthRequirementSchema, {
+          provider: "google",
+          scopes: ["gmail.readonly"],
+          required: true,
+          reason: "Syncs unread messages",
+        }),
+        create(PluginOAuthRequirementSchema, {
+          provider: "github",
+          scopes: ["read:user"],
+          required: false,
+          reason: "Links PR authors",
+        }),
+      ],
+    });
+    setTransport(
+      createRouterTransport(({ service }) => {
+        service(ConfigService, {
+          listInstalledPlugins: () => ({ plugins: [oauthPlugin], orgPluginsOff: false, marketplaces: [] }),
+          listPluginMarketplaces: () => ({ marketplaces: [] }),
+        });
+      }),
+    );
+
+    const rootEl = await renderSettings();
+    expect(rootEl.textContent).toContain("OAuth: google, github");
+
+    await clickAndFlush(findButton(rootEl, "Details"), 0);
+    expect(rootEl.textContent).toContain("OAuth access");
+    expect(rootEl.textContent).toContain("gmail.readonly");
+    expect(rootEl.textContent).toContain("Syncs unread messages");
+    expect(rootEl.textContent).toContain("Optional");
   });
 });

@@ -42,6 +42,7 @@ type InstalledPlugin struct {
 	MCPServers      []string
 	Summary         []string
 	CLI             *api.PluginCLI
+	OAuth           []api.PluginOAuthRequirement
 	Problem         string
 	ConfigParams    []PluginConfigParam
 }
@@ -400,6 +401,7 @@ func installedPluginFromProto(p *pb.InstalledPlugin) InstalledPlugin {
 		MCPServers:      p.McpServers,
 		Summary:         p.Summary,
 		CLI:             pluginCLIFromProto(p.Cli),
+		OAuth:           pluginOAuthReqsFromProto(p.Oauth),
 		Problem:         p.Problem,
 		ConfigParams:    pluginConfigParamsFromProto(p.ConfigParams),
 	}

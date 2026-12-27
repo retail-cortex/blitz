@@ -128,6 +128,7 @@ func pluginCLIFromProto(c *pb.PluginCLI) *api.PluginCLI {
 			WriteScope:      cmd.WriteScope,
 			Network:         cmd.Network,
 			ReloadWorkspace: cmd.ReloadWorkspace,
+			OAuth:           cmd.Oauth,
 		}
 	}
 	return &api.PluginCLI{
@@ -141,6 +142,25 @@ func pluginCLIFromProto(c *pb.PluginCLI) *api.PluginCLI {
 		Timeout:      c.Timeout,
 		Commands:     cmds,
 	}
+}
+
+func pluginOAuthReqsFromProto(reqs []*pb.PluginOAuthRequirement) []api.PluginOAuthRequirement {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make([]api.PluginOAuthRequirement, 0, len(reqs))
+	for _, r := range reqs {
+		if r == nil {
+			continue
+		}
+		out = append(out, api.PluginOAuthRequirement{
+			Provider: r.Provider,
+			Scopes:   r.Scopes,
+			Required: r.Required,
+			Reason:   r.Reason,
+		})
+	}
+	return out
 }
 
 func pluginReviewFromProto(r *pb.PluginReview) *api.PluginReview {
@@ -164,6 +184,7 @@ func pluginReviewFromProto(r *pb.PluginReview) *api.PluginReview {
 		AllowAgentTools: r.AllowAgentTools,
 		Summary:         r.Summary,
 		CLI:             pluginCLIFromProto(r.Cli),
+		OAuth:           pluginOAuthReqsFromProto(r.Oauth),
 		Skills:          r.Skills,
 		Commands:        r.Commands,
 		Agents:          r.Agents,
@@ -198,6 +219,7 @@ func pluginStatusFromProto(p *pb.WorkspacePlugin) api.PluginStatus {
 		MCPServers:      p.McpServers,
 		Summary:         p.Summary,
 		CLI:             pluginCLIFromProto(p.Cli),
+		OAuth:           pluginOAuthReqsFromProto(p.Oauth),
 	}
 }
 

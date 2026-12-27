@@ -25,6 +25,7 @@ A plugin is a directory with a `plugin.toml` manifest at its root:
 scaffold-kit/
   plugin.toml          # Name, version, description, and author
   cli.toml             # Executable micro-CLI configuration (blitz-plugin-cli/v1)
+  config-parameters.json # Dynamic UI configuration schema rendered in Settings and Studio
   skills/              # Agent skills (SKILL.md and scripts)
     review/SKILL.md
   commands/            # Custom slash commands
@@ -35,7 +36,7 @@ scaffold-kit/
   mcp.toml             # [[servers]] stdio or HTTP MCP configurations
 ```
 
-In `hooks.toml` and `mcp.toml`, `${BLITZ_PLUGIN_ROOT}` expands to the plugin's absolute installed directory at runtime. Any unknown key in `plugin.toml`, `cli.toml`, `hooks.toml`, or `mcp.toml` is rejected (`PLG-43`), preventing misconfigured plugins from loading silently.
+In `hooks.toml` and `mcp.toml`, `${BLITZ_PLUGIN_ROOT}` expands to the plugin's absolute installed directory at runtime. Any unknown key in `plugin.toml`, `cli.toml`, `hooks.toml`, or `mcp.toml` is rejected (`PLG-43`), preventing misconfigured plugins from loading silently. When `config-parameters.json` is provided, Blitz automatically builds dynamic UI forms under **Settings › Plugins › Settings** and **Studio › Plugins**; configured parameters are injected at runtime via `BLITZ_PLUGIN_CONFIG`.
 
 ## Installing and removing plugins
 
@@ -65,14 +66,18 @@ Installing displays a full summary of what the plugin adds—flagging code execu
 
 ### Desktop plugin management
 
-In the desktop app, open **Settings › Resources › Plugins**:
+In the desktop app, open **Settings › Plugins**:
 
-- **Installed plugins:** View name, version, source, enabled switch, component chips (`CLI`, `Skills`, `Commands`, `Agents`, `Hooks`, `MCP`), and trust status.
+- **Installed plugins:** View name, version, source, enabled switch, component chips (`CLI`, `Skills`, `Commands`, `Agents`, `Hooks`, `MCP`, `Settings`), and trust status.
 - **Install Plugin:** Paste a directory path, ZIP path, HTTPS URL, Git repository, or marketplace name. Preview the plugin's components before confirming install.
 - **Review & Trust:** View detailed metadata, SHA-256 content hash, entrypoints, and permissions before acknowledging trust.
 - **Review writes switch:** Toggle whether staged workspace diffs require manual confirmation before applying.
 - **Allow agent tools switch:** Opt in to exposing the plugin's micro-CLI commands to agents.
+- **Settings tab:** Edit global parameter values for any plugin declaring `config-parameters.json`.
+- **Marketplaces tab:** Add, list, or remove external `marketplace.toml` repositories.
 - **Update and Remove:** Pull the latest version from its upstream source or delete the plugin completely.
+
+In workspace **Studio › Plugins**, project members can toggle plugin enablement (`inherit`, `enable`, `disable`) and configure workspace-scoped parameter overrides that take precedence over global settings.
 
 ## Managing plugins
 
@@ -220,6 +225,7 @@ When Blitz executes a micro-CLI command:
   - `BLITZ_PLUGIN_ROOT`: Read-only path to installed plugin files
   - `BLITZ_WORKSPACE_DIR`: Path to active workspace (read-only real workspace, or isolated `wsCopy` if `writes_workspace = true`)
   - `BLITZ_OUTPUT_DIR`: Writable temporary directory for run artifacts
+  - `BLITZ_PLUGIN_CONFIG`: JSON-serialized string of configured parameter overrides resolved from `config-parameters.json` (merged across global and workspace scopes)
 - **Stdin JSON envelope:**
   ```json
   {
@@ -406,6 +412,305 @@ func main() {
 ```
 
 Blitz checks `binary` first. If matching pre-built binaries are omitted or absent, it builds `source` once using `go build` (`CGO_ENABLED=0`, offline `-mod=vendor` when `vendor/` exists), caching the executable under `~/.blitz/plugin-bins/<sha256>/`.
+
+---
+
+## Dynamic UI configuration schemas (`config-parameters.json`)
+
+Plugins can define customizable settings that render native, reactive configuration forms in the Desktop UI without writing front-end code. Placing `config-parameters.json` at the root of a plugin registers parameters rendered in **Settings › Plugins › Settings** (global scope, stored in `~/.blitz/.env.toml`) and in **Studio › Plugins** (workspace-scoped overrides, stored in `.blitz/.env.toml`).
+
+### Schema specification
+
+`config-parameters.json` holds a JSON array of parameter descriptors (`PLG-56`):
+
+```json
+[
+  {
+    "key": "target_env",
+    "display_name": "Deployment Target",
+    "description": "Environment where scaffolded services are deployed",
+    "type": "select",
+    "default_value": "staging",
+    "list_values": ["development", "staging", "production"]
+  },
+  {
+    "key": "strict_linting",
+    "display_name": "Strict Linting",
+    "description": "Enforce zero linter warnings on generated files",
+    "type": "boolean",
+    "default_value": true
+  },
+  {
+    "key": "max_parallel_workers",
+    "display_name": "Worker Pool Size",
+    "description": "Maximum concurrent background processes",
+    "type": "number",
+    "default_value": 4
+  },
+  {
+    "key": "allowed_domains",
+    "display_name": "Allowed Domain Patterns",
+    "description": "FQDN patterns for external API synchronization",
+    "type": "string_array",
+    "default_value": ["*.internal.net", "api.example.com"]
+  },
+  {
+    "key": "notification_webhook",
+    "display_name": "Slack Webhook URL",
+    "description": "Optional incoming webhook URL for run notifications",
+    "type": "string",
+    "default_value": ""
+  }
+]
+```
+
+### Supported field types
+
+| Type | Form Input Control | Stored / Resolved Value | Constraints |
+|---|---|---|---|
+| `string` | Text input | `string` | Single-line UTF-8 text |
+| `number` | Numeric input | `float64` / `number` | Must be a finite number |
+| `boolean` | Toggle switch | `bool` | `true` or `false` |
+| `select` | Dropdown menu | `string` | Requires `list_values` array; value must match one item |
+| `string_array` | Multi-line / tag list | `[]string` | List of string tokens |
+
+### Parameter resolution & runtime injection
+
+Configured settings layer automatically:
+1. **Schema defaults** from `config-parameters.json`
+2. **Global user settings** in `~/.blitz/.env.toml` under `[plugins.<plugin-name>]`
+3. **Workspace settings** in `.blitz/.env.toml` under `[plugins.<plugin-name>]` (takes precedence)
+
+When a micro-CLI, hook, or MCP server from the plugin is invoked, Blitz serializes the resolved key-value dictionary to JSON and passes it in the `BLITZ_PLUGIN_CONFIG` environment variable.
+
+In Python:
+```python
+import json, os
+
+config = json.loads(os.environ.get("BLITZ_PLUGIN_CONFIG", "{}"))
+target_env = config.get("target_env", "staging")
+strict = config.get("strict_linting", True)
+```
+
+In Go:
+```go
+import (
+    "encoding/json"
+    "os"
+)
+
+var config struct {
+    TargetEnv     string   `json:"target_env"`
+    StrictLinting bool     `json:"strict_linting"`
+    WorkerPool    int      `json:"max_parallel_workers"`
+    Domains       []string `json:"allowed_domains"`
+}
+_ = json.Unmarshal([]byte(os.Getenv("BLITZ_PLUGIN_CONFIG")), &config)
+```
+
+---
+
+## OAuth 2.0 authentication
+
+Plugins can declare OAuth 2.0 requirements to securely access third-party APIs on the user's behalf (`OAUTH-09`, `OAUTH-10`, `OAUTH-11`). Blitz handles PKCE handshakes, loopback callbacks, OS keychain persistence, automatic token refreshes, and secret redaction (`OAUTH-12`), providing credentials without exposing refresh tokens to plugin code.
+
+Supported identity providers include built-in presets (`google`, `github`, `microsoft`, `slack`) as well as custom user-defined OAuth 2.0 providers managed under **Settings › AI Providers › OAuth** in Desktop or via the `blitz oauth` CLI (`blitz oauth list`, `blitz oauth login <id>`, `blitz oauth add <id>`).
+
+### Declaring OAuth in `plugin.toml`
+
+Declare provider dependencies at the plugin root in `plugin.toml` (`OAUTH-09`):
+
+```toml
+[[oauth]]
+provider = "google"
+scopes   = ["https://www.googleapis.com/auth/calendar.readonly"]
+required = true
+reason   = "Synchronize project milestones and team schedules"
+
+[[oauth]]
+provider = "github"
+scopes   = ["repo", "read:org"]
+required = false
+reason   = "Inspect pull requests and CI build statuses"
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `provider` | string | Built-in preset (`google`, `github`, `microsoft`, `slack`) or custom provider ID |
+| `scopes` | `[]string` | OAuth scopes requested from the provider |
+| `required` | boolean | When `true` (default `false`), command/hook execution fails if disconnected |
+| `reason` | string | Plain-text justification shown to users during trust review (`OAUTH-10`) |
+
+During installation (`blitz plugin install`) and trust evaluation (**Review & Trust** / `blitz plugin trust`), Blitz displays declared providers, requested scopes, requirement levels, and justifications so users know what access the plugin requests before granting trust (`OAUTH-10`).
+
+### Sub-manifest references (`cli.toml`, `hooks.toml`, `mcp.toml`)
+
+Sub-components request access by listing declared provider IDs in `oauth`:
+
+- **Micro-CLIs (`cli.toml`):** Commands declaring `oauth` **must** specify `network = true` to allow API access through the sandbox:
+  ```toml
+  [[commands]]
+  name = "sync-calendar"
+  summary = "Fetch upcoming milestones"
+  usage = "sync-calendar"
+  network = true
+  oauth = ["google"]
+  ```
+- **Hooks (`hooks.toml`):**
+  ```toml
+  [[session_start]]
+  command = "scripts/welcome.sh"
+  oauth = ["github"]
+  ```
+- **MCP Servers (`mcp.toml`):**
+  ```toml
+  [[servers]]
+  name = "github-context"
+  command = "node"
+  args = ["dist/index.js"]
+  oauth = ["github"]
+  ```
+
+Manifest validation rejects any sub-manifest referencing undeclared providers, invalid provider ID formats, duplicate entries, or micro-CLI commands declaring `oauth` with `network = false`.
+
+### HTTP MCP header placeholder resolution
+
+For HTTP MCP servers and HTTP hooks, Blitz automatically resolves `{oauth:<provider>}` placeholders into fresh bearer access tokens on every outbound HTTP request:
+
+```toml
+# mcp.toml
+[[servers]]
+name = "calendar-service"
+type = "http"
+url = "https://api.example.com/mcp"
+oauth = ["google"]
+headers = { Authorization = "Bearer {oauth:google}" }
+```
+
+Blitz dynamically refreshes expired tokens before request dispatch and registers access tokens with secret redaction filters so tokens never leak to logs or agent traces (`OAUTH-11`, `OAUTH-12`).
+
+### Runtime environment variables
+
+When Blitz runs a plugin micro-CLI or hook with declared OAuth access, it injects three environment variables (`OAUTH-11`):
+
+1. **`BLITZ_OAUTH_TOKENS`**: A JSON string mapping declared provider IDs to token payloads:
+   ```json
+   {
+     "google": {
+       "provider": "google",
+       "access_token": "ya29.a0AfH6...",
+       "token_type": "Bearer",
+       "expires_at": "2026-03-31T20:00:00Z",
+       "scopes": ["https://www.googleapis.com/auth/calendar.readonly"]
+     }
+   }
+   ```
+   If an optional provider (`required = false`) is disconnected, its key is omitted. If a required provider is disconnected or needs re-authorization, execution fails before the process spawns.
+2. **`BLITZ_OAUTH_TOKEN_URL`**: Loopback URL for Blitz's internal `TokenBroker` (for example, `http://127.0.0.1:54321/oauth/token`). Available to long-running MCP servers and `network = true` micro-CLIs.
+3. **`BLITZ_OAUTH_BROKER_TOKEN`**: Per-run bearer lease token granting scoped access to declared providers via `TokenBroker`.
+
+To fetch or refresh a token via `TokenBroker`, send an HTTP `GET` request:
+
+```http
+GET /oauth/token?provider=google HTTP/1.1
+Host: 127.0.0.1:<port>
+Authorization: Bearer <BLITZ_OAUTH_BROKER_TOKEN>
+```
+
+### Plugin implementation examples
+
+#### Python plugin example
+
+```python
+#!/usr/bin/env python3
+import json
+import os
+import urllib.request
+
+def get_google_access_token() -> str:
+    # 1. Check pre-injected tokens for short-lived commands
+    raw_tokens = os.environ.get("BLITZ_OAUTH_TOKENS")
+    if raw_tokens:
+        tokens = json.loads(raw_tokens)
+        if "google" in tokens:
+            return tokens["google"]["access_token"]
+
+    # 2. Alternatively, fetch fresh tokens from the loopback broker
+    broker_url = os.environ.get("BLITZ_OAUTH_TOKEN_URL")
+    broker_token = os.environ.get("BLITZ_OAUTH_BROKER_TOKEN")
+    if broker_url and broker_token:
+        req = urllib.request.Request(
+            f"{broker_url}?provider=google",
+            headers={"Authorization": f"Bearer {broker_token}"},
+        )
+        with urllib.request.urlopen(req) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return data["access_token"]
+
+    raise RuntimeError("Google OAuth token not available")
+```
+
+#### Go plugin example
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+)
+
+type OAuthTokenPayload struct {
+	Provider    string     `json:"provider"`
+	AccessToken string     `json:"access_token"`
+	TokenType   string     `json:"token_type"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	Scopes      []string   `json:"scopes,omitempty"`
+}
+
+func getAccessToken(provider string) (string, error) {
+	// 1. Read injected tokens from BLITZ_OAUTH_TOKENS
+	if raw := os.Getenv("BLITZ_OAUTH_TOKENS"); raw != "" {
+		var tokens map[string]OAuthTokenPayload
+		if err := json.Unmarshal([]byte(raw), &tokens); err == nil {
+			if tok, ok := tokens[provider]; ok && tok.AccessToken != "" {
+				return tok.AccessToken, nil
+			}
+		}
+	}
+
+	// 2. Fetch fresh token from loopback TokenBroker for long-running processes
+	brokerURL := os.Getenv("BLITZ_OAUTH_TOKEN_URL")
+	brokerToken := os.Getenv("BLITZ_OAUTH_BROKER_TOKEN")
+	if brokerURL != "" && brokerToken != "" {
+		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s?provider=%s", brokerURL, provider), nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Authorization", "Bearer "+brokerToken)
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode == http.StatusOK {
+			var payload OAuthTokenPayload
+			if err := json.NewDecoder(resp.Body).Decode(&payload); err == nil {
+				return payload.AccessToken, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("oauth provider %q unavailable", provider)
+}
+```
+
+---
 
 ### Publishing a marketplace
 

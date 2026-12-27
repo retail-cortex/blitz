@@ -5645,7 +5645,18 @@ message ImportBrowserCookiesResponse {
   repeated string warnings = 6;
 }
 
-// A declared subcommand in a plugin's cli.toml (spec_033_plugins PLG-50).
+// An OAuth 2.0 provider credential requirement declared in a plugin's
+// plugin.toml [[oauth]] table (spec_022_oauth_providers OAUTH-09, OAUTH-10,
+// OAUTH-13).
+message PluginOAuthRequirement {
+  string provider = 1;
+  repeated string scopes = 2;
+  bool required = 3;
+  string reason = 4;
+}
+
+// A declared subcommand in a plugin's cli.toml (spec_033_plugins PLG-50;
+// spec_022_oauth_providers OAUTH-09, OAUTH-13).
 message PluginCLICommand {
   string name = 1;
   string summary = 2;
@@ -5654,6 +5665,7 @@ message PluginCLICommand {
   repeated string write_scope = 5;
   bool network = 6;
   bool reload_workspace = 7;
+  repeated string oauth = 8;
 }
 
 // The micro-CLI specification declared in a plugin's cli.toml (PLG-50, PLG-51).
@@ -5695,6 +5707,8 @@ message PluginReview {
   repeated string agents = 19;
   repeated string hooks = 20;
   repeated string mcp_servers = 21;
+  // Declared OAuth 2.0 provider requirements from plugin.toml [[oauth]] (OAUTH-10, OAUTH-13).
+  repeated PluginOAuthRequirement oauth = 22;
 }
 
 // Workspace reload summary returned after a plugin micro-CLI applies writes
@@ -5730,6 +5744,8 @@ message WorkspacePlugin {
   repeated string mcp_servers = 19;
   repeated string summary = 20;
   PluginCLI cli = 21;
+  // Declared OAuth 2.0 provider requirements from plugin.toml [[oauth]] (OAUTH-10, OAUTH-13).
+  repeated PluginOAuthRequirement oauth = 22;
 }
 
 // Request message for WorkspaceService.ListWorkspacePlugins.

@@ -208,7 +208,7 @@ blitz --plugin-dir ./lint-kit "try it"             # load one for a run, without
 blitz plugin import claude ~/src/some-claude-plugin    # or: import gemini <extension>
 ```
 
-In chat sessions, type `/plugin lint-kit init` (or `/plugin list`, `/plugin manage`) to run micro-CLIs with interactive diff review and reload support. In the desktop app, manage plugins under **Settings › Resources › Plugins**.
+In chat sessions, type `/plugin lint-kit init` (or `/plugin list`, `/plugin manage`) to run micro-CLIs with interactive diff review and reload support. In the desktop app, manage plugins under **Settings › Plugins**.
 
 Installing shows everything the plugin adds, and hooks, MCP commands, and micro-CLIs first, because they run code on your machine; it asks before going ahead (`--yes` skips the question). Blitz records a hash of the installed files and won't load a plugin whose files changed afterwards or contains symbolic links (`PLG-45`): `blitz plugin update` fetches it again. Micro-CLIs run isolated in `ScriptBox` (POSIX sandboxing) and stage workspace writes in temporary copies (`wsCopy`) with unified diff review and `/undo` checkpoints.
 

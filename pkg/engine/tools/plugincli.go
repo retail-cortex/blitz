@@ -35,7 +35,7 @@ var (
 )
 
 // PluginCLIConfig configures a PluginCLI micro-CLI runner (PLG-50, PLG-51, PLG-53).
-// Implements: PLG-50, PLG-51, PLG-53
+// Implements: PLG-50, PLG-51, PLG-53, OAUTH-11
 type PluginCLIConfig struct {
 	Workspace   *Workspace
 	Hooks       *Hooks
@@ -44,12 +44,14 @@ type PluginCLIConfig struct {
 	Box         ScriptBox // optional override for tests
 	BinCacheDir string    // default: ~/.blitz/plugin-bins
 	Redactor    *redact.Redactor
+	OAuth       OAuthTokenResolver // optional OAuth access-token resolver
+	OAuthBroker OAuthBroker        // optional scoped loopback token broker
 }
 
 // PluginCLI executes trusted plugin micro-CLIs (Python via PyEnvs, Go via
 // pre-built binary or cached source build) inside ScriptBox with optional
 // wsCopy workspace-write staging (spec_033_plugins PLG-50..PLG-54).
-// Implements: PLG-50, PLG-51, PLG-52, PLG-53, PLG-54
+// Implements: PLG-50, PLG-51, PLG-52, PLG-53, PLG-54, OAUTH-11, OAUTH-12
 type PluginCLI struct {
 	ws          *Workspace
 	hooks       *Hooks
@@ -57,6 +59,8 @@ type PluginCLI struct {
 	boxCfg      ScriptBoxConfig
 	binCacheDir string
 	redactor    *redact.Redactor
+	oauth       OAuthTokenResolver
+	oauthBroker OAuthBroker
 
 	boxMu       sync.Mutex
 	boxBuilt    bool
@@ -86,6 +90,8 @@ func NewPluginCLI(cfg PluginCLIConfig) *PluginCLI {
 		boxCfg:      cfg.BoxCfg,
 		binCacheDir: binCache,
 		redactor:    cfg.Redactor,
+		oauth:       cfg.OAuth,
+		oauthBroker: cfg.OAuthBroker,
 		buildLocks:  map[string]*sync.Mutex{},
 	}
 	if cfg.Box != nil {
@@ -209,21 +215,26 @@ func (p *PluginCLI) Run(ctx context.Context, req PluginCLIRequest) (*PluginCLIRe
 }
 
 type preparedPluginRun struct {
-	box        ScriptBox
-	cmd        plugins.CLICommand
-	pluginRoot string
-	outDir     string
-	runDir     string
-	cp         *wsCopy
-	scope      *writeScopeMatcher
-	argv       []string
-	readOnly   []string
-	writable   []string
-	extraEnv   []string
+	box                 ScriptBox
+	cmd                 plugins.CLICommand
+	pluginRoot          string
+	outDir              string
+	runDir              string
+	cp                  *wsCopy
+	scope               *writeScopeMatcher
+	argv                []string
+	readOnly            []string
+	writable            []string
+	extraEnv            []string
+	oauthLeaseProviders map[string][]string
 }
 
 func (p *PluginCLI) prepareRun(ctx context.Context, req PluginCLIRequest) (*preparedPluginRun, error) {
 	cmd, pluginRoot, liveHash, err := validatePluginRunRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	oauthEnv, leaseProviders, err := p.resolveCommandOAuth(ctx, req.Plugin, cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -235,6 +246,7 @@ func (p *PluginCLI) prepareRun(ctx context.Context, req PluginCLIRequest) (*prep
 	if err != nil {
 		return nil, err
 	}
+	extraEnv = append(extraEnv, oauthEnv...)
 	outDir, err := makeCanonicalTempDir("blitz-plugin-out-*")
 	if err != nil {
 		return nil, err
@@ -247,8 +259,28 @@ func (p *PluginCLI) prepareRun(ctx context.Context, req PluginCLIRequest) (*prep
 	return &preparedPluginRun{
 		box: box, cmd: cmd, pluginRoot: pluginRoot, outDir: outDir, runDir: runDir,
 		cp: cp, scope: scope, argv: argv, readOnly: append(readOnly, roExtra...),
-		writable: writable, extraEnv: extraEnv,
+		writable: writable, extraEnv: extraEnv, oauthLeaseProviders: leaseProviders,
 	}, nil
+}
+
+// resolveCommandOAuth resolves fresh short-lived access tokens for a micro-CLI
+// command's declared OAuth providers and prepares BLITZ_OAUTH_TOKENS
+// (Implements: OAUTH-11, OAUTH-12).
+func (p *PluginCLI) resolveCommandOAuth(ctx context.Context, plug *plugins.Plugin, cmd plugins.CLICommand) ([]string, map[string][]string, error) {
+	providers, scopes, required := pluginCLIOAuthSpec(plug, cmd)
+	if len(providers) == 0 {
+		return nil, nil, nil
+	}
+	owner := fmt.Sprintf("plugin %q command %q", plug.Name, cmd.Name)
+	tokensJSON, leaseProviders, err := resolveOAuthTokensJSON(ctx, p.oauth, owner, providers, scopes, required)
+	if err != nil {
+		return nil, nil, err
+	}
+	var env []string
+	if tokensJSON != "" {
+		env = append(env, plugins.OAuthTokensEnvVar+"="+tokensJSON)
+	}
+	return env, leaseProviders, nil
 }
 
 func (p *PluginCLI) executeBox(ctx context.Context, prep *preparedPluginRun, req PluginCLIRequest) (*PluginCLIResult, error) {
@@ -256,11 +288,24 @@ func (p *PluginCLI) executeBox(ctx context.Context, prep *preparedPluginRun, req
 	if err != nil {
 		return nil, err
 	}
+	extraEnv := prep.extraEnv
+	if prep.cmd.Network && p.oauthBroker != nil && len(prep.oauthLeaseProviders) > 0 {
+		lease, err := p.oauthBroker.IssueLease(req.Plugin.Name, prep.oauthLeaseProviders)
+		if err != nil {
+			return nil, fmt.Errorf("issuing OAuth broker lease for plugin %q: %w", req.Plugin.Name, err)
+		}
+		defer p.oauthBroker.RevokeLease(lease.ID)
+		redact.Remember(lease.Token)
+		extraEnv = append(append([]string(nil), extraEnv...),
+			plugins.OAuthTokenURLEnvVar+"="+lease.URL,
+			plugins.OAuthBrokerTokenEnvVar+"="+lease.Token,
+		)
+	}
 	stdoutBuf, stderrBuf := newCappedBuffer(pluginOutputLimit), newCappedBuffer(pluginOutputLimit)
 	runRes, err := prep.box.Run(ctx, ScriptRequest{
 		Argv:     append(prep.argv, req.Args...),
 		Dir:      prep.runDir,
-		Env:      pluginRunEnv(req.Plugin, prep.pluginRoot, prep.runDir, prep.outDir, req.Config, prep.extraEnv),
+		Env:      pluginRunEnv(req.Plugin, prep.pluginRoot, prep.runDir, prep.outDir, req.Config, extraEnv),
 		Network:  prep.cmd.Network,
 		ReadOnly: prep.readOnly,
 		Writable: prep.writable,

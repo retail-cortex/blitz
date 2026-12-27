@@ -30,6 +30,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine/audit"
 	"github.com/retail-cortex/blitz/pkg/netutil"
 	"github.com/retail-cortex/blitz/pkg/observability"
+	"github.com/retail-cortex/blitz/pkg/plugins"
 	"github.com/retail-cortex/blitz/pkg/textutil"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -162,6 +163,9 @@ type ScriptHooks struct {
 	Judge Judge
 	// HTTP posts http hooks' events.
 	HTTP *http.Client
+	// oauth resolves fresh short-lived OAuth access tokens for plugin hooks
+	// declaring oauth providers (guarded by mu; Implements: OAUTH-11, OAUTH-12).
+	oauth OAuthTokenResolver
 
 	// ifs are the hooks' if rules, parsed, by their text.
 	ifs map[string]PermissionRule
@@ -221,6 +225,26 @@ func (s *ScriptHooks) Reload(cfg config.HooksConfig) error {
 	s.hooks, s.ifs = hooks, ifs
 	s.mu.Unlock()
 	return nil
+}
+
+// SetOAuth attaches the OAuthTokenResolver used to inject BLITZ_OAUTH_TOKENS
+// into plugin hooks declaring oauth providers (Implements: OAUTH-11, OAUTH-12).
+func (s *ScriptHooks) SetOAuth(resolver OAuthTokenResolver) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.oauth = resolver
+	s.mu.Unlock()
+}
+
+func (s *ScriptHooks) oauthResolver() OAuthTokenResolver {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.oauth
 }
 
 // MatchesTool reports whether any configured hook for event matches one of tools.
@@ -718,13 +742,25 @@ func (s *ScriptHooks) command(ctx context.Context, h config.HookConfig, payload 
 		return "", nil, err
 	}
 	cmd.Dir = s.workspace
-	if len(h.Env) > 0 {
+	var oauthTokensJSON string
+	if len(h.OAuth) > 0 {
+		required := requiredMapForProviders(h.OAuth, h.OAuthRequired)
+		oauthTokensJSON, _, err = resolveOAuthTokensJSON(ctx, s.oauthResolver(), "hook "+h.Describe(), h.OAuth, h.OAuthScopes, required)
+		if err != nil {
+			cmd.abandon()
+			return "", nil, err
+		}
+	}
+	if len(h.Env) > 0 || oauthTokensJSON != "" {
 		env := cmd.Env
 		if env == nil {
 			env = os.Environ()
 		}
 		for _, k := range slices.Sorted(maps.Keys(h.Env)) {
 			env = append(env, k+"="+h.Env[k])
+		}
+		if oauthTokensJSON != "" {
+			env = append(env, plugins.OAuthTokensEnvVar+"="+oauthTokensJSON)
 		}
 		cmd.Env = env
 	}
@@ -759,8 +795,20 @@ func (s *ScriptHooks) post(ctx context.Context, h config.HookConfig, payload []b
 	if s.exec != nil {
 		scrub = append(scrub, s.exec.ScrubEnv...)
 	}
+	var oauthCache map[string]string
+	if len(h.OAuth) > 0 && hasOAuthHeaderPlaceholders(h.Headers) {
+		oauthCache = make(map[string]string)
+	}
 	for k, v := range h.Headers {
-		req.Header.Set(k, expandAllowed(v, h.AllowedEnvVars, scrub))
+		val := expandAllowed(v, h.AllowedEnvVars, scrub)
+		if oauthCache != nil {
+			var err error
+			val, err = expandOAuthHeaderValue(ctx, s.oauthResolver(), "hook "+h.Describe(), h.OAuth, h.OAuthScopes, oauthCache, val)
+			if err != nil {
+				return "", err
+			}
+		}
+		req.Header.Set(k, val)
 	}
 	resp, err := s.HTTP.Do(req)
 	if err != nil {

@@ -277,6 +277,7 @@ func (h configService) installedPluginMsg(store *plugins.Store, inst plugins.Ins
 	msg.McpServers = p.MCPDescriptions()
 	msg.Summary = p.Summary()
 	msg.Cli = pluginSpecCLIToProto(p.CLI)
+	msg.Oauth = pluginSpecOAuthToProto(p.OAuth)
 	if len(p.ConfigParams) > 0 {
 		if params, _, perr := buildPluginConfigState(h.s.configDir, "", inst.Name, p.ConfigParams); perr == nil {
 			msg.ConfigParams = params

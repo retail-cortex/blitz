@@ -42,12 +42,14 @@ const (
 )
 
 // Meta is plugin.toml.
+// Implements: OAUTH-09
 type Meta struct {
-	Name        string `toml:"name"`
-	Version     string `toml:"version"`
-	Description string `toml:"description"`
-	Author      string `toml:"author"`
-	Homepage    string `toml:"homepage"`
+	Name        string             `toml:"name"`
+	Version     string             `toml:"version"`
+	Description string             `toml:"description"`
+	Author      string             `toml:"author"`
+	Homepage    string             `toml:"homepage"`
+	OAuth       []OAuthRequirement `toml:"oauth,omitempty"`
 }
 
 // hooksFile is hooks.toml: [[pre_tool]] and the other events, as [hooks].
@@ -115,6 +117,9 @@ func Read(dir string) (*Plugin, error) {
 		p.CLI = c
 	}
 	if p.ConfigParams, err = readConfigParams(dir); err != nil {
+		return nil, err
+	}
+	if err := validatePluginOAuth(p); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -219,11 +224,14 @@ func (p *Plugin) MCPDescriptions() []string {
 	return out
 }
 
-// Summary lists what the plugin adds, one line each, those that run code
-// first: what installing it means.
-// Implements: PLG-50, PLG-51
+// Summary lists what the plugin adds, one line each, those that run code or
+// access OAuth credentials first: what installing it means.
+// Implements: PLG-50, PLG-51, OAUTH-10
 func (p *Plugin) Summary() []string {
 	var out []string
+	for _, req := range p.OAuth {
+		out = append(out, req.summaryLine())
+	}
 	if p.CLI != nil {
 		out = append(out, p.CLI.summaryLines()...)
 	}

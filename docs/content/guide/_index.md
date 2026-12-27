@@ -18,6 +18,7 @@ So "workspace settings" are yours and private; "project settings" travel with th
 | [Providers](providers.md) | Where models come from, set up first: Gemini, Anthropic, OpenAI, Ollama, Bedrock, Azure, Vertex AI or your company's gateway, with a key or a sign-in |
 | [Configuration](configuration.md) | Where settings live, sharing settings with your team, per-workspace settings |
 | [Safety](safety.md) | Approvals, permission modes and rules, the sandboxes, checkpoints, the audit log |
+| [OAuth 2.0](oauth.md) | Built-in presets (Google, GitHub, Microsoft, Slack) and custom providers, loopback daemon, Desktop settings, CLI, and plugin token broker |
 | [Models](models.md) | Retries, fallback models, per-agent models, per-model settings, cost |
 | [Model tiering & savings](model-tiering.md) | Complexity-based tier routing, dynamic effort dialing, escalation, edge compression, and cost-per-task savings |
 | [Agents and tools](agents.md) | Using and switching agents, agency, a model per agent, writing your own, delegation, the tools |

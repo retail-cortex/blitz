@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/images"
+	"github.com/retail-cortex/blitz/pkg/oauth"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -92,6 +93,10 @@ var sentinels = map[string]error{
 	"PLUGIN_SANDBOX_UNAVAILABLE":   api.ErrPluginSandboxUnavailable,
 	"PLUGIN_GO_UNAVAILABLE":        api.ErrPluginGoUnavailable,
 	"PLUGIN_APPLY_EXPIRED":         api.ErrPluginApplyExpired,
+	"OAUTH_NOT_CONNECTED":          oauth.ErrNotConnected,
+	"OAUTH_REAUTH_REQUIRED":        oauth.ErrReauthRequired,
+	"OAUTH_INSUFFICIENT_SCOPES":    oauth.ErrInsufficientScopes,
+	"OAUTH_UNKNOWN_PROVIDER":       oauth.ErrUnknownProvider,
 }
 
 // fromAPI turns a failed call's error into app's typed error for its

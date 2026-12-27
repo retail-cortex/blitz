@@ -93,6 +93,7 @@ function setMockTransport() {
           readOnlyGuards: ["git … --output"],
         }),
         listSecrets: () => ({ secrets: [] }),
+        listOAuthProviders: () => ({ providers: [], secretStoreKind: "keychain" }),
         listBrowserProfiles: () => ({ profiles: [] }),
       });
       service(WorkspaceService, {});
@@ -157,12 +158,17 @@ describe("SettingsDrawer organization and Appearance grouping", () => {
     const permTabs = [...host.querySelectorAll<HTMLButtonElement>('.settings-pane > .tabs [role="tab"]')].map((b) => b.textContent?.trim());
     expect(permTabs).toEqual(["Permissions", "Secrets"]);
 
-    // AI Providers holds Providers & keys, Model Tiering, and Organization.
+    // AI Providers holds Providers & keys, Model Tiering, OAuth, and Organization (Implements: OAUTH-14).
     const providersTab = [...host.querySelectorAll<HTMLButtonElement>('.settings-nav [role="tab"]')].find((b) => b.textContent?.trim() === "AI Providers")!;
     act(() => providersTab.click());
-    await vi.waitFor(() => expect(host!.querySelectorAll('.settings-pane > .tabs [role="tab"]').length).toBe(3));
+    await vi.waitFor(() => expect(host!.querySelectorAll('.settings-pane > .tabs [role="tab"]').length).toBe(4));
     const providerSubTabs = [...host.querySelectorAll<HTMLButtonElement>('.settings-pane > .tabs [role="tab"]')].map((b) => b.textContent?.trim());
-    expect(providerSubTabs).toEqual(["Providers & keys", "Model Tiering", "Organization"]);
+    expect(providerSubTabs).toEqual(["Providers & keys", "Model Tiering", "OAuth", "Organization"]);
+
+    // Clicking OAuth renders the OAuthSettings panel.
+    const oauthSubTab = [...host.querySelectorAll<HTMLButtonElement>('.settings-pane > .tabs [role="tab"]')].find((b) => b.textContent?.trim() === "OAuth")!;
+    act(() => oauthSubTab.click());
+    await vi.waitFor(() => expect(host!.querySelector(".oauth-settings")).not.toBeNull());
   });
 
   // Implements: DESK-14

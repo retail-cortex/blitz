@@ -379,6 +379,26 @@ service ConfigService {
   // an installed plugin in global or workspace scope (SRV-09, PLG-55;
   // PLUGIN_NOT_FOUND).
   rpc SetPluginConfig(SetPluginConfigRequest) returns (SetPluginConfigResponse);
+
+  // Lists built-in and custom OAuth 2.0 providers with their configuration and
+  // connection status, plus installed plugins requesting each provider
+  // (spec_022_oauth_providers OAUTH-13).
+  rpc ListOAuthProviders(ListOAuthProvidersRequest) returns (ListOAuthProvidersResponse);
+  // Creates or updates a global OAuth 2.0 provider definition or preset
+  // override in ~/.blitz/.env.toml, storing any non-empty client_secret in the
+  // OS keychain without echoing it back (OAUTH-12, OAUTH-13).
+  rpc SaveOAuthProvider(SaveOAuthProviderRequest) returns (SaveOAuthProviderResponse);
+  // Removes a custom OAuth 2.0 provider or preset override and its stored
+  // client secret from global settings (OAUTH-12, OAUTH-13;
+  // OAUTH_UNKNOWN_PROVIDER).
+  rpc RemoveOAuthProvider(RemoveOAuthProviderRequest) returns (RemoveOAuthProviderResponse);
+  // Runs an interactive OAuth 2.0 PKCE S256 loopback authorization flow for a
+  // provider, streaming auth_url first and then done with updated status
+  // (OAUTH-13; SIGN_IN_RUNNING, OAUTH_UNKNOWN_PROVIDER).
+  rpc OAuthConnect(OAuthConnectRequest) returns (stream OAuthConnectResponse);
+  // Revokes (best-effort) and purges stored credentials for an OAuth 2.0
+  // provider (OAUTH-13; OAUTH_UNKNOWN_PROVIDER).
+  rpc OAuthDisconnect(OAuthDisconnectRequest) returns (OAuthDisconnectResponse);
 }
 
 // Request message for ConfigService.GetInterfaceLanguage.
@@ -2388,6 +2408,8 @@ message InstalledPlugin {
   // Dynamic configuration parameters declared in config-parameters.json with
   // resolved global values.
   repeated PluginConfigParam config_params = 25;
+  // Declared OAuth 2.0 provider requirements from plugin.toml [[oauth]] (OAUTH-10, OAUTH-13).
+  repeated PluginOAuthRequirement oauth = 26;
 }
 
 // Dynamic configuration parameter declared in a plugin's config-parameters.json
@@ -2595,4 +2617,114 @@ message SetPluginConfigResponse {
   // Workspace override state ("inherit", "enable", or "disable").
   string workspace_enabled = 3;
   bool global_enabled = 4;
+}
+
+// Configuration and live connection status for one OAuth 2.0 provider
+// (spec_022_oauth_providers OAUTH-12, OAUTH-13). Client secrets are never
+// echoed back.
+message OAuthProviderStatus {
+  string id = 1;
+  string display_name = 2;
+  string preset = 3;
+  bool configured = 4;
+  bool has_client_id = 5;
+  bool has_client_secret = 6;
+  string auth_url = 7;
+  string token_url = 8;
+  string revoke_url = 9;
+  string user_info_url = 10;
+  // Default scopes configured for this provider or preset.
+  repeated string scopes = 11;
+  bool pkce = 12;
+  int32 redirect_port = 13;
+  bool connected = 14;
+  bool reauth_required = 15;
+  string account = 16;
+  // Scopes granted by the currently connected OAuth account.
+  repeated string granted_scopes = 17;
+  // Installed plugin names declaring this provider in plugin.toml [[oauth]].
+  repeated string used_by_plugins = 18;
+  // Kind of backing secrets store ("keychain", "file", "memory", etc.).
+  string secret_store_kind = 19;
+  map<string, string> extra_auth_params = 20;
+  bool is_custom = 21;
+  // Unix timestamp (seconds) when stored credentials were last updated; 0 when unset.
+  int64 updated_at = 22;
+}
+
+// Configuration input for creating or updating a global OAuth 2.0 provider or
+// preset override (OAUTH-12, OAUTH-13). Leave client_secret empty to preserve
+// an existing stored secret.
+message OAuthProviderConfigInput {
+  string id = 1;
+  string display_name = 2;
+  string preset = 3;
+  string auth_url = 4;
+  string token_url = 5;
+  string revoke_url = 6;
+  string user_info_url = 7;
+  string client_id = 8;
+  // Write-only client secret; stored in the OS keychain and never echoed back.
+  string client_secret = 9;
+  repeated string scopes = 10;
+  optional bool pkce = 11;
+  int32 redirect_port = 12;
+  map<string, string> extra_auth_params = 13;
+}
+
+// Request message for ConfigService.ListOAuthProviders.
+message ListOAuthProvidersRequest {}
+
+// Response message for ConfigService.ListOAuthProviders.
+message ListOAuthProvidersResponse {
+  repeated OAuthProviderStatus providers = 1;
+  string secret_store_kind = 2;
+}
+
+// Request message for ConfigService.SaveOAuthProvider.
+message SaveOAuthProviderRequest {
+  OAuthProviderConfigInput provider = 1;
+}
+
+// Response message for ConfigService.SaveOAuthProvider.
+message SaveOAuthProviderResponse {
+  OAuthProviderStatus provider = 1;
+  string path = 2;
+}
+
+// Request message for ConfigService.RemoveOAuthProvider.
+message RemoveOAuthProviderRequest {
+  string id = 1;
+}
+
+// Response message for ConfigService.RemoveOAuthProvider.
+message RemoveOAuthProviderResponse {
+  string path = 1;
+}
+
+// Request message for ConfigService.OAuthConnect.
+message OAuthConnectRequest {
+  string provider_id = 1;
+  // Optional extra scopes to request in addition to the provider's defaults.
+  repeated string scopes = 2;
+}
+
+// Streamed event message for ConfigService.OAuthConnect.
+message OAuthConnectResponse {
+  // Authorization URL to open in the user's system browser.
+  string auth_url = 1;
+  // True on the final message once the OAuth flow has completed.
+  bool done = 2;
+  // Updated provider status sent with done = true.
+  OAuthProviderStatus status = 3;
+}
+
+// Request message for ConfigService.OAuthDisconnect.
+message OAuthDisconnectRequest {
+  string provider_id = 1;
+}
+
+// Response message for ConfigService.OAuthDisconnect.
+message OAuthDisconnectResponse {
+  OAuthProviderStatus status = 1;
 }

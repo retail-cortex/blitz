@@ -116,9 +116,10 @@ func add(cfg *config.Config, p *Plugin) []string {
 	if isDir(filepath.Join(p.Dir, CommandsDir)) {
 		cfg.PluginCommandDirs = append(cfg.PluginCommandDirs, config.PluginDir{Dir: filepath.Join(p.Dir, CommandsDir), Plugin: p.Name})
 	}
-	cfg.Hooks = config.AppendHooks(cfg.Hooks, config.WithSource(rooted(p.Hooks, p.Dir, configJSON), source))
+	oauthDeclared := p.OAuthByProvider()
+	cfg.Hooks = config.AppendHooks(cfg.Hooks, config.WithSource(attachHooksOAuth(rooted(p.Hooks, p.Dir, configJSON), oauthDeclared), source))
 	for _, s := range p.MCP {
-		s = rootedServer(s, p.Dir, configJSON)
+		s = attachServerOAuth(rootedServer(s, p.Dir, configJSON), p.Name, oauthDeclared)
 		switch err := cfg.AddMCPServer(s); {
 		case errors.Is(err, config.ErrOrgMCP):
 			problems = append(problems, fmt.Sprintf("plugin %s: MCP server %s isn't used: %v", p.Name, s.Name, err))
@@ -161,6 +162,22 @@ func rooted(h config.HooksConfig, dir, configJSON string) config.HooksConfig {
 	})
 }
 
+func attachHooksOAuth(h config.HooksConfig, oauthDeclared map[string]OAuthRequirement) config.HooksConfig {
+	if len(oauthDeclared) == 0 {
+		return h
+	}
+	return h.Map(func(list []config.HookConfig) []config.HookConfig {
+		out := slices.Clone(list)
+		for i := range out {
+			if len(out[i].OAuth) > 0 {
+				out[i].OAuth = slices.Clone(out[i].OAuth)
+				out[i].OAuthScopes, out[i].OAuthRequired = filterOAuthMetadata(oauthDeclared, out[i].OAuth)
+			}
+		}
+		return out
+	})
+}
+
 func rootedServer(s config.MCPServerConfig, dir, configJSON string) config.MCPServerConfig {
 	s.Command = expandPluginVars(s.Command, dir, configJSON)
 	s.Args = replaceAll(s.Args, dir, configJSON)
@@ -176,6 +193,16 @@ func rootedServer(s config.MCPServerConfig, dir, configJSON string) config.MCPSe
 		}
 		s.Env = env
 	}
+	return s
+}
+
+func attachServerOAuth(s config.MCPServerConfig, pluginName string, oauthDeclared map[string]OAuthRequirement) config.MCPServerConfig {
+	if len(s.OAuth) == 0 {
+		return s
+	}
+	s.OAuth = slices.Clone(s.OAuth)
+	s.OAuthScopes, s.OAuthRequired = filterOAuthMetadata(oauthDeclared, s.OAuth)
+	s.OAuthPlugin = pluginName
 	return s
 }
 

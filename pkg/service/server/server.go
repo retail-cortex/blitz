@@ -30,6 +30,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine"
 	"github.com/retail-cortex/blitz/pkg/engine/workers"
 	"github.com/retail-cortex/blitz/pkg/images"
+	"github.com/retail-cortex/blitz/pkg/oauth"
 	"github.com/retail-cortex/blitz/pkg/scratch"
 	"github.com/retail-cortex/blitz/pkg/signin"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
@@ -64,8 +65,12 @@ type Server struct {
 	act        activity       // requests served, for IdleFor
 	signins    signin.Runner  // providers' sign-ins, one per provider at a time
 	ent        enterpriseConn // the organization's service (spec_053_enterprise)
-	upkeep     upkeep         // health checks and reflections going
-	prWatch    prWatcher      // background PR check/review poller (SRV-07, SES-65)
+	oauthMu    sync.Mutex
+	oauthMgr   *oauth.Manager     // shared OAuth 2.0 token manager (OAUTH-13)
+	oauthBrk   *oauth.TokenBroker // shared loopback token broker (OAUTH-11, OAUTH-13)
+	oauthFlows map[string]bool    // in-flight OAuthConnect flows by provider ID (OAUTH-13)
+	upkeep     upkeep             // health checks and reflections going
+	prWatch    prWatcher          // background PR check/review poller (SRV-07, SES-65)
 	prFetch    func(ctx context.Context, w *workspace, prNumber int) (engine.PullRequestStatus, error)
 	mcpToken   string      // bearer token guarding /mcp (SRV-08)
 	mcpSrv     *mcp.Server // shared MCP server instance for /mcp (SRV-08)
@@ -187,6 +192,13 @@ func (s *Server) Close() error {
 	for _, w := range open {
 		errs = append(errs, w.Close())
 	}
+	s.oauthMu.Lock()
+	brk := s.oauthBrk
+	s.oauthBrk = nil
+	s.oauthMu.Unlock()
+	if brk != nil {
+		errs = append(errs, brk.Close())
+	}
 	return errors.Join(errs...)
 }
 
@@ -218,7 +230,7 @@ func toAPI(err error) error {
 	if errors.As(err, &ce) {
 		return ce
 	}
-	for _, fn := range []func(error) error{toAPITyped, toAPISearchError, toAPIWorkerError, toAPIPluginError} {
+	for _, fn := range []func(error) error{toAPITyped, toAPISearchError, toAPIWorkerError, toAPIPluginError, toAPIOAuthError} {
 		if mapped := fn(err); mapped != nil {
 			return mapped
 		}
@@ -373,6 +385,25 @@ func toAPIPluginError(err error) error {
 		return apiError(connect.CodeFailedPrecondition, "PLUGIN_GO_UNAVAILABLE", err)
 	case errors.Is(err, api.ErrPluginApplyExpired):
 		return apiError(connect.CodeNotFound, "PLUGIN_APPLY_EXPIRED", err)
+	default:
+		return nil
+	}
+}
+
+// toAPIOAuthError maps OAuth 2.0 provider errors to Connect codes and ErrorInfo
+// reasons (Implements: OAUTH-12, OAUTH-13).
+func toAPIOAuthError(err error) error {
+	switch {
+	case errors.Is(err, oauth.ErrNotConnected):
+		return apiError(connect.CodeFailedPrecondition, "OAUTH_NOT_CONNECTED", err)
+	case errors.Is(err, oauth.ErrReauthRequired):
+		return apiError(connect.CodeUnauthenticated, "OAUTH_REAUTH_REQUIRED", err)
+	case errors.Is(err, oauth.ErrInsufficientScopes):
+		return apiError(connect.CodePermissionDenied, "OAUTH_INSUFFICIENT_SCOPES", err)
+	case errors.Is(err, oauth.ErrUnknownProvider):
+		return apiError(connect.CodeNotFound, "OAUTH_UNKNOWN_PROVIDER", err)
+	case errors.Is(err, oauth.ErrInvalidConfig):
+		return invalid(err)
 	default:
 		return nil
 	}

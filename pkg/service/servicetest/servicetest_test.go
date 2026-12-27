@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/engine"
+	"github.com/retail-cortex/blitz/pkg/oauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,6 +43,12 @@ func TestNewAndServe(t *testing.T) {
 	}()
 	cancel()
 	require.NoError(t, <-done)
+
+	mgr := oauth.NewManager()
+	brk := oauth.NewTokenBroker(mgr)
+	so := NewWithOAuth(func(context.Context, string) (*engine.Workspace, error) { return nil, nil }, t.TempDir(), mgr, brk)
+	require.NotNil(t, so)
+	require.NoError(t, so.Close())
 }
 
 func TestRunAndRunWith(t *testing.T) {

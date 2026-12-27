@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { allSections, entryOf, menuIds, resourceTabs, sectionShown, settingsEntries, showsSignIn, shownEntries, shownTabs, studioResourceTabs, tabOf } from "./simpleMode";
 
-// Implements: DESK-12, DSK-126, PLG-55
+// Implements: DESK-12, DSK-126, PLG-55, OAUTH-14
 describe("simple mode", () => {
   it("keeps what a newcomer needs in Settings, and everything with advanced", () => {
     expect(shownEntries(false)).toEqual(["providers", "personality", "appearance", "resources", "plugins", "about"]);
@@ -22,7 +22,7 @@ describe("simple mode", () => {
     expect(shownTabs("system", false)).toEqual([]);
     expect(shownTabs("system", true)).toEqual(["service", "logs"]);
     expect(shownTabs("about", false)).toEqual(["about"]);
-    expect(shownTabs("providers", false)).toEqual(["providers", "tiers", "organization"]);
+    expect(shownTabs("providers", false)).toEqual(["providers", "tiers", "oauth", "organization"]);
   });
 
   it.each([
@@ -36,6 +36,8 @@ describe("simple mode", () => {
     { asked: "browser" as const, advanced: true, want: "browser" },
     { asked: "secrets" as const, advanced: false, want: "providers" },
     { asked: "secrets" as const, advanced: true, want: "secrets" },
+    { asked: "oauth" as const, advanced: false, want: "oauth" },
+    { asked: "oauth" as const, advanced: true, want: "oauth" },
     { asked: "appearance" as const, advanced: false, want: "appearance" },
     { asked: "connectors" as const, advanced: false, want: "connectors" },
     { asked: "workers" as const, advanced: true, want: "workers" },
@@ -79,6 +81,7 @@ describe("simple mode", () => {
     expect(entryOf("browser")).toBe("browser");
     expect(entryOf("permissions")).toBe("permissions");
     expect(entryOf("secrets")).toBe("permissions");
+    expect(entryOf("oauth")).toBe("providers");
     expect(entryOf("logs")).toBe("system");
     expect(entryOf("about")).toBe("about");
   });

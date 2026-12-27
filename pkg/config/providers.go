@@ -116,13 +116,16 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 	global, globalMCP, globalSandbox, enterprise, globalScratchDir := cfg.Permissions, cfg.MCP, cfg.Sandbox, cfg.Enterprise, cfg.Scratches.GlobalDir
 	globalPluginSettings := cfg.Plugins.Settings
 	globalToolchain := cfg.Toolchain
+	globalOAuth := cfg.OAuth
 	cfg.Permissions, cfg.MCP = PermissionsConfig{}, MCPConfig{}
 	cfg.Sandbox.AllowedPaths, cfg.Sandbox.ReadOnlyPaths = nil, nil
 	cfg.Plugins.Settings = nil
 	cfg.Toolchain = ToolchainConfig{}
+	cfg.OAuth = OAuthConfig{}
 	defer func() {
 		cfg.Enterprise = enterprise
 		cfg.Scratches.GlobalDir = globalScratchDir
+		cfg.OAuth = globalOAuth
 	}()
 	md, err := decodeSettings(path, cfg)
 	switch {
@@ -137,6 +140,10 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 		cfg.Warnings = append(cfg.Warnings, unknownSettings(path, md)...)
 		if md.IsDefined("enterprise") {
 			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: [enterprise] is ignored here: only the global settings connect to an organization", path))
+		}
+		if md.IsDefined("oauth") {
+			// Workspace overlays must never define or override OAuth providers (Implements: OAUTH-04).
+			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: [oauth] is ignored here: OAuth providers may only be configured in global settings", path))
 		}
 	}
 	cfg.Plugins.Settings = mergePluginSettings(globalPluginSettings, cfg.Plugins.Settings)
@@ -174,23 +181,37 @@ func mergeMCP(global, own []MCPServerConfig, off []string) []MCPServerConfig {
 
 // resolveSecrets replaces keychain references (and modenv's xor: values)
 // in every credential the settings hold (the providers' API keys, Azure's
-// included, and the web search key) with the secrets themselves. A
-// secret that can't be read leaves the key empty, so the environment or
-// the model's own error takes over.
+// included, the web search key, and OAuth provider client secrets) with
+// the secrets themselves. A secret that can't be read leaves the key
+// empty, so the environment or the model's own error takes over
+// (Implements: OAUTH-12).
 func resolveSecrets(cfg *Config, store secrets.Store) {
 	for _, p := range cfg.credentials() {
-		if name, ok := secrets.ParseRef(*p); ok {
-			v, err := store.Get(name)
-			if err != nil {
-				v = ""
-			}
-			*p = v
-		} else if strings.HasPrefix(*p, "xor:") {
-			if v, err := modenv.DecryptSecret(*p); err == nil {
-				*p = v
-			}
+		*p = resolveSecretValue(*p, store)
+	}
+	for id, p := range cfg.OAuth.Providers {
+		if p.ClientSecret == "" {
+			continue
+		}
+		p.ClientSecret = resolveSecretValue(p.ClientSecret, store)
+		cfg.OAuth.Providers[id] = p
+	}
+}
+
+func resolveSecretValue(v string, store secrets.Store) string {
+	if name, ok := secrets.ParseRef(v); ok {
+		resolved, err := store.Get(name)
+		if err != nil {
+			return ""
+		}
+		return resolved
+	}
+	if strings.HasPrefix(v, "xor:") {
+		if resolved, err := modenv.DecryptSecret(v); err == nil {
+			return resolved
 		}
 	}
+	return v
 }
 
 // KeySource says where a provider's key comes from.

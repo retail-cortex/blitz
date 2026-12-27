@@ -247,6 +247,14 @@ func (w *Workspace) setupPluginCLI(cfg *config.Config, box tools.ScriptBox) {
 	if dir != "" {
 		binCache = filepath.Join(dir, "plugin-bins")
 	}
+	var oauthResolver tools.OAuthTokenResolver
+	if w.oauth != nil {
+		oauthResolver = w.oauth
+	}
+	var oauthBroker tools.OAuthBroker
+	if w.oauthBroker != nil {
+		oauthBroker = w.oauthBroker
+	}
 	w.pluginCLI = tools.NewPluginCLI(tools.PluginCLIConfig{
 		Workspace:   w.tools.Workspace(),
 		Hooks:       w.tools.Hooks(),
@@ -255,6 +263,8 @@ func (w *Workspace) setupPluginCLI(cfg *config.Config, box tools.ScriptBox) {
 		Box:         box,
 		BinCacheDir: binCache,
 		Redactor:    SecretRedactor(cfg),
+		OAuth:       oauthResolver,
+		OAuthBroker: oauthBroker,
 	})
 	w.tools.SetPluginCLI(w.pluginCLI, w)
 }

@@ -239,6 +239,7 @@ func workspacePluginToProto(p api.PluginStatus) *pb.WorkspacePlugin {
 		McpServers:      p.MCPServers,
 		Summary:         p.Summary,
 		Cli:             pluginCLIToProto(p.CLI),
+		Oauth:           pluginOAuthReqsToProto(p.OAuth),
 	}
 }
 
@@ -268,7 +269,40 @@ func pluginReviewToProto(r *api.PluginReview) *pb.PluginReview {
 		Agents:          r.Agents,
 		Hooks:           r.Hooks,
 		McpServers:      r.MCPServers,
+		Oauth:           pluginOAuthReqsToProto(r.OAuth),
 	}
+}
+
+func pluginOAuthReqsToProto(reqs []api.PluginOAuthRequirement) []*pb.PluginOAuthRequirement {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make([]*pb.PluginOAuthRequirement, len(reqs))
+	for i, req := range reqs {
+		out[i] = &pb.PluginOAuthRequirement{
+			Provider: req.Provider,
+			Scopes:   req.Scopes,
+			Required: req.Required,
+			Reason:   req.Reason,
+		}
+	}
+	return out
+}
+
+func pluginSpecOAuthToProto(reqs []plugins.OAuthRequirement) []*pb.PluginOAuthRequirement {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make([]*pb.PluginOAuthRequirement, len(reqs))
+	for i, req := range reqs {
+		out[i] = &pb.PluginOAuthRequirement{
+			Provider: req.Provider,
+			Scopes:   req.Scopes,
+			Required: req.Required,
+			Reason:   req.Reason,
+		}
+	}
+	return out
 }
 
 func pluginCLIToProto(c *api.PluginCLI) *pb.PluginCLI {
@@ -285,6 +319,7 @@ func pluginCLIToProto(c *api.PluginCLI) *pb.PluginCLI {
 			WriteScope:      cmd.WriteScope,
 			Network:         cmd.Network,
 			ReloadWorkspace: cmd.ReloadWorkspace,
+			Oauth:           cmd.OAuth,
 		}
 	}
 	return &pb.PluginCLI{
@@ -314,6 +349,7 @@ func pluginSpecCLIToProto(c *plugins.CLISpec) *pb.PluginCLI {
 			WriteScope:      cmd.WriteScope,
 			Network:         cmd.Network,
 			ReloadWorkspace: cmd.ReloadWorkspace,
+			Oauth:           cmd.OAuth,
 		}
 	}
 	return &pb.PluginCLI{

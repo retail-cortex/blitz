@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-// Implements: DESK-12, DSK-126, PLG-55
+// Implements: DESK-12, DSK-126, PLG-55, OAUTH-10
 
 import {
+  mdiAccountKeyOutline,
   mdiAlertCircleOutline,
   mdiChevronDown,
   mdiChevronRight,
@@ -19,6 +20,7 @@ import {
 import { Button, Chip, Icon, IconButton, Switch } from "@blitz/webui";
 import type { InstalledPlugin } from "./gen/blitz/v1/config_pb";
 import { t } from "./i18n";
+import { PluginOAuthRequirements } from "./PluginDialog";
 
 /** Props for an installed plugin card in Settings › Resources › Plugins. */
 export interface InstalledPluginCardProps {
@@ -75,6 +77,11 @@ function PluginComponentChips({ plugin: p }: { plugin: InstalledPlugin }) {
       {p.agents.length > 0 && <Chip className="static">{t("desktop.settings.plugins.comp_agents", { count: p.agents.length })}</Chip>}
       {p.hooks.length > 0 && <Chip className="static">{t("desktop.settings.plugins.comp_hooks", { count: p.hooks.length })}</Chip>}
       {p.mcpServers.length > 0 && <Chip className="static">{t("desktop.settings.plugins.comp_mcp", { count: p.mcpServers.length })}</Chip>}
+      {p.oauth.length > 0 && (
+        <Chip className="static" icon={mdiAccountKeyOutline} tone={p.oauth.some((o) => o.required) ? "warn" : undefined}>
+          {t("desktop.settings.plugins.comp_oauth", { providers: p.oauth.map((o) => o.provider).join(", ") })}
+        </Chip>
+      )}
     </div>
   );
 }
@@ -137,6 +144,7 @@ function PluginExpandedDetails({ plugin: p }: { plugin: InstalledPlugin }) {
           </code>
         </div>
       )}
+      <PluginOAuthRequirements requirements={p.oauth} />
       {p.cli && p.cli.commands.length > 0 && (
         <div className="stack" style={{ gap: 4 }}>
           <span className="t-label muted">{t("desktop.plugin.audit_commands")}</span>

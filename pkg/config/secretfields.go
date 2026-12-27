@@ -11,10 +11,11 @@ import (
 
 // EachSecret calls f with every credential the settings hold and puts
 // back what it returns: the providers' API keys (Azure's included), the
-// web search key, the api gateway's headers, http hooks' headers, and MCP
-// servers' environment and header values. It's the one list of what's
-// secret: `blitz config show` masks with it and the log redactor collects
-// with it. Maps and slices are copied before they're written, so a shallow
+// web search key, the api gateway's headers, http hooks' headers, MCP
+// servers' environment and header values, and OAuth providers' client
+// secrets (Implements: OAUTH-12). It's the one list of what's secret:
+// `blitz config show` masks with it and the log redactor collects with
+// it. Maps and slices are copied before they're written, so a shallow
 // copy of a Config can be masked without changing the original.
 func (c *Config) EachSecret(f func(string) string) {
 	c.EachNamedSecret(func(_, v string) string { return f(v) })
@@ -55,6 +56,17 @@ func (c *Config) EachNamedSecret(f func(name, value string) string) {
 			list[j].Headers = eachValue(list[j].Headers)
 		}
 		hooks.Field(i).Set(reflect.ValueOf(list))
+	}
+	// OAuth provider client secrets, visited in sorted key order for determinism
+	// (Implements: OAUTH-12).
+	if len(c.OAuth.Providers) > 0 {
+		out := maps.Clone(c.OAuth.Providers)
+		for _, id := range sortedKeysOf(out) {
+			p := out[id]
+			p.ClientSecret = f("", p.ClientSecret)
+			out[id] = p
+		}
+		c.OAuth.Providers = out
 	}
 }
 

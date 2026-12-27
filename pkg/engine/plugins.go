@@ -404,6 +404,7 @@ func (w *Workspace) statusWithHash(l plugins.Loaded, liveHash string, hashErr bo
 		MCPServers:      l.MCPDescriptions(),
 		Summary:         l.Summary(),
 		CLI:             pluginCLIToAPI(l.CLI),
+		OAuth:           pluginOAuthToAPI(l.OAuth),
 	}
 }
 
@@ -426,12 +427,29 @@ func (w *Workspace) reviewFor(l plugins.Loaded, liveHash string) *PluginReview {
 		AllowAgentTools: s.AllowAgentTools,
 		Summary:         s.Summary,
 		CLI:             s.CLI,
+		OAuth:           s.OAuth,
 		Skills:          s.Skills,
 		Commands:        s.Commands,
 		Agents:          s.Agents,
 		Hooks:           s.Hooks,
 		MCPServers:      s.MCPServers,
 	}
+}
+
+func pluginOAuthToAPI(reqs []plugins.OAuthRequirement) []api.PluginOAuthRequirement {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make([]api.PluginOAuthRequirement, len(reqs))
+	for i, r := range reqs {
+		out[i] = api.PluginOAuthRequirement{
+			Provider: r.Provider,
+			Scopes:   slices.Clone(r.Scopes),
+			Required: r.Required,
+			Reason:   r.Reason,
+		}
+	}
+	return out
 }
 
 func pluginCLIToAPI(c *plugins.CLISpec) *api.PluginCLI {
@@ -448,6 +466,7 @@ func pluginCLIToAPI(c *plugins.CLISpec) *api.PluginCLI {
 			WriteScope:      slices.Clone(cmd.WriteScope),
 			Network:         cmd.Network,
 			ReloadWorkspace: cmd.ReloadWorkspace,
+			OAuth:           slices.Clone(cmd.OAuth),
 		}
 	}
 	return &api.PluginCLI{

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/engine"
+	"github.com/retail-cortex/blitz/pkg/oauth"
 	"github.com/retail-cortex/blitz/pkg/service"
 	"github.com/retail-cortex/blitz/pkg/service/server"
 )
@@ -23,6 +24,12 @@ import (
 // the API, with open (typically a workspace on a mock model).
 func New(open func(ctx context.Context, dir string) (*engine.Workspace, error)) *server.Server {
 	return server.New(open)
+}
+
+// NewWithOAuth returns a test service configured with an explicit configDir,
+// OAuth manager, and token broker (Implements: OAUTH-13).
+func NewWithOAuth(open func(ctx context.Context, dir string) (*engine.Workspace, error), configDir string, mgr *oauth.Manager, broker *oauth.TokenBroker) *server.Server {
+	return server.New(open, server.WithConfigDir(configDir), server.WithOAuth(mgr, broker))
 }
 
 // Serve serves h on l until ctx is done, as the service does.

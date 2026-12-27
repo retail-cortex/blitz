@@ -21,7 +21,7 @@ var commandGroups = []struct {
 }{
 	{"run", "Runs and sessions:", []string{"acp", "agents", "exec", "runs", "sessions", "thread"}},
 	{"workspace", "The workspace:", []string{"data", "do", "eval", "graph", "hook", "init", "jobs", "memory", "picture", "pkg", "scratch", "search", "spec", "trust", "worktrees"}},
-	{"models", "Models and extensions:", []string{"auth", "enterprise", "login", "mcp", "models", "plugin", "providers", "skills"}},
+	{"models", "Models and extensions:", []string{"auth", "enterprise", "login", "mcp", "models", "oauth", "plugin", "providers", "skills"}},
 	{"setup", "Setup and maintenance:", []string{"completion", "config", "configure", "docs", "doctor", "env", "git-credential", "help", "license", "security", "service", "update"}},
 }
 

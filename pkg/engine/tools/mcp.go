@@ -4,14 +4,17 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +29,8 @@ import (
 	"github.com/retail-cortex/blitz/pkg/i18n"
 	"github.com/retail-cortex/blitz/pkg/mcpauth"
 	"github.com/retail-cortex/blitz/pkg/netutil"
+	"github.com/retail-cortex/blitz/pkg/plugins"
+	"github.com/retail-cortex/blitz/pkg/redact"
 	"github.com/retail-cortex/blitz/pkg/secrets"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
@@ -50,6 +55,40 @@ type MCPManager struct {
 	Warn     func(string)
 	// Ask puts a server's elicitation to whoever the tool call's run asks.
 	Ask func(ctx context.Context, question string, options []string) (string, error)
+
+	oauthMu     sync.RWMutex
+	oauth       OAuthTokenResolver
+	oauthBroker OAuthBroker
+}
+
+// SetOAuth configures the OAuthTokenResolver and OAuthBroker used by plugin
+// MCP servers declaring oauth providers (Implements: OAUTH-11, OAUTH-12).
+func (m *MCPManager) SetOAuth(resolver OAuthTokenResolver, broker OAuthBroker) {
+	if m == nil {
+		return
+	}
+	m.oauthMu.Lock()
+	m.oauth = resolver
+	m.oauthBroker = broker
+	m.oauthMu.Unlock()
+}
+
+func (m *MCPManager) oauthResolver() OAuthTokenResolver {
+	if m == nil {
+		return nil
+	}
+	m.oauthMu.RLock()
+	defer m.oauthMu.RUnlock()
+	return m.oauth
+}
+
+func (m *MCPManager) oauthDeps() (OAuthTokenResolver, OAuthBroker) {
+	if m == nil {
+		return nil, nil
+	}
+	m.oauthMu.RLock()
+	defer m.oauthMu.RUnlock()
+	return m.oauth, m.oauthBroker
 }
 
 type mcpServer struct {
@@ -107,7 +146,8 @@ func (s *mcpServer) callTimeout() time.Duration {
 // Each process is guarded (dies with Blitz) and reaped as soon as it ends
 // (mcpProc); the previous one is killed when a new one starts.
 type stdioTransport struct {
-	build func() (*guardedCmd, error)
+	build      func() (*guardedCmd, error)
+	prepareEnv func(ctx context.Context) (extraEnv []string, revoke func(), err error)
 
 	mu     sync.Mutex
 	cur    *mcpProc
@@ -121,8 +161,21 @@ func (t *stdioTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 	t.mu.Unlock()
 	prev.kill()
 
-	p, err := startMCPProc(t.build)
+	var extraEnv []string
+	var revoke func()
+	if t.prepareEnv != nil {
+		var err error
+		extraEnv, revoke, err = t.prepareEnv(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	p, err := startMCPProcWithEnv(t.build, extraEnv, revoke)
 	if err != nil {
+		if revoke != nil {
+			revoke()
+		}
 		return nil, err
 	}
 	conn, err := (&mcp.IOTransport{Reader: p.stdout, Writer: p}).Connect(ctx)
@@ -177,16 +230,36 @@ type mcpProc struct {
 	stdin      *os.File      // our end of its input
 	stdout     *os.File      // our end of its output
 	done       chan struct{} // closed once it's reaped
+	revoke     func()        // optional per-process cleanup (e.g. OAuth broker lease revocation)
+	revokeOnce sync.Once
 	stdinOnce  sync.Once
 	stdoutOnce sync.Once
+}
+
+func (p *mcpProc) revokeLease() {
+	if p == nil || p.revoke == nil {
+		return
+	}
+	p.revokeOnce.Do(p.revoke)
 }
 
 // startMCPProc builds and starts a server. Its pipes are plain os.Pipes,
 // not exec's, so Wait doesn't close the output while the SDK reads it.
 func startMCPProc(build func() (*guardedCmd, error)) (*mcpProc, error) {
+	return startMCPProcWithEnv(build, nil, nil)
+}
+
+func startMCPProcWithEnv(build func() (*guardedCmd, error), extraEnv []string, revoke func()) (*mcpProc, error) {
 	cmd, err := build()
 	if err != nil {
 		return nil, err
+	}
+	if len(extraEnv) > 0 {
+		base := cmd.Env
+		if base == nil {
+			base = os.Environ()
+		}
+		cmd.Env = append(base, extraEnv...)
 	}
 	inR, inW, err := os.Pipe()
 	if err != nil {
@@ -209,9 +282,10 @@ func startMCPProc(build func() (*guardedCmd, error)) (*mcpProc, error) {
 		outR.Close()
 		return nil, err
 	}
-	p := &mcpProc{cmd: cmd, stdin: inW, stdout: outR, done: make(chan struct{})}
+	p := &mcpProc{cmd: cmd, stdin: inW, stdout: outR, done: make(chan struct{}), revoke: revoke}
 	go func() {
 		_ = cmd.Wait() // and releases the guard, killing what it left
+		p.revokeLease()
 		close(p.done)
 	}()
 	return p, nil
@@ -245,6 +319,7 @@ func (p *mcpProc) closeStdout() {
 // Close ends the server as the MCP spec asks: its input closed, then
 // SIGTERM, then SIGKILL to its process group, waiting a while after each.
 func (p *mcpProc) Close() error {
+	defer p.revokeLease()
 	defer p.closeStdout()
 	p.closeStdin()
 	if p.waitDone() {
@@ -276,6 +351,7 @@ func (p *mcpProc) kill() {
 	if p == nil {
 		return
 	}
+	p.revokeLease()
 	select {
 	case <-p.done:
 	default:
@@ -466,7 +542,7 @@ func (m *MCPManager) buildServer(c config.MCPServerConfig, env *ExecEnv) (*mcpSe
 			return nil, fmt.Errorf("mcp server %q: %w", c.Name, err)
 		}
 		probe.abandon() // never started: drop its guard pipe (and any credential copies)
-		srv.transport = &stdioTransport{build: build}
+		srv.transport = &stdioTransport{build: build, prepareEnv: m.stdioOAuthEnv(c)}
 		srv.idleAfter = mcpIdleTimeout
 		srv.conns = &closingTransport{inner: srv.transport}
 	} else {
@@ -477,7 +553,7 @@ func (m *MCPManager) buildServer(c config.MCPServerConfig, env *ExecEnv) (*mcpSe
 		if rec, err := mcpauth.Load(store, c.Name); err == nil {
 			oauth = mcpauth.Handler(store, c.Name, rec)
 		}
-		srv.conns = &closingTransport{inner: &mcp.StreamableClientTransport{Endpoint: c.URL, HTTPClient: withHeaders(c.Headers), OAuthHandler: oauth}}
+		srv.conns = &closingTransport{inner: &mcp.StreamableClientTransport{Endpoint: c.URL, HTTPClient: m.httpClientFor(c), OAuthHandler: oauth}}
 	}
 	tsCfg.Transport = srv.conns
 	tsCfg.Client = m.mcpClient(srv)
@@ -1092,6 +1168,66 @@ func (r *Registry) ApproveMCP(ctx context.Context, toolName string, args map[str
 		}
 	}
 	return r.hooks.Approve(ctx, req)
+}
+
+// stdioOAuthEnv prepares per-connection OAuth environment variables and a
+// revocable loopback TokenBroker lease for a plugin stdio MCP server declaring
+// oauth providers (Implements: OAUTH-11, OAUTH-12).
+func (m *MCPManager) stdioOAuthEnv(c config.MCPServerConfig) func(ctx context.Context) ([]string, func(), error) {
+	if len(c.OAuth) == 0 {
+		return nil
+	}
+	providers := slices.Clone(c.OAuth)
+	scopes := cloneScopesMap(c.OAuthScopes)
+	required := requiredMapForProviders(providers, c.OAuthRequired)
+	pluginName := cmp.Or(c.OAuthPlugin, c.Name)
+	serverName := c.Name
+	return func(ctx context.Context) ([]string, func(), error) {
+		resolver, broker := m.oauthDeps()
+		tokensJSON, leaseProviders, err := resolveOAuthTokensJSON(
+			ctx, resolver, fmt.Sprintf("mcp server %q", serverName), providers, scopes, required,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		var extra []string
+		if tokensJSON != "" {
+			extra = append(extra, plugins.OAuthTokensEnvVar+"="+tokensJSON)
+		}
+		var revoke func()
+		if broker != nil && len(leaseProviders) > 0 {
+			lease, err := broker.IssueLease(pluginName, leaseProviders)
+			if err != nil {
+				return nil, nil, fmt.Errorf("mcp server %q: issuing OAuth broker lease: %w", serverName, err)
+			}
+			redact.Remember(lease.Token)
+			extra = append(extra,
+				plugins.OAuthTokenURLEnvVar+"="+lease.URL,
+				plugins.OAuthBrokerTokenEnvVar+"="+lease.Token,
+			)
+			revoke = func() { broker.RevokeLease(lease.ID) }
+		}
+		return extra, revoke, nil
+	}
+}
+
+// httpClientFor returns the HTTP client for an MCP server, dynamically
+// resolving {oauth:<provider>} headers per request when oauth is declared
+// (Implements: OAUTH-11, OAUTH-12).
+func (m *MCPManager) httpClientFor(c config.MCPServerConfig) *http.Client {
+	if len(c.OAuth) > 0 && hasOAuthHeaderPlaceholders(c.Headers) {
+		return &http.Client{
+			Transport: &oauthHeaderTransport{
+				headers:  maps.Clone(c.Headers),
+				allowed:  slices.Clone(c.OAuth),
+				scopes:   cloneScopesMap(c.OAuthScopes),
+				server:   c.Name,
+				resolver: m.oauthResolver,
+				base:     netutil.CloneDefaultTransport(),
+			},
+		}
+	}
+	return withHeaders(c.Headers)
 }
 
 // withHeaders is an HTTP client that clones Go's default transport (picking

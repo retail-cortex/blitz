@@ -124,6 +124,10 @@ type Config struct {
 	// per-workspace version pinning (.agents/specs/021-environment-toolchain.md;
 	// Implements: ENV-02, ENV-04).
 	Toolchain ToolchainConfig `toml:"toolchain"`
+	// OAuth configures global OAuth 2.0 providers and preset overrides
+	// (.agents/specs/022-oauth-providers.md; Implements: OAUTH-03, OAUTH-04).
+	// Only global settings (~/.blitz/.env.toml) may set it.
+	OAuth OAuthConfig `toml:"oauth,omitempty"`
 
 	// Dir is the settings directory this was loaded from ("" for none).
 	Dir string `toml:"-"`

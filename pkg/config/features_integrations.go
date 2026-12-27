@@ -40,6 +40,9 @@ type HookConfig struct {
 	// FailClosed blocks the action when the hook fails, not only on exit code
 	// 2.
 	FailClosed bool `toml:"fail_closed"`
+	// OAuth lists OAuth provider IDs whose short-lived access tokens are
+	// injected into this plugin hook via BLITZ_OAUTH_TOKENS (Implements: OAUTH-09, OAUTH-11).
+	OAuth []string `toml:"oauth,omitempty"`
 
 	// Source is the project file a hook came from ("": the user's own
 	// settings).
@@ -47,6 +50,14 @@ type HookConfig struct {
 	// Env holds runtime environment variables injected for the hook (such as
 	// BLITZ_PLUGIN_CONFIG for plugin hooks; never read from a file).
 	Env map[string]string `toml:"-" json:"-"`
+	// OAuthScopes maps each declared OAuth provider ID to the required scopes
+	// from the owning plugin's [[oauth]] manifest (never read from a file;
+	// Implements: OAUTH-09, OAUTH-11).
+	OAuthScopes map[string][]string `toml:"-" json:"-"`
+	// OAuthRequired records whether each declared OAuth provider is marked
+	// required in the owning plugin's [[oauth]] manifest (never read from a
+	// file; Implements: OAUTH-09, OAUTH-11).
+	OAuthRequired map[string]bool `toml:"-" json:"-"`
 }
 
 // Hook types.
@@ -186,6 +197,10 @@ type MCPServerConfig struct {
 	// TimeoutSeconds bounds one tool call (default 300). A server that fails
 	// or times out twice in a row is paused, with growing back-off.
 	TimeoutSeconds int `toml:"timeout_seconds"`
+	// OAuth lists OAuth provider IDs whose credentials are supplied to this
+	// plugin MCP server via BLITZ_OAUTH_TOKENS, loopback TokenBroker leases,
+	// or {oauth:<provider>} HTTP headers (Implements: OAUTH-09, OAUTH-11).
+	OAuth []string `toml:"oauth,omitempty"`
 	// Scope is where it's configured: global (the settings every workspace
 	// shares), workspace (one workspace's own, in ~/.blitz) or project (a
 	// trusted .blitz/settings.toml); "" for one Blitz adds itself.
@@ -215,6 +230,17 @@ type MCPServerConfig struct {
 	// texts instead: an older connection file brought up to date
 	// (spec_046_databases DB-21), its own left as it is.
 	FileTexts map[string]string `toml:"-"`
+	// OAuthScopes maps each declared OAuth provider ID to the required scopes
+	// from the owning plugin's [[oauth]] manifest (never read from a file;
+	// Implements: OAUTH-09, OAUTH-11).
+	OAuthScopes map[string][]string `toml:"-" json:"-"`
+	// OAuthRequired records whether each declared OAuth provider is marked
+	// required in the owning plugin's [[oauth]] manifest (never read from a
+	// file; Implements: OAUTH-09, OAUTH-11).
+	OAuthRequired map[string]bool `toml:"-" json:"-"`
+	// OAuthPlugin names the plugin that owns this MCP server for TokenBroker
+	// lease attribution (never read from a file; Implements: OAUTH-11).
+	OAuthPlugin string `toml:"-" json:"-"`
 }
 
 // MCPConfig lists MCP servers.

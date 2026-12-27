@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  mdiAccountKeyOutline,
   mdiBookshelf,
   mdiFlaskOutline,
   mdiCheckCircleOutline,
@@ -59,6 +60,7 @@ import { McpSettings } from "./McpSettings";
 import { ConnectorsPane } from "./studio/ConnectorsPane";
 import { useDiscardGuard } from "./studio/paneParts";
 import { SecretsEditor } from "./SecretsEditor";
+import { OAuthSettings } from "./OAuthSettings";
 import { SkillSettings } from "./SkillSettings";
 import { PluginSettings } from "./PluginSettings";
 import { WorkersSettings } from "./WorkersSettings";
@@ -95,6 +97,7 @@ const sectionIcons: Record<SectionId, string> = {
   connectors: mdiConnection,
   mcp: mdiPowerPlugOutline,
   secrets: mdiKeyVariant,
+  oauth: mdiAccountKeyOutline,
   browser: mdiWeb,
   permissions: mdiShieldCheckOutline,
   service: mdiServerNetwork,
@@ -201,6 +204,7 @@ export function SettingsDrawer({ onClose, initial = "providers", scope: initialS
             {section === "tiers" && <TierSettingsView workspace="" />}
             {section === "organization" && <OrganizationSettings />}
             {section === "secrets" && <SecretsEditor />}
+            {section === "oauth" && <OAuthSettings />}
             {section === "appearance" && <AppearanceSettings />}
             {section === "agents" && (
               <>

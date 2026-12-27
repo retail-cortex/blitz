@@ -50,7 +50,7 @@ type sharedServer struct {
 // server, a connector's, one Blitz runs in-process, or a global one set
 // shared = false.
 func (e *sharedMCPEnv) sharedKey(c config.MCPServerConfig) string {
-	if e == nil || c.Scope != config.MCPScopeGlobal || c.InProcess != "" || (c.Shared != nil && !*c.Shared) {
+	if e == nil || c.Scope != config.MCPScopeGlobal || c.InProcess != "" || len(c.OAuth) > 0 || (c.Shared != nil && !*c.Shared) {
 		return ""
 	}
 	b, err := json.Marshal(struct {

@@ -11,6 +11,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/engine",
+        "//pkg/oauth",
         "//pkg/service",
         "//pkg/service/server",
     ],
@@ -22,6 +23,7 @@ go_test(
     embed = [":servicetest"],
     deps = [
         "//pkg/engine",
+        "//pkg/oauth",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

@@ -191,6 +191,8 @@ var neverFromProject = []string{
 	"plugins.review_writes", "plugins.allow_agent_tools", "plugins.trusted_hashes", "plugins.trust", "plugins.dirs",
 	"workers.policy.max_concurrent", "workers.paths", "workers.notify", "workers.notify_on", "skills.paths",
 	"health", "harness", "self_improve", "suggestions.model", "search.embedding_model", "search.enrich", "search.enrich_model", "search.enrich_daily_limit",
+	// OAuth provider endpoints and credentials may only be set in global settings (Implements: OAUTH-04).
+	"oauth",
 }
 
 // LoadProject reads workspace's project files. A file that can't be read
