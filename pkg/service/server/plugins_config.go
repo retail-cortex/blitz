@@ -180,6 +180,12 @@ func (h configService) SetPluginEnabled(ctx context.Context, r req[pb.SetPluginE
 	if err := store.SetEnabled(name, msg.Enabled); err != nil {
 		return nil, pluginError(err)
 	}
+	if !msg.Enabled {
+		_ = h.s.pluginIndexManager().ClosePlugin(name)
+		for _, w := range h.s.openWorkspacesForScope("") {
+			_ = w.ClosePluginIndex(name)
+		}
+	}
 	h.s.refreshOpenWorkspacesPlugins(ctx)
 	inst, err := store.Get(name)
 	if err != nil {
@@ -207,8 +213,66 @@ func (h configService) RemovePlugin(ctx context.Context, r req[pb.RemovePluginRe
 		return nil, pluginError(err)
 	}
 	_ = h.s.pluginTrust().Forget(dir)
+	_ = h.s.pluginIndexManager().PurgePlugin(name)
+	for _, w := range h.s.openWorkspacesForScope("") {
+		_ = w.PurgePluginIndex(name)
+	}
 	h.s.refreshOpenWorkspacesPlugins(ctx)
 	return ok(&pb.RemovePluginResponse{})
+}
+
+// GetPluginIndexStatus returns isolated search/graph counts and quota details
+// for an installed plugin (Implements: PIDX-09, PIDX-14).
+func (h configService) GetPluginIndexStatus(ctx context.Context, r req[pb.GetPluginIndexStatusRequest]) (*connect.Response[pb.GetPluginIndexStatusResponse], error) {
+	msg, err := reqMsg(r)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(msg.Name)
+	if name == "" {
+		return nil, invalid(errors.New("name is required"))
+	}
+	inst, err := h.s.pluginStore().Get(name)
+	if err != nil {
+		return nil, pluginError(err)
+	}
+	st, err := h.s.pluginIndexManager().Status(ctx, inst.Name)
+	if err != nil {
+		return nil, pluginError(err)
+	}
+	return ok(&pb.GetPluginIndexStatusResponse{Status: pluginIndexStatusToProto(st)})
+}
+
+// ClearPluginIndex closes open handles and deletes the isolated index
+// directory for an installed plugin (Implements: PIDX-09, PIDX-14).
+func (h configService) ClearPluginIndex(_ context.Context, r req[pb.ClearPluginIndexRequest]) (*connect.Response[pb.ClearPluginIndexResponse], error) {
+	msg, err := reqMsg(r)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(msg.Name)
+	if name == "" {
+		return nil, invalid(errors.New("name is required"))
+	}
+	inst, err := h.s.pluginStore().Get(name)
+	if err != nil {
+		return nil, pluginError(err)
+	}
+	mgr := h.s.pluginIndexManager()
+	u, err := mgr.PluginURN(inst.Name)
+	if err != nil {
+		return nil, invalid(err)
+	}
+	for _, w := range h.s.openWorkspacesForScope("") {
+		_ = w.PurgePluginIndex(inst.Name)
+	}
+	if err := mgr.PurgePlugin(inst.Name); err != nil {
+		return nil, pluginError(err)
+	}
+	return ok(&pb.ClearPluginIndexResponse{
+		Plugin:    inst.Name,
+		Namespace: u.Namespace(),
+	})
 }
 
 func (h configService) SetPluginPreferences(ctx context.Context, r req[pb.SetPluginPreferencesRequest]) (*connect.Response[pb.SetPluginPreferencesResponse], error) {
@@ -278,6 +342,7 @@ func (h configService) installedPluginMsg(store *plugins.Store, inst plugins.Ins
 	msg.Summary = p.Summary()
 	msg.Cli = pluginSpecCLIToProto(p.CLI)
 	msg.Oauth = pluginSpecOAuthToProto(p.OAuth)
+	msg.Index = pluginSpecIndexToProto(p.Index)
 	if len(p.ConfigParams) > 0 {
 		if params, _, perr := buildPluginConfigState(h.s.configDir, "", inst.Name, p.ConfigParams); perr == nil {
 			msg.ConfigParams = params

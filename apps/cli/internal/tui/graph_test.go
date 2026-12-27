@@ -39,6 +39,8 @@ func TestParseSlashGraphQuery(t *testing.T) {
 		{name: "neighbors", rest: "neighbors HandleLogin", want: api.GraphQuery{Operation: "neighbors", Query: "HandleLogin"}},
 		{name: "path", rest: "path A B", want: api.GraphQuery{Operation: "path", Query: "A", Target: "B"}},
 		{name: "community", rest: "community 3", want: api.GraphQuery{Operation: "community", CommunityID: 3}},
+		{name: "namespace flag", rest: "--namespace urn:blitz:plugins:gmail query Alice", want: api.GraphQuery{Operation: "query", Query: "Alice", Namespace: "urn:blitz:plugins:gmail"}},
+		{name: "urn flag", rest: "--urn=urn:blitz:plugins:gmail overview", want: api.GraphQuery{Operation: "overview", Namespace: "urn:blitz:plugins:gmail"}},
 		{name: "bad community", rest: "community xyz", wantErr: true},
 	}
 	for _, tc := range cases {

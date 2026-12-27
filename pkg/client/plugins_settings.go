@@ -43,8 +43,32 @@ type InstalledPlugin struct {
 	Summary         []string
 	CLI             *api.PluginCLI
 	OAuth           []api.PluginOAuthRequirement
+	Index           *api.PluginIndexCapability
 	Problem         string
 	ConfigParams    []PluginConfigParam
+}
+
+// PluginIndexQuotas holds hard storage quotas enforced on a plugin's isolated
+// index (Implements: PIDX-09, PIDX-14).
+type PluginIndexQuotas struct {
+	MaxDocs     int
+	MaxNodes    int
+	MaxEdges    int
+	MaxDocBytes int
+}
+
+// PluginIndexStatus summarizes one plugin's isolated search and graph index
+// storage (Implements: PIDX-09, PIDX-14).
+type PluginIndexStatus struct {
+	Plugin      string
+	Namespace   string
+	Dir         string
+	Open        bool
+	Docs        int
+	Nodes       int
+	Edges       int
+	Communities int
+	Quotas      PluginIndexQuotas
 }
 
 // PluginConfigParam describes one dynamic configuration parameter for a plugin
@@ -345,6 +369,53 @@ func (s *Settings) SetPluginConfig(ctx context.Context, name, workspace string, 
 	}, nil
 }
 
+// GetPluginIndexStatus returns isolated search/graph counts, quotas, and open
+// status for an installed plugin (ConfigService.GetPluginIndexStatus).
+// Implements: PIDX-09, PIDX-14
+func (s *Settings) GetPluginIndexStatus(ctx context.Context, name string) (*PluginIndexStatus, error) {
+	res, err := s.c.GetPluginIndexStatus(ctx, connect.NewRequest(&pb.GetPluginIndexStatusRequest{Name: name}))
+	if err != nil {
+		return nil, fromAPI(err)
+	}
+	return pluginIndexStatusFromProto(res.Msg.Status), nil
+}
+
+// ClearPluginIndex closes open handles and purges the isolated index directory
+// for an installed plugin (ConfigService.ClearPluginIndex).
+// Implements: PIDX-09, PIDX-14
+func (s *Settings) ClearPluginIndex(ctx context.Context, name string) (string, error) {
+	res, err := s.c.ClearPluginIndex(ctx, connect.NewRequest(&pb.ClearPluginIndexRequest{Name: name}))
+	if err != nil {
+		return "", fromAPI(err)
+	}
+	return res.Msg.Namespace, nil
+}
+
+func pluginIndexStatusFromProto(st *pb.PluginIndexStatus) *PluginIndexStatus {
+	if st == nil {
+		return &PluginIndexStatus{}
+	}
+	out := &PluginIndexStatus{
+		Plugin:      st.Plugin,
+		Namespace:   st.Namespace,
+		Dir:         st.Dir,
+		Open:        st.Open,
+		Docs:        int(st.Docs),
+		Nodes:       int(st.Nodes),
+		Edges:       int(st.Edges),
+		Communities: int(st.Communities),
+	}
+	if st.Quotas != nil {
+		out.Quotas = PluginIndexQuotas{
+			MaxDocs:     int(st.Quotas.MaxDocs),
+			MaxNodes:    int(st.Quotas.MaxNodes),
+			MaxEdges:    int(st.Quotas.MaxEdges),
+			MaxDocBytes: int(st.Quotas.MaxDocBytes),
+		}
+	}
+	return out
+}
+
 func pluginConfigParamsFromProto(params []*pb.PluginConfigParam) []PluginConfigParam {
 	if len(params) == 0 {
 		return nil
@@ -402,6 +473,7 @@ func installedPluginFromProto(p *pb.InstalledPlugin) InstalledPlugin {
 		Summary:         p.Summary,
 		CLI:             pluginCLIFromProto(p.Cli),
 		OAuth:           pluginOAuthReqsFromProto(p.Oauth),
+		Index:           pluginIndexCapFromProto(p.Index),
 		Problem:         p.Problem,
 		ConfigParams:    pluginConfigParamsFromProto(p.ConfigParams),
 	}

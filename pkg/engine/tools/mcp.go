@@ -59,6 +59,7 @@ type MCPManager struct {
 	oauthMu     sync.RWMutex
 	oauth       OAuthTokenResolver
 	oauthBroker OAuthBroker
+	indexBroker PluginIndexBroker
 }
 
 // SetOAuth configures the OAuthTokenResolver and OAuthBroker used by plugin
@@ -71,6 +72,26 @@ func (m *MCPManager) SetOAuth(resolver OAuthTokenResolver, broker OAuthBroker) {
 	m.oauth = resolver
 	m.oauthBroker = broker
 	m.oauthMu.Unlock()
+}
+
+// SetPluginIndexBroker configures the PluginIndexBroker used by plugin stdio
+// MCP servers declaring index permissions (Implements: PIDX-12, PIDX-13).
+func (m *MCPManager) SetPluginIndexBroker(broker PluginIndexBroker) {
+	if m == nil {
+		return
+	}
+	m.oauthMu.Lock()
+	m.indexBroker = broker
+	m.oauthMu.Unlock()
+}
+
+func (m *MCPManager) pluginIndexBroker() PluginIndexBroker {
+	if m == nil {
+		return nil
+	}
+	m.oauthMu.RLock()
+	defer m.oauthMu.RUnlock()
+	return m.indexBroker
 }
 
 func (m *MCPManager) oauthResolver() OAuthTokenResolver {
@@ -542,7 +563,7 @@ func (m *MCPManager) buildServer(c config.MCPServerConfig, env *ExecEnv) (*mcpSe
 			return nil, fmt.Errorf("mcp server %q: %w", c.Name, err)
 		}
 		probe.abandon() // never started: drop its guard pipe (and any credential copies)
-		srv.transport = &stdioTransport{build: build, prepareEnv: m.stdioOAuthEnv(c)}
+		srv.transport = &stdioTransport{build: build, prepareEnv: m.stdioPluginEnv(c)}
 		srv.idleAfter = mcpIdleTimeout
 		srv.conns = &closingTransport{inner: srv.transport}
 	} else {
@@ -1168,6 +1189,53 @@ func (r *Registry) ApproveMCP(ctx context.Context, toolName string, args map[str
 		}
 	}
 	return r.hooks.Approve(ctx, req)
+}
+
+// stdioPluginEnv prepares per-connection OAuth and PluginIndexBroker
+// environment variables and revocable leases for a plugin stdio MCP server
+// (Implements: OAUTH-11, OAUTH-12, PIDX-12, PIDX-13).
+func (m *MCPManager) stdioPluginEnv(c config.MCPServerConfig) func(ctx context.Context) ([]string, func(), error) {
+	oauthPrep := m.stdioOAuthEnv(c)
+	idxReq, hasIdx := mcpIndexLeaseRequest(c)
+	if oauthPrep == nil && !hasIdx {
+		return nil
+	}
+	serverName := c.Name
+	return func(ctx context.Context) ([]string, func(), error) {
+		var extra []string
+		var revokers []func()
+		revokeAll := func() {
+			for i := len(revokers) - 1; i >= 0; i-- {
+				revokers[i]()
+			}
+		}
+		if oauthPrep != nil {
+			env, rev, err := oauthPrep(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			extra = append(extra, env...)
+			if rev != nil {
+				revokers = append(revokers, rev)
+			}
+		}
+		if hasIdx {
+			if broker := m.pluginIndexBroker(); broker != nil {
+				lease, err := broker.IssueLease(idxReq)
+				if err != nil {
+					revokeAll()
+					return nil, nil, fmt.Errorf("mcp server %q: issuing plugin index broker lease: %w", serverName, err)
+				}
+				redact.Remember(lease.Token)
+				extra = append(extra, lease.Env()...)
+				revokers = append(revokers, func() { broker.Revoke(lease.ID) })
+			}
+		}
+		if len(revokers) == 0 {
+			return extra, nil, nil
+		}
+		return extra, revokeAll, nil
+	}
 }
 
 // stdioOAuthEnv prepares per-connection OAuth environment variables and a

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -647,4 +648,105 @@ func TestStorePreservesTargetStubsAndPrioritizesFileSeeds(t *testing.T) {
 		}
 	}
 	assert.True(t, sawPlot, "binary/skipped target file must preserve its stub KindFile node when referenced by another doc")
+}
+
+// TestStoreSchemaV3IndexesAndDeferredClustering verifies schema v3 rowid FTS5
+// mapping, edges_src/edges_tgt indexes, deferred clustering on paused Sync,
+// lazy clustering on analytics queries, and PhaseClustering progress reporting
+// (Implements: PIDX-05, PIDX-06).
+func TestStoreSchemaV3IndexesAndDeferredClustering(t *testing.T) {
+	ctx := context.Background()
+
+	var paused atomic.Bool
+	var calls atomic.Int32
+	var mu sync.Mutex
+	var phases []indexer.Phase
+
+	idx, err := Open(t.TempDir(), nil,
+		WithPacer(indexer.UnthrottledPacer()),
+		WithPaused(func() bool {
+			if calls.Add(1) >= 2 {
+				return paused.Load()
+			}
+			return false
+		}),
+		WithProgress(func(p indexer.Progress) {
+			mu.Lock()
+			phases = append(phases, p.Phase)
+			mu.Unlock()
+		}),
+	)
+	require.NoError(t, err)
+	defer idx.Close()
+
+	// Verify schema v3 version and edges_src/edges_tgt indexes.
+	var ver string
+	require.NoError(t, idx.db.QueryRow(`SELECT value FROM meta WHERE key = 'version'`).Scan(&ver))
+	assert.Equal(t, "3", ver)
+
+	for _, wantIdx := range []string{"edges_src", "edges_tgt"} {
+		var name string
+		require.NoError(t, idx.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, wantIdx).Scan(&name))
+		assert.Equal(t, wantIdx, name)
+	}
+
+	// Build 120 docs (> 2 batches of syncBatchSize=50).
+	docs := make([]DocInput, 0, 120)
+	for i := 0; i < 120; i++ {
+		docs = append(docs, DocInput{
+			Source: "files",
+			Ref:    fmt.Sprintf("pkg/m_%03d.go", i),
+			Text:   fmt.Sprintf("package pkg\nfunc Mod%03d() {}\n", i),
+			Hash:   fmt.Sprintf("h-%03d", i),
+		})
+	}
+
+	// Pause after first batch: Sync must commit 50 docs, mark clusters_dirty='1',
+	// and skip Louvain clustering (0 persisted communities).
+	paused.Store(true)
+	require.NoError(t, idx.Sync(ctx, docs))
+
+	assert.True(t, idx.isClustersDirty(), "paused Sync leaves clusters_dirty = 1")
+	var commCount int
+	require.NoError(t, idx.db.QueryRow(`SELECT count(*) FROM communities`).Scan(&commCount))
+	assert.Equal(t, 0, commCount, "paused Sync must not run full clustering")
+
+	// Verify rowid alignment between nodes and nodes_fts.
+	var mismatched int
+	require.NoError(t, idx.db.QueryRow(`SELECT count(*) FROM nodes n LEFT JOIN nodes_fts f ON f.rowid = n.rowid WHERE f.id != n.id OR f.id IS NULL`).Scan(&mismatched))
+	assert.Equal(t, 0, mismatched, "nodes_fts must match nodes by integer rowid")
+
+	// Analytics query lazily runs clustering when clusters_dirty='1'.
+	comms := idx.Communities(10)
+	require.NotEmpty(t, comms)
+	assert.False(t, idx.isClustersDirty(), "lazy analytics clustering clears clusters_dirty")
+
+	// Unpause and finish Sync: remaining 70 docs commit and PhaseClustering runs.
+	paused.Store(false)
+	require.NoError(t, idx.Sync(ctx, docs))
+	assert.Equal(t, 120, idx.Stats().Docs)
+	assert.False(t, idx.isClustersDirty())
+
+	mu.Lock()
+	sawGraph := false
+	sawCluster := false
+	for _, ph := range phases {
+		if ph == indexer.PhaseIndexingGraph {
+			sawGraph = true
+		}
+		if ph == indexer.PhaseClustering {
+			sawCluster = true
+		}
+	}
+	mu.Unlock()
+	assert.True(t, sawGraph, "expected PhaseIndexingGraph progress event")
+	assert.True(t, sawCluster, "expected PhaseClustering progress event")
+
+	// Re-sync with unchanged docs after dirtying clusters triggers deferred PhaseClustering.
+	tx, err := idx.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	require.NoError(t, setClustersDirtyTx(ctx, tx, true))
+	require.NoError(t, tx.Commit())
+	require.NoError(t, idx.Sync(ctx, docs))
+	assert.False(t, idx.isClustersDirty())
 }

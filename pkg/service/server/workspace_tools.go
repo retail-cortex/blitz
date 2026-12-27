@@ -275,13 +275,33 @@ func (h workspaceService) SearchWorkspace(ctx context.Context, r req[pb.SearchWo
 	if err != nil {
 		return nil, err
 	}
-	res, err := w.Search(ctx, api.SearchQuery{Text: r.Msg.Query, Sources: r.Msg.Sources, Limit: int(r.Msg.Limit), Mode: r.Msg.Mode, Hidden: r.Msg.Hidden, Folder: r.Msg.Folder})
+	res, err := w.Search(ctx, api.SearchQuery{
+		Text:       r.Msg.Query,
+		Sources:    r.Msg.Sources,
+		Limit:      int(r.Msg.Limit),
+		Mode:       r.Msg.Mode,
+		Hidden:     r.Msg.Hidden,
+		Folder:     r.Msg.Folder,
+		Namespaces: r.Msg.Namespaces,
+	})
 	if err != nil {
 		return nil, toAPI(err)
 	}
 	out := &pb.SearchWorkspaceResponse{Sources: res.Sources}
 	for _, h := range res.Hits {
-		out.Hits = append(out.Hits, &pb.SearchHit{Source: h.Source, Ref: h.Ref, Title: h.Title, Line: int32(h.Line), Section: h.Section, Snippet: h.Snippet, Score: h.Score, Summary: h.Summary, Tags: h.Tags})
+		out.Hits = append(out.Hits, &pb.SearchHit{
+			Namespace: h.Namespace,
+			Urn:       h.URN,
+			Source:    h.Source,
+			Ref:       h.Ref,
+			Title:     h.Title,
+			Line:      int32(h.Line),
+			Section:   h.Section,
+			Snippet:   h.Snippet,
+			Score:     h.Score,
+			Summary:   h.Summary,
+			Tags:      h.Tags,
+		})
 	}
 	return ok(out)
 }
@@ -300,6 +320,7 @@ func (h workspaceService) QueryGraph(ctx context.Context, r req[pb.QueryGraphReq
 		Depth:       int(r.Msg.Depth),
 		CommunityID: int(r.Msg.CommunityId),
 		TokenBudget: int(r.Msg.TokenBudget),
+		Namespace:   r.Msg.Namespace,
 	})
 	if err != nil {
 		return nil, toAPI(err)
@@ -334,7 +355,7 @@ func graphNodesMsg(nodes []api.GraphNode) []*pb.GraphNode {
 	var out []*pb.GraphNode
 	for _, n := range nodes {
 		out = append(out, &pb.GraphNode{
-			Id: n.ID, Label: n.Label, Kind: n.Kind, Source: n.Source, Ref: n.Ref,
+			Id: n.ID, Namespace: n.Namespace, Urn: n.URN, Label: n.Label, Kind: n.Kind, Source: n.Source, Ref: n.Ref,
 			Line: int32(n.Line), EndLine: int32(n.EndLine), Lines: n.Lines, Community: int32(n.Community), Degree: int32(n.Degree),
 		})
 	}
@@ -393,10 +414,31 @@ func (h workspaceService) GetSearchStatus(ctx context.Context, r req[pb.GetSearc
 		return nil, err
 	}
 	s := w.SearchStatus()
-	st := &pb.SearchStatus{Enabled: s.Enabled, Scanning: s.Scanning, Unreadable: int32(s.Unreadable), Error: s.Error, Items: map[string]int32{},
-		EmbeddingModel: s.EmbeddingModel, Embedded: int32(s.Embedded), EmbedError: s.EmbedError, Enriched: int32(s.Enriched), EnrichError: s.EnrichError,
-		Problem: s.Problem, Settings: &pb.SearchSettings{Enabled: s.Settings.Enabled, Sources: s.Settings.Sources, EmbeddingModel: s.Settings.EmbeddingModel,
-			Enrich: s.Settings.Enrich, EnrichModel: s.Settings.EnrichModel, EnrichDailyLimit: int32(s.Settings.EnrichDailyLimit), IncludeIgnored: s.Settings.IncludeIgnored}}
+	st := &pb.SearchStatus{
+		Enabled:        s.Enabled,
+		Scanning:       s.Scanning,
+		Unreadable:     int32(s.Unreadable),
+		Error:          s.Error,
+		Phase:          s.Phase,
+		ProgressDone:   int32(s.ProgressDone),
+		ProgressTotal:  int32(s.ProgressTotal),
+		Items:          map[string]int32{},
+		EmbeddingModel: s.EmbeddingModel,
+		Embedded:       int32(s.Embedded),
+		EmbedError:     s.EmbedError,
+		Enriched:       int32(s.Enriched),
+		EnrichError:    s.EnrichError,
+		Problem:        s.Problem,
+		Settings: &pb.SearchSettings{
+			Enabled:          s.Settings.Enabled,
+			Sources:          s.Settings.Sources,
+			EmbeddingModel:   s.Settings.EmbeddingModel,
+			Enrich:           s.Settings.Enrich,
+			EnrichModel:      s.Settings.EnrichModel,
+			EnrichDailyLimit: int32(s.Settings.EnrichDailyLimit),
+			IncludeIgnored:   s.Settings.IncludeIgnored,
+		},
+	}
 	for k, v := range s.Items {
 		st.Items[k] = int32(v)
 	}

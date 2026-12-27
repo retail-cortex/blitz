@@ -11,7 +11,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConfigService, InstalledPluginSchema, PluginMarketplaceEntrySchema, PluginMarketplaceSchema } from "./gen/blitz/v1/config_pb";
-import { PluginCLICommandSchema, PluginCLISchema, PluginOAuthRequirementSchema, PluginReviewSchema } from "./gen/blitz/v1/workspace_pb";
+import { PluginCLICommandSchema, PluginCLISchema, PluginIndexCapabilitySchema, PluginOAuthRequirementSchema, PluginReviewSchema } from "./gen/blitz/v1/workspace_pb";
 
 const win = new Window({ url: "http://localhost/" });
 win.document.write("<!doctype html><html><head></head><body></body></html>");
@@ -409,5 +409,49 @@ describe("PluginSettings (DESK-12, DSK-126, PLG-55)", () => {
     expect(rootEl.textContent).toContain("gmail.readonly");
     expect(rootEl.textContent).toContain("Syncs unread messages");
     expect(rootEl.textContent).toContain("Optional");
+  });
+
+  // Implements: PIDX-14
+  it("displays [index] capability badge, requested scopes, and author reason on InstalledPluginCard", async () => {
+    const indexedPlugin = create(InstalledPluginSchema, {
+      name: "gmail-index",
+      version: "1.1.0",
+      hash: "sha256:idx999",
+      enabled: true,
+      trusted: true,
+      index: create(PluginIndexCapabilitySchema, {
+        search: true,
+        graph: true,
+        maxDocs: 10000,
+        reason: "Indexes Gmail threads and contacts locally",
+      }),
+      cli: create(PluginCLISchema, {
+        runtime: "python",
+        commands: [
+          create(PluginCLICommandSchema, {
+            name: "sync",
+            summary: "Sync inbox",
+            index: ["read", "write"],
+          }),
+        ],
+      }),
+    });
+    setTransport(
+      createRouterTransport(({ service }) => {
+        service(ConfigService, {
+          listInstalledPlugins: () => ({ plugins: [indexedPlugin], orgPluginsOff: false, marketplaces: [] }),
+          listPluginMarketplaces: () => ({ marketplaces: [] }),
+        });
+      }),
+    );
+
+    const rootEl = await renderSettings();
+    expect(rootEl.textContent).toContain("Index: Search, Graph");
+
+    await clickAndFlush(findButton(rootEl, "Details"), 0);
+    expect(rootEl.textContent).toContain("Index access");
+    expect(rootEl.textContent).toContain("Scopes: read, write");
+    expect(rootEl.textContent).toContain("Indexes Gmail threads and contacts locally");
+    expect(rootEl.textContent).toContain("Index: read, write");
   });
 });

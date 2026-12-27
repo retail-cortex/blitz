@@ -28,7 +28,7 @@ func (r *Registry) getGrapher() Grapher {
 	return r.workspaceGraph
 }
 
-// GraphWorkspaceInput is what graph_workspace takes.
+// GraphWorkspaceInput is what graph_workspace takes (Implements: PIDX-14).
 type GraphWorkspaceInput struct {
 	Operation   string `json:"operation,omitempty" jsonschema:"query, neighbors, path, overview, or community"`
 	Query       string `json:"query,omitempty" jsonschema:"Search text, seed node, or path source query"`
@@ -38,6 +38,7 @@ type GraphWorkspaceInput struct {
 	Depth       int    `json:"depth,omitempty" jsonschema:"Maximum traversal hops"`
 	CommunityID int    `json:"community_id,omitempty" jsonschema:"Community ID for community operation"`
 	TokenBudget int    `json:"token_budget,omitempty" jsonschema:"Maximum response token budget (default 1000)"`
+	Namespace   string `json:"namespace,omitempty" jsonschema:"Optional URN namespace to query (for example urn:blitz:plugins:gmail); defaults strictly to the current workspace when omitted"`
 }
 
 // GraphWorkspaceOutput is graph_workspace's result.
@@ -62,7 +63,7 @@ func NewGraphWorkspaceTool(r *Registry) (tool.Tool, error) {
 	return functiontool.New(
 		functiontool.Config{
 			Name:        "graph_workspace",
-			Description: "Explore the workspace knowledge graph (architecture, call/import/spec relationships, impact radius, communities, and shortest paths between symbols or docs). Use for structural/multi-hop orientation; use search_workspace for passages and lsp for exact compiler definitions/references.",
+			Description: "Explore the workspace knowledge graph (architecture, call/import/spec relationships, impact radius, communities, and shortest paths between symbols or docs). Pass namespace (for example \"urn:blitz:plugins:gmail\") to query a trusted plugin's graph; omitted defaults strictly to the current workspace. Use for structural/multi-hop orientation; use search_workspace for passages and lsp for exact compiler definitions/references.",
 		},
 		func(ctx agent.Context, in GraphWorkspaceInput) (GraphWorkspaceOutput, error) {
 			graph := r.getGrapher()
@@ -78,6 +79,7 @@ func NewGraphWorkspaceTool(r *Registry) (tool.Tool, error) {
 				Depth:       in.Depth,
 				CommunityID: in.CommunityID,
 				TokenBudget: in.TokenBudget,
+				Namespace:   in.Namespace,
 			})
 			if err != nil {
 				return GraphWorkspaceOutput{Error: err.Error()}, nil

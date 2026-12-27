@@ -56,7 +56,7 @@ type CLISpec struct {
 }
 
 // CLICommand is one [[commands]] entry in cli.toml (spec_033_plugins PLG-50).
-// Implements: PLG-50, OAUTH-09
+// Implements: PLG-50, OAUTH-09, PIDX-11
 type CLICommand struct {
 	Name            string   `toml:"name"`
 	Summary         string   `toml:"summary"`
@@ -66,6 +66,7 @@ type CLICommand struct {
 	Network         bool     `toml:"network"`
 	ReloadWorkspace bool     `toml:"reload_workspace"`
 	OAuth           []string `toml:"oauth,omitempty"`
+	Index           []string `toml:"index,omitempty"`
 }
 
 // TimeoutDuration returns the validated command timeout, defaulting to
@@ -151,6 +152,9 @@ func (cmd CLICommand) summaryLine() string {
 	}
 	if len(cmd.OAuth) > 0 {
 		flags = append(flags, "oauth: "+strings.Join(cmd.OAuth, ", "))
+	}
+	if len(cmd.Index) > 0 {
+		flags = append(flags, "index: "+strings.Join(cmd.Index, ", "))
 	}
 	line := "runs code: CLI command " + cmd.Name
 	if len(flags) > 0 {

@@ -52,20 +52,27 @@ type SearchQuery struct {
 	// (SRCH-18). Chats and notes aren't in a folder: a scoped search
 	// leaves them out.
 	Folder string
+	// Namespaces optionally scopes or federates search across canonical URN
+	// namespaces (for example "urn:blitz:plugins:gmail"). Empty defaults
+	// strictly to the current workspace URN (Implements: PIDX-10).
+	Namespaces []string
 }
 
 // SearchHit is one item found. Ref is a path relative to the workspace
 // (files, documents, plans), a session's ID (chats) or a note's name;
 // Line is the passage's line in the item's text (1-based) and Section
-// labels it (a PDF's page, a notebook's cell).
+// labels it (a PDF's page, a notebook's cell). Namespace and URN carry
+// canonical URN provenance (Implements: PIDX-10).
 type SearchHit struct {
-	Source  string
-	Ref     string
-	Title   string
-	Line    int
-	Section string
-	Snippet string
-	Score   float64
+	Namespace string
+	URN       string
+	Source    string
+	Ref       string
+	Title     string
+	Line      int
+	Section   string
+	Snippet   string
+	Score     float64
 	// Summary and Tags are what a model wrote of the item
 	// (search.enrich), if it has.
 	Summary string
@@ -99,6 +106,11 @@ type SearchStatus struct {
 	LastScan   time.Time
 	Unreadable int
 	Error      string
+	// Phase, ProgressDone, and ProgressTotal report the active background
+	// indexing stage and item progress (Implements: PIDX-07, PIDX-10).
+	Phase         string
+	ProgressDone  int
+	ProgressTotal int
 	// EmbeddingModel is semantic search's model ("": off); Embedded counts
 	// the chunks with vectors, and EmbedError is why embedding stopped.
 	EmbeddingModel string

@@ -15,12 +15,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/activity"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine"
+	"github.com/retail-cortex/blitz/pkg/engine/pluginindex"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/engine/workers"
 	"github.com/retail-cortex/blitz/pkg/oauth"
@@ -226,6 +228,17 @@ func newServiceServer(
 	)
 	oauthBroker := oauth.NewTokenBroker(oauthMgr)
 
+	// One shared per-plugin isolated index manager and broker per blitzd
+	// process, shared across all workspaces (Implements: PIDX-09, PIDX-12, PIDX-14).
+	pluginsDir := ""
+	if cfgDir := config.ConfigDir(o.Config); cfgDir != "" {
+		pluginsDir = filepath.Join(cfgDir, "plugins")
+	}
+	pluginIdxMgr := pluginindex.NewManager(pluginindex.Config{
+		BaseDir: pluginsDir,
+	})
+	pluginIdxBroker := pluginindex.NewBroker(pluginIdxMgr)
+
 	// Each workspace gets its own configuration: a workspace owns and
 	// changes it.
 	var s *server.Server
@@ -244,6 +257,8 @@ func newServiceServer(
 			Workers:            store,
 			OAuth:              oauthMgr,
 			OAuthBroker:        oauthBroker,
+			PluginIndex:        pluginIdxMgr,
+			PluginIndexBroker:  pluginIdxBroker,
 			TrustProject:       o.Run.TrustProject,
 			AppendSystemPrompt: o.Run.AppendSystemPrompt,
 		})
@@ -266,6 +281,7 @@ func newServiceServer(
 		server.WithShutdown(stop),
 		server.WithUse(use),
 		server.WithOAuth(oauthMgr, oauthBroker),
+		server.WithPluginIndex(pluginIdxMgr, pluginIdxBroker),
 		server.WithRemoteStatus(func() *pb.RemoteBridgeStatus { return BridgeStatusProto(remoteTracker.Snapshot()) }),
 	)
 	return s

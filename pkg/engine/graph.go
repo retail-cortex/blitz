@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -23,9 +22,9 @@ import (
 )
 
 // syncGraph synchronizes the workspace knowledge graph with tracked files,
-// documents (PDFs and notebooks), and notes. It never indexes chats or
-// gitignored files, and filters ignored/blocked paths before stat'ing or
-// reading from disk.
+// documents (PDFs and notebooks), and notes. It reuses the single-pass
+// discovery cache from PhaseDiscovering and bulk-fetches enriched concepts
+// in one SQL query (Implements: PIDX-07).
 // maxGraphFileBytes caps how much of any single file the knowledge graph reads.
 const maxGraphFileBytes int64 = 256 << 10
 
@@ -37,7 +36,7 @@ func (w *Workspace) syncGraph(ctx context.Context, st *searchState) {
 	if st == nil || st.graph == nil || ctx.Err() != nil {
 		return
 	}
-	paths, err := w.listFiles(ctx, true)
+	discovered, err := st.discoveredFiles(ctx, w)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("knowledge graph file listing failed", "error", err)
@@ -45,17 +44,28 @@ func (w *Workspace) syncGraph(ctx context.Context, st *searchState) {
 		return
 	}
 
+	var allConcepts map[string]search.DocConcepts
+	if st.settings.Enrich && st.index != nil {
+		if m, err := st.index.AllConcepts(ctx); err == nil {
+			allConcepts = m
+		}
+	}
+
 	maxFileSize := w.maxFileSizeBytes()
 	graphCap := maxGraphFileBytes
 	if maxFileSize > 0 && maxFileSize < graphCap {
 		graphCap = maxFileSize
 	}
-	docs := make([]graph.DocInput, 0, len(paths))
+	docs := make([]graph.DocInput, 0, len(discovered))
 
-	for _, p := range paths {
+	for _, f := range discovered {
 		if ctx.Err() != nil {
 			return
 		}
+		if f.ignored {
+			continue
+		}
+		p := f.ref
 		source := api.SearchFiles
 		if isDocument(p) {
 			source = api.SearchDocuments
@@ -64,22 +74,10 @@ func (w *Workspace) syncGraph(ctx context.Context, st *searchState) {
 		if pkgignore.SkipForGraph(relPath, "") || !w.searchAllowed(source, p) {
 			continue
 		}
-		var (
-			info fs.FileInfo
-			err  error
-		)
-		if w.tools != nil {
-			info, err = w.files().UserStat(filepath.FromSlash(p))
-		} else {
-			info, err = st.root.Stat(filepath.FromSlash(p))
-		}
-		if err != nil || !info.Mode().IsRegular() {
+		if f.size > graphCap && (source != api.SearchDocuments || (maxFileSize > 0 && f.size > maxFileSize)) {
 			continue
 		}
-		if info.Size() > graphCap && (source != api.SearchDocuments || (maxFileSize > 0 && info.Size() > maxFileSize)) {
-			continue
-		}
-		docs = append(docs, w.buildGraphDoc(ctx, st, source, p, info.Size(), info.ModTime().UnixNano(), graphCap))
+		docs = append(docs, w.buildGraphDoc(ctx, st, source, p, f.size, f.modified.UnixNano(), graphCap, allConcepts))
 	}
 
 	noteItems, err := (noteSource{w: w, root: st.root}).List(ctx)
@@ -94,7 +92,7 @@ func (w *Workspace) syncGraph(ctx context.Context, st *searchState) {
 			if it.Size > graphCap {
 				continue
 			}
-			docs = append(docs, w.buildGraphDoc(ctx, st, api.SearchNotes, it.Ref, it.Size, it.Modified.UnixNano(), graphCap))
+			docs = append(docs, w.buildGraphDoc(ctx, st, api.SearchNotes, it.Ref, it.Size, it.Modified.UnixNano(), graphCap, allConcepts))
 		}
 	}
 
@@ -103,13 +101,15 @@ func (w *Workspace) syncGraph(ctx context.Context, st *searchState) {
 	}
 }
 
-func (w *Workspace) buildGraphDoc(ctx context.Context, st *searchState, source, ref string, size, mtime int64, maxFileSize int64) graph.DocInput {
+func (w *Workspace) buildGraphDoc(ctx context.Context, st *searchState, source, ref string, size, mtime int64, maxFileSize int64, allConcepts map[string]search.DocConcepts) graph.DocInput {
 	rootDir := w.externalRootFor(ref)
 	relPath := w.searchRelPath(ref)
 	var entities []search.EntityNote
 	var relations []search.RelationNote
-	if st.settings.Enrich && st.index != nil {
-		entities, relations, _ = st.index.Concepts(ctx, source, ref)
+	if len(allConcepts) > 0 {
+		if c, ok := allConcepts[search.ConceptKey(source, ref)]; ok {
+			entities, relations = c.Entities, c.Relations
+		}
 	}
 	cEntities, cRelations, conceptDigest := convertConceptsScoped(rootDir, source, ref, entities, relations)
 	hash := fmt.Sprintf("%d:%d:%s", size, mtime, conceptDigest)
@@ -260,10 +260,18 @@ func conceptSlug(s string) string {
 	return strings.TrimRight(b.String(), "-")
 }
 
-// QueryGraph queries the workspace knowledge graph (query, neighbors, path,
-// overview, or community), fusing hybrid workspace search with graph
-// traversal for "query".
+// QueryGraph queries the workspace or a trusted plugin's knowledge graph
+// (query, neighbors, path, overview, or community), fusing hybrid search
+// with graph traversal for "query" (Implements: PIDX-10). Empty Namespace
+// defaults strictly to the current workspace URN.
 func (w *Workspace) QueryGraph(ctx context.Context, q api.GraphQuery) (api.GraphResult, error) {
+	target, err := w.resolveNamespaceTarget(q.Namespace)
+	if err != nil {
+		return api.GraphResult{}, err
+	}
+	if !target.isWorkspace {
+		return w.queryPluginGraph(ctx, target, q)
+	}
 	st, release := w.acquireSearch()
 	if st == nil || st.graph == nil {
 		if release != nil {
@@ -273,6 +281,12 @@ func (w *Workspace) QueryGraph(ctx context.Context, q api.GraphQuery) (api.Graph
 	}
 	defer release()
 
+	return w.dispatchGraphQuery(ctx, st.graph, func() []string {
+		return workspaceGraphHints(ctx, st.index, q.Query)
+	}, q)
+}
+
+func (w *Workspace) dispatchGraphQuery(ctx context.Context, g *graph.Index, hintFn func() []string, q api.GraphQuery) (api.GraphResult, error) {
 	op := strings.ToLower(strings.TrimSpace(q.Operation))
 	if op == "" {
 		if strings.TrimSpace(q.Query) != "" {
@@ -284,41 +298,54 @@ func (w *Workspace) QueryGraph(ctx context.Context, q api.GraphQuery) (api.Graph
 
 	switch op {
 	case "query":
-		return w.queryGraphHybrid(ctx, st, q), nil
+		var hintRefs []string
+		if hintFn != nil {
+			hintRefs = hintFn()
+		}
+		return queryGraphHybridOn(ctx, g, hintRefs, q), nil
 	case "neighbors":
-		return w.queryGraphNeighbors(ctx, st, q), nil
+		return queryGraphNeighborsOn(ctx, g, q), nil
 	case "path":
-		return w.queryGraphPath(st, q)
+		return queryGraphPathOn(g, q)
 	case "overview":
-		return w.queryGraphOverview(ctx, st), nil
+		return queryGraphOverviewOn(ctx, g), nil
 	case "community":
-		return w.queryGraphCommunity(st, q), nil
+		return queryGraphCommunityOn(g, q), nil
 	default:
 		return api.GraphResult{}, fmt.Errorf("unknown graph operation %q (query, neighbors, path, overview or community)", q.Operation)
 	}
 }
 
-func (w *Workspace) queryGraphHybrid(ctx context.Context, st *searchState, q api.GraphQuery) api.GraphResult {
-	var hintRefs []string
-	if st.index != nil && strings.TrimSpace(q.Query) != "" {
-		hits, err := st.index.Search(ctx, search.Query{
-			Text:    q.Query,
-			Sources: []string{api.SearchFiles, api.SearchDocuments, api.SearchNotes},
-			Limit:   10,
-			Hidden:  true,
-		})
-		if err == nil {
-			seen := make(map[string]bool, len(hits))
-			for _, h := range hits {
-				if h.Ref != "" && !seen[h.Ref] {
-					seen[h.Ref] = true
-					hintRefs = append(hintRefs, h.Ref)
-				}
-			}
+func workspaceGraphHints(ctx context.Context, idx *search.Index, query string) []string {
+	if idx == nil || strings.TrimSpace(query) == "" {
+		return nil
+	}
+	hits, err := idx.Search(ctx, search.Query{
+		Text:    query,
+		Sources: []string{api.SearchFiles, api.SearchDocuments, api.SearchNotes},
+		Limit:   10,
+		Hidden:  true,
+	})
+	if err != nil {
+		return nil
+	}
+	return uniqueHitRefs(hits)
+}
+
+func uniqueHitRefs(hits []search.Hit) []string {
+	seen := make(map[string]bool, len(hits))
+	var refs []string
+	for _, h := range hits {
+		if h.Ref != "" && !seen[h.Ref] {
+			seen[h.Ref] = true
+			refs = append(refs, h.Ref)
 		}
 	}
+	return refs
+}
 
-	seeds := st.graph.ResolveSeeds(ctx, q.Query, hintRefs, 5)
+func queryGraphHybridOn(ctx context.Context, g *graph.Index, hintRefs []string, q api.GraphQuery) api.GraphResult {
+	seeds := g.ResolveSeeds(ctx, q.Query, hintRefs, 5)
 	if len(seeds) == 0 {
 		return api.GraphResult{
 			Operation: "query",
@@ -326,7 +353,7 @@ func (w *Workspace) queryGraphHybrid(ctx context.Context, st *searchState, q api
 			Text:      fmt.Sprintf("No matching graph nodes found for %q.", q.Query),
 		}
 	}
-	sub := st.graph.Neighborhood(seeds, q.Mode, q.Depth, q.TokenBudget)
+	sub := g.Neighborhood(seeds, q.Mode, q.Depth, q.TokenBudget)
 	return api.GraphResult{
 		Operation: "query",
 		Summary:   fmt.Sprintf("%d nodes, %d edges from %d seeds", len(sub.Nodes), len(sub.Edges), len(seeds)),
@@ -337,9 +364,9 @@ func (w *Workspace) queryGraphHybrid(ctx context.Context, st *searchState, q api
 	}
 }
 
-func (w *Workspace) queryGraphNeighbors(ctx context.Context, st *searchState, q api.GraphQuery) api.GraphResult {
+func queryGraphNeighborsOn(ctx context.Context, g *graph.Index, q api.GraphQuery) api.GraphResult {
 	seedQuery := cmp.Or(strings.TrimSpace(q.Query), strings.TrimSpace(q.Target))
-	seeds := st.graph.ResolveSeeds(ctx, seedQuery, nil, 3)
+	seeds := g.ResolveSeeds(ctx, seedQuery, nil, 3)
 	if len(seeds) == 0 {
 		return api.GraphResult{
 			Operation: "neighbors",
@@ -347,16 +374,12 @@ func (w *Workspace) queryGraphNeighbors(ctx context.Context, st *searchState, q 
 			Text:      fmt.Sprintf("No matching seed node found for %q.", seedQuery),
 		}
 	}
-	sub := st.graph.Neighborhood(seeds, q.Mode, 1, q.TokenBudget)
+	sub := g.Neighborhood(seeds, q.Mode, 1, q.TokenBudget)
 	nodes := sub.Nodes
 	edges := sub.Edges
 	text := sub.Text
 
 	if rel := strings.TrimSpace(q.Relation); rel != "" {
-		seedSet := make(map[string]bool, len(seeds))
-		for _, s := range seeds {
-			seedSet[s] = true
-		}
 		var filteredEdges []graph.Edge
 		keepNodes := make(map[string]bool, len(seeds))
 		for _, s := range seeds {
@@ -390,12 +413,12 @@ func (w *Workspace) queryGraphNeighbors(ctx context.Context, st *searchState, q 
 	}
 }
 
-func (w *Workspace) queryGraphPath(st *searchState, q api.GraphQuery) (api.GraphResult, error) {
+func queryGraphPathOn(g *graph.Index, q api.GraphQuery) (api.GraphResult, error) {
 	maxHops := q.Depth
 	if maxHops <= 0 {
 		maxHops = 6
 	}
-	pr, err := st.graph.ShortestPath(q.Query, q.Target, maxHops)
+	pr, err := g.ShortestPath(q.Query, q.Target, maxHops)
 	if errors.Is(err, graph.ErrNoPath) {
 		return api.GraphResult{
 			Operation: "path",
@@ -415,13 +438,13 @@ func (w *Workspace) queryGraphPath(st *searchState, q api.GraphQuery) (api.Graph
 	}, nil
 }
 
-func (w *Workspace) queryGraphOverview(ctx context.Context, st *searchState) api.GraphResult {
-	gs := st.graph.Stats()
-	hubs := st.graph.Hubs(10)
-	bridges := st.graph.BridgesCtx(ctx, 5)
-	surprises := st.graph.Surprises(8)
+func queryGraphOverviewOn(ctx context.Context, g *graph.Index) api.GraphResult {
+	gs := g.Stats()
+	hubs := g.Hubs(10)
+	bridges := g.BridgesCtx(ctx, 5)
+	surprises := g.Surprises(8)
 
-	comms := st.graph.Communities(12)
+	comms := g.Communities(12)
 
 	apiStats := &api.GraphStats{
 		Nodes:          gs.Nodes,
@@ -477,8 +500,8 @@ func (w *Workspace) queryGraphOverview(ctx context.Context, st *searchState) api
 	}
 }
 
-func (w *Workspace) queryGraphCommunity(st *searchState, q api.GraphQuery) api.GraphResult {
-	c, nodes, ok := st.graph.Community(q.CommunityID)
+func queryGraphCommunityOn(g *graph.Index, q api.GraphQuery) api.GraphResult {
+	c, nodes, ok := g.Community(q.CommunityID)
 	if !ok {
 		return api.GraphResult{
 			Operation: "community",
@@ -535,6 +558,8 @@ func toAPIGraphNodes(nodes []graph.Node) []api.GraphNode {
 	for i, n := range nodes {
 		out[i] = api.GraphNode{
 			ID:        n.ID,
+			Namespace: n.Namespace,
+			URN:       n.URN,
 			Label:     n.Label,
 			Kind:      string(n.Kind),
 			Source:    n.Source,

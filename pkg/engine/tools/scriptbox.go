@@ -31,9 +31,12 @@ type ScriptRequest struct {
 	Network bool
 	// ReadOnly and Writable are host paths mounted at the same path.
 	ReadOnly, Writable []string
-	Stdin              io.Reader
-	Stdout, Stderr     io.Writer
-	Timeout            time.Duration // 0: no limit besides ctx
+	// AllowUnixSockets lists explicit Unix domain socket paths the command may
+	// connect to even when Network is false (Implements: PIDX-13).
+	AllowUnixSockets []string
+	Stdin            io.Reader
+	Stdout, Stderr   io.Writer
+	Timeout          time.Duration // 0: no limit besides ctx
 }
 
 // ScriptResult is how a command ended.
@@ -164,7 +167,8 @@ func (b *osBox) Run(ctx context.Context, req ScriptRequest) (ScriptResult, error
 	}
 	box, err := NewOSSandbox(OSSandboxSpec{
 		Mode: SandboxRequired, WritableDirs: writable, ReadOnlyDirs: readOnly,
-		Blocked: b.blocked, AllowNetwork: req.Network, shared: &b.shared,
+		Blocked: b.blocked, AllowNetwork: req.Network, AllowUnixSockets: req.AllowUnixSockets,
+		shared: &b.shared,
 	})
 	if err != nil {
 		return ScriptResult{}, fmt.Errorf("%w: %v", ErrNoScriptBox, err)

@@ -1,0 +1,794 @@
+{
+  "spec": "023-urn-plugin-indexing.md",
+  "items": {
+    "PIDX-01": {
+      "text": "`pkg/urn` defines `Plugins Kind = \"plugins\"` formatted as `urn:blitz:plugins:\u003cplugin-name\u003e[:\u003cpartition\u003e][/\u003cpath\u003e]`, with `\u003cplugin-name\u003e` and optional `\u003cpartition\u003e` validated against `[a-z0-9][a-z0-9._-]{0,63}`. Existing enterprise kinds (`users`, `groups`, `workspaces`, `jobs`, `runs`, `content`, `artifacts`) remain strictly UUID-validated.",
+      "fingerprint": "a62457cba1aa",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "a62457cba1aa",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/urn/urn.go",
+          "line": 31,
+          "kind": "code",
+          "text": "Plugins    Kind = \"plugins\" // PIDX-01: urn:blitz:plugins:\u003cplugin\u003e[:\u003cpartition\u003e][/\u003cpath\u003e]"
+        },
+        {
+          "path": "pkg/urn/urn.go",
+          "line": 62,
+          "kind": "code",
+          "text": "// pluginSeg validates a plugin name or partition segment (PIDX-01)."
+        },
+        {
+          "path": "pkg/urn/urn.go",
+          "line": 132,
+          "kind": "code",
+          "text": "// ForPlugin constructs a validated plugin URN (PIDX-01)."
+        },
+        {
+          "path": "pkg/urn/urn_test.go",
+          "line": 109,
+          "kind": "test",
+          "text": "// PIDX-01: valid plugin URNs"
+        },
+        {
+          "path": "pkg/urn/urn_test.go",
+          "line": 134,
+          "kind": "test",
+          "text": "// PIDX-01: invalid plugin URNs"
+        }
+      ]
+    },
+    "PIDX-02": {
+      "text": "`pkg/urn` provides deterministic `LocalWorkspaceID(canonicalDir string) string` (RFC 4122 UUIDv5 over a fixed Blitz local-workspace namespace UUID) and `ForWorkspace(canonicalDir string) Name`.",
+      "fingerprint": "ad1a234ddc60",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "ad1a234ddc60",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/plugin_index_router.go",
+          "line": 29,
+          "kind": "code",
+          "text": "// (urn:blitz:workspaces:\u003cuuidv5\u003e; Implements: PIDX-02, PIDX-10)."
+        },
+        {
+          "path": "pkg/urn/urn.go",
+          "line": 47,
+          "kind": "code",
+          "text": "// deterministic local workspace UUIDv5 identifiers (PIDX-02)."
+        },
+        {
+          "path": "pkg/urn/urn.go",
+          "line": 115,
+          "kind": "code",
+          "text": "// canonical local workspace directory path (PIDX-02)."
+        },
+        {
+          "path": "pkg/urn/urn.go",
+          "line": 127,
+          "kind": "code",
+          "text": "// ForWorkspace returns the canonical URN for a local workspace directory (PIDX-02)."
+        },
+        {
+          "path": "pkg/urn/urn_test.go",
+          "line": 158,
+          "kind": "test",
+          "text": "// PIDX-02: deterministic local workspace UUIDv5"
+        }
+      ]
+    },
+    "PIDX-03": {
+      "text": "`pkg/urn` provides `Namespace() string` and `HasPrefix(scope Name) bool` for deterministic prefix matching across workspace and plugin namespaces.",
+      "fingerprint": "0172150d701c",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "0172150d701c",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/urn/urn.go",
+          "line": 148,
+          "kind": "code",
+          "text": "// (PIDX-03). For example, urn:blitz:plugins:gmail or urn:blitz:workspaces:\u003cuuid\u003e."
+        },
+        {
+          "path": "pkg/urn/urn.go",
+          "line": 160,
+          "kind": "code",
+          "text": "// HasPrefix reports whether n falls within or equals the given scope URN (PIDX-03)."
+        },
+        {
+          "path": "pkg/urn/urn_test.go",
+          "line": 170,
+          "kind": "test",
+          "text": "// PIDX-03: HasPrefix"
+        }
+      ]
+    },
+    "PIDX-04": {
+      "text": "`pkg/engine/indexer` provides a shared `Governor` (limiting concurrent heavy indexing operations across workspaces and plugins, default `1`) and cooperative `Pacer` (duty-cycle work/cooldown slicing, yielding on `ctx.Done()` and `paused()`).",
+      "fingerprint": "9ce3de2b3338",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "9ce3de2b3338",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/config/check.go",
+          "line": 290,
+          "kind": "code",
+          "text": "// (Implements: PIDX-04)."
+        },
+        {
+          "path": "pkg/config/check_test.go",
+          "line": 249,
+          "kind": "test",
+          "text": "// (Implements: PIDX-04)."
+        },
+        {
+          "path": "pkg/config/features_media.go",
+          "line": 81,
+          "kind": "code",
+          "text": "// Implements: PIDX-04)."
+        },
+        {
+          "path": "pkg/config/features_media.go",
+          "line": 85,
+          "kind": "code",
+          "text": "// Implements: PIDX-04)."
+        },
+        {
+          "path": "pkg/config/features_media.go",
+          "line": 90,
+          "kind": "code",
+          "text": "// (Implements: PIDX-04)."
+        },
+        {
+          "path": "pkg/config/features_media.go",
+          "line": 101,
+          "kind": "code",
+          "text": "// when unset or non-positive (Implements: PIDX-04)."
+        },
+        {
+          "path": "pkg/config/features_media.go",
+          "line": 114,
+          "kind": "code",
+          "text": "// DefaultIndexCPUBudgetPct when unset or non-positive (Implements: PIDX-04)."
+        },
+        {
+          "path": "pkg/engine/indexer/governor.go",
+          "line": 12,
+          "kind": "code",
+          "text": "// permitted across workspaces and plugins (Implements: PIDX-04)."
+        }
+      ]
+    },
+    "PIDX-05": {
+      "text": "`pkg/engine/graph` schema v3 maps `nodes_fts` by integer `rowid` (eliminating O(N²) full FTS5 table scans on delete/update), indexes `edges(src_id)` and `edges(tgt_id)`, and hoists orphan stub cleanup to run once per sync batch rather than per document.",
+      "fingerprint": "21c59308fe07",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "21c59308fe07",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/graph/bench_test.go",
+          "line": 105,
+          "kind": "test",
+          "text": "// rowid FTS5 and hoisted orphan cleanup (Implements: PIDX-05, PIDX-06)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 147,
+          "kind": "test",
+          "text": "// (Implements: PIDX-05, PIDX-08, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 193,
+          "kind": "test",
+          "text": "// across \u003e clusterPersistBatch nodes (Implements: PIDX-05, PIDX-06, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 293,
+          "kind": "test",
+          "text": "// missing expected tables (Implements: PIDX-05, PIDX-06, PIDX-08, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/store.go",
+          "line": 26,
+          "kind": "code",
+          "text": "// indexes (Implements: GRPH-10, PIDX-05)."
+        },
+        {
+          "path": "pkg/engine/graph/store.go",
+          "line": 127,
+          "kind": "code",
+          "text": "// and Brandes betweenness calculations (Implements: PIDX-05, PIDX-06)."
+        },
+        {
+          "path": "pkg/engine/graph/store.go",
+          "line": 135,
+          "kind": "code",
+          "text": "// phase progress updates (Implements: PIDX-05, PIDX-06)."
+        },
+        {
+          "path": "pkg/engine/graph/store.go",
+          "line": 350,
+          "kind": "code",
+          "text": "// once sync catches up without pausing (Implements: PIDX-05, PIDX-06)."
+        }
+      ]
+    },
+    "PIDX-06": {
+      "text": "Graph clustering (Louvain) is deferred via `meta('clusters_dirty', '1')` during paused/partial syncs and runs cooperatively in its own phase (`PhaseClustering`) with cancellation, pause, and pacer yields. Brandes betweenness checks cancellation cooperatively between pivots.",
+      "fingerprint": "250d7b1b51ed",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "250d7b1b51ed",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/graph/analyze.go",
+          "line": 207,
+          "kind": "code",
+          "text": "// Cooperatively yield between Brandes pivots (Implements: PIDX-06)."
+        },
+        {
+          "path": "pkg/engine/graph/bench_test.go",
+          "line": 105,
+          "kind": "test",
+          "text": "// rowid FTS5 and hoisted orphan cleanup (Implements: PIDX-05, PIDX-06)."
+        },
+        {
+          "path": "pkg/engine/graph/cluster.go",
+          "line": 17,
+          "kind": "code",
+          "text": "// paused workspace turn (Implements: PIDX-06)."
+        },
+        {
+          "path": "pkg/engine/graph/cluster.go",
+          "line": 30,
+          "kind": "code",
+          "text": "// and pacer cooperatively every 512 node visits (Implements: PIDX-06)."
+        },
+        {
+          "path": "pkg/engine/graph/cluster_analyze_test.go",
+          "line": 395,
+          "kind": "test",
+          "text": "// yielding in Louvain clustering and paced Brandes betweenness (Implements: PIDX-06)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 193,
+          "kind": "test",
+          "text": "// across \u003e clusterPersistBatch nodes (Implements: PIDX-05, PIDX-06, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 293,
+          "kind": "test",
+          "text": "// missing expected tables (Implements: PIDX-05, PIDX-06, PIDX-08, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/snapshot.go",
+          "line": 62,
+          "kind": "code",
+          "text": "// when a previous Sync paused mid-way (Implements: PIDX-06)."
+        }
+      ]
+    },
+    "PIDX-07": {
+      "text": "`pkg/engine/search` scans in smaller paced batches checking `ctx.Err()`, `paused()`, and `pacer.Yield(ctx)`. Vector embedding checks `paused()` and bounds concurrency. Workspace discovery runs once per sync cycle and bulk-fetches concepts in one query instead of N+1.",
+      "fingerprint": "630fa54d7a18",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "630fa54d7a18",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/api/search.go",
+          "line": 110,
+          "kind": "code",
+          "text": "// indexing stage and item progress (Implements: PIDX-07, PIDX-10)."
+        },
+        {
+          "path": "pkg/engine/graph.go",
+          "line": 27,
+          "kind": "code",
+          "text": "// in one SQL query (Implements: PIDX-07)."
+        },
+        {
+          "path": "pkg/engine/search.go",
+          "line": 55,
+          "kind": "code",
+          "text": "// open workspaces (default 1; Implements: PIDX-04, PIDX-07)."
+        },
+        {
+          "path": "pkg/engine/search.go",
+          "line": 60,
+          "kind": "code",
+          "text": "// scan cycle (Implements: PIDX-07)."
+        },
+        {
+          "path": "pkg/engine/search.go",
+          "line": 500,
+          "kind": "code",
+          "text": "// syncGraph within this scan cycle (Implements: PIDX-07)."
+        },
+        {
+          "path": "pkg/engine/search/enrich.go",
+          "line": 265,
+          "kind": "code",
+          "text": "// single indexed document (Implements: PIDX-07)."
+        },
+        {
+          "path": "pkg/engine/search/enrich.go",
+          "line": 272,
+          "kind": "code",
+          "text": "// (Implements: PIDX-07)."
+        },
+        {
+          "path": "pkg/engine/search/enrich.go",
+          "line": 279,
+          "kind": "code",
+          "text": "// (Implements: PIDX-07)."
+        }
+      ]
+    },
+    "PIDX-08": {
+      "text": "`pkg/engine/search` and `pkg/engine/graph` accept `WithNamespace(ns string)` and expose incremental push APIs (`UpsertDocs`/`DeleteDocs`/`PurgeNamespace` for search; `UpsertSubgraph`/`DeleteSubgraphDocs` for structured plugin graph entities/relations).",
+      "fingerprint": "644cd028c419",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "644cd028c419",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 24,
+          "kind": "test",
+          "text": "// (Implements: PIDX-08, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 147,
+          "kind": "test",
+          "text": "// (Implements: PIDX-05, PIDX-08, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 293,
+          "kind": "test",
+          "text": "// missing expected tables (Implements: PIDX-05, PIDX-06, PIDX-08, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/store.go",
+          "line": 153,
+          "kind": "code",
+          "text": "// (Implements: PIDX-08)."
+        },
+        {
+          "path": "pkg/engine/graph/store.go",
+          "line": 215,
+          "kind": "code",
+          "text": "// (empty when unset; Implements: PIDX-08)."
+        },
+        {
+          "path": "pkg/engine/graph/subgraph.go",
+          "line": 27,
+          "kind": "code",
+          "text": "// has a namespace configured (Implements: PIDX-08)."
+        },
+        {
+          "path": "pkg/engine/graph/subgraph.go",
+          "line": 50,
+          "kind": "code",
+          "text": "// already a valid Blitz URN (Implements: PIDX-08)."
+        },
+        {
+          "path": "pkg/engine/graph/subgraph.go",
+          "line": 258,
+          "kind": "code",
+          "text": "// (Implements: PIDX-08)."
+        }
+      ]
+    },
+    "PIDX-09": {
+      "text": "`pkg/engine/pluginindex.Manager` isolates each plugin's search/graph storage under `~/.blitz/plugins/\u003cplugin\u003e/index/` (mode `0o700`), enforces document/node/edge/size quotas, and closes/purges storage on plugin disable, remove, trust revocation, or org-policy disable.",
+      "fingerprint": "78c91b74f5dc",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "78c91b74f5dc",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/client/plugins_settings.go",
+          "line": 52,
+          "kind": "code",
+          "text": "// index (Implements: PIDX-09, PIDX-14)."
+        },
+        {
+          "path": "pkg/client/plugins_settings.go",
+          "line": 61,
+          "kind": "code",
+          "text": "// storage (Implements: PIDX-09, PIDX-14)."
+        },
+        {
+          "path": "pkg/client/plugins_settings.go",
+          "line": 374,
+          "kind": "code",
+          "text": "// Implements: PIDX-09, PIDX-14"
+        },
+        {
+          "path": "pkg/client/plugins_settings.go",
+          "line": 385,
+          "kind": "code",
+          "text": "// Implements: PIDX-09, PIDX-14"
+        },
+        {
+          "path": "pkg/engine/plugin_index_router.go",
+          "line": 41,
+          "kind": "code",
+          "text": "// (Implements: PIDX-09, PIDX-10)."
+        },
+        {
+          "path": "pkg/engine/plugin_index_router.go",
+          "line": 82,
+          "kind": "code",
+          "text": "// deleting its on-disk index data (Implements: PIDX-09)."
+        },
+        {
+          "path": "pkg/engine/plugin_index_router.go",
+          "line": 94,
+          "kind": "code",
+          "text": "// isolated index directory under \u003cpluginsDir\u003e/\u003cname\u003e/index/ (Implements: PIDX-09)."
+        },
+        {
+          "path": "pkg/engine/plugin_index_router_test.go",
+          "line": 39,
+          "kind": "test",
+          "text": "// Implements: PIDX-09, PIDX-10"
+        }
+      ]
+    },
+    "PIDX-10": {
+      "text": "`Workspace.Search` and `Workspace.QueryGraph` default strictly to the current workspace URN. Explicit plugin URN queries require the plugin to be loaded, enabled, globally trusted, declaring `[index]`, and allowed by org policy. Multi-namespace searches fuse results via Reciprocal Rank Fusion preserving canonical `Namespace` and `URN`.",
+      "fingerprint": "40c1519796bb",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "40c1519796bb",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/api/graph.go",
+          "line": 36,
+          "kind": "code",
+          "text": "// the current workspace URN (Implements: PIDX-10)."
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 39,
+          "kind": "code",
+          "text": "// search or graph capability in plugin.toml (Implements: PIDX-10, PIDX-11)."
+        },
+        {
+          "path": "pkg/api/search.go",
+          "line": 57,
+          "kind": "code",
+          "text": "// strictly to the current workspace URN (Implements: PIDX-10)."
+        },
+        {
+          "path": "pkg/api/search.go",
+          "line": 65,
+          "kind": "code",
+          "text": "// canonical URN provenance (Implements: PIDX-10)."
+        },
+        {
+          "path": "pkg/api/search.go",
+          "line": 110,
+          "kind": "code",
+          "text": "// indexing stage and item progress (Implements: PIDX-07, PIDX-10)."
+        },
+        {
+          "path": "pkg/engine/graph.go",
+          "line": 265,
+          "kind": "code",
+          "text": "// with graph traversal for \"query\" (Implements: PIDX-10). Empty Namespace"
+        },
+        {
+          "path": "pkg/engine/plugin_index_router.go",
+          "line": 25,
+          "kind": "code",
+          "text": "// merging search results across multiple URN namespaces (Implements: PIDX-10)."
+        },
+        {
+          "path": "pkg/engine/plugin_index_router.go",
+          "line": 29,
+          "kind": "code",
+          "text": "// (urn:blitz:workspaces:\u003cuuidv5\u003e; Implements: PIDX-02, PIDX-10)."
+        }
+      ]
+    },
+    "PIDX-11": {
+      "text": "`pkg/plugins` supports `[index]` manifest declarations (`search`, `graph`, `embeddings`, `max_docs`, `reason`) in `plugin.toml` and `index = [\"read\", \"write\"]` permissions on commands, hooks, and MCP servers, rejecting undecoded keys and privilege escalation.",
+      "fingerprint": "d0c0b54b583c",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "d0c0b54b583c",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 39,
+          "kind": "code",
+          "text": "// search or graph capability in plugin.toml (Implements: PIDX-10, PIDX-11)."
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 44,
+          "kind": "code",
+          "text": "// plugin.toml [index] table (Implements: PIDX-11)."
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 64,
+          "kind": "code",
+          "text": "// Implements: SRV-09, PLG-50, OAUTH-09, PIDX-11"
+        },
+        {
+          "path": "pkg/api/plugins.go",
+          "line": 123,
+          "kind": "code",
+          "text": "// Implements: SRV-09, PLG-52, PLG-55, OAUTH-10, PIDX-11"
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 47,
+          "kind": "code",
+          "text": "// plugin hook via PluginIndexBroker (Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 65,
+          "kind": "code",
+          "text": "// read from a file; Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 68,
+          "kind": "code",
+          "text": "// (never read from a file; Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 71,
+          "kind": "code",
+          "text": "// (never read from a file; Implements: PIDX-11, PIDX-13)."
+        }
+      ]
+    },
+    "PIDX-12": {
+      "text": "`pkg/engine/pluginindex.Broker` issues revocable 32-byte constant-time bearer leases bound strictly to `urn:blitz:plugins:\u003cplugin\u003e`, registers tokens with `pkg/redact.Remember`, enforces payload/rate limits, and serves both loopback HTTP (`BLITZ_INDEX_URL`) and per-lease Unix sockets (`BLITZ_INDEX_SOCKET`) for offline `network = false` sandboxes.",
+      "fingerprint": "6c8655dae08f",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "6c8655dae08f",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/plugin_index_router.go",
+          "line": 61,
+          "kind": "code",
+          "text": "// broker was injected via Options.PluginIndexBroker (Implements: PIDX-12, PIDX-13)."
+        },
+        {
+          "path": "pkg/engine/pluginindex/broker.go",
+          "line": 31,
+          "kind": "code",
+          "text": "// (4 MiB; Implements: PIDX-12)."
+        },
+        {
+          "path": "pkg/engine/pluginindex/broker.go",
+          "line": 35,
+          "kind": "code",
+          "text": "// (Implements: PIDX-12)."
+        },
+        {
+          "path": "pkg/engine/pluginindex/broker.go",
+          "line": 39,
+          "kind": "code",
+          "text": "// (Implements: PIDX-12)."
+        },
+        {
+          "path": "pkg/engine/pluginindex/broker.go",
+          "line": 48,
+          "kind": "code",
+          "text": "// (Implements: PIDX-12)."
+        },
+        {
+          "path": "pkg/engine/pluginindex/broker.go",
+          "line": 52,
+          "kind": "code",
+          "text": "// (Implements: PIDX-12)."
+        },
+        {
+          "path": "pkg/engine/pluginindex/broker.go",
+          "line": 57,
+          "kind": "code",
+          "text": "// plugin execution lease (Implements: PIDX-12)."
+        },
+        {
+          "path": "pkg/engine/pluginindex/broker.go",
+          "line": 72,
+          "kind": "code",
+          "text": "// (Implements: PIDX-12)."
+        }
+      ]
+    },
+    "PIDX-13": {
+      "text": "Sandbox runners (`ossandbox`, `bwrap`, `scriptbox`) allow explicitly specified per-lease Unix socket paths without exposing `~/.blitz/run`.",
+      "fingerprint": "b62076821ef4",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "b62076821ef4",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 47,
+          "kind": "code",
+          "text": "// plugin hook via PluginIndexBroker (Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 65,
+          "kind": "code",
+          "text": "// read from a file; Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 68,
+          "kind": "code",
+          "text": "// (never read from a file; Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 71,
+          "kind": "code",
+          "text": "// (never read from a file; Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 217,
+          "kind": "code",
+          "text": "// plugin MCP server via PluginIndexBroker (Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 260,
+          "kind": "code",
+          "text": "// read from a file; Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 263,
+          "kind": "code",
+          "text": "// (never read from a file; Implements: PIDX-11, PIDX-13)."
+        },
+        {
+          "path": "pkg/config/features_integrations.go",
+          "line": 266,
+          "kind": "code",
+          "text": "// (never read from a file; Implements: PIDX-11, PIDX-13)."
+        }
+      ]
+    },
+    "PIDX-14": {
+      "text": "Protobufs (`workspace.proto`, `config.proto`), Connect RPC, `pkg/client`, agent tools (`search_workspace`, `graph_workspace`), CLI (`blitz search`, `blitz graph`, `blitz plugin index`), and Desktop UI expose additive namespace, phase/progress, and `[index]` trust fields with zero breaking changes.",
+      "fingerprint": "0ee4cf423924",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "0ee4cf423924",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "apps/cli/internal/tui/searchws.go",
+          "line": 79,
+          "kind": "code",
+          "text": "// (or =\u003curn\u003e) flags from a slash-command argument string (Implements: PIDX-14)."
+        },
+        {
+          "path": "apps/cli/internal/tui/searchws.go",
+          "line": 123,
+          "kind": "code",
+          "text": "// hits, and its passage (Implements: PIDX-14)."
+        },
+        {
+          "path": "apps/cli/internal/tui/searchws_test.go",
+          "line": 191,
+          "kind": "test",
+          "text": "// handling in /search and URN provenance output in PrintSearchHits (Implements: PIDX-14)."
+        },
+        {
+          "path": "apps/cli/plugin_index.go",
+          "line": 21,
+          "kind": "code",
+          "text": "// index status/clear operations on pkg/client.Settings (Implements: PIDX-14)."
+        },
+        {
+          "path": "apps/cli/plugin_index.go",
+          "line": 28,
+          "kind": "code",
+          "text": "// operations (a seam for unit tests; Implements: PIDX-14)."
+        },
+        {
+          "path": "apps/cli/plugin_index.go",
+          "line": 38,
+          "kind": "code",
+          "text": "// (Implements: PIDX-14)."
+        },
+        {
+          "path": "apps/cli/plugin_index_test.go",
+          "line": 37,
+          "kind": "test",
+          "text": "// text, JSON, and error modes (Implements: PIDX-14)."
+        },
+        {
+          "path": "apps/cli/plugin_index_test.go",
+          "line": 104,
+          "kind": "test",
+          "text": "// helper behavior for `blitz search` and `blitz graph` (Implements: PIDX-14)."
+        }
+      ]
+    },
+    "PIDX-15": {
+      "text": "End-to-end integration tests prove offline plugin indexing/querying, default workspace privacy isolation, trust revocation cleanup, race-safety (`--config=race`), and `\u003e= 94.0%` line coverage across touched packages.",
+      "fingerprint": "ad8d4b05a57f",
+      "verified_at": "2026-12-27T12:56:42.469024-06:00",
+      "verified_fingerprint": "ad8d4b05a57f",
+      "state": "traced",
+      "evidence": [
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 24,
+          "kind": "test",
+          "text": "// (Implements: PIDX-08, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 147,
+          "kind": "test",
+          "text": "// (Implements: PIDX-05, PIDX-08, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 193,
+          "kind": "test",
+          "text": "// across \u003e clusterPersistBatch nodes (Implements: PIDX-05, PIDX-06, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/graph/coverage_test.go",
+          "line": 293,
+          "kind": "test",
+          "text": "// missing expected tables (Implements: PIDX-05, PIDX-06, PIDX-08, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/plugin_index_e2e_test.go",
+          "line": 29,
+          "kind": "test",
+          "text": "// Unix socket confinement (Implements: PIDX-13, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/plugin_index_e2e_test.go",
+          "line": 322,
+          "kind": "test",
+          "text": "// revocation and plugin removal (Implements: PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/pluginindex/coverage_test.go",
+          "line": 38,
+          "kind": "test",
+          "text": "// governor cancellation, and unwritable index directories (Implements: PIDX-09, PIDX-15)."
+        },
+        {
+          "path": "pkg/engine/pluginindex/coverage_test.go",
+          "line": 206,
+          "kind": "test",
+          "text": "// lookup, unfiltered neighbors, and closed-manager errors (Implements: PIDX-12, PIDX-15)."
+        }
+      ]
+    }
+  }
+}

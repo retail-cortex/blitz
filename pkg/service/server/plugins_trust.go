@@ -160,6 +160,10 @@ func (h configService) RevokePluginTrust(ctx context.Context, r req[pb.RevokePlu
 	if err := h.s.pluginTrust().Forget(store.PluginDir(inst)); err != nil {
 		return nil, pluginError(err)
 	}
+	_ = h.s.pluginIndexManager().PurgePlugin(name)
+	for _, w := range h.s.openWorkspacesForScope("") {
+		_ = w.PurgePluginIndex(name)
+	}
 	h.s.refreshOpenWorkspacesPlugins(ctx)
 	return ok(&pb.RevokePluginTrustResponse{})
 }
@@ -263,5 +267,6 @@ func reviewFromPlugin(p *plugins.Plugin, source, hash string, trusted, hashChang
 		Hooks:           p.HookDescriptions(),
 		McpServers:      p.MCPDescriptions(),
 		Oauth:           pluginSpecOAuthToProto(p.OAuth),
+		Index:           pluginSpecIndexToProto(p.Index),
 	}
 }

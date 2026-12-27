@@ -14,6 +14,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/plugins"
+	"github.com/retail-cortex/blitz/pkg/urn"
 )
 
 // stagedPluginTTL bounds how long unapplied staged plugin writes stay alive.
@@ -313,26 +314,97 @@ func filterOutMCPServers(m config.MCPConfig, dropNames []string) config.MCPConfi
 	return out
 }
 
-// pluginInstructions lists trusted, agent-enabled plugin CLI commands for the
-// agent system instructions; returns "" when none are opted in (PLG-54).
+// pluginInstructions lists trusted, agent-enabled plugin CLI commands and
+// indexed plugin URN namespaces for the agent system instructions; returns ""
+// when none are opted in (Implements: PLG-54, PIDX-14).
 func (w *Workspace) pluginInstructions() string {
-	eligible := w.EligiblePlugins()
-	if len(eligible) == 0 {
-		return ""
-	}
 	var sb strings.Builder
-	sb.WriteString("\n\n## Available Plugin CLI Commands (`run_plugin_command`):\n")
-	for _, ap := range eligible {
-		if ap.Plugin == nil || ap.Plugin.CLI == nil {
-			continue
+	eligible := w.EligiblePlugins()
+	if len(eligible) > 0 {
+		sb.WriteString("\n\n## Available Plugin CLI Commands (`run_plugin_command`):\n")
+		for _, ap := range eligible {
+			if ap.Plugin == nil || ap.Plugin.CLI == nil {
+				continue
+			}
+			for _, cmd := range ap.Plugin.CLI.Commands {
+				fmt.Fprintf(&sb, "- `%s %s`", ap.Plugin.Name, cmd.Name)
+				if cmd.Summary != "" {
+					sb.WriteString(": " + cmd.Summary)
+				}
+				sb.WriteByte('\n')
+			}
 		}
-		for _, cmd := range ap.Plugin.CLI.Commands {
-			fmt.Fprintf(&sb, "- `%s %s`", ap.Plugin.Name, cmd.Name)
-			if cmd.Summary != "" {
-				sb.WriteString(": " + cmd.Summary)
+	}
+	indexed := w.eligibleIndexedPlugins()
+	if len(indexed) > 0 {
+		sb.WriteString("\n\n## Available Indexed Plugin Namespaces (`search_workspace`, `graph_workspace`):\n")
+		for _, p := range indexed {
+			u, err := urn.ForPlugin(p.Name, "", "")
+			if err != nil {
+				continue
+			}
+			var caps []string
+			if p.Index.Search {
+				caps = append(caps, "search")
+			}
+			if p.Index.Graph {
+				caps = append(caps, "graph")
+			}
+			fmt.Fprintf(&sb, "- %s (%s)", u.Namespace(), strings.Join(caps, ", "))
+			desc := strings.TrimSpace(p.Index.Reason)
+			if desc == "" {
+				desc = strings.TrimSpace(p.Description)
+			}
+			if desc != "" {
+				sb.WriteString(": " + desc)
 			}
 			sb.WriteByte('\n')
 		}
 	}
 	return sb.String()
+}
+
+// eligibleIndexedPlugins returns loaded, enabled, globally trusted,
+// allow_agent_tools-permitted plugins declaring active [index] capabilities
+// (Implements: PIDX-10, PIDX-14).
+func (w *Workspace) eligibleIndexedPlugins() []*plugins.Plugin {
+	if w.pluginsOrgOff() {
+		return nil
+	}
+	w.pluginsMu.RLock()
+	loaded := slices.Clone(w.plugins)
+	w.pluginsMu.RUnlock()
+
+	cfg := w.settings()
+	var out []*plugins.Plugin
+	for _, l := range loaded {
+		if !l.Index.Enabled() {
+			continue
+		}
+		if cfg != nil && slices.Contains(cfg.Plugins.Disable, l.Name) {
+			continue
+		}
+		if l.Installed != nil {
+			if w.pluginStore != nil {
+				if fresh, err := w.pluginStore.Get(l.Name); err == nil && !fresh.Enabled {
+					continue
+				}
+			} else if !l.Installed.Enabled {
+				continue
+			}
+		}
+		_, allowAgent := w.pluginPrefs(l)
+		if !allowAgent {
+			continue
+		}
+		liveHash, err := w.verifyLoadedIntegrity(l)
+		if err != nil {
+			continue
+		}
+		if !w.pluginTrustStore().Reviewed(l.Dir, liveHash) {
+			continue
+		}
+		out = append(out, l.Plugin)
+	}
+	return out
 }

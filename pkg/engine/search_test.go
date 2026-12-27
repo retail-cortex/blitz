@@ -22,6 +22,7 @@ import (
 	"github.com/go-pdf/fpdf"
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 	"github.com/retail-cortex/blitz/pkg/engine/memory"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
 	"github.com/retail-cortex/blitz/pkg/engine/search"
@@ -792,4 +793,40 @@ func TestIsCodePath(t *testing.T) {
 			assert.Equal(t, tc.want, isCodePath(tc.title))
 		})
 	}
+}
+
+// TestSinglePassDiscoveryAndGovernor verifies that PhaseDiscovering caches
+// discovered files across fileSource, documentSource, and syncGraph within a
+// scan cycle, honors ctx cancellation, and uses the shared indexGovernor
+// (Implements: PIDX-04, PIDX-07).
+func TestSinglePassDiscoveryAndGovernor(t *testing.T) {
+	w := searchWorkspace(t)
+	st := w.searchNow()
+	require.NotNil(t, st)
+	assert.Equal(t, indexer.DefaultConcurrency, indexGovernor.Limit())
+
+	ctx := context.Background()
+	st.beginCycle(ctx, w)
+	defer st.endCycle()
+
+	// Both fileSource and documentSource read from the cached single-pass discovery.
+	fileItems, err := (fileSource{w: w, root: st.root, st: st}).List(ctx)
+	require.NoError(t, err)
+	docItems, err := (documentSource{w: w, root: st.root, st: st}).List(ctx)
+	require.NoError(t, err)
+	assert.NotEmpty(t, fileItems)
+	assert.NotEmpty(t, docItems)
+	for _, it := range fileItems {
+		assert.False(t, isDocument(it.Ref))
+	}
+	for _, it := range docItems {
+		assert.True(t, isDocument(it.Ref))
+	}
+
+	// Clearing the cycle drops the cache; cancelled context aborts discovery.
+	st.endCycle()
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = w.discoverFiles(cctx, st)
+	assert.ErrorIs(t, err, context.Canceled)
 }

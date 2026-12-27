@@ -24,6 +24,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine/evals"
 	"github.com/retail-cortex/blitz/pkg/engine/harness"
 	"github.com/retail-cortex/blitz/pkg/engine/memory"
+	"github.com/retail-cortex/blitz/pkg/engine/pluginindex"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
 	"github.com/retail-cortex/blitz/pkg/engine/session"
 	"github.com/retail-cortex/blitz/pkg/engine/skills"
@@ -77,6 +78,13 @@ type Options struct {
 	// OAuthBroker optionally supplies the shared scoped loopback token broker
 	// for long-running plugins and network micro-CLIs (Implements: OAUTH-11).
 	OAuthBroker *oauth.TokenBroker
+	// PluginIndex optionally supplies a shared daemon-wide per-plugin isolated
+	// index manager (Implements: PIDX-09, PIDX-10).
+	PluginIndex *pluginindex.Manager
+	// PluginIndexBroker optionally supplies a shared daemon-wide scoped plugin
+	// index broker for plugin micro-CLIs, hooks, and MCP servers
+	// (Implements: PIDX-12, PIDX-13).
+	PluginIndexBroker *pluginindex.Broker
 }
 
 // Workspace is a folder opened in Blitz: everything a session needs.
@@ -117,22 +125,27 @@ type Workspace struct {
 	modelsUntil time.Time
 	// listedModels caches gateway model IDs (api/enterprise) for tier
 	// auto-matching without per-turn network calls (Implements: TIER-04, TIER-11).
-	listedMu       sync.RWMutex
-	listedModels   []string
-	pluginReloadMu sync.Mutex
-	pluginState    pluginLoadState
-	pluginsMu      sync.RWMutex
-	plugins        []plugins.Loaded
-	pluginStore    *plugins.Store
-	pluginTrust    *config.HashTrust
-	pluginCLI      *tools.PluginCLI
-	stagedMu       sync.Mutex
-	stagedPlugins  map[string]*tools.StagedPluginChanges
-	noticeMu       sync.Mutex
-	notices        map[string][]string // background processes' notices waiting, by session
-	styleMu        sync.Mutex
-	style          string // the output style ("": [ui] style, else none)
-	personality    string // the personality's name ("": default), under styleMu
+	listedMu             sync.RWMutex
+	listedModels         []string
+	pluginReloadMu       sync.Mutex
+	pluginState          pluginLoadState
+	pluginsMu            sync.RWMutex
+	plugins              []plugins.Loaded
+	pluginStore          *plugins.Store
+	pluginTrust          *config.HashTrust
+	pluginCLI            *tools.PluginCLI
+	pluginIdxMu          sync.Mutex
+	pluginIdx            *pluginindex.Manager
+	pluginIdxOwned       bool
+	pluginIdxBroker      *pluginindex.Broker
+	pluginIdxBrokerOwned bool
+	stagedMu             sync.Mutex
+	stagedPlugins        map[string]*tools.StagedPluginChanges
+	noticeMu             sync.Mutex
+	notices              map[string][]string // background processes' notices waiting, by session
+	styleMu              sync.Mutex
+	style                string // the output style ("": [ui] style, else none)
+	personality          string // the personality's name ("": default), under styleMu
 	// appendPrompt is added to the instructions for this run
 	// (--append-system-prompt).
 	appendPrompt string
@@ -293,7 +306,15 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 		o.Warn = func(string) {}
 	}
 	observability.RememberSecrets(cfg) // the process's log and telemetry mask this workspace's keys too
-	w := &Workspace{cfg: cfg, locales: SetupLocale(cfg, o.Warn), warn: o.Warn, oauth: o.OAuth, oauthBroker: o.OAuthBroker}
+	w := &Workspace{
+		cfg:             cfg,
+		locales:         SetupLocale(cfg, o.Warn),
+		warn:            o.Warn,
+		oauth:           o.OAuth,
+		oauthBroker:     o.OAuthBroker,
+		pluginIdx:       o.PluginIndex,
+		pluginIdxBroker: o.PluginIndexBroker,
+	}
 	w.reply = i18n.Current()
 	w.newVoiceModel = o.NewVoiceModel
 	w.newCloudVoice = o.NewCloudVoice
@@ -383,6 +404,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 		}
 		regOpts = append(regOpts, tools.WithOAuth(resolver, broker))
 	}
+	regOpts = append(regOpts, tools.WithPluginIndexBroker(w.PluginIndexBroker()))
 	w.tools, err = tools.NewRegistryWithOptions(cfg, w.agents, w.skills, regOpts...)
 	cfg.MCP.Servers = written
 	if err != nil {
@@ -630,6 +652,7 @@ func (w *Workspace) Close() error {
 		w.bg.Wait()
 	}
 	w.closeSearch()
+	w.closeOwnedPluginIndex()
 	if w.engine != nil {
 		w.engine.StopTasks() // before their tools close
 	}

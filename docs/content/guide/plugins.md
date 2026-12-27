@@ -728,3 +728,159 @@ hash = "9f2c3d4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d"
 ```
 
 Consumers subscribe with `blitz plugin marketplace add <url>` and install packages with `blitz plugin install scaffold-kit@acme-marketplace`.
+
+---
+
+## Indexing & search in plugins (`[index]`)
+
+Plugins can index and query their own documentation, schemas, or knowledge graphs under an isolated, private URN namespace (`urn:blitz:plugins:<name>`).
+
+### 1. Declaring `[index]` in `plugin.toml`
+
+Declare the `[index]` capability in `plugin.toml`, along with granular permissions in `cli.toml`, `hooks.toml`, or `mcp.toml`:
+
+```toml
+# plugin.toml
+name = "doc-hub"
+version = "1.0.0"
+description = "Indexes external API documentation into Blitz search"
+
+[index]
+search = true        # Enable keyword & trigram search
+graph = true         # Enable knowledge graph indexing
+embeddings = false   # Optional chunk vector embeddings
+max_docs = 5000      # Ceiling on indexed documents
+reason = "Allows search and graph queries across imported API documentation"
+```
+
+In `cli.toml` (or `hooks.toml` / `mcp.toml`), declare `index = ["read", "write"]` permissions on commands that populate or query the index:
+
+```toml
+# cli.toml
+protocol = "blitz-plugin-cli/v1"
+runtime = "python"
+
+[[commands]]
+name = "sync"
+summary = "Fetch and index API docs"
+network = true
+index = ["read", "write"]
+```
+
+### 2. Accessing the Plugin Index Broker
+
+During execution, Blitz exposes the `PluginIndexBroker` via environment variables:
+- `BLITZ_INDEX_URL`: Loopback HTTP endpoint (e.g. `http://127.0.0.1:54321`)
+- `BLITZ_INDEX_SOCKET`: Isolated Unix domain socket path (used in offline sandboxes where `network = false`)
+- `BLITZ_INDEX_BROKER_TOKEN`: Bearer token bound strictly to the plugin's namespace
+- `BLITZ_INDEX_NAMESPACE`: Canonical URN namespace (e.g. `urn:blitz:plugins:doc-hub`)
+
+The broker provides REST endpoints:
+- `POST /v1/search/upsert`: Push documents (`docs: [{ref, title, text}]`)
+- `POST /v1/search/query`: Query search hits (`query`, `limit`)
+- `POST /v1/search/delete`: Delete documents by ref (`refs: [...]`)
+- `GET /v1/search/status`: Check document count and index health
+- `POST /v1/graph/upsert`: Push structured graph entities (`records: [...]`)
+- `POST /v1/graph/query`: Execute Hybrid GraphRAG queries (`op: "query"|"neighbors"`, `query`, `node_id`)
+
+### Python Example
+
+```python
+import os, json, urllib.request, http.client, socket
+
+url = os.environ.get("BLITZ_INDEX_URL")
+sock_path = os.environ.get("BLITZ_INDEX_SOCKET")
+token = os.environ.get("BLITZ_INDEX_BROKER_TOKEN")
+
+payload = json.dumps({
+    "docs": [
+        {"ref": "endpoints/auth", "title": "OAuth2 Auth API", "text": "POST /oauth/token exchanges client credentials for access tokens."}
+    ]
+}).encode("utf-8")
+
+if sock_path and not url:
+    # Offline sandbox: communicate over Unix domain socket
+    class UnixHTTPConnection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.connect(sock_path)
+
+    conn = UnixHTTPConnection("localhost")
+    conn.request("POST", "/v1/search/upsert", body=payload, headers={
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json"
+    })
+    resp = conn.getresponse()
+    print("Indexed doc:", resp.status, resp.read().decode("utf-8"))
+else:
+    # HTTP endpoint
+    req = urllib.request.Request(
+        f"{url}/v1/search/upsert",
+        data=payload,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req) as resp:
+        print("Indexed doc:", resp.status, resp.read().decode("utf-8"))
+```
+
+### Go Example
+
+```go
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+)
+
+func main() {
+	baseURL := os.Getenv("BLITZ_INDEX_URL")
+	socketPath := os.Getenv("BLITZ_INDEX_SOCKET")
+	token := os.Getenv("BLITZ_INDEX_BROKER_TOKEN")
+
+	client := &http.Client{}
+	if socketPath != "" && baseURL == "" {
+		client.Transport = &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+			},
+		}
+		baseURL = "http://unix"
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"docs": []map[string]string{
+			{"ref": "guides/deploy", "title": "Deployment Guide", "text": "Deploying the microservice to Kubernetes cluster."},
+		},
+	})
+
+	req, _ := http.NewRequest("POST", baseURL+"/v1/search/upsert", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+	fmt.Printf("Search upsert status: %d\n", resp.StatusCode)
+}
+```
+
+### Managing Plugin Indexes
+
+Inspect or purge a plugin's index with the CLI:
+
+```sh
+# Inspect document count, node/edge counts, and disk usage
+blitz plugin index status doc-hub
+
+# Purge all indexed search and graph entries for the plugin
+blitz plugin index clear doc-hub
+```
+

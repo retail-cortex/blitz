@@ -11,6 +11,7 @@ go_library(
         "cli.go",
         "importer.go",
         "importer_gemini.go",
+        "index.go",
         "marketplace.go",
         "oauth.go",
         "params.go",
@@ -32,6 +33,7 @@ go_test(
     srcs = [
         "cli_test.go",
         "importer_test.go",
+        "index_test.go",
         "oauth_test.go",
         "params_test.go",
         "plugins_test.go",

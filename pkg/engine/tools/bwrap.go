@@ -45,6 +45,13 @@ func bwrapArgs(bwrap string, spec OSSandboxSpec, blockedFiles, blockedDirs []str
 		}
 	}
 	args = hideServiceSockets(args)
+	for _, s := range resolvedAllowedUnixSockets(spec) {
+		if _, err := os.Lstat(s); err == nil {
+			// Implements: PIDX-13 — bind-mount only each explicitly allowed
+			// per-lease Unix socket path without exposing ~/.blitz/run.
+			args = append(args, "--bind", s, s)
+		}
+	}
 	if !spec.AllowNetwork {
 		args = append(args, "--unshare-net")
 	}

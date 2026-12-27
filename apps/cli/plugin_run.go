@@ -455,6 +455,8 @@ func buildInstalledPluginReview(p *plugins.Plugin, inst plugins.Installed, liveH
 				WriteScope:      slices.Clone(c.WriteScope),
 				Network:         c.Network,
 				ReloadWorkspace: c.ReloadWorkspace,
+				OAuth:           slices.Clone(c.OAuth),
+				Index:           slices.Clone(c.Index),
 			}
 		}
 		rev.CLI = &api.PluginCLI{
@@ -467,6 +469,15 @@ func buildInstalledPluginReview(p *plugins.Plugin, inst plugins.Installed, liveH
 			Source:       p.CLI.Source,
 			Timeout:      p.CLI.Timeout,
 			Commands:     cmds,
+		}
+	}
+	if p.Index.Enabled() {
+		rev.Index = &api.PluginIndexCapability{
+			Search:     p.Index.Search,
+			Graph:      p.Index.Graph,
+			Embeddings: p.Index.Embeddings,
+			MaxDocs:    p.Index.MaxDocs,
+			Reason:     p.Index.Reason,
 		}
 	}
 	return rev

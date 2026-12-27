@@ -28,6 +28,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine"
+	"github.com/retail-cortex/blitz/pkg/engine/pluginindex"
 	"github.com/retail-cortex/blitz/pkg/engine/workers"
 	"github.com/retail-cortex/blitz/pkg/images"
 	"github.com/retail-cortex/blitz/pkg/oauth"
@@ -44,36 +45,39 @@ type Opener func(ctx context.Context, dir string) (*engine.Workspace, error)
 // Server holds the open workspaces and serves the API.
 type Server struct {
 	// use counts the front ends' use (WithUse; spec_054_active_installs).
-	use        *pings.Recorder
-	open       Opener
-	version    string      // reported by GetServiceInfo
-	configDir  string      // the settings directory (--config; \"\" for ~/.blitz)
-	cliAddDirs []string    // launch-time --add-dir overrides (ephemeral read-write)
-	started    time.Time   // when New ran
-	program    os.FileInfo // the executable as it was then (nil if unknown)
-	settings   string      // the global settings as they were then (config.RestartStamp)
-	logDir     string      // where the diagnostic log is written ("": off)
-	shutdown   func()      // stops the service, for Shutdown (nil: it can't)
-	sched      *scheduler  // nil: workers aren't run
-	broker     *broker
-	runs       runs           // background runs
-	turns      liveTurns      // turns with an ID, which outlive their streams
-	threads    threadProcs    // active threads exposed in blitzd's process table (PR-02)
-	evals      evalRuns       // eval runs going on
-	sifts      siftRuns       // SIFT self-improvement runs going on (SIFTU-01)
-	models     modelLists     // providers' models, for ListModels
-	act        activity       // requests served, for IdleFor
-	signins    signin.Runner  // providers' sign-ins, one per provider at a time
-	ent        enterpriseConn // the organization's service (spec_053_enterprise)
-	oauthMu    sync.Mutex
-	oauthMgr   *oauth.Manager     // shared OAuth 2.0 token manager (OAUTH-13)
-	oauthBrk   *oauth.TokenBroker // shared loopback token broker (OAUTH-11, OAUTH-13)
-	oauthFlows map[string]bool    // in-flight OAuthConnect flows by provider ID (OAUTH-13)
-	upkeep     upkeep             // health checks and reflections going
-	prWatch    prWatcher          // background PR check/review poller (SRV-07, SES-65)
-	prFetch    func(ctx context.Context, w *workspace, prNumber int) (engine.PullRequestStatus, error)
-	mcpToken   string      // bearer token guarding /mcp (SRV-08)
-	mcpSrv     *mcp.Server // shared MCP server instance for /mcp (SRV-08)
+	use          *pings.Recorder
+	open         Opener
+	version      string      // reported by GetServiceInfo
+	configDir    string      // the settings directory (--config; \"\" for ~/.blitz)
+	cliAddDirs   []string    // launch-time --add-dir overrides (ephemeral read-write)
+	started      time.Time   // when New ran
+	program      os.FileInfo // the executable as it was then (nil if unknown)
+	settings     string      // the global settings as they were then (config.RestartStamp)
+	logDir       string      // where the diagnostic log is written ("": off)
+	shutdown     func()      // stops the service, for Shutdown (nil: it can't)
+	sched        *scheduler  // nil: workers aren't run
+	broker       *broker
+	runs         runs           // background runs
+	turns        liveTurns      // turns with an ID, which outlive their streams
+	threads      threadProcs    // active threads exposed in blitzd's process table (PR-02)
+	evals        evalRuns       // eval runs going on
+	sifts        siftRuns       // SIFT self-improvement runs going on (SIFTU-01)
+	models       modelLists     // providers' models, for ListModels
+	act          activity       // requests served, for IdleFor
+	signins      signin.Runner  // providers' sign-ins, one per provider at a time
+	ent          enterpriseConn // the organization's service (spec_053_enterprise)
+	oauthMu      sync.Mutex
+	oauthMgr     *oauth.Manager     // shared OAuth 2.0 token manager (OAUTH-13)
+	oauthBrk     *oauth.TokenBroker // shared loopback token broker (OAUTH-11, OAUTH-13)
+	oauthFlows   map[string]bool    // in-flight OAuthConnect flows by provider ID (OAUTH-13)
+	pluginIdxMu  sync.Mutex
+	pluginIdxMgr *pluginindex.Manager // shared per-plugin isolated index manager (PIDX-09, PIDX-14)
+	pluginIdxBrk *pluginindex.Broker  // shared plugin index broker (PIDX-12, PIDX-14)
+	upkeep       upkeep               // health checks and reflections going
+	prWatch      prWatcher            // background PR check/review poller (SRV-07, SES-65)
+	prFetch      func(ctx context.Context, w *workspace, prNumber int) (engine.PullRequestStatus, error)
+	mcpToken     string      // bearer token guarding /mcp (SRV-08)
+	mcpSrv       *mcp.Server // shared MCP server instance for /mcp (SRV-08)
 	// remoteStatus returns live remote-control bridge connectivity for GetServiceInfo (REM-03).
 	remoteStatus func() *pb.RemoteBridgeStatus
 
@@ -198,6 +202,18 @@ func (s *Server) Close() error {
 	s.oauthMu.Unlock()
 	if brk != nil {
 		errs = append(errs, brk.Close())
+	}
+	s.pluginIdxMu.Lock()
+	pBrk := s.pluginIdxBrk
+	pMgr := s.pluginIdxMgr
+	s.pluginIdxBrk = nil
+	s.pluginIdxMgr = nil
+	s.pluginIdxMu.Unlock()
+	if pBrk != nil {
+		errs = append(errs, pBrk.Close())
+	}
+	if pMgr != nil {
+		errs = append(errs, pMgr.Close())
 	}
 	return errors.Join(errs...)
 }
@@ -385,6 +401,8 @@ func toAPIPluginError(err error) error {
 		return apiError(connect.CodeFailedPrecondition, "PLUGIN_GO_UNAVAILABLE", err)
 	case errors.Is(err, api.ErrPluginApplyExpired):
 		return apiError(connect.CodeNotFound, "PLUGIN_APPLY_EXPIRED", err)
+	case errors.Is(err, api.ErrPluginIndexNotDeclared):
+		return apiError(connect.CodeFailedPrecondition, "PLUGIN_INDEX_NOT_DECLARED", err)
 	default:
 		return nil
 	}

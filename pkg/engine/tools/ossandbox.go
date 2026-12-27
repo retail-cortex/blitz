@@ -54,6 +54,11 @@ type OSSandboxSpec struct {
 	ScanDirs     []string
 	Blocked      *PathMatcher
 	AllowNetwork bool
+	// AllowUnixSockets lists explicit Unix domain socket paths the sandboxed
+	// process may connect to even when AllowNetwork is false (e.g. a per-lease
+	// PluginIndexBroker socket). Paths under ~/.blitz/run or matching guarded
+	// service sockets are always rejected (Implements: PIDX-13).
+	AllowUnixSockets []string
 
 	// shared, when set, is kept by the caller across sandboxes it builds
 	// one after another (a skill script box, one per run): the platform
@@ -344,11 +349,84 @@ func seatbeltProfile(spec OSSandboxSpec) string {
 		fmt.Fprintf(&sb, "(allow file-read*\n  (subpath %s)\n)\n", sbplString(scratchRO))
 		fmt.Fprintf(&sb, "(deny file-write*\n  (subpath %s)\n)\n", sbplString(scratchRO))
 	}
+	allowedSocks := resolvedAllowedUnixSockets(spec)
 	if !spec.AllowNetwork {
-		sb.WriteString("(deny network*)\n(allow network* (remote unix-socket))\n")
+		sb.WriteString("(deny network*)\n")
+		if len(spec.AllowUnixSockets) > 0 {
+			// Implements: PIDX-13 — permit only explicitly listed per-lease
+			// Unix sockets when network is off (never ~/.blitz/run).
+			for _, s := range allowedSocks {
+				fmt.Fprintf(&sb, "(allow network-outbound (remote unix-socket (literal %s)))\n", sbplString(s))
+			}
+		} else {
+			sb.WriteString("(allow network* (remote unix-socket))\n")
+		}
+	} else if len(allowedSocks) > 0 {
+		for _, s := range allowedSocks {
+			fmt.Fprintf(&sb, "(allow network-outbound (remote unix-socket (literal %s)))\n", sbplString(s))
+		}
 	}
 	denyServiceSockets(&sb)
 	return sb.String()
+}
+
+// resolvedAllowedUnixSockets validates spec.AllowUnixSockets and returns
+// canonical absolute socket paths, strictly rejecting any path inside
+// ~/.blitz/run or matching a guarded Blitz service socket (Implements: PIDX-13).
+func resolvedAllowedUnixSockets(spec OSSandboxSpec) []string {
+	if len(spec.AllowUnixSockets) == 0 {
+		return nil
+	}
+	runDirs, guardedSocks := serviceSockets()
+	var out []string
+	add := func(p string) {
+		if p == "" || !filepath.IsAbs(p) || slices.Contains(out, p) {
+			return
+		}
+		for _, d := range runDirs {
+			if pathEqualOrUnder(p, d) {
+				return
+			}
+		}
+		if slices.Contains(guardedSocks, p) {
+			return
+		}
+		out = append(out, p)
+	}
+	for _, raw := range spec.AllowUnixSockets {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		expanded := filepath.Clean(config.ExpandHome(trimmed))
+		if !filepath.IsAbs(expanded) {
+			continue
+		}
+		// Reject if either the given path or its resolved canonical path
+		// falls under a guarded service run dir or socket.
+		canon := canonicalPath(expanded)
+		blocked := false
+		for _, cand := range []string{expanded, canon} {
+			for _, d := range runDirs {
+				if pathEqualOrUnder(cand, d) {
+					blocked = true
+					break
+				}
+			}
+			if blocked || slices.Contains(guardedSocks, cand) {
+				blocked = true
+				break
+			}
+		}
+		if blocked {
+			continue
+		}
+		add(canon)
+		if expanded != canon {
+			add(expanded)
+		}
+	}
+	return out
 }
 
 // denyServiceSockets keeps commands from connecting to the service's

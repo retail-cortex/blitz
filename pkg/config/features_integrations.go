@@ -43,6 +43,9 @@ type HookConfig struct {
 	// OAuth lists OAuth provider IDs whose short-lived access tokens are
 	// injected into this plugin hook via BLITZ_OAUTH_TOKENS (Implements: OAUTH-09, OAUTH-11).
 	OAuth []string `toml:"oauth,omitempty"`
+	// Index lists plugin index access levels ("read", "write") granted to this
+	// plugin hook via PluginIndexBroker (Implements: PIDX-11, PIDX-13).
+	Index []string `toml:"index,omitempty"`
 
 	// Source is the project file a hook came from ("": the user's own
 	// settings).
@@ -58,6 +61,15 @@ type HookConfig struct {
 	// required in the owning plugin's [[oauth]] manifest (never read from a
 	// file; Implements: OAUTH-09, OAUTH-11).
 	OAuthRequired map[string]bool `toml:"-" json:"-"`
+	// IndexPlugin names the owning plugin for PluginIndexBroker leases (never
+	// read from a file; Implements: PIDX-11, PIDX-13).
+	IndexPlugin string `toml:"-" json:"-"`
+	// IndexSearch records whether the owning plugin declared [index] search = true
+	// (never read from a file; Implements: PIDX-11, PIDX-13).
+	IndexSearch bool `toml:"-" json:"-"`
+	// IndexGraph records whether the owning plugin declared [index] graph = true
+	// (never read from a file; Implements: PIDX-11, PIDX-13).
+	IndexGraph bool `toml:"-" json:"-"`
 }
 
 // Hook types.
@@ -201,6 +213,9 @@ type MCPServerConfig struct {
 	// plugin MCP server via BLITZ_OAUTH_TOKENS, loopback TokenBroker leases,
 	// or {oauth:<provider>} HTTP headers (Implements: OAUTH-09, OAUTH-11).
 	OAuth []string `toml:"oauth,omitempty"`
+	// Index lists plugin index access levels ("read", "write") granted to this
+	// plugin MCP server via PluginIndexBroker (Implements: PIDX-11, PIDX-13).
+	Index []string `toml:"index,omitempty"`
 	// Scope is where it's configured: global (the settings every workspace
 	// shares), workspace (one workspace's own, in ~/.blitz) or project (a
 	// trusted .blitz/settings.toml); "" for one Blitz adds itself.
@@ -241,6 +256,15 @@ type MCPServerConfig struct {
 	// OAuthPlugin names the plugin that owns this MCP server for TokenBroker
 	// lease attribution (never read from a file; Implements: OAUTH-11).
 	OAuthPlugin string `toml:"-" json:"-"`
+	// IndexPlugin names the owning plugin for PluginIndexBroker leases (never
+	// read from a file; Implements: PIDX-11, PIDX-13).
+	IndexPlugin string `toml:"-" json:"-"`
+	// IndexSearch records whether the owning plugin declared [index] search = true
+	// (never read from a file; Implements: PIDX-11, PIDX-13).
+	IndexSearch bool `toml:"-" json:"-"`
+	// IndexGraph records whether the owning plugin declared [index] graph = true
+	// (never read from a file; Implements: PIDX-11, PIDX-13).
+	IndexGraph bool `toml:"-" json:"-"`
 }
 
 // MCPConfig lists MCP servers.

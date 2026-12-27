@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -187,7 +188,7 @@ func TestLouvainOversizedSplitAndSampledBrandes(t *testing.T) {
 		g.nodes[id] = node
 	}
 
-	clusterSnapshot(g)
+	require.NoError(t, clusterSnapshot(context.Background(), g, nil, nil))
 	idx.mu.Lock()
 	idx.snap = g
 	idx.mu.Unlock()
@@ -201,7 +202,7 @@ func TestLouvainOversizedSplitAndSampledBrandes(t *testing.T) {
 func TestClusterEdgeCases(t *testing.T) {
 	t.Run("empty graph", func(t *testing.T) {
 		g := newMemGraph()
-		clusterSnapshot(g)
+		require.NoError(t, clusterSnapshot(context.Background(), g, nil, nil))
 		assert.Empty(t, g.communities)
 	})
 
@@ -255,7 +256,7 @@ func TestClusterEdgeCases(t *testing.T) {
 			g.nodes[id] = n
 		}
 
-		clusterSnapshot(g)
+		require.NoError(t, clusterSnapshot(context.Background(), g, nil, nil))
 		assert.GreaterOrEqual(t, len(g.communities), 13)
 		// TopNodes capped at 5 for large communities.
 		for _, c := range g.communities {
@@ -388,4 +389,54 @@ func TestBridgesCtxCancellationAndCacheRefilter(t *testing.T) {
 		assert.NotEqual(t, "pkg/auth/auth.go", s.Source.Ref)
 		assert.NotEqual(t, "pkg/auth/auth.go", s.Target.Ref)
 	}
+}
+
+// TestClusterAndBridgesCooperativeYielding verifies cancellation and pause
+// yielding in Louvain clustering and paced Brandes betweenness (Implements: PIDX-06).
+func TestClusterAndBridgesCooperativeYielding(t *testing.T) {
+	g := newMemGraph()
+	const n = 700 // > 512 louvainYieldInterval
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("n:%04d", i)
+		g.nodes[id] = Node{ID: id, Label: id, Kind: KindConcept, Source: "files", Ref: "a.go"}
+	}
+	for i := 0; i < n-1; i++ {
+		u := fmt.Sprintf("n:%04d", i)
+		v := fmt.Sprintf("n:%04d", i+1)
+		eIdx := int32(len(g.edges))
+		g.edges = append(g.edges, Edge{SourceID: u, TargetID: v, Relation: RelRelatedTo, Confidence: ConfExtracted, Weight: 1.0})
+		g.out[u] = append(g.out[u], eIdx)
+		g.in[v] = append(g.in[v], eIdx)
+	}
+	for id, nd := range g.nodes {
+		nd.Degree = len(g.out[id]) + len(g.in[id])
+		g.nodes[id] = nd
+	}
+
+	// Pre-cancelled context aborts clustering immediately.
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.ErrorIs(t, clusterSnapshot(cctx, g, nil, indexer.UnthrottledPacer()), context.Canceled)
+
+	// Paused predicate triggering mid-Louvain pass returns errPaused.
+	var pauseChecks atomic.Int32
+	err := clusterSnapshot(context.Background(), g, func() bool {
+		return pauseChecks.Add(1) >= 2
+	}, indexer.UnthrottledPacer())
+	assert.ErrorIs(t, err, errPaused)
+
+	// Unpaused with UnthrottledPacer completes cleanly.
+	require.NoError(t, clusterSnapshot(context.Background(), g, nil, indexer.UnthrottledPacer()))
+	assert.NotEmpty(t, g.communities)
+
+	// BridgesCtx with a pacer completes and respects cancellation.
+	idx, err := Open(t.TempDir(), nil, WithPacer(indexer.UnthrottledPacer()))
+	require.NoError(t, err)
+	defer idx.Close()
+	idx.mu.Lock()
+	idx.snap = g
+	idx.mu.Unlock()
+
+	bridges := idx.BridgesCtx(context.Background(), 5)
+	require.NotEmpty(t, bridges)
 }

@@ -10,7 +10,7 @@ Specs: [workspace search](../about/specs/spec_035_search.md), [web](../about/spe
 Blitz keeps an index of each workspace and its mounted external directories so you can search everything in them at once: files (as git sees the primary repo and inside external folders; blocked paths such as `.env` are never indexed), the text of PDFs and notebooks, chats, and notes and approved plans. Results are ranked, one per item, with the passage that matched and where it is. Removing an external directory purges its stale index and graph entries on reopen.
 
 - **Desktop app:** type in the search box at the top (⌘K): passages from the workspace show under the matching file names. **Search the workspace** (⇧⌘F, or the last entry in that list) is the full search. Pick where to look with the chips (the workspace's **Search by default in** to start, else Files and PDFs); Enter opens the file at the line, the chat or the plan; a Markdown file opens in its preview, at the passage, with your words marked. To search one folder, right-click it in the Files tree and choose **Find in folder**: the **In …** chip shows the folder, and clicking it searches the whole workspace again (a folder holds files and documents, not chats or notes).
-- **Terminal:** `/search <terms>` in a session, or `/search files|documents|chats|notes|all <terms>`; `blitz search <terms>` from the shell, with `--in`, `--json`, `--status` and `--reindex`.
+- **Terminal:** `/search <terms>` in a session, or `/search files|documents|chats|notes|all <terms>`; `blitz search <terms>` from the shell, with `--in`, `--json`, `--status`, `--reindex`, and `--namespace`/`--urn`.
 - **Agents:** the `search_workspace` tool, next to `grep`: ranked passages rather than every match, from the whole workspace or one `folder`.
 
 Dotfiles (`.agents/`, `.github/`) and, with **Include files left out of version control** on, ignored files such as data are indexed but hidden: they show in results when the Files shelf shows hidden files (`blitz search --hidden`); agents always see them. A CSV's first megabyte is indexed whatever its size, and with **Describe files** on, a model says what each of its columns holds, so "salinity" finds the table whose column is `Salnty`.
@@ -23,6 +23,55 @@ Search is local: nothing leaves your machine, unless you turn on either of these
 - **Summaries and tags** (`search.enrich = true`): a model describes each file in the background, up to `search.enrich_daily_limit` a day (default 200), skipping large, generated and vendored files and redacting secrets first. Results show the summary and tags, and a search finds a file by what it's about.
 
 A project's settings can't turn either on.
+
+## CPU-safe phased indexing & pacing
+
+Background indexing runs cooperatively to keep your machine responsive and prevent fan spin during heavy coding sessions:
+
+- **Governor & concurrency:** Background tasks run under a process-wide concurrency governor (`search.max_index_concurrency = 1` by default), preventing multiple workspaces or plugins from saturating CPU cores simultaneously.
+- **Duty-cycle pacing:** Indexing duties alternate work and cooldown periods controlled by `search.index_cpu_budget_pct` (default `40%`, meaning 40% CPU duty cycle).
+- **Turn pause/resume:** Whenever a user or agent turn starts, active indexing immediately yields and pauses. Committed batches are saved, and indexing resumes once the turn finishes.
+- **Phases & progress:** Indexing runs across discrete, observable phases (`idle`, `discovering`, `indexing_search`, `indexing_graph`, `clustering`, `embedding`, `enriching`). `blitz search --status` and desktop status indicators show the active phase, `progress_done`, and `progress_total`.
+
+Configure CPU pacing in `~/.blitz/settings.toml` or workspace settings:
+
+```toml
+[search]
+max_index_concurrency = 1     # Concurrent heavy indexing operations (1..8)
+index_cpu_budget_pct = 40     # Percentage of CPU time allocated to background indexing (1..100)
+```
+
+## URN namespaces & federated search
+
+Blitz indexes every workspace and plugin under a distinct Uniform Resource Name (URN):
+- Workspace namespace: `urn:blitz:workspaces:<uuid>`
+- Plugin namespace: `urn:blitz:plugins:<name>` (e.g. `urn:blitz:plugins:doc-hub`)
+
+### Privacy boundaries
+
+By default, all workspace searches (`blitz search`, `/search`, `search_workspace`, desktop Search) query **only** the current workspace namespace. Plugin indexes remain strictly isolated in `~/.blitz/plugins/<name>/index/` and are never queried or leaked into workspace searches unless explicitly requested.
+
+### Querying across namespaces
+
+To query across one or more plugin indexes or federate with workspace results, pass `--namespace` (or `--urn`):
+
+```sh
+# Search only within a specific plugin's index
+blitz search --namespace urn:blitz:plugins:doc-hub "authentication endpoint"
+
+# Federated search across workspace files and a plugin index
+blitz search --namespace workspace --namespace urn:blitz:plugins:doc-hub "api credentials"
+
+# Knowledge graph query targeting a plugin subgraph
+blitz graph --namespace urn:blitz:plugins:doc-hub query "AuthService"
+```
+
+In interactive TUI and chat:
+```text
+/search --namespace urn:blitz:plugins:doc-hub auth token
+```
+
+Multi-namespace queries fuse hits across namespaces using Reciprocal Rank Fusion (RRF), preserving the originating `namespace` and canonical `urn` on each returned hit. Explicit plugin namespace queries require the plugin to be installed, enabled, globally trusted, declaring `[index]`, and permitted by organization policy.
 
 ## Web search providers
 

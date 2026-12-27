@@ -63,6 +63,7 @@ go_test(
         "jobs_org_test.go",
         "leak_test.go",
         "oauth_test.go",
+        "plugin_index_test.go",
         "plugins_test.go",
         "processes_test.go",
         "project_rpc_test.go",

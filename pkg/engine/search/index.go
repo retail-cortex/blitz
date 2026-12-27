@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/philippgille/chromem-go"
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 	_ "modernc.org/sqlite" // the database/sql driver "sqlite", in pure Go
 )
 
@@ -148,7 +149,31 @@ type ColumnNote struct {
 // WithEnricher has e describe up to perDay files and documents a day,
 // after each scan, while paused reports false (no turn runs).
 func WithEnricher(e Enricher, perDay int, paused func() bool) Option {
-	return func(x *Index) { x.enricher, x.enrichPerDay, x.paused = e, perDay, paused }
+	return func(x *Index) {
+		x.enricher, x.enrichPerDay = e, perDay
+		if paused != nil {
+			x.paused = paused
+		}
+	}
+}
+
+// WithPaused sets a predicate checked between scan, embedding, and enrichment
+// batches; when it returns true, Scan pauses cleanly preserving committed
+// batches (Implements: PIDX-07).
+func WithPaused(fn func() bool) Option {
+	return func(x *Index) { x.paused = fn }
+}
+
+// WithPacer configures cooperative CPU duty-cycle pacing across scan,
+// embedding, and enrichment batches (Implements: PIDX-07).
+func WithPacer(p *indexer.Pacer) Option {
+	return func(x *Index) { x.pacer = p }
+}
+
+// WithProgress sets an optional callback invoked with indexing phase and
+// progress counters (Implements: PIDX-07).
+func WithProgress(fn func(indexer.Progress)) Option {
+	return func(x *Index) { x.progress = fn }
 }
 
 // WithEmbedder adds semantic search: chunks are embedded by e, after each
@@ -180,11 +205,45 @@ func WithExternalRoots(roots []string) Option {
 	}
 }
 
-// Index is one workspace's search index.
+// WithNamespace configures the index's canonical URN namespace (for example
+// "urn:blitz:workspaces:<uuid>" or "urn:blitz:plugins:gmail") used to tag
+// every returned Hit with Namespace and URN (Implements: PIDX-08).
+func WithNamespace(ns string) Option {
+	return func(x *Index) {
+		x.namespace = strings.TrimRight(strings.TrimSpace(ns), "/")
+	}
+}
+
+// WithMaxDocs configures an upper bound on the number of indexed documents
+// accepted by UpsertDocs (0 means unlimited; Implements: PIDX-08, PIDX-09).
+func WithMaxDocs(n int) Option {
+	return func(x *Index) {
+		if n >= 0 {
+			x.maxDocs = n
+		}
+	}
+}
+
+// WithMaxDocBytes configures the maximum per-document text size in bytes
+// accepted by UpsertDocs. Non-positive values retain DefaultMaxDocBytes
+// (Implements: PIDX-08, PIDX-09).
+func WithMaxDocBytes(n int) Option {
+	return func(x *Index) {
+		if n > 0 {
+			x.maxDocBytes = n
+		}
+	}
+}
+
+// Index is one workspace's or plugin's search index.
 type Index struct {
 	db          *sql.DB
 	sources     []Source
 	allowed     Allowed
+	namespace   string
+	vecDir      string
+	maxDocs     int
+	maxDocBytes int
 	extRoots    []string
 	extRootsSet bool
 
@@ -195,9 +254,11 @@ type Index struct {
 	enricher     Enricher
 	enrichPerDay int
 	paused       func() bool
+	pacer        *indexer.Pacer
+	progress     func(indexer.Progress)
 	postScan     func(context.Context)
 
-	scanMu sync.Mutex // one scan at a time
+	scanMu sync.Mutex // one scan or push mutation at a time
 
 	mu     sync.Mutex
 	status Status
@@ -209,6 +270,12 @@ type Status struct {
 	Items    map[string]int
 	Scanning bool
 	LastScan time.Time
+	// Phase is the active indexing phase ("idle", "discovering",
+	// "indexing_search", "indexing_graph", "clustering", "embedding",
+	// "enriching"; Implements: PIDX-07).
+	Phase         string
+	ProgressDone  int
+	ProgressTotal int
 	// EmbeddingModel is the model semantic search uses ("": none);
 	// Embedded counts the chunks it has vectors for, and EmbedErr is why
 	// the last pass stopped.
@@ -240,13 +307,20 @@ func Open(dir string, sources []Source, allowed Allowed, opts ...Option) (*Index
 	db.SetMaxOpenConns(2)
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxIdleTime(2 * time.Minute)
-	x := &Index{db: db, sources: sources, allowed: allowed}
+	x := &Index{db: db, sources: sources, allowed: allowed, maxDocBytes: DefaultMaxDocBytes}
+	x.status.Phase = indexer.PhaseIdle.String()
 	for _, o := range opts {
 		o(x)
 	}
 	if err := x.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("the search index %s: %w", path, err)
+	}
+	if x.namespace != "" {
+		if _, err := x.db.Exec(`INSERT INTO meta(key, value) VALUES('namespace', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, x.namespace); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("record namespace in %s: %w", path, err)
+		}
 	}
 	if x.extRootsSet {
 		if err := x.purgeRemovedExternalRoots(); err != nil {
@@ -255,6 +329,7 @@ func Open(dir string, sources []Source, allowed Allowed, opts ...Option) (*Index
 		}
 	}
 	vecDir := filepath.Join(dir, "vectors")
+	x.vecDir = vecDir
 	if x.embedder != nil {
 		if err := x.openVectors(vecDir); err != nil {
 			db.Close()
@@ -403,6 +478,32 @@ func (x *Index) Status() Status {
 	return s
 }
 
+// ReportProgress updates the active indexing phase and counters on Status and
+// forwards the update to the configured progress callback (Implements: PIDX-07).
+func (x *Index) ReportProgress(p indexer.Progress) {
+	x.mu.Lock()
+	x.status.Phase = p.Phase.String()
+	x.status.ProgressDone = p.Processed
+	x.status.ProgressTotal = p.Total
+	cb := x.progress
+	x.mu.Unlock()
+	if cb != nil {
+		cb(p)
+	}
+}
+
+// Namespace returns the canonical URN namespace configured for this index
+// (empty when unset; Implements: PIDX-08).
+func (x *Index) Namespace() string { return x.namespace }
+
+// DocCount returns the number of readable documents currently stored in the
+// index (Implements: PIDX-08, PIDX-09).
+func (x *Index) DocCount() (int, error) {
+	var n int
+	err := x.db.QueryRow(`SELECT count(*) FROM docs WHERE hash != ?`, unreadableHash).Scan(&n)
+	return n, err
+}
+
 // Sources are the names of the index's sources, in order.
 func (x *Index) Sources() []string {
 	names := make([]string, len(x.sources))
@@ -410,6 +511,25 @@ func (x *Index) Sources() []string {
 		names[i] = s.Name()
 	}
 	return names
+}
+
+// storedSources returns the distinct sources present in the docs table for
+// push-only indices opened without pull Source providers (Implements: PIDX-08).
+func (x *Index) storedSources(ctx context.Context) ([]string, error) {
+	rows, err := x.db.QueryContext(ctx, `SELECT DISTINCT source FROM docs WHERE hash != ? ORDER BY source`, unreadableHash)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 // unreadable is how many items the index holds that couldn't be read.

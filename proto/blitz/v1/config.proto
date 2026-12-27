@@ -379,6 +379,12 @@ service ConfigService {
   // an installed plugin in global or workspace scope (SRV-09, PLG-55;
   // PLUGIN_NOT_FOUND).
   rpc SetPluginConfig(SetPluginConfigRequest) returns (SetPluginConfigResponse);
+  // Returns isolated search and graph index counts, quotas, and open state for
+  // an installed plugin (PIDX-09, PIDX-14; PLUGIN_NOT_FOUND).
+  rpc GetPluginIndexStatus(GetPluginIndexStatusRequest) returns (GetPluginIndexStatusResponse);
+  // Closes open handles and purges the isolated index directory for an
+  // installed plugin (PIDX-09, PIDX-14; PLUGIN_NOT_FOUND).
+  rpc ClearPluginIndex(ClearPluginIndexRequest) returns (ClearPluginIndexResponse);
 
   // Lists built-in and custom OAuth 2.0 providers with their configuration and
   // connection status, plus installed plugins requesting each provider
@@ -2410,6 +2416,8 @@ message InstalledPlugin {
   repeated PluginConfigParam config_params = 25;
   // Declared OAuth 2.0 provider requirements from plugin.toml [[oauth]] (OAUTH-10, OAUTH-13).
   repeated PluginOAuthRequirement oauth = 26;
+  // Declared [index] capability from plugin.toml (PIDX-11, PIDX-14).
+  PluginIndexCapability index = 27;
 }
 
 // Dynamic configuration parameter declared in a plugin's config-parameters.json
@@ -2617,6 +2625,48 @@ message SetPluginConfigResponse {
   // Workspace override state ("inherit", "enable", or "disable").
   string workspace_enabled = 3;
   bool global_enabled = 4;
+}
+
+// Storage quotas enforced on a plugin's isolated index (PIDX-09, PIDX-14).
+message PluginIndexQuotas {
+  int32 max_docs = 1;
+  int32 max_nodes = 2;
+  int32 max_edges = 3;
+  int32 max_doc_bytes = 4;
+}
+
+// Isolated search and graph index status for one plugin (PIDX-09, PIDX-14).
+message PluginIndexStatus {
+  string plugin = 1;
+  string namespace = 2;
+  string dir = 3;
+  bool open = 4;
+  int32 docs = 5;
+  int32 nodes = 6;
+  int32 edges = 7;
+  int32 communities = 8;
+  PluginIndexQuotas quotas = 9;
+}
+
+// Request message for ConfigService.GetPluginIndexStatus.
+message GetPluginIndexStatusRequest {
+  string name = 1;
+}
+
+// Response message for ConfigService.GetPluginIndexStatus.
+message GetPluginIndexStatusResponse {
+  PluginIndexStatus status = 1;
+}
+
+// Request message for ConfigService.ClearPluginIndex.
+message ClearPluginIndexRequest {
+  string name = 1;
+}
+
+// Response message for ConfigService.ClearPluginIndex.
+message ClearPluginIndexResponse {
+  string plugin = 1;
+  string namespace = 2;
 }
 
 // Configuration and live connection status for one OAuth 2.0 provider

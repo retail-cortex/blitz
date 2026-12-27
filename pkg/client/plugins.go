@@ -129,6 +129,7 @@ func pluginCLIFromProto(c *pb.PluginCLI) *api.PluginCLI {
 			Network:         cmd.Network,
 			ReloadWorkspace: cmd.ReloadWorkspace,
 			OAuth:           cmd.Oauth,
+			Index:           cmd.Index,
 		}
 	}
 	return &api.PluginCLI{
@@ -163,6 +164,19 @@ func pluginOAuthReqsFromProto(reqs []*pb.PluginOAuthRequirement) []api.PluginOAu
 	return out
 }
 
+func pluginIndexCapFromProto(c *pb.PluginIndexCapability) *api.PluginIndexCapability {
+	if c == nil || (!c.Search && !c.Graph) {
+		return nil
+	}
+	return &api.PluginIndexCapability{
+		Search:     c.Search,
+		Graph:      c.Graph,
+		Embeddings: c.Embeddings,
+		MaxDocs:    int(c.MaxDocs),
+		Reason:     c.Reason,
+	}
+}
+
 func pluginReviewFromProto(r *pb.PluginReview) *api.PluginReview {
 	if r == nil {
 		return nil
@@ -185,6 +199,7 @@ func pluginReviewFromProto(r *pb.PluginReview) *api.PluginReview {
 		Summary:         r.Summary,
 		CLI:             pluginCLIFromProto(r.Cli),
 		OAuth:           pluginOAuthReqsFromProto(r.Oauth),
+		Index:           pluginIndexCapFromProto(r.Index),
 		Skills:          r.Skills,
 		Commands:        r.Commands,
 		Agents:          r.Agents,
@@ -220,6 +235,7 @@ func pluginStatusFromProto(p *pb.WorkspacePlugin) api.PluginStatus {
 		Summary:         p.Summary,
 		CLI:             pluginCLIFromProto(p.Cli),
 		OAuth:           pluginOAuthReqsFromProto(p.Oauth),
+		Index:           pluginIndexCapFromProto(p.Index),
 	}
 }
 

@@ -30,7 +30,20 @@ func TestGraphWorkspaceTool(t *testing.T) {
 				Summary:   "Found 1 node",
 				Text:      "Graph: 1 node",
 				Nodes: []api.GraphNode{
-					{ID: "n1", Label: "Open", Kind: "func", Source: "code", Ref: "pkg/a.go", Line: 10, EndLine: 20, Lines: "10-20", Community: 1, Degree: 3},
+					{
+						ID:        "n1",
+						Namespace: "urn:blitz:plugins:gmail",
+						URN:       "urn:blitz:plugins:gmail/messages/n1",
+						Label:     "Open",
+						Kind:      "func",
+						Source:    "code",
+						Ref:       "pkg/a.go",
+						Line:      10,
+						EndLine:   20,
+						Lines:     "10-20",
+						Community: 1,
+						Degree:    3,
+					},
 				},
 				Edges: []api.GraphEdge{
 					{Source: "n1", Target: "n2", Relation: "calls", Confidence: "EXTRACTED", Weight: 1.0},
@@ -52,6 +65,7 @@ func TestGraphWorkspaceTool(t *testing.T) {
 			"depth":        3,
 			"community_id": 1,
 			"token_budget": 1500,
+			"namespace":    "urn:blitz:plugins:gmail",
 		})
 		assert.Empty(t, errOf(out))
 		assert.Equal(t, api.GraphQuery{
@@ -63,6 +77,7 @@ func TestGraphWorkspaceTool(t *testing.T) {
 			Depth:       3,
 			CommunityID: 1,
 			TokenBudget: 1500,
+			Namespace:   "urn:blitz:plugins:gmail",
 		}, gotQuery)
 		assert.Equal(t, "query", out["operation"])
 		assert.Equal(t, "Found 1 node", out["summary"])
@@ -71,6 +86,9 @@ func TestGraphWorkspaceTool(t *testing.T) {
 		nodes, ok := out["nodes"].([]any)
 		require.True(t, ok)
 		require.Len(t, nodes, 1)
+		n0 := nodes[0].(map[string]any)
+		assert.Equal(t, "urn:blitz:plugins:gmail", n0["Namespace"])
+		assert.Equal(t, "urn:blitz:plugins:gmail/messages/n1", n0["URN"])
 		edges, ok := out["edges"].([]any)
 		require.True(t, ok)
 		require.Len(t, edges, 1)

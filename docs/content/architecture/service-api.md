@@ -55,3 +55,29 @@ In process, the engine asks an approver function and waits. In the service, a br
 ## Why a Unix socket
 
 The service runs shell commands for you, so it must be reachable only by you. It listens on `~/.blitz/run/blitz.sock` in an owner-only directory, created and restricted before the socket exists, and never on a network port. The desktop app's page, which can't open a socket, reaches it through a proxy in the app's own process, not a listener.
+
+## Additive protobuf fields & plugin index broker
+
+As part of URN-namespaced plugin indexing (`spec 023`), the Connect RPC API introduces additive protobuf fields with zero breaking changes:
+
+### Search & Graph Protobuf Extensions
+
+- `SearchWorkspaceRequest.namespaces` (`repeated string`, tag 8): optional list of canonical URN namespaces (`urn:blitz:workspaces:<uuid>`, `urn:blitz:plugins:<name>`) to search or federate across via Reciprocal Rank Fusion. Defaults strictly to current workspace URN when omitted.
+- `SearchHit.namespace` (string, tag 8) & `SearchHit.urn` (string, tag 9): originating namespace and canonical resource URN of each search hit.
+- `SearchStatus.phase` (string, tag 14), `SearchStatus.progress_done` (int64, tag 15), and `SearchStatus.progress_total` (int64, tag 16): active background indexing phase (`idle`, `discovering`, `indexing_search`, `indexing_graph`, `clustering`, `embedding`, `enriching`) and progress counters.
+- `QueryGraphRequest.namespace` (string, tag 7): optional URN namespace targeting a specific plugin subgraph or workspace knowledge graph.
+- `GraphNode.namespace` (string, tag 12) & `GraphNode.urn` (string, tag 13): provenance namespace and canonical resource URN.
+- `PluginIndexCapability` message: describes declared `[index]` capabilities (`search`, `graph`, `embeddings`, `max_docs`, `reason`). Appears on `PluginManifest.index`, `PluginInstalled.index`, and `PluginShowResponse.index`.
+
+### Plugin Index Management RPCs
+
+In `ConfigService` (`proto/blitz/v1/config.proto`):
+- `GetPluginIndexStatus(GetPluginIndexStatusRequest) returns (GetPluginIndexStatusResponse)`: returns `PluginIndexStatus` including `enabled`, `search_enabled`, `graph_enabled`, `doc_count`, `node_count`, `edge_count`, `size_bytes`, `last_updated`, and `quotas`.
+- `ClearPluginIndex(ClearPluginIndexRequest) returns (ClearPluginIndexResponse)`: cleanly purges the plugin's isolated search and graph index database under `~/.blitz/plugins/<name>/index/`.
+
+### PluginIndexBroker Lifecycle
+
+When a plugin command, hook, or MCP server with `index = ["read", "write"]` executes:
+1. `Workspace` creates a scoped lease from `PluginIndexBroker` (`pkg/engine/pluginindex.Broker`), generating a 32-byte constant-time bearer token bound strictly to `urn:blitz:plugins:<plugin-name>`.
+2. The broker injects `BLITZ_INDEX_URL` (loopback HTTP), `BLITZ_INDEX_SOCKET` (isolated per-lease Unix socket for offline/network-denied sandboxes), `BLITZ_INDEX_BROKER_TOKEN`, and `BLITZ_INDEX_NAMESPACE`.
+3. The broker validates bearer tokens, enforces request body size limits (`4 MiB`), applies per-lease rate limiting (`60 rps`, `120 burst`), routes upsert/delete/query calls to the plugin's isolated index manager, and closes/cleans up ephemeral leases upon command termination.

@@ -23,13 +23,15 @@ var searchWait = 2 * time.Minute
 
 // searchOptions are blitz search's flags.
 type searchOptions struct {
-	in      []string
-	mode    string
-	hidden  bool
-	limit   int
-	json    bool
-	status  bool
-	reindex bool
+	in         []string
+	namespaces []string
+	urns       []string
+	mode       string
+	hidden     bool
+	limit      int
+	json       bool
+	status     bool
+	reindex    bool
 }
 
 func newSearchCommand(g *globalFlags) *cobra.Command {
@@ -40,11 +42,14 @@ func newSearchCommand(g *globalFlags) *cobra.Command {
 		Long: `Search the workspace's index by words and "quoted phrases", ranked by
 relevance: its files (as git sees them, blocked paths left out), the text of
 its PDFs and notebooks, its chats and its notes. By default it searches what
-search.sources names (files and documents).`,
+search.sources names (files and documents). Pass --namespace or --urn to search
+or federate trusted plugin indices.`,
 		RunE: func(cmd *cobra.Command, args []string) error { return runSearch(cmd, g, o, strings.Join(args, " ")) },
 	}
 	f := cmd.Flags()
 	f.StringSliceVar(&o.in, "in", nil, "Where to search: files, documents, chats, notes or all (comma-separated)")
+	f.StringSliceVar(&o.namespaces, "namespace", nil, "URN namespace(s) to search or federate (e.g. urn:blitz:plugins:gmail); omitted defaults strictly to workspace")
+	f.StringSliceVar(&o.urns, "urn", nil, "Alias for --namespace")
 	f.IntVarP(&o.limit, "limit", "n", 0, "Most results (default 20)")
 	f.StringVar(&o.mode, "mode", "", "keyword, semantic or hybrid (default hybrid with search.embedding_model, else keyword)")
 	f.BoolVar(&o.hidden, "hidden", false, "Include hidden files: dotfiles, and files git ignores (search.include_ignored)")
@@ -56,15 +61,17 @@ search.sources names (files and documents).`,
 
 // searchJSON is one hit as blitz search --json prints it.
 type searchJSON struct {
-	Source  string   `json:"source"`
-	Ref     string   `json:"ref"`
-	Title   string   `json:"title,omitempty"`
-	Line    int      `json:"line,omitempty"`
-	Section string   `json:"section,omitempty"`
-	Snippet string   `json:"snippet"`
-	Score   float64  `json:"score"`
-	Summary string   `json:"summary,omitempty"`
-	Tags    []string `json:"tags,omitempty"`
+	Namespace string   `json:"namespace,omitempty"`
+	URN       string   `json:"urn,omitempty"`
+	Source    string   `json:"source"`
+	Ref       string   `json:"ref"`
+	Title     string   `json:"title,omitempty"`
+	Line      int      `json:"line,omitempty"`
+	Section   string   `json:"section,omitempty"`
+	Snippet   string   `json:"snippet"`
+	Score     float64  `json:"score"`
+	Summary   string   `json:"summary,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
 }
 
 func runSearch(cmd *cobra.Command, g *globalFlags, o searchOptions, terms string) error {
@@ -105,23 +112,45 @@ func runSearch(cmd *cobra.Command, g *globalFlags, o searchOptions, terms string
 		tui.PrintSearchStatus(out, b.SearchStatus())
 		return nil
 	}
-	// Opened here, the index is brought up to date first; the service's
-	// is kept current.
-	since := opened
-	if remote {
-		since = time.Time{}
+	namespaces := combineSearchNamespaces(o.namespaces, o.urns)
+	// Opened here, the workspace index is brought up to date first; skip
+	// waiting when querying only plugin URN namespaces (Implements: PIDX-14).
+	if includesWorkspaceNamespace(namespaces) {
+		since := opened
+		if remote {
+			since = time.Time{}
+		}
+		if err := tui.WaitIndexed(ctx, b, since, searchWait); err != nil {
+			return err
+		}
 	}
-	if err := tui.WaitIndexed(ctx, b, since, searchWait); err != nil {
-		return err
-	}
-	res, err := b.Search(ctx, api.SearchQuery{Text: terms, Sources: sources, Limit: o.limit, Mode: o.mode, Hidden: o.hidden})
+	res, err := b.Search(ctx, api.SearchQuery{
+		Text:       terms,
+		Sources:    sources,
+		Limit:      o.limit,
+		Mode:       o.mode,
+		Hidden:     o.hidden,
+		Namespaces: namespaces,
+	})
 	if err != nil {
 		return err
 	}
 	if o.json {
 		hits := make([]searchJSON, len(res.Hits))
 		for i, h := range res.Hits {
-			hits[i] = searchJSON(h)
+			hits[i] = searchJSON{
+				Namespace: h.Namespace,
+				URN:       h.URN,
+				Source:    h.Source,
+				Ref:       h.Ref,
+				Title:     h.Title,
+				Line:      h.Line,
+				Section:   h.Section,
+				Snippet:   h.Snippet,
+				Score:     h.Score,
+				Summary:   h.Summary,
+				Tags:      h.Tags,
+			}
 		}
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -139,6 +168,34 @@ func runSearch(cmd *cobra.Command, g *globalFlags, o searchOptions, terms string
 	}
 	_, err = io.WriteString(out, text)
 	return err
+}
+
+// combineSearchNamespaces merges --namespace and --urn flag values cleanly
+// (Implements: PIDX-14).
+func combineSearchNamespaces(namespaces, urns []string) []string {
+	var out []string
+	for _, list := range [][]string{namespaces, urns} {
+		for _, raw := range list {
+			if s := strings.TrimSpace(raw); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// includesWorkspaceNamespace reports whether any requested namespace targets
+// the workspace index (empty defaults to workspace; Implements: PIDX-14).
+func includesWorkspaceNamespace(namespaces []string) bool {
+	if len(namespaces) == 0 {
+		return true
+	}
+	for _, ns := range namespaces {
+		if !strings.HasPrefix(strings.ToLower(ns), "urn:blitz:plugins:") {
+			return true
+		}
+	}
+	return false
 }
 
 // ansiRE matches the terminal's color codes, left out when the output

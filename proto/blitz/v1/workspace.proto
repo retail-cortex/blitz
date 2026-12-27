@@ -2646,6 +2646,10 @@ message SearchWorkspaceRequest {
   // for the whole workspace): the Files shelf's Find in folder (SRCH-18).
   // Chats and notes aren't in a folder.
   string folder = 7;
+  // Optional URN namespaces to search or federate (for example
+  // "urn:blitz:plugins:gmail"). Empty defaults strictly to the current
+  // workspace URN (PIDX-10, PIDX-14).
+  repeated string namespaces = 8;
 }
 
 // SearchHit is one item workspace search found.
@@ -2666,6 +2670,10 @@ message SearchHit {
   // What a model wrote of the item (search.enrich), if it has.
   string summary = 8;
   repeated string tags = 9;
+  // Canonical URN namespace that produced this hit (PIDX-10, PIDX-14).
+  string namespace = 10;
+  // Canonical URN uniquely identifying this hit (PIDX-10, PIDX-14).
+  string urn = 11;
 }
 
 // Response message for WorkspaceService.SearchWorkspace.
@@ -2708,6 +2716,13 @@ message SearchStatus {
   // What kept them from applying in full (an embedding model or describer
   // that couldn't be built, an index that couldn't open).
   string problem = 13;
+  // Current background indexing phase (e.g. "idle", "scanning", "embedding",
+  // "clustering"; PIDX-07, PIDX-14).
+  string phase = 14;
+  // Number of items processed in the current indexing phase (PIDX-07, PIDX-14).
+  int32 progress_done = 15;
+  // Total items queued in the current indexing phase (PIDX-07, PIDX-14).
+  int32 progress_total = 16;
 }
 
 // SearchSettings are a workspace's [search] settings (set with
@@ -5512,6 +5527,10 @@ message QueryGraphRequest {
   int32 depth = 7;
   int32 community_id = 8;
   int32 token_budget = 9;
+  // Optional URN namespace to route the graph query to (for example
+  // "urn:blitz:plugins:gmail"). Empty defaults strictly to the current
+  // workspace URN (PIDX-10, PIDX-14).
+  string namespace = 10;
 }
 
 // A node in a knowledge graph query result.
@@ -5526,6 +5545,10 @@ message GraphNode {
   string lines = 8;
   int32 community = 9;
   int32 degree = 10;
+  // Canonical URN namespace that owns this node (PIDX-10, PIDX-14).
+  string namespace = 11;
+  // Canonical URN uniquely identifying this node (PIDX-10, PIDX-14).
+  string urn = 12;
 }
 
 // A directed relationship between two graph nodes.
@@ -5645,6 +5668,16 @@ message ImportBrowserCookiesResponse {
   repeated string warnings = 6;
 }
 
+// Indexing capabilities declared in a plugin's plugin.toml [index] table
+// (spec_023_urn_plugin_indexing PIDX-11, PIDX-14).
+message PluginIndexCapability {
+  bool search = 1;
+  bool graph = 2;
+  bool embeddings = 3;
+  int32 max_docs = 4;
+  string reason = 5;
+}
+
 // An OAuth 2.0 provider credential requirement declared in a plugin's
 // plugin.toml [[oauth]] table (spec_022_oauth_providers OAUTH-09, OAUTH-10,
 // OAUTH-13).
@@ -5656,7 +5689,7 @@ message PluginOAuthRequirement {
 }
 
 // A declared subcommand in a plugin's cli.toml (spec_033_plugins PLG-50;
-// spec_022_oauth_providers OAUTH-09, OAUTH-13).
+// spec_022_oauth_providers OAUTH-09, OAUTH-13; PIDX-11, PIDX-14).
 message PluginCLICommand {
   string name = 1;
   string summary = 2;
@@ -5666,6 +5699,7 @@ message PluginCLICommand {
   bool network = 6;
   bool reload_workspace = 7;
   repeated string oauth = 8;
+  repeated string index = 9;
 }
 
 // The micro-CLI specification declared in a plugin's cli.toml (PLG-50, PLG-51).
@@ -5709,6 +5743,8 @@ message PluginReview {
   repeated string mcp_servers = 21;
   // Declared OAuth 2.0 provider requirements from plugin.toml [[oauth]] (OAUTH-10, OAUTH-13).
   repeated PluginOAuthRequirement oauth = 22;
+  // Declared [index] capability from plugin.toml (PIDX-11, PIDX-14).
+  PluginIndexCapability index = 23;
 }
 
 // Workspace reload summary returned after a plugin micro-CLI applies writes
@@ -5746,6 +5782,8 @@ message WorkspacePlugin {
   PluginCLI cli = 21;
   // Declared OAuth 2.0 provider requirements from plugin.toml [[oauth]] (OAUTH-10, OAUTH-13).
   repeated PluginOAuthRequirement oauth = 22;
+  // Declared [index] capability from plugin.toml (PIDX-11, PIDX-14).
+  PluginIndexCapability index = 23;
 }
 
 // Request message for WorkspaceService.ListWorkspacePlugins.

@@ -13,7 +13,7 @@ import { nameOf } from "./files/tree";
 import type { SearchHit, SearchStatus } from "./gen/blitz/v1/workspace_pb";
 import { t } from "./i18n";
 import { useApp } from "./state";
-import { findTerms, hitTarget, indexCounts, markTerms, queryTerms, scanPending, searchSources, startSources, toggleSource, type SearchSource } from "./search";
+import { findTerms, hitTarget, indexCounts, indexingProgressLabel, markTerms, queryTerms, scanPending, searchSources, startSources, toggleSource, type SearchSource } from "./search";
 import { Chip, Icon, IconButton, Segmented, useModal } from "@blitz/webui";
 
 /**
@@ -219,9 +219,24 @@ export function SearchDialog({
           })}
         </div>
         <div className="palette-foot search-foot t-body-sm muted">
-          <span className="ellipsis" title={status?.embedError || undefined}>
-            {status?.enabled === false ? t("desktop.search.off") : status?.scanning || !status?.lastScan ? t("desktop.search.scanning") : status?.embedError ? `${counts} · ${t("desktop.search.embed_error")}` : counts}
+          <span className="ellipsis" role={status?.scanning ? "status" : undefined} aria-live={status?.scanning ? "polite" : undefined} title={status?.embedError || undefined}>
+            {status?.enabled === false
+              ? t("desktop.search.off")
+              : status?.scanning || !status?.lastScan
+                ? indexingProgressLabel(status)
+                : status?.embedError
+                  ? `${counts} · ${t("desktop.search.embed_error")}`
+                  : counts}
           </span>
+          {status?.scanning && status.progressTotal > 0 && (
+            <progress
+              className="search-progress"
+              max={status.progressTotal}
+              value={status.progressDone}
+              aria-label={indexingProgressLabel(status)}
+              style={{ width: 96, flexShrink: 0 }}
+            />
+          )}
           {status?.enabled !== false && <IconButton icon={mdiRefresh} label={t("desktop.search.reindex")} small disabled={status?.scanning} onClick={reindex} />}
         </div>
       </div>

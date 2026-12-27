@@ -42,7 +42,7 @@ const (
 )
 
 // Meta is plugin.toml.
-// Implements: OAUTH-09
+// Implements: OAUTH-09, PIDX-11
 type Meta struct {
 	Name        string             `toml:"name"`
 	Version     string             `toml:"version"`
@@ -50,6 +50,7 @@ type Meta struct {
 	Author      string             `toml:"author"`
 	Homepage    string             `toml:"homepage"`
 	OAuth       []OAuthRequirement `toml:"oauth,omitempty"`
+	Index       *IndexCapability   `toml:"index,omitempty"`
 }
 
 // hooksFile is hooks.toml: [[pre_tool]] and the other events, as [hooks].
@@ -80,7 +81,11 @@ var reservedPluginNames = []string{"enable", "disable"}
 // Read reads the plugin in dir.
 func Read(dir string) (*Plugin, error) {
 	p := &Plugin{Dir: dir}
-	if _, err := toml.DecodeFile(filepath.Join(dir, Manifest), &p.Meta); err != nil {
+	md, err := toml.DecodeFile(filepath.Join(dir, Manifest), &p.Meta)
+	if err == nil {
+		err = undecodedHint(md, "")
+	}
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%s has no %s: not a plugin", dir, Manifest)
 		}
@@ -102,7 +107,6 @@ func Read(dir string) (*Plugin, error) {
 	p.Commands = mdNames(filepath.Join(dir, CommandsDir))
 	p.Agents = mdNames(filepath.Join(dir, AgentsDir))
 
-	var err error
 	if p.Hooks, err = readHooks(dir); err != nil {
 		return nil, err
 	}
@@ -120,6 +124,9 @@ func Read(dir string) (*Plugin, error) {
 		return nil, err
 	}
 	if err := validatePluginOAuth(p); err != nil {
+		return nil, err
+	}
+	if err := validatePluginIndex(p); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -225,12 +232,15 @@ func (p *Plugin) MCPDescriptions() []string {
 }
 
 // Summary lists what the plugin adds, one line each, those that run code or
-// access OAuth credentials first: what installing it means.
-// Implements: PLG-50, PLG-51, OAUTH-10
+// access OAuth/index capabilities first: what installing it means.
+// Implements: PLG-50, PLG-51, OAUTH-10, PIDX-11
 func (p *Plugin) Summary() []string {
 	var out []string
 	for _, req := range p.OAuth {
 		out = append(out, req.summaryLine())
+	}
+	if p.Index.Enabled() {
+		out = append(out, p.Index.summaryLine())
 	}
 	if p.CLI != nil {
 		out = append(out, p.CLI.summaryLines()...)

@@ -27,6 +27,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/docx"
 	"github.com/retail-cortex/blitz/pkg/engine/graph"
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 	"github.com/retail-cortex/blitz/pkg/engine/memory"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
 	"github.com/retail-cortex/blitz/pkg/engine/search"
@@ -50,24 +51,43 @@ var newEmbedder = func(ctx context.Context, cfg *config.Config, ref string) (sea
 // maxDocumentText bounds the text indexed for one PDF.
 const maxDocumentText = 2_000_000
 
-// indexSem bounds concurrent background index/graph scans across open
-// workspaces so opening many workspaces at once does not exhaust OS CPU/RAM/I/O.
-var indexSem = make(chan struct{}, 2)
+// indexGovernor limits concurrent heavy background index/graph scans across
+// open workspaces (default 1; Implements: PIDX-04, PIDX-07).
+var indexGovernor = indexer.NewGovernor(indexer.DefaultConcurrency)
+
+// discoveredFile is one regular file collected during PhaseDiscovering and
+// shared across fileSource, documentSource, and syncGraph within a single
+// scan cycle (Implements: PIDX-07).
+type discoveredFile struct {
+	ref      string
+	size     int64
+	modified time.Time
+	hidden   bool
+	ignored  bool
+}
+
+type discoveryCache struct {
+	files []discoveredFile
+	err   error
+}
 
 // searchState is a workspace's open index and what keeps it current: the
 // settings it was opened with, its own background context, and what kept
 // it from being all they ask (an embedding model that couldn't be built).
 type searchState struct {
-	settings config.SearchConfig
-	index    *search.Index
-	graph    *graph.Index
-	root     *os.Root
-	kick     chan struct{}
-	stop     context.CancelFunc
-	done     chan struct{}
-	inFlight sync.WaitGroup
-	closing  bool
-	problems []string
+	settings  config.SearchConfig
+	index     *search.Index
+	graph     *graph.Index
+	pacer     *indexer.Pacer
+	root      *os.Root
+	kick      chan struct{}
+	stop      context.CancelFunc
+	done      chan struct{}
+	inFlight  sync.WaitGroup
+	closing   bool
+	problems  []string
+	discMu    sync.Mutex
+	discCache *discoveryCache
 }
 
 // searchNow is the workspace's search state (nil: off).
@@ -123,14 +143,28 @@ func (w *Workspace) openSearch(ctx context.Context) {
 		fail(err)
 		return
 	}
-	st := &searchState{settings: sc, root: root, kick: make(chan struct{}, 1), done: make(chan struct{})}
+	indexGovernor.SetLimit(sc.EffectiveMaxIndexConcurrency())
+	pacer := indexer.NewPacerForBudget(sc.EffectiveIndexCPUBudgetPct())
+	st := &searchState{
+		settings: sc,
+		pacer:    pacer,
+		root:     root,
+		kick:     make(chan struct{}, 1),
+		done:     make(chan struct{}),
+	}
 	sources := []search.Source{
-		fileSource{w: w, root: root},
-		documentSource{w: w, root: root},
+		fileSource{w: w, root: root, st: st},
+		documentSource{w: w, root: root, st: st},
 		chatSource{w: w},
 		noteSource{w: w, root: root},
 	}
-	var opts []search.Option
+	wsNS := w.URN().Namespace()
+	opts := []search.Option{
+		search.WithNamespace(wsNS),
+		search.WithExternalRoots(extRoots),
+		search.WithPaused(w.Busy),
+		search.WithPacer(pacer),
+	}
 	if ref := sc.EmbeddingModel; ref != "" {
 		if e, err := newEmbedder(ctx, cfg, ref); err != nil {
 			st.problems = append(st.problems, i18n.T("search.embed_failed", "model", ref, "error", err))
@@ -150,10 +184,17 @@ func (w *Workspace) openSearch(ctx context.Context) {
 		g, err := graph.Open(
 			filepath.Join(dir, "search"),
 			w.searchAllowed,
+			graph.WithNamespace(wsNS),
 			graph.WithWorkspaceDir(w.Dir()),
 			graph.WithExternalRoots(extRoots),
 			graph.WithMaxNodes(sc.GraphMaxNodes),
 			graph.WithPaused(w.Busy),
+			graph.WithPacer(pacer),
+			graph.WithProgress(func(p indexer.Progress) {
+				if st.index != nil {
+					st.index.ReportProgress(p)
+				}
+			}),
 		)
 		if err != nil {
 			st.problems = append(st.problems, fmt.Sprintf("knowledge graph: %v", err))
@@ -165,7 +206,7 @@ func (w *Workspace) openSearch(ctx context.Context) {
 	for _, p := range st.problems {
 		w.warn(p)
 	}
-	st.index, err = search.Open(filepath.Join(dir, "search"), sources, w.searchAllowed, append([]search.Option{search.WithExternalRoots(extRoots)}, opts...)...)
+	st.index, err = search.Open(filepath.Join(dir, "search"), sources, w.searchAllowed, opts...)
 	if err != nil {
 		if st.graph != nil {
 			st.graph.Close()
@@ -190,12 +231,13 @@ func (w *Workspace) openSearch(ctx context.Context) {
 func (w *Workspace) keepIndexed(ctx context.Context, st *searchState) {
 	defer close(st.done)
 	runScan := func() {
-		select {
-		case indexSem <- struct{}{}:
-		case <-ctx.Done():
+		release, err := indexGovernor.Acquire(ctx)
+		if err != nil {
 			return
 		}
-		defer func() { <-indexSem }()
+		defer release()
+		st.beginCycle(ctx, w)
+		defer st.endCycle()
 		st.index.Scan(ctx)
 	}
 	runScan()
@@ -305,8 +347,14 @@ func (w *Workspace) searchAllowed(source, ref string) bool {
 	return true
 }
 
-// Search searches the workspace's index (spec_035_search).
+// Search searches the workspace's index or federated URN namespaces
+// (spec_035_search, PIDX-10). Empty Namespaces defaults strictly to the
+// current workspace URN.
 func (w *Workspace) Search(ctx context.Context, q api.SearchQuery) (api.SearchResult, error) {
+	return w.searchFederated(ctx, q)
+}
+
+func (w *Workspace) searchWorkspace(ctx context.Context, q api.SearchQuery, limit int) (api.SearchResult, error) {
 	st, release := w.acquireSearch()
 	if st == nil {
 		return api.SearchResult{}, api.ErrSearchDisabled
@@ -328,22 +376,46 @@ func (w *Workspace) Search(ctx context.Context, q api.SearchQuery) (api.SearchRe
 			return api.SearchResult{Sources: sources, Hits: []api.SearchHit{}}, nil
 		}
 	}
-	hits, err := st.index.Search(ctx, search.Query{Text: q.Text, Sources: sources, Limit: q.Limit, Mode: q.Mode, Hidden: q.Hidden, Folder: folder})
-	switch {
-	case errors.Is(err, search.ErrNoTerms):
-		return api.SearchResult{}, api.ErrEmptySearch
-	case errors.Is(err, search.ErrNoEmbeddings):
-		return api.SearchResult{}, api.ErrNoEmbeddings
-	case errors.Is(err, search.ErrUnknownMode):
-		return api.SearchResult{}, fmt.Errorf("%w: %q", api.ErrUnknownSearchMode, q.Mode)
-	case err != nil:
+	hits, err := st.index.Search(ctx, search.Query{Text: q.Text, Sources: sources, Limit: limit, Mode: q.Mode, Hidden: q.Hidden, Folder: folder})
+	if err := mapSearchError(err, q.Mode); err != nil {
 		return api.SearchResult{}, err
 	}
-	out := api.SearchResult{Sources: sources, Hits: make([]api.SearchHit, len(hits))}
-	for i, h := range hits {
-		out.Hits[i] = api.SearchHit(h)
+	return api.SearchResult{Sources: sources, Hits: toAPISearchHits(hits)}, nil
+}
+
+func mapSearchError(err error, mode string) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, search.ErrNoTerms):
+		return api.ErrEmptySearch
+	case errors.Is(err, search.ErrNoEmbeddings):
+		return api.ErrNoEmbeddings
+	case errors.Is(err, search.ErrUnknownMode):
+		return fmt.Errorf("%w: %q", api.ErrUnknownSearchMode, mode)
+	default:
+		return err
 	}
-	return out, nil
+}
+
+func toAPISearchHits(hits []search.Hit) []api.SearchHit {
+	out := make([]api.SearchHit, len(hits))
+	for i, h := range hits {
+		out[i] = api.SearchHit{
+			Namespace: h.Namespace,
+			URN:       h.URN,
+			Source:    h.Source,
+			Ref:       h.Ref,
+			Title:     h.Title,
+			Line:      h.Line,
+			Section:   h.Section,
+			Snippet:   h.Snippet,
+			Score:     h.Score,
+			Summary:   h.Summary,
+			Tags:      h.Tags,
+		}
+	}
+	return out
 }
 
 // SearchStatus is how the workspace's index is, with the settings it
@@ -371,6 +443,7 @@ func (w *Workspace) SearchStatus() api.SearchStatus {
 	}
 	s := st.index.Status()
 	out.Enabled, out.Items, out.Scanning, out.LastScan, out.Unreadable, out.Error = true, s.Items, s.Scanning, s.LastScan, s.Unreadable, s.Err
+	out.Phase, out.ProgressDone, out.ProgressTotal = s.Phase, s.ProgressDone, s.ProgressTotal
 	out.EmbeddingModel, out.Embedded, out.EmbedError, out.Enriched, out.EnrichError = s.EmbeddingModel, s.Embedded, s.EmbedErr, s.Enriched, s.EnrichErr
 	return out
 }
@@ -422,6 +495,132 @@ func (w *Workspace) normalizeSearchFolder(raw string) string {
 	return strings.Trim(path.Clean("/"+filepath.ToSlash(expanded)), "/")
 }
 
+// beginCycle performs a single-pass PhaseDiscovering workspace walk and stat
+// collection, caching the result for reuse by fileSource, documentSource, and
+// syncGraph within this scan cycle (Implements: PIDX-07).
+func (st *searchState) beginCycle(ctx context.Context, w *Workspace) {
+	if st.index != nil {
+		st.index.ReportProgress(indexer.Progress{Phase: indexer.PhaseDiscovering})
+	}
+	files, err := w.discoverFiles(ctx, st)
+	st.discMu.Lock()
+	st.discCache = &discoveryCache{files: files, err: err}
+	st.discMu.Unlock()
+}
+
+func (st *searchState) endCycle() {
+	st.discMu.Lock()
+	st.discCache = nil
+	st.discMu.Unlock()
+}
+
+func (st *searchState) discoveredFiles(ctx context.Context, w *Workspace) ([]discoveredFile, error) {
+	if st != nil {
+		st.discMu.Lock()
+		c := st.discCache
+		st.discMu.Unlock()
+		if c != nil {
+			return c.files, c.err
+		}
+	}
+	return w.discoverFiles(ctx, st)
+}
+
+func (w *Workspace) discoverFiles(ctx context.Context, st *searchState) ([]discoveredFile, error) {
+	paths, err := w.listFiles(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	type entry struct {
+		path    string
+		hidden  bool
+		ignored bool
+	}
+	seen := make(map[string]bool, len(paths))
+	entries := make([]entry, 0, len(paths))
+	for _, p := range paths {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		entries = append(entries, entry{
+			path:   p,
+			hidden: dotted(w.searchRelPath(p)),
+		})
+	}
+	includeIgnored := st != nil && st.settings.IncludeIgnored
+	if !includeIgnored && st == nil {
+		if cur := w.searchNow(); cur != nil && cur.settings.IncludeIgnored {
+			includeIgnored = true
+		}
+	}
+	if includeIgnored {
+		for _, p := range w.ignoredFiles(ctx) {
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			entries = append(entries, entry{
+				path:    p,
+				hidden:  true,
+				ignored: true,
+			})
+		}
+	}
+	var pacer *indexer.Pacer
+	if st != nil {
+		pacer = st.pacer
+	}
+	fsys := w.files()
+	out := make([]discoveredFile, 0, len(entries))
+	for i, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if i > 0 && i%200 == 0 && pacer != nil {
+			if err := pacer.Yield(ctx, nil); err != nil {
+				return nil, err
+			}
+		}
+		var (
+			info fs.FileInfo
+			serr error
+		)
+		if fsys != nil {
+			info, serr = fsys.UserStat(filepath.FromSlash(e.path)) // symlinks out of their owning root fail
+		} else if st != nil && st.root != nil {
+			info, serr = st.root.Stat(filepath.FromSlash(e.path))
+		}
+		if serr != nil || info == nil || !info.Mode().IsRegular() {
+			continue
+		}
+		out = append(out, discoveredFile{
+			ref:      e.path,
+			size:     info.Size(),
+			modified: info.ModTime(),
+			hidden:   e.hidden,
+			ignored:  e.ignored,
+		})
+	}
+	return out, nil
+}
+
+func discoveredToSearchItems(files []discoveredFile, keep func(string) bool) []search.Item {
+	out := make([]search.Item, 0, len(files))
+	for _, f := range files {
+		if !keep(f.ref) {
+			continue
+		}
+		out = append(out, search.Item{
+			Ref:      f.ref,
+			Size:     f.size,
+			Modified: f.modified,
+			Hidden:   f.hidden,
+		})
+	}
+	return out
+}
+
 // searchItems are the workspace's files that keep (by isDocument), with
 // their size and time, dotfiles marked hidden; with search.include_ignored,
 // the files git ignores too, hidden. What can't be stat'ed through its
@@ -445,6 +644,9 @@ func searchItems(ctx context.Context, w *Workspace, root *os.Root, keep func(str
 	fsys := w.files()
 	var out []search.Item
 	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !keep(p) {
 			continue
 		}
@@ -493,11 +695,19 @@ func (w *Workspace) ignoredFiles(ctx context.Context) []string {
 type fileSource struct {
 	w    *Workspace
 	root *os.Root
+	st   *searchState
 }
 
 func (fileSource) Name() string { return api.SearchFiles }
 
 func (s fileSource) List(ctx context.Context) ([]search.Item, error) {
+	if s.st != nil {
+		files, err := s.st.discoveredFiles(ctx, s.w)
+		if err != nil {
+			return nil, err
+		}
+		return discoveredToSearchItems(files, func(p string) bool { return !isDocument(p) }), nil
+	}
 	return searchItems(ctx, s.w, s.root, func(p string) bool { return !isDocument(p) })
 }
 
@@ -611,11 +821,19 @@ var cellRE = regexp.MustCompile(`(?m)^## Cell (\d+) \[`)
 type documentSource struct {
 	w    *Workspace
 	root *os.Root
+	st   *searchState
 }
 
 func (documentSource) Name() string { return api.SearchDocuments }
 
 func (s documentSource) List(ctx context.Context) ([]search.Item, error) {
+	if s.st != nil {
+		files, err := s.st.discoveredFiles(ctx, s.w)
+		if err != nil {
+			return nil, err
+		}
+		return discoveredToSearchItems(files, isDocument), nil
+	}
 	return searchItems(ctx, s.w, s.root, isDocument)
 }
 

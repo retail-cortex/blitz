@@ -92,13 +92,34 @@ func (r *Remote) SearchWeb(ctx context.Context, terms string) (api.WebSearch, er
 
 // Search searches the workspace's index (WorkspaceService.SearchWorkspace).
 func (r *Remote) Search(ctx context.Context, q api.SearchQuery) (api.SearchResult, error) {
-	res, err := r.workspaces.SearchWorkspace(ctx, connect.NewRequest(&pb.SearchWorkspaceRequest{Workspace: r.dir, Query: q.Text, Sources: q.Sources, Limit: int32(q.Limit), Mode: q.Mode, Hidden: q.Hidden, Folder: q.Folder}))
+	res, err := r.workspaces.SearchWorkspace(ctx, connect.NewRequest(&pb.SearchWorkspaceRequest{
+		Workspace:  r.dir,
+		Query:      q.Text,
+		Sources:    q.Sources,
+		Limit:      int32(q.Limit),
+		Mode:       q.Mode,
+		Hidden:     q.Hidden,
+		Folder:     q.Folder,
+		Namespaces: q.Namespaces,
+	}))
 	if err != nil {
 		return api.SearchResult{}, fromAPI(err)
 	}
 	out := api.SearchResult{Sources: res.Msg.Sources}
 	for _, h := range res.Msg.Hits {
-		out.Hits = append(out.Hits, api.SearchHit{Source: h.Source, Ref: h.Ref, Title: h.Title, Line: int(h.Line), Section: h.Section, Snippet: h.Snippet, Score: h.Score, Summary: h.Summary, Tags: h.Tags})
+		out.Hits = append(out.Hits, api.SearchHit{
+			Namespace: h.Namespace,
+			URN:       h.Urn,
+			Source:    h.Source,
+			Ref:       h.Ref,
+			Title:     h.Title,
+			Line:      int(h.Line),
+			Section:   h.Section,
+			Snippet:   h.Snippet,
+			Score:     h.Score,
+			Summary:   h.Summary,
+			Tags:      h.Tags,
+		})
 	}
 	return out, nil
 }
@@ -115,6 +136,7 @@ func (r *Remote) QueryGraph(ctx context.Context, q api.GraphQuery) (api.GraphRes
 		Depth:       int32(q.Depth),
 		CommunityId: int32(q.CommunityID),
 		TokenBudget: int32(q.TokenBudget),
+		Namespace:   q.Namespace,
 	}))
 	if err != nil {
 		return api.GraphResult{}, fromAPI(err)
@@ -142,7 +164,7 @@ func graphNodesFromPB(nodes []*pb.GraphNode) []api.GraphNode {
 	var out []api.GraphNode
 	for _, n := range nodes {
 		out = append(out, api.GraphNode{
-			ID: n.Id, Label: n.Label, Kind: n.Kind, Source: n.Source, Ref: n.Ref,
+			ID: n.Id, Namespace: n.Namespace, URN: n.Urn, Label: n.Label, Kind: n.Kind, Source: n.Source, Ref: n.Ref,
 			Line: int(n.Line), EndLine: int(n.EndLine), Lines: n.Lines,
 			Community: int(n.Community), Degree: int(n.Degree),
 		})
@@ -227,10 +249,32 @@ func (r *Remote) SearchStatus() api.SearchStatus {
 		return api.SearchStatus{}
 	}
 	s := res.Msg.Status
-	out := api.SearchStatus{Enabled: s.GetEnabled(), Scanning: s.GetScanning(), LastScan: timeOf(s.GetLastScan()), Unreadable: int(s.GetUnreadable()), Error: s.GetError(), Items: map[string]int{},
-		EmbeddingModel: s.GetEmbeddingModel(), Embedded: int(s.GetEmbedded()), EmbedError: s.GetEmbedError(), Enriched: int(s.GetEnriched()), EnrichError: s.GetEnrichError(),
-		Problem: s.GetProblem(), Settings: api.SearchSettings{Enabled: s.GetSettings().GetEnabled(), Sources: s.GetSettings().GetSources(), EmbeddingModel: s.GetSettings().GetEmbeddingModel(),
-			Enrich: s.GetSettings().GetEnrich(), EnrichModel: s.GetSettings().GetEnrichModel(), EnrichDailyLimit: int(s.GetSettings().GetEnrichDailyLimit()), IncludeIgnored: s.GetSettings().GetIncludeIgnored()}}
+	out := api.SearchStatus{
+		Enabled:        s.GetEnabled(),
+		Scanning:       s.GetScanning(),
+		LastScan:       timeOf(s.GetLastScan()),
+		Unreadable:     int(s.GetUnreadable()),
+		Error:          s.GetError(),
+		Phase:          s.GetPhase(),
+		ProgressDone:   int(s.GetProgressDone()),
+		ProgressTotal:  int(s.GetProgressTotal()),
+		Items:          map[string]int{},
+		EmbeddingModel: s.GetEmbeddingModel(),
+		Embedded:       int(s.GetEmbedded()),
+		EmbedError:     s.GetEmbedError(),
+		Enriched:       int(s.GetEnriched()),
+		EnrichError:    s.GetEnrichError(),
+		Problem:        s.GetProblem(),
+		Settings: api.SearchSettings{
+			Enabled:          s.GetSettings().GetEnabled(),
+			Sources:          s.GetSettings().GetSources(),
+			EmbeddingModel:   s.GetSettings().GetEmbeddingModel(),
+			Enrich:           s.GetSettings().GetEnrich(),
+			EnrichModel:      s.GetSettings().GetEnrichModel(),
+			EnrichDailyLimit: int(s.GetSettings().GetEnrichDailyLimit()),
+			IncludeIgnored:   s.GetSettings().GetIncludeIgnored(),
+		},
+	}
 	for k, v := range s.GetItems() {
 		out.Items[k] = int(v)
 	}

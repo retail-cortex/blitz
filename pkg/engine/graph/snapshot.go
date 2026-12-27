@@ -5,10 +5,16 @@ package graph
 
 import (
 	"cmp"
+	"context"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 )
+
+const clusterPersistBatch = 500
 
 type memGraph struct {
 	nodes       map[string]Node
@@ -52,6 +58,24 @@ func (x *Index) ensureSnap() *memGraph {
 	}
 	x.mu.RUnlock()
 
+	// Lazily complete deferred clustering before serving analytics queries
+	// when a previous Sync paused mid-way (Implements: PIDX-06).
+	if x.isClustersDirty() && x.syncMu.TryLock() {
+		if !x.isClosed() && x.isClustersDirty() {
+			_ = x.reclusterWithPauseLocked(context.Background(), true, nil)
+		}
+		x.syncMu.Unlock()
+
+		x.mu.RLock()
+		if !x.closed && x.snap != nil {
+			g := x.snap
+			x.mu.RUnlock()
+			x.lastUsed.Store(time.Now().UnixNano())
+			return g
+		}
+		x.mu.RUnlock()
+	}
+
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if x.closed {
@@ -61,13 +85,20 @@ func (x *Index) ensureSnap() *memGraph {
 		x.lastUsed.Store(time.Now().UnixNano())
 		return x.snap
 	}
-	g, err := x.loadSnapshot(false)
+	g, err := x.loadSnapshot(context.Background())
 	if err != nil {
 		return newMemGraph()
 	}
 	x.snap = g
 	x.lastUsed.Store(time.Now().UnixNano())
 	return g
+}
+
+func (x *Index) isClosed() bool {
+	x.mu.RLock()
+	c := x.closed
+	x.mu.RUnlock()
+	return c
 }
 
 // ReleaseMemory drops the in-memory graph snapshot to free RAM. Subsequent
@@ -104,9 +135,28 @@ func (x *Index) isSnapLoaded() bool {
 	return loaded
 }
 
-func (x *Index) rebuildSnapshot(recluster bool, keepInMemory bool) error {
-	g, err := x.loadSnapshot(recluster)
+func (x *Index) reclusterLocked(ctx context.Context, keepInMemory bool) error {
+	return x.reclusterWithPauseLocked(ctx, keepInMemory, x.paused)
+}
+
+// reclusterWithPauseLocked runs PhaseClustering cooperatively and persists
+// community assignments in chunked transactions (Implements: PIDX-06).
+func (x *Index) reclusterWithPauseLocked(ctx context.Context, keepInMemory bool, paused func() bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	x.reportProgress(indexer.Progress{Phase: indexer.PhaseClustering})
+
+	g, err := x.loadSnapshot(ctx)
 	if err != nil {
+		return err
+	}
+	if err := clusterSnapshot(ctx, g, paused, x.pacer); err != nil {
+		x.invalidateSnap()
+		return err
+	}
+	if err := x.persistClusters(ctx, g, paused); err != nil {
+		x.invalidateSnap()
 		return err
 	}
 	x.mu.Lock()
@@ -117,13 +167,24 @@ func (x *Index) rebuildSnapshot(recluster bool, keepInMemory bool) error {
 		x.snap = nil
 	}
 	x.mu.Unlock()
+	x.reportProgress(indexer.Progress{
+		Phase:     indexer.PhaseClustering,
+		Processed: len(g.nodes),
+		Total:     len(g.nodes),
+	})
 	return nil
 }
 
-func (x *Index) loadSnapshot(recluster bool) (*memGraph, error) {
+func (x *Index) invalidateSnap() {
+	x.mu.Lock()
+	x.snap = nil
+	x.mu.Unlock()
+}
+
+func (x *Index) loadSnapshot(ctx context.Context) (*memGraph, error) {
 	g := newMemGraph()
 
-	dRows, err := x.db.Query(`SELECT source, ref FROM graph_docs`)
+	dRows, err := x.db.QueryContext(ctx, `SELECT source, ref FROM graph_docs`)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +202,7 @@ func (x *Index) loadSnapshot(recluster bool) (*memGraph, error) {
 	}
 	dRows.Close()
 
-	nRows, err := x.db.Query(`SELECT id, label, kind, source, ref, line, end_line, community, degree FROM nodes`)
+	nRows, err := x.db.QueryContext(ctx, `SELECT id, label, kind, source, ref, line, end_line, community, degree FROM nodes`)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +214,7 @@ func (x *Index) loadSnapshot(recluster bool) (*memGraph, error) {
 			return nil, err
 		}
 		n.Kind = Kind(kind)
+		x.tagNode(&n)
 		g.nodes[n.ID] = n
 	}
 	if err := nRows.Err(); err != nil {
@@ -193,7 +255,7 @@ func (x *Index) loadSnapshot(recluster bool) (*memGraph, error) {
 		}
 	}
 
-	eRows, err := x.db.Query(`SELECT doc_ref, src_id, tgt_id, relation, confidence, weight FROM edges`)
+	eRows, err := x.db.QueryContext(ctx, `SELECT doc_ref, src_id, tgt_id, relation, confidence, weight FROM edges`)
 	if err != nil {
 		return nil, err
 	}
@@ -235,33 +297,26 @@ func (x *Index) loadSnapshot(recluster bool) (*memGraph, error) {
 		g.nodes[id] = n
 	}
 
-	if recluster {
-		clusterSnapshot(g)
-		if err := x.persistClusters(g); err != nil {
-			return nil, err
-		}
-	} else {
-		cRows, err := x.db.Query(`SELECT id, label, cohesion, size FROM communities`)
-		if err != nil {
-			return nil, err
-		}
-		for cRows.Next() {
-			var c Community
-			if err := cRows.Scan(&c.ID, &c.Label, &c.Cohesion, &c.Size); err != nil {
-				cRows.Close()
-				return nil, err
-			}
-			g.communities[c.ID] = c
-		}
-		if err := cRows.Err(); err != nil {
+	cRows, err := x.db.QueryContext(ctx, `SELECT id, label, cohesion, size FROM communities`)
+	if err != nil {
+		return nil, err
+	}
+	for cRows.Next() {
+		var c Community
+		if err := cRows.Scan(&c.ID, &c.Label, &c.Cohesion, &c.Size); err != nil {
 			cRows.Close()
 			return nil, err
 		}
+		g.communities[c.ID] = c
+	}
+	if err := cRows.Err(); err != nil {
 		cRows.Close()
-		for id, n := range g.nodes {
-			if n.Community >= 0 {
-				g.commNodes[n.Community] = append(g.commNodes[n.Community], id)
-			}
+		return nil, err
+	}
+	cRows.Close()
+	for id, n := range g.nodes {
+		if n.Community >= 0 {
+			g.commNodes[n.Community] = append(g.commNodes[n.Community], id)
 		}
 	}
 
@@ -319,25 +374,85 @@ func isCodeStubKind(k Kind) bool {
 	return k == KindFunc || k == KindMethod || k == KindType || k == KindInterface
 }
 
-func (x *Index) persistClusters(g *memGraph) error {
-	tx, err := x.db.Begin()
+// persistClusters writes community assignments and metadata using prepared
+// statements in chunked transactions with cooperative yielding, clearing
+// meta('clusters_dirty') only once all chunks commit (Implements: PIDX-06).
+func (x *Index) persistClusters(ctx context.Context, g *memGraph, paused func() bool) error {
+	nodeIDs := make([]string, 0, len(g.nodes))
+	for id := range g.nodes {
+		nodeIDs = append(nodeIDs, id)
+	}
+	sort.Strings(nodeIDs)
+
+	if len(nodeIDs) == 0 {
+		tx, err := x.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM communities`); err != nil {
+			return err
+		}
+		if err := setClustersDirtyTx(ctx, tx, false); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+
+	for i := 0; i < len(nodeIDs); i += clusterPersistBatch {
+		if err := checkClusterYield(ctx, paused, nil); err != nil {
+			return err
+		}
+		if i > 0 && x.pacer != nil {
+			if err := x.pacer.Yield(ctx, nil); err != nil {
+				return err
+			}
+		}
+		end := min(i+clusterPersistBatch, len(nodeIDs))
+		isLast := end == len(nodeIDs)
+
+		if err := x.persistClusterChunk(ctx, g, nodeIDs[i:end], isLast); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (x *Index) persistClusterChunk(ctx context.Context, g *memGraph, ids []string, isLast bool) error {
+	tx, err := x.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.Exec(`DELETE FROM communities`); err != nil {
+	updStmt, err := tx.PrepareContext(ctx, `UPDATE nodes SET community = ?, degree = ? WHERE id = ?`)
+	if err != nil {
 		return err
 	}
-	for _, c := range g.communities {
-		if _, err := tx.Exec(`INSERT INTO communities(id, label, cohesion, size) VALUES(?, ?, ?, ?)`,
-			c.ID, c.Label, c.Cohesion, c.Size); err != nil {
+	defer updStmt.Close()
+
+	for _, id := range ids {
+		n := g.nodes[id]
+		if _, err := updStmt.ExecContext(ctx, n.Community, n.Degree, id); err != nil {
 			return err
 		}
 	}
-	for id, n := range g.nodes {
-		if _, err := tx.Exec(`UPDATE nodes SET community = ?, degree = ? WHERE id = ?`,
-			n.Community, n.Degree, id); err != nil {
+
+	if isLast {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM communities`); err != nil {
+			return err
+		}
+		insComm, err := tx.PrepareContext(ctx, `INSERT INTO communities(id, label, cohesion, size) VALUES(?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer insComm.Close()
+		for _, c := range g.communities {
+			if _, err := insComm.ExecContext(ctx, c.ID, c.Label, c.Cohesion, c.Size); err != nil {
+				return err
+			}
+		}
+		if err := setClustersDirtyTx(ctx, tx, false); err != nil {
 			return err
 		}
 	}

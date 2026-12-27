@@ -33,6 +33,9 @@ var (
 	ErrPluginOrgDisabled = api.ErrPluginOrgDisabled
 	// ErrPluginApplyExpired means the staged write token is unknown or expired (PLG-53).
 	ErrPluginApplyExpired = api.ErrPluginApplyExpired
+	// ErrPluginIndexNotDeclared means the plugin does not declare [index] in
+	// plugin.toml (Implements: PIDX-10, PIDX-11).
+	ErrPluginIndexNotDeclared = api.ErrPluginIndexNotDeclared
 )
 
 // Type aliases to pkg/api plugin contract types so *Workspace implements
@@ -108,8 +111,19 @@ func (w *Workspace) ReloadPlugins(ctx context.Context) {
 	newMCPNames := mcpServerNames(scratch.MCP.Servers[baseMCPCount:])
 
 	w.pluginsMu.Lock()
+	prevLoaded := slices.Clone(w.plugins)
 	w.plugins = loaded
 	w.pluginsMu.Unlock()
+
+	loadedNames := make(map[string]bool, len(loaded))
+	for _, l := range loaded {
+		loadedNames[l.Name] = true
+	}
+	for _, prev := range prevLoaded {
+		if !loadedNames[prev.Name] {
+			_ = w.ClosePluginIndex(prev.Name)
+		}
+	}
 
 	w.cfgMu.Lock()
 	w.cfg.PluginCommandDirs = scratch.PluginCommandDirs
@@ -236,6 +250,7 @@ func (w *Workspace) RevokePluginTrust(name string) error {
 	if err := w.pluginTrustStore().Forget(l.Dir); err != nil {
 		return err
 	}
+	_ = w.PurgePluginIndex(l.Name)
 	w.rebuildAfterPluginTrustChange(context.Background())
 	return nil
 }
@@ -405,6 +420,7 @@ func (w *Workspace) statusWithHash(l plugins.Loaded, liveHash string, hashErr bo
 		Summary:         l.Summary(),
 		CLI:             pluginCLIToAPI(l.CLI),
 		OAuth:           pluginOAuthToAPI(l.OAuth),
+		Index:           pluginIndexToAPI(l.Index),
 	}
 }
 
@@ -428,11 +444,25 @@ func (w *Workspace) reviewFor(l plugins.Loaded, liveHash string) *PluginReview {
 		Summary:         s.Summary,
 		CLI:             s.CLI,
 		OAuth:           s.OAuth,
+		Index:           s.Index,
 		Skills:          s.Skills,
 		Commands:        s.Commands,
 		Agents:          s.Agents,
 		Hooks:           s.Hooks,
 		MCPServers:      s.MCPServers,
+	}
+}
+
+func pluginIndexToAPI(c *plugins.IndexCapability) *api.PluginIndexCapability {
+	if !c.Enabled() {
+		return nil
+	}
+	return &api.PluginIndexCapability{
+		Search:     c.Search,
+		Graph:      c.Graph,
+		Embeddings: c.Embeddings,
+		MaxDocs:    c.MaxDocs,
+		Reason:     c.Reason,
 	}
 }
 
@@ -467,6 +497,7 @@ func pluginCLIToAPI(c *plugins.CLISpec) *api.PluginCLI {
 			Network:         cmd.Network,
 			ReloadWorkspace: cmd.ReloadWorkspace,
 			OAuth:           slices.Clone(cmd.OAuth),
+			Index:           slices.Clone(cmd.Index),
 		}
 	}
 	return &api.PluginCLI{

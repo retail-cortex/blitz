@@ -31,11 +31,17 @@ type GraphQuery struct {
 	CommunityID int
 	// TokenBudget bounds the rendered response text (default 1000).
 	TokenBudget int
+	// Namespace optionally routes the query to a canonical URN namespace
+	// (for example "urn:blitz:plugins:gmail"). Empty defaults strictly to
+	// the current workspace URN (Implements: PIDX-10).
+	Namespace string
 }
 
 // GraphNode is one entity in a knowledge graph result.
 type GraphNode struct {
 	ID        string
+	Namespace string
+	URN       string
 	Label     string
 	Kind      string
 	Source    string

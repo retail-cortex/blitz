@@ -35,7 +35,7 @@ var (
 )
 
 // PluginCLIConfig configures a PluginCLI micro-CLI runner (PLG-50, PLG-51, PLG-53).
-// Implements: PLG-50, PLG-51, PLG-53, OAUTH-11
+// Implements: PLG-50, PLG-51, PLG-53, OAUTH-11, PIDX-13
 type PluginCLIConfig struct {
 	Workspace   *Workspace
 	Hooks       *Hooks
@@ -46,12 +46,13 @@ type PluginCLIConfig struct {
 	Redactor    *redact.Redactor
 	OAuth       OAuthTokenResolver // optional OAuth access-token resolver
 	OAuthBroker OAuthBroker        // optional scoped loopback token broker
+	IndexBroker PluginIndexBroker  // optional scoped plugin index broker
 }
 
 // PluginCLI executes trusted plugin micro-CLIs (Python via PyEnvs, Go via
 // pre-built binary or cached source build) inside ScriptBox with optional
 // wsCopy workspace-write staging (spec_033_plugins PLG-50..PLG-54).
-// Implements: PLG-50, PLG-51, PLG-52, PLG-53, PLG-54, OAUTH-11, OAUTH-12
+// Implements: PLG-50, PLG-51, PLG-52, PLG-53, PLG-54, OAUTH-11, OAUTH-12, PIDX-13
 type PluginCLI struct {
 	ws          *Workspace
 	hooks       *Hooks
@@ -61,6 +62,7 @@ type PluginCLI struct {
 	redactor    *redact.Redactor
 	oauth       OAuthTokenResolver
 	oauthBroker OAuthBroker
+	indexBroker PluginIndexBroker
 
 	boxMu       sync.Mutex
 	boxBuilt    bool
@@ -92,6 +94,7 @@ func NewPluginCLI(cfg PluginCLIConfig) *PluginCLI {
 		redactor:    cfg.Redactor,
 		oauth:       cfg.OAuth,
 		oauthBroker: cfg.OAuthBroker,
+		indexBroker: cfg.IndexBroker,
 		buildLocks:  map[string]*sync.Mutex{},
 	}
 	if cfg.Box != nil {
@@ -289,6 +292,7 @@ func (p *PluginCLI) executeBox(ctx context.Context, prep *preparedPluginRun, req
 		return nil, err
 	}
 	extraEnv := prep.extraEnv
+	var allowUnixSockets []string
 	if prep.cmd.Network && p.oauthBroker != nil && len(prep.oauthLeaseProviders) > 0 {
 		lease, err := p.oauthBroker.IssueLease(req.Plugin.Name, prep.oauthLeaseProviders)
 		if err != nil {
@@ -301,18 +305,33 @@ func (p *PluginCLI) executeBox(ctx context.Context, prep *preparedPluginRun, req
 			plugins.OAuthBrokerTokenEnvVar+"="+lease.Token,
 		)
 	}
+	if p.indexBroker != nil {
+		if leaseReq, ok := pluginCLIIndexLeaseRequest(req.Plugin, prep.cmd); ok {
+			lease, err := p.indexBroker.IssueLease(leaseReq)
+			if err != nil {
+				return nil, fmt.Errorf("issuing plugin index broker lease for plugin %q: %w", req.Plugin.Name, err)
+			}
+			defer p.indexBroker.Revoke(lease.ID)
+			redact.Remember(lease.Token)
+			extraEnv = append(append([]string(nil), extraEnv...), lease.Env()...)
+			if lease.SocketPath != "" {
+				allowUnixSockets = append(allowUnixSockets, lease.SocketPath)
+			}
+		}
+	}
 	stdoutBuf, stderrBuf := newCappedBuffer(pluginOutputLimit), newCappedBuffer(pluginOutputLimit)
 	runRes, err := prep.box.Run(ctx, ScriptRequest{
-		Argv:     append(prep.argv, req.Args...),
-		Dir:      prep.runDir,
-		Env:      pluginRunEnv(req.Plugin, prep.pluginRoot, prep.runDir, prep.outDir, req.Config, extraEnv),
-		Network:  prep.cmd.Network,
-		ReadOnly: prep.readOnly,
-		Writable: prep.writable,
-		Stdin:    bytes.NewReader(stdinBytes),
-		Stdout:   stdoutBuf,
-		Stderr:   stderrBuf,
-		Timeout:  req.Plugin.CLI.TimeoutDuration(),
+		Argv:             append(prep.argv, req.Args...),
+		Dir:              prep.runDir,
+		Env:              pluginRunEnv(req.Plugin, prep.pluginRoot, prep.runDir, prep.outDir, req.Config, extraEnv),
+		Network:          prep.cmd.Network,
+		ReadOnly:         prep.readOnly,
+		Writable:         prep.writable,
+		AllowUnixSockets: allowUnixSockets,
+		Stdin:            bytes.NewReader(stdinBytes),
+		Stdout:           stdoutBuf,
+		Stderr:           stderrBuf,
+		Timeout:          req.Plugin.CLI.TimeoutDuration(),
 	})
 	if err != nil {
 		return nil, err

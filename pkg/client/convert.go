@@ -93,6 +93,7 @@ var sentinels = map[string]error{
 	"PLUGIN_SANDBOX_UNAVAILABLE":   api.ErrPluginSandboxUnavailable,
 	"PLUGIN_GO_UNAVAILABLE":        api.ErrPluginGoUnavailable,
 	"PLUGIN_APPLY_EXPIRED":         api.ErrPluginApplyExpired,
+	"PLUGIN_INDEX_NOT_DECLARED":    api.ErrPluginIndexNotDeclared,
 	"OAUTH_NOT_CONNECTED":          oauth.ErrNotConnected,
 	"OAUTH_REAUTH_REQUIRED":        oauth.ErrReauthRequired,
 	"OAUTH_INSUFFICIENT_SCOPES":    oauth.ErrInsufficientScopes,

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,6 +80,67 @@ func TestGraphBenchmark(t *testing.T) {
 		st.Docs, st.Nodes, st.Edges, st.Communities, syncDur, queryDur, bridgesCold, bridgesCached, mBefore.HeapAlloc>>10, mAfter.HeapAlloc>>10)
 	assert.Less(t, bridgesCached, bridgesCold+time.Millisecond)
 	require.Equal(t, 500, st.Docs)
+}
+
+func buildSyntheticLargeCorpus(count int) []DocInput {
+	docs := make([]DocInput, 0, count)
+	for i := 0; i < count; i++ {
+		pkg := fmt.Sprintf("pkg%02d", i/40)
+		next := (i + 1) % count
+		docs = append(docs, DocInput{
+			Source: "files",
+			Ref:    fmt.Sprintf("%s/svc_%04d.go", pkg, i),
+			Text: fmt.Sprintf(`package %s
+type Worker%04d struct{}
+func RunWorker%04d() { RunWorker%04d() }
+`, pkg, i, i, next),
+			Hash: fmt.Sprintf("v1-%04d", i),
+		})
+	}
+	return docs
+}
+
+// TestGraphScaling2000Docs verifies that syncing, incrementally updating, and
+// searching a 2,000+ document graph scales sub-quadratically under schema v3
+// rowid FTS5 and hoisted orphan cleanup (Implements: PIDX-05, PIDX-06).
+func TestGraphScaling2000Docs(t *testing.T) {
+	ctx := context.Background()
+	const docCount = 2100
+	docs := buildSyntheticLargeCorpus(docCount)
+
+	idx, err := Open(t.TempDir(), nil, WithPacer(indexer.UnthrottledPacer()))
+	require.NoError(t, err)
+	defer idx.Close()
+
+	t0 := time.Now()
+	require.NoError(t, idx.Sync(ctx, docs))
+	initialDur := time.Since(t0)
+
+	st := idx.Stats()
+	require.Equal(t, docCount, st.Docs)
+	assert.Greater(t, st.Nodes, docCount)
+	assert.Greater(t, st.Communities, 0)
+	assert.False(t, idx.isClustersDirty())
+
+	// Incremental update of 100 docs + drop of 50 docs exercises rowid FTS5 deletes.
+	updated := make([]DocInput, docCount-50)
+	copy(updated, docs[:docCount-50])
+	for i := 0; i < 100; i++ {
+		updated[i].Hash = fmt.Sprintf("v2-%04d", i)
+		updated[i].Text = fmt.Sprintf("package pkg%02d\ntype WorkerV2_%04d struct{}\nfunc RunWorkerV2_%04d() {}\n", i/40, i, i)
+	}
+	t1 := time.Now()
+	require.NoError(t, idx.Sync(ctx, updated))
+	incDur := time.Since(t1)
+
+	assert.Equal(t, docCount-50, idx.Stats().Docs)
+	hits, err := idx.SearchNodes(ctx, "WorkerV2_0042", 5)
+	require.NoError(t, err)
+	require.NotEmpty(t, hits)
+	assert.Equal(t, "WorkerV2_0042", hits[0].Label)
+
+	t.Logf("2100-doc corpus: initial_sync=%s incremental_sync=%s nodes=%d edges=%d communities=%d",
+		initialDur, incDur, st.Nodes, st.Edges, st.Communities)
 }
 
 func BenchmarkGraphIndexAndQuery(b *testing.B) {

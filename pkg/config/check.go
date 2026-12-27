@@ -159,6 +159,7 @@ func CheckSettings(text string) []Problem {
 	out = append(out, checkBackgroundToolLimits(text, md, &cfg)...)
 	out = append(out, checkPolicyAndChoiceSettings(text, &cfg)...)
 	out = append(out, checkTierSettings(text, md, &cfg)...)
+	out = append(out, checkSearchSettings(text, md, &cfg)...)
 	out = append(out, checkSelfImproveSettings(text, &cfg)...)
 	// By line, errors first on a line.
 	slices.SortStableFunc(out, func(a, b Problem) int {
@@ -280,6 +281,29 @@ func checkTierSettings(text string, md toml.MetaData, cfg *Config) []Problem {
 			Line:    keyLine(text, toml.Key{"tiers", "edge_compress_bytes"}),
 			Error:   true,
 			Message: fmt.Sprintf("tiers.edge_compress_bytes must not be negative (got %d)", cfg.Tiers.EdgeCompressBytes),
+		})
+	}
+	return out
+}
+
+// checkSearchSettings validates [search] indexing governance bounds
+// (Implements: PIDX-04).
+func checkSearchSettings(text string, md toml.MetaData, cfg *Config) []Problem {
+	var out []Problem
+	if md.IsDefined("search", "max_index_concurrency") &&
+		(cfg.Search.MaxIndexConcurrency < 1 || cfg.Search.MaxIndexConcurrency > MaxAllowedIndexConcurrency) {
+		out = append(out, Problem{
+			Line:    keyLine(text, toml.Key{"search", "max_index_concurrency"}),
+			Error:   true,
+			Message: fmt.Sprintf("search.max_index_concurrency must be between 1 and %d (got %d)", MaxAllowedIndexConcurrency, cfg.Search.MaxIndexConcurrency),
+		})
+	}
+	if md.IsDefined("search", "index_cpu_budget_pct") &&
+		(cfg.Search.IndexCPUBudgetPct < MinIndexCPUBudgetPct || cfg.Search.IndexCPUBudgetPct > MaxIndexCPUBudgetPct) {
+		out = append(out, Problem{
+			Line:    keyLine(text, toml.Key{"search", "index_cpu_budget_pct"}),
+			Error:   true,
+			Message: fmt.Sprintf("search.index_cpu_budget_pct must be between %d and %d (got %d)", MinIndexCPUBudgetPct, MaxIndexCPUBudgetPct, cfg.Search.IndexCPUBudgetPct),
 		})
 	}
 	return out

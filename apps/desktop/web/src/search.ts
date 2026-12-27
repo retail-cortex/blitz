@@ -34,10 +34,24 @@ interface IndexState {
   embedded: number;
   enriched: number;
   unreadable: number;
+  phase?: string;
+  progressDone?: number;
+  progressTotal?: number;
 }
 
 /** Whether to ask the index's state again: while search is on and a scan runs, or none has finished. */
 export const scanPending = (s?: Pick<IndexState, "enabled" | "scanning" | "lastScan">) => !!s?.enabled && (s.scanning || !s.lastScan);
+
+/** Human-readable non-blocking indexing phase & progress label (Implements: PIDX-14). */
+export function indexingProgressLabel(s?: Pick<IndexState, "phase" | "progressDone" | "progressTotal">): string {
+  const phase = s?.phase?.trim() ?? "";
+  if (!phase || phase === "idle") return t("desktop.search.scanning");
+  const total = s?.progressTotal ?? 0;
+  if (total > 0) {
+    return t("desktop.search.phase_progress", { phase, done: s?.progressDone ?? 0, total });
+  }
+  return t("desktop.search.phase_only", { phase });
+}
 
 /** What the index holds, in words: items by source, then vectors, summaries and unreadable items when there are any. */
 export function indexCounts(s: IndexState): string {

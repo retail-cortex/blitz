@@ -200,9 +200,15 @@ func (x *Index) BridgesCtx(ctx context.Context, topN int) []Bridge {
 	delta := make([]float64, n)
 	queue := make([]int, 0, n)
 
-	for _, s := range pivots {
+	for i, s := range pivots {
 		if ctx.Err() != nil {
 			return nil
+		}
+		// Cooperatively yield between Brandes pivots (Implements: PIDX-06).
+		if i > 0 && x.pacer != nil {
+			if err := x.pacer.Yield(ctx, nil); err != nil {
+				return nil
+			}
 		}
 		stack = stack[:0]
 		for i := 0; i < n; i++ {
@@ -658,6 +664,13 @@ func (x *Index) matchNode(g *memGraph, q string) string {
 	if n, ok := g.nodes[q]; ok && x.nodeAllowed(n) {
 		return q
 	}
+	if x.namespace != "" {
+		if qid := x.qualifyNodeID(q); qid != q {
+			if n, ok := g.nodes[qid]; ok && x.nodeAllowed(n) {
+				return qid
+			}
+		}
+	}
 	ql := strings.ToLower(strings.TrimSpace(q))
 	if ql == "" {
 		return ""
@@ -769,7 +782,13 @@ func (x *Index) ResolveSeeds(ctx context.Context, query string, hintRefs []strin
 
 	if q := strings.TrimSpace(query); q != "" {
 		g := x.getSnap()
-		for _, cand := range []string{q, "file:" + q} {
+		cands := []string{q, "file:" + q}
+		if x.namespace != "" {
+			if qid := x.qualifyNodeID(q); qid != q {
+				cands = append(cands, qid)
+			}
+		}
+		for _, cand := range cands {
 			if n, ok := g.nodes[cand]; ok && x.nodeAllowed(n) && !seen[n.ID] {
 				seen[n.ID] = true
 				out = append(out, n.ID)

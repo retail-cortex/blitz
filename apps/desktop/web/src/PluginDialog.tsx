@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-// Implements: DESK-12, DSK-128, OAUTH-10
+// Implements: DESK-12, DSK-128, OAUTH-10, PIDX-14
 
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -13,6 +13,7 @@ import {
   mdiCheck,
   mdiCodeBraces,
   mdiConsoleLine,
+  mdiDatabaseSearchOutline,
   mdiFileCompare,
   mdiMessageTextOutline,
   mdiPackageVariantClosed,
@@ -23,7 +24,7 @@ import { Button, Chip, Dialog, Icon, useSnackbar } from "@blitz/webui";
 import { config, workspaces } from "./api";
 import { DiffView } from "./DiffView";
 import { message } from "./errors";
-import type { ApplyPluginChangesResponse, PluginCLI, PluginCLICommand, PluginOAuthRequirement, PluginReview, RunPluginCommandResponse } from "./gen/blitz/v1/workspace_pb";
+import type { ApplyPluginChangesResponse, PluginCLI, PluginCLICommand, PluginIndexCapability, PluginOAuthRequirement, PluginReview, RunPluginCommandResponse } from "./gen/blitz/v1/workspace_pb";
 import { t, tn } from "./i18n";
 import { parseDiff, type FileDiff } from "./turns";
 
@@ -80,6 +81,49 @@ export function PluginOAuthRequirements({ requirements }: { requirements: readon
   );
 }
 
+/** Collects deduplicated index access scopes ("read", "write") declared across CLI commands (Implements: PIDX-14). */
+export function collectPluginIndexScopes(cli?: PluginCLI): string[] {
+  if (!cli) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const cmd of cli.commands) {
+    for (const scope of cmd.index) {
+      if (scope && !seen.has(scope)) {
+        seen.add(scope);
+        out.push(scope);
+      }
+    }
+  }
+  return out;
+}
+
+/** Declared [index] capability, requested scopes, and author reason for a plugin (Implements: PIDX-14). */
+export function PluginIndexCapabilities({
+  capability,
+  scopes = [],
+}: {
+  capability?: PluginIndexCapability;
+  scopes?: readonly string[];
+}) {
+  if (!capability || (!capability.search && !capability.graph)) return null;
+  return (
+    <div className="card stack" style={{ gap: 6 }}>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <Icon path={mdiDatabaseSearchOutline} size="sm" />
+        <span className="t-label muted">{t("desktop.plugin.audit_index")}</span>
+        {capability.search && <Chip className="static">{t("desktop.plugin.index_search")}</Chip>}
+        {capability.graph && <Chip className="static">{t("desktop.plugin.index_graph")}</Chip>}
+        {capability.embeddings && <Chip className="static">{t("desktop.plugin.index_embeddings")}</Chip>}
+        {capability.maxDocs > 0 && <Chip className="static">{t("desktop.plugin.index_max_docs", { count: capability.maxDocs })}</Chip>}
+      </div>
+      {scopes.length > 0 && (
+        <span className="t-body-sm muted mono">{t("desktop.plugin.index_scopes", { scopes: scopes.join(", ") })}</span>
+      )}
+      {capability.reason && <span className="t-body-sm muted">{capability.reason}</span>}
+    </div>
+  );
+}
+
 /** Audit details shared by the plugin trust, review, and install preview dialogs. */
 export function PluginAuditDetails({ review }: { review?: PluginReview }) {
   if (!review) return null;
@@ -110,6 +154,7 @@ export function PluginAuditDetails({ review }: { review?: PluginReview }) {
         <AuditRow label={t("desktop.plugin.audit_hash")} value={review.hash} />
       </div>
       <PluginOAuthRequirements requirements={review.oauth} />
+      <PluginIndexCapabilities capability={review.index} scopes={collectPluginIndexScopes(review.cli)} />
       {review.cli && <PluginCliPreview cli={review.cli} />}
       {hasComponents && (
         <div className="card stack" style={{ gap: 6 }}>
@@ -144,6 +189,11 @@ function PluginCliCommandRow({ cmd }: { cmd: PluginCLICommand }) {
           {cmd.oauth.length > 0 && (
             <Chip className="static" icon={mdiAccountKeyOutline} tone="warn">
               {t("desktop.plugin.cap_oauth", { providers: cmd.oauth.join(", ") })}
+            </Chip>
+          )}
+          {cmd.index.length > 0 && (
+            <Chip className="static" icon={mdiDatabaseSearchOutline}>
+              {t("desktop.plugin.cap_index", { scopes: cmd.index.join(", ") })}
             </Chip>
           )}
           {cmd.reloadWorkspace && <Chip className="static">{t("desktop.plugin.cap_reload")}</Chip>}

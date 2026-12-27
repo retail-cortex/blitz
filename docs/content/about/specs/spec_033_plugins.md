@@ -48,6 +48,24 @@ A plugin bundles what extends Blitz (skills, commands, agents, hooks, MCP server
 - **PLG-54** *Invocation & agent opt-in.* Users invoke plugin commands via `/plugin <name> [subcmd] [args...]` in TUI/desktop and `blitz plugin run <name> [subcmd] [args...]` in CLI. Plugin commands are hidden from agent tool registries by default; enabling `allow_agent_tools = true` exposes a `run_plugin_command` tool to agents exclusively for globally trusted plugins.
 - **PLG-55** *Desktop plugin management.* The desktop application provides a dedicated **Settings › Plugins** page (and workspace-scoped **Studio › Plugins**) to install, update, remove, enable/disable, review/trust/revoke plugins, manage marketplaces, and toggle `review_writes` and `allow_agent_tools`.
 - **PLG-56** *Since v1.8.0 — Dynamic plugin settings (`config-parameters.json`).* Plugins may include an optional `config-parameters.json` array declaring typed parameters (`display_name`, `description`, `key`, `type` in `number`, `boolean`, `string`, `string_array`, `select`, `default_value`, `list_values`). Configured values persist in TOML under `[plugins.<plugin-name>]` (`plugins.<plugin-name>.<key> = value`) in global (`~/.blitz/.env.toml`) and workspace (`.blitz/.env.toml`) scopes, layer Global → Workspace → Trusted Project, inject into micro-CLIs, hooks, and MCP servers via `BLITZ_PLUGIN_CONFIG`, and drive dynamic settings forms in **Settings › Plugins › Settings** and **Studio › Plugins**.
+- **PLG-57** *`[index]` manifest capability & permissions.* A plugin may declare an `[index]` section in `plugin.toml`:
+  ```toml
+  [index]
+  search = true        # Enable full-text keyword and trigram search
+  graph = true         # Enable structured knowledge graph indexing
+  embeddings = false   # Optional chunk vector embeddings
+  max_docs = 5000      # Document ceiling (default 10000, 0 means unlimited)
+  reason = "Index documentation and API endpoints"
+  ```
+  Commands in `cli.toml`, hooks in `hooks.toml`, and MCP servers in `mcp.toml` declare granular permissions via `index = ["read", "write"]` (or `["read"]`). Declaring `index` permissions without the corresponding `[index]` capability in `plugin.toml`, or specifying unknown capability keys, fails validation (`PLG-43`).
+- **PLG-58** *PluginIndexBroker & offline Unix socket sandboxing.* During plugin execution, the engine instantiates `PluginIndexBroker` (`pkg/engine/pluginindex.Broker`), issuing revocable 32-byte constant-time bearer tokens bound strictly to `urn:blitz:plugins:<plugin>`. Tokens are registered with `pkg/redact.Remember` to prevent leakage into logs.
+  - Injects environment variables: `BLITZ_INDEX_URL` (loopback HTTP), `BLITZ_INDEX_SOCKET` (isolated per-lease Unix domain socket), `BLITZ_INDEX_BROKER_TOKEN` (bearer auth), and `BLITZ_INDEX_NAMESPACE` (`urn:blitz:plugins:<name>`).
+  - For offline sandboxed executions (`network = false`), sandbox runners (`ossandbox`, `bwrap`, `scriptbox`) bind-mount only the per-lease socket (`BLITZ_INDEX_SOCKET`) without exposing `~/.blitz/run` or network access.
+  - Enforces payload limits (`MaxBrokerRequestBytes = 4 MiB`) and token bucket rate limits (`DefaultBrokerRateLimit = 60 rps`, `burst = 120`).
+- **PLG-59** *Trust surfacing, storage isolation & index management.*
+  - **Trust surfacing:** Plugin installation and review surfaces (`blitz plugin show`, Desktop Review & Trust dialog) explicitly display requested `[index]` capabilities (`search`, `graph`, `embeddings`, `max_docs`, `reason`) and command/hook index access permissions before granting trust.
+  - **Isolated storage:** Search and graph SQLite databases are stored under `~/.blitz/plugins/<plugin>/index/` (mode `0o700`). Disabling, removing, revoking trust, or enterprise policy denial cleanly closes and purges the plugin's index.
+  - **CLI inspection:** `blitz plugin index status <plugin>` inspects document counts, graph node/edge counts, and storage bytes; `blitz plugin index clear <plugin>` purges the index database.
 
 ## 6. Marketplaces
 

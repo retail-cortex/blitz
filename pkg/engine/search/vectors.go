@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/philippgille/chromem-go"
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 )
 
 // embedPassSize is how many chunks an embedding pass reads at a time.
@@ -62,13 +64,18 @@ func (x *Index) collection(source string) (*chromem.Collection, error) {
 }
 
 // embedPending removes the vectors of chunks gone since, then embeds the
-// chunks without one, a batch at a time, until none is left, ctx ends or
-// the embedder fails (the next scan goes on from there).
+// chunks without one, a batch at a time, until none is left, ctx ends, paused
+// triggers, or the embedder fails (Implements: PIDX-07).
 func (x *Index) embedPending(ctx context.Context) error {
 	if err := x.dropStale(ctx); err != nil {
 		return err
 	}
+	x.ReportProgress(indexer.Progress{Phase: indexer.PhaseEmbedding})
+	processed := 0
 	for ctx.Err() == nil {
+		if x.paused != nil && x.paused() {
+			return nil
+		}
 		rows, err := x.db.QueryContext(ctx, `SELECT c.id, d.source, d.title, w.body
 			FROM chunks c JOIN docs d ON d.id = c.doc JOIN words w ON w.rowid = c.id
 			WHERE c.id NOT IN (SELECT chunk FROM vectors) ORDER BY c.id LIMIT ?`, embedPassSize)
@@ -99,22 +106,34 @@ func (x *Index) embedPending(ctx context.Context) error {
 		if err := x.addVectors(ctx, ids, sources, vecs); err != nil {
 			return err
 		}
+		processed += len(ids)
+		x.ReportProgress(indexer.Progress{Phase: indexer.PhaseEmbedding, Processed: processed})
+		if x.paused != nil && x.paused() {
+			return nil
+		}
+		if x.pacer != nil {
+			if err := x.pacer.Yield(ctx, nil); err != nil {
+				return err
+			}
+		}
 	}
 	return ctx.Err()
 }
 
-// addVectors stores the chunks' vectors and records them.
+// addVectors stores the chunks' vectors and records them with bounded
+// concurrency (Implements: PIDX-07).
 func (x *Index) addVectors(ctx context.Context, ids []int64, sources []string, vecs [][]float32) error {
 	bySource := map[string][]chromem.Document{}
 	for i, id := range ids {
 		bySource[sources[i]] = append(bySource[sources[i]], chromem.Document{ID: strconv.FormatInt(id, 10), Embedding: vecs[i]})
 	}
+	conc := min(2, max(1, runtime.GOMAXPROCS(0)/2))
 	for source, docs := range bySource {
 		c, err := x.collection(source)
 		if err != nil {
 			return err
 		}
-		if err := c.AddDocuments(ctx, docs, 4); err != nil {
+		if err := c.AddDocuments(ctx, docs, conc); err != nil {
 			return err
 		}
 	}

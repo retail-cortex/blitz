@@ -74,8 +74,37 @@ func PrintPluginReview(w io.Writer, rev *api.PluginReview) {
 	if rev.HashChanged {
 		fmt.Fprintf(w, "  %s%s%s\n", Yellow, i18n.T("plugin.review_changed_warn"), Reset)
 	}
+	printPluginIndexSection(w, rev.Index)
 	printPluginCLISection(w, rev.CLI)
 	printPluginCapabilities(w, rev.Hooks, rev.MCPServers, rev.Skills, rev.Commands, rev.Agents)
+}
+
+func printPluginIndexSection(w io.Writer, idx *api.PluginIndexCapability) {
+	if idx == nil || (!idx.Search && !idx.Graph) {
+		return
+	}
+	var kinds []string
+	if idx.Search {
+		kinds = append(kinds, "search")
+	}
+	if idx.Graph {
+		kinds = append(kinds, "graph")
+	}
+	var details []string
+	if idx.Embeddings {
+		details = append(details, "embeddings")
+	}
+	if idx.MaxDocs > 0 {
+		details = append(details, i18n.T("plugin.review_index_max_docs", "count", idx.MaxDocs))
+	}
+	line := strings.Join(kinds, ", ")
+	if len(details) > 0 {
+		line += " (" + strings.Join(details, "; ") + ")"
+	}
+	fmt.Fprintf(w, "  %s\n", i18n.T("plugin.review_index", "access", safe(line)))
+	if reason := strings.TrimSpace(idx.Reason); reason != "" {
+		fmt.Fprintf(w, "    %s%s%s\n", Dim, safe(reason), Reset)
+	}
 }
 
 func printPluginCLISection(w io.Writer, cli *api.PluginCLI) {
@@ -124,6 +153,9 @@ func printPluginCLICommand(w io.Writer, cmd api.PluginCLICommand) {
 	}
 	if cmd.ReloadWorkspace {
 		caps = append(caps, i18n.T("plugin.review_cap_reload"))
+	}
+	if len(cmd.Index) > 0 {
+		caps = append(caps, "index: "+strings.Join(cmd.Index, ", "))
 	}
 	fmt.Fprintf(w, "    • %s%s%s", Bold, safe(label), Reset)
 	if len(caps) > 0 {

@@ -43,12 +43,21 @@ func workspaceSearch(ctx context.Context, app *App, sub, terms string, interrupt
 		fmt.Printf("%s%s%s\n", Dim, i18n.T("search.ws_reindex"), Reset)
 		return
 	}
+	namespaces, rest := extractLeadingNamespaces(strings.TrimSpace(sub + " " + terms))
+	if len(namespaces) > 0 {
+		sub, terms, _ = strings.Cut(rest, " ")
+		terms = strings.TrimSpace(terms)
+		if sub == "" {
+			fmt.Printf("%s%s%s\n", Yellow, i18n.T("search.usage"), Reset)
+			return
+		}
+	}
 	sources := WorkspaceSearchSources[sub]
 	if sources == nil { // no source named: all the words are the query
 		terms = strings.TrimSpace(sub + " " + terms)
 	}
 	sctx, stop := cancelOnSignal(ctx, interrupts)
-	res, err := app.Workspace.Search(sctx, api.SearchQuery{Text: terms, Sources: sources})
+	res, err := app.Workspace.Search(sctx, api.SearchQuery{Text: terms, Sources: sources, Namespaces: namespaces})
 	stop()
 	if err != nil {
 		fmt.Printf("%s✗ %s%s\n", Red, i18n.T("search.failed", "error", safe(err.Error())), Reset)
@@ -56,16 +65,62 @@ func workspaceSearch(ctx context.Context, app *App, sub, terms string, interrupt
 	}
 	if len(res.Hits) == 0 {
 		fmt.Printf("%s%s%s\n", Yellow, i18n.T("search.ws_none", "query", safe(terms)), Reset)
-		if st := app.Workspace.SearchStatus(); st.Scanning || st.LastScan.IsZero() {
-			fmt.Printf("%s%s%s\n", Dim, i18n.T("search.ws_scanning"), Reset)
+		if len(namespaces) == 0 {
+			if st := app.Workspace.SearchStatus(); st.Scanning || st.LastScan.IsZero() {
+				fmt.Printf("%s%s%s\n", Dim, i18n.T("search.ws_scanning"), Reset)
+			}
 		}
 		return
 	}
 	PrintSearchHits(os.Stdout, res.Hits)
 }
 
+// extractLeadingNamespaces strips leading --namespace <urn> / --urn <urn>
+// (or =<urn>) flags from a slash-command argument string (Implements: PIDX-14).
+func extractLeadingNamespaces(raw string) ([]string, string) {
+	var namespaces []string
+	s := strings.TrimSpace(raw)
+	for s != "" {
+		tok, rest, _ := strings.Cut(s, " ")
+		rest = strings.TrimSpace(rest)
+		switch {
+		case tok == "--namespace" || tok == "--urn":
+			val, after, _ := strings.Cut(rest, " ")
+			if val == "" {
+				return namespaces, ""
+			}
+			for _, part := range strings.Split(val, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					namespaces = append(namespaces, p)
+				}
+			}
+			s = strings.TrimSpace(after)
+		case strings.HasPrefix(tok, "--namespace="):
+			val := strings.TrimPrefix(tok, "--namespace=")
+			for _, part := range strings.Split(val, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					namespaces = append(namespaces, p)
+				}
+			}
+			s = rest
+		case strings.HasPrefix(tok, "--urn="):
+			val := strings.TrimPrefix(tok, "--urn=")
+			for _, part := range strings.Split(val, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					namespaces = append(namespaces, p)
+				}
+			}
+			s = rest
+		default:
+			return namespaces, s
+		}
+	}
+	return namespaces, ""
+}
+
 // PrintSearchHits writes workspace search's hits: where each is (path:line
-// for files, the title for a chat), its section, and its passage.
+// for files, the title for a chat), its section, URN provenance for plugin
+// hits, and its passage (Implements: PIDX-14).
 func PrintSearchHits(out io.Writer, hits []api.SearchHit) {
 	for i, h := range hits {
 		where := h.Ref
@@ -78,6 +133,9 @@ func PrintSearchHits(out io.Writer, hits []api.SearchHit) {
 		section := ""
 		if h.Section != "" {
 			section = Dim + "  · " + safe(h.Section) + Reset
+		}
+		if h.Namespace != "" && strings.HasPrefix(strings.ToLower(h.Namespace), "urn:blitz:plugins:") {
+			section += Dim + "  · " + safe(h.Namespace) + Reset
 		}
 		fmt.Fprintf(out, "  %s%d. %s%s%s\n", Bold, i+1, safe(where), Reset, section)
 		if h.Summary != "" {
@@ -105,7 +163,15 @@ func PrintSearchStatus(out io.Writer, s api.SearchStatus) {
 	}
 	fmt.Fprintln(out, i18n.T("search.ws_status", "items", strings.Join(parts, ", "), "when", when))
 	if s.Scanning {
-		fmt.Fprintln(out, i18n.T("search.ws_scanning"))
+		if phase := strings.TrimSpace(s.Phase); phase != "" && phase != "idle" {
+			if s.ProgressTotal > 0 {
+				fmt.Fprintln(out, i18n.T("search.ws_indexing_phase_progress", "phase", phase, "done", s.ProgressDone, "total", s.ProgressTotal))
+			} else {
+				fmt.Fprintln(out, i18n.T("search.ws_indexing_phase", "phase", phase))
+			}
+		} else {
+			fmt.Fprintln(out, i18n.T("search.ws_scanning"))
+		}
 	}
 	if s.Unreadable > 0 {
 		fmt.Fprintln(out, i18n.N("search.ws_unreadable", s.Unreadable))

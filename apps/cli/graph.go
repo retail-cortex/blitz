@@ -18,12 +18,14 @@ import (
 )
 
 type graphOptions struct {
-	target   string
-	relation string
-	mode     string
-	depth    int
-	budget   int
-	json     bool
+	namespace string
+	urn       string
+	target    string
+	relation  string
+	mode      string
+	depth     int
+	budget    int
+	json      bool
 }
 
 func newGraphCommand(g *globalFlags) *cobra.Command {
@@ -32,10 +34,13 @@ func newGraphCommand(g *globalFlags) *cobra.Command {
 		Use:   "graph <overview|query|neighbors|path|community> [args]",
 		Short: "Explore the workspace knowledge graph",
 		Long: `Query the workspace knowledge graph for architectural overviews, subgraphs,
-symbol/doc neighbors, shortest paths, or community members.`,
+symbol/doc neighbors, shortest paths, or community members. Pass --namespace or
+--urn to query a trusted plugin's isolated knowledge graph.`,
 		RunE: func(cmd *cobra.Command, args []string) error { return runGraph(cmd, g, o, args) },
 	}
 	f := cmd.Flags()
+	f.StringVar(&o.namespace, "namespace", "", "URN namespace to query (e.g. urn:blitz:plugins:gmail); omitted defaults strictly to workspace")
+	f.StringVar(&o.urn, "urn", "", "Alias for --namespace")
 	f.StringVar(&o.target, "target", "", "Destination node query for path, or fallback seed for neighbors")
 	f.StringVar(&o.relation, "relation", "", "Filter edges by relation name (for neighbors)")
 	f.StringVar(&o.mode, "mode", "", "Traversal strategy for query: bfs or dfs")
@@ -46,7 +51,16 @@ symbol/doc neighbors, shortest paths, or community members.`,
 }
 
 func parseGraphArgs(o graphOptions, args []string) (api.GraphQuery, error) {
+	ns := strings.TrimSpace(o.namespace)
+	urnFlag := strings.TrimSpace(o.urn)
+	if ns != "" && urnFlag != "" && ns != urnFlag {
+		return api.GraphQuery{}, withCode(exitUsage, fmt.Errorf("--namespace (%q) and --urn (%q) cannot specify different values", ns, urnFlag))
+	}
+	if ns == "" {
+		ns = urnFlag
+	}
 	q := api.GraphQuery{
+		Namespace:   ns,
 		Target:      o.target,
 		Relation:    o.relation,
 		Mode:        o.mode,
@@ -106,15 +120,17 @@ func runGraph(cmd *cobra.Command, g *globalFlags, o graphOptions, args []string)
 	}
 	defer b.Close()
 
-	since := opened
-	if remote {
-		since = time.Time{}
-	}
-	if err := tui.WaitIndexed(ctx, b, since, searchWait); err != nil {
-		if errors.Is(err, api.ErrSearchDisabled) {
-			return api.ErrGraphDisabled
+	if !strings.HasPrefix(strings.ToLower(q.Namespace), "urn:blitz:plugins:") {
+		since := opened
+		if remote {
+			since = time.Time{}
 		}
-		return err
+		if err := tui.WaitIndexed(ctx, b, since, searchWait); err != nil {
+			if errors.Is(err, api.ErrSearchDisabled) {
+				return api.ErrGraphDisabled
+			}
+			return err
+		}
 	}
 	res, err := b.QueryGraph(ctx, q)
 	if err != nil {

@@ -113,10 +113,14 @@ func ExtractDoc(d DocInput) ([]Node, []Edge) {
 		if w <= 0 {
 			w = 0.6
 		}
+		edgeRel := rel.Relation
+		if !ValidRelation(edgeRel) {
+			edgeRel = RelRelatedTo
+		}
 		edges = append(edges, Edge{
 			SourceID:   rel.SourceID,
 			TargetID:   rel.TargetID,
-			Relation:   rel.Relation,
+			Relation:   edgeRel,
 			Confidence: conf,
 			Weight:     w,
 			DocRef:     d.Ref,

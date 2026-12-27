@@ -243,3 +243,34 @@ func TestLoadDecodesLists(t *testing.T) {
 	_, err = Load("")
 	assert.Error(t, err)
 }
+
+// TestSearchIndexingGovernanceConfig verifies safe defaults, clamping, and
+// CheckSettings validation for search indexing concurrency and CPU budget
+// (Implements: PIDX-04).
+func TestSearchIndexingGovernanceConfig(t *testing.T) {
+	cases := []struct {
+		name       string
+		cfg        SearchConfig
+		wantConc   int
+		wantBudget int
+	}{
+		{"defaults when zero", SearchConfig{}, DefaultMaxIndexConcurrency, DefaultIndexCPUBudgetPct},
+		{"negative clamped to defaults", SearchConfig{MaxIndexConcurrency: -2, IndexCPUBudgetPct: -5}, DefaultMaxIndexConcurrency, DefaultIndexCPUBudgetPct},
+		{"valid values preserved", SearchConfig{MaxIndexConcurrency: 3, IndexCPUBudgetPct: 65}, 3, 65},
+		{"above upper bounds clamped", SearchConfig{MaxIndexConcurrency: 64, IndexCPUBudgetPct: 250}, MaxAllowedIndexConcurrency, MaxIndexCPUBudgetPct},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.wantConc, tc.cfg.EffectiveMaxIndexConcurrency())
+			assert.Equal(t, tc.wantBudget, tc.cfg.EffectiveIndexCPUBudgetPct())
+		})
+	}
+
+	assert.Empty(t, CheckSettings("[search]\nmax_index_concurrency = 2\nindex_cpu_budget_pct = 50\n"))
+	probs := CheckSettings("[search]\nmax_index_concurrency = 0\nindex_cpu_budget_pct = 150\n")
+	require.Len(t, probs, 2)
+	assert.True(t, probs[0].Error)
+	assert.Contains(t, probs[0].Message, "search.max_index_concurrency")
+	assert.True(t, probs[1].Error)
+	assert.Contains(t, probs[1].Message, "search.index_cpu_budget_pct")
+}

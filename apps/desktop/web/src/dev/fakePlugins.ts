@@ -441,6 +441,26 @@ export function fakeConfigPluginHandlers(): Partial<ServiceImpl<typeof ConfigSer
       if (workspace && workspaceEnabled) fakePluginWsEnabled.set(scopeKey, workspaceEnabled);
       return buildFakePluginConfig(name, workspace);
     },
+    getPluginIndexStatus: ({ name }) => {
+      findPlugin(name);
+      return {
+        status: {
+          plugin: name,
+          namespace: `urn:blitz:plugins:${name}`,
+          dir: `~/.blitz/plugins/${name}/index`,
+          open: false,
+          docs: 0,
+          nodes: 0,
+          edges: 0,
+          communities: 0,
+          quotas: { maxDocs: 100000, maxNodes: 50000, maxEdges: 200000, maxDocBytes: 262144 },
+        },
+      };
+    },
+    clearPluginIndex: ({ name }) => {
+      findPlugin(name);
+      return { plugin: name, namespace: `urn:blitz:plugins:${name}` };
+    },
   };
 }
 

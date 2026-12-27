@@ -308,7 +308,7 @@ func newPluginCommandWith(g *globalFlags, store *plugins.Store) *cobra.Command {
 	cmd.AddCommand(install, update, list, show, toggle("enable", "Load a plugin in every workspace", true),
 		toggle("disable", "Stop loading a plugin", false), asksBeforeRemove(remove, removeQuestion("remove.plugin")),
 		newPluginRunCommand(g), newPluginTrustCommand(g, store), newPluginConfigCommand(g, store),
-		market, importCmd)
+		newPluginIndexCommand(g), market, importCmd)
 	return cmd
 }
 

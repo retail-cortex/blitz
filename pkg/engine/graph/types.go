@@ -6,6 +6,11 @@
 // clustering, Brandes betweenness centrality, and token-budgeted traversal.
 package graph
 
+import (
+	"errors"
+	"regexp"
+)
+
 // Kind identifies the category of a node in the knowledge graph.
 type Kind string
 
@@ -32,10 +37,59 @@ const (
 	KindTable Kind = "table"
 	// KindService represents a protobuf or RPC service.
 	KindService Kind = "service"
-	// KindMessage represents a protobuf message type.
+	// KindMessage represents a protobuf message type or a plugin message entity.
 	KindMessage Kind = "message"
 	// KindRPC represents an RPC method in a service.
 	KindRPC Kind = "rpc"
+
+	// Structured plugin entity kinds (Implements: PIDX-08).
+	// KindEntity represents a generic structured plugin entity.
+	KindEntity Kind = "entity"
+	// KindPerson represents a person, contact, or account entity.
+	KindPerson Kind = "person"
+	// KindThread represents a conversation or email thread.
+	KindThread Kind = "thread"
+	// KindChannel represents a chat channel, mailing list, or topic stream.
+	KindChannel Kind = "channel"
+	// KindIssue represents a bug, ticket, task, or pull request entity.
+	KindIssue Kind = "issue"
+	// KindRecord represents a structured domain record (e.g. CRM or database row).
+	KindRecord Kind = "record"
+)
+
+// relationPattern validates generic graph relation names (Implements: PIDX-08).
+var relationPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// ValidRelation reports whether r conforms to the generic graph relation
+// grammar [a-z][a-z0-9_]{0,63} (Implements: PIDX-08).
+func ValidRelation(r Relation) bool {
+	return relationPattern.MatchString(string(r))
+}
+
+// ValidKind reports whether k is a recognized built-in or plugin entity Kind
+// (Implements: PIDX-08).
+func ValidKind(k Kind) bool {
+	switch k {
+	case KindFile, KindPackage, KindType, KindInterface, KindFunc, KindMethod,
+		KindSection, KindSpec, KindConcept, KindTable, KindService, KindMessage, KindRPC,
+		KindEntity, KindPerson, KindThread, KindChannel, KindIssue, KindRecord:
+		return true
+	default:
+		return false
+	}
+}
+
+// Sentinel errors returned by programmatic subgraph ingestion APIs
+// (Implements: PIDX-08).
+var (
+	// ErrInvalidRef reports a malformed or path-traversing document ref.
+	ErrInvalidRef = errors.New("invalid graph document ref")
+	// ErrInvalidNode reports a node missing an ID or carrying an unknown kind.
+	ErrInvalidNode = errors.New("invalid graph node")
+	// ErrInvalidRelation reports an edge relation that fails [a-z][a-z0-9_]{0,63}.
+	ErrInvalidRelation = errors.New("invalid graph relation")
+	// ErrQuotaExceeded reports an upsert that exceeds maxNodes or maxEdges.
+	ErrQuotaExceeded = errors.New("graph index quota exceeded")
 )
 
 // Relation identifies the semantic relationship between two nodes.
@@ -72,9 +126,13 @@ const (
 	ConfAmbiguous Confidence = "AMBIGUOUS"
 )
 
-// Node represents a single entity in the workspace knowledge graph.
+// Node represents a single entity in the workspace or plugin knowledge graph.
+// Namespace and URN identify canonical URN provenance when WithNamespace is
+// configured (Implements: PIDX-08).
 type Node struct {
 	ID        string `json:"id"`
+	Namespace string `json:"namespace,omitempty"`
+	URN       string `json:"urn,omitempty"`
 	Label     string `json:"label"`
 	Kind      Kind   `json:"kind"`
 	Source    string `json:"source"`
@@ -83,6 +141,18 @@ type Node struct {
 	EndLine   int    `json:"end_line,omitempty"`
 	Community int    `json:"community"`
 	Degree    int    `json:"degree"`
+}
+
+// EntityDoc is a programmatically supplied structured document with explicit
+// nodes and edges for plugin/non-code graph ingestion without running code-file
+// heuristics (Implements: PIDX-08).
+type EntityDoc struct {
+	Source string `json:"source,omitempty"`
+	Ref    string `json:"ref"`
+	Title  string `json:"title,omitempty"`
+	Hash   string `json:"hash,omitempty"`
+	Nodes  []Node `json:"nodes"`
+	Edges  []Edge `json:"edges,omitempty"`
 }
 
 // Edge represents a directed relationship between two nodes.

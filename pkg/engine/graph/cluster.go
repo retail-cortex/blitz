@@ -4,10 +4,20 @@
 package graph
 
 import (
+	"context"
+	"errors"
 	"math"
 	"path"
 	"sort"
+
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 )
+
+// errPaused is returned internally when cooperative clustering yields to a
+// paused workspace turn (Implements: PIDX-06).
+var errPaused = errors.New("graph indexing paused")
+
+const louvainYieldInterval = 512
 
 type nbrWeight struct {
 	to int
@@ -16,12 +26,19 @@ type nbrWeight struct {
 
 // clusterSnapshot runs deterministic Louvain-style modularity clustering on g,
 // splits oversized communities, assigns size-descending community IDs 0..K-1,
-// and computes community labels and cohesion scores.
-func clusterSnapshot(g *memGraph) {
+// and computes community labels and cohesion scores. It checks ctx, paused,
+// and pacer cooperatively every 512 node visits (Implements: PIDX-06).
+func clusterSnapshot(ctx context.Context, g *memGraph, paused func() bool, pacer *indexer.Pacer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := checkClusterYield(ctx, paused, nil); err != nil {
+		return err
+	}
 	g.communities = make(map[int]Community)
 	g.commNodes = make(map[int][]string)
 	if len(g.nodes) == 0 {
-		return
+		return nil
 	}
 
 	// Sort node IDs for deterministic iteration and map to dense integers 0..N-1.
@@ -82,13 +99,18 @@ func clusterSnapshot(g *memGraph) {
 	}
 
 	if totalWeight > 0 && len(connected) > 1 {
-		louvainPass(connected, adj, kNode, totalWeight, comm, 20)
+		if err := louvainPass(ctx, connected, adj, kNode, totalWeight, comm, 20, paused, pacer); err != nil {
+			return err
+		}
 	}
 
 	// Second-pass split of oversized communities.
 	maxSize := max(10, int(0.25*float64(n)))
 	groups := groupByCommIdx(connected, comm)
 	for _, members := range groups {
+		if err := checkClusterYield(ctx, paused, pacer); err != nil {
+			return err
+		}
 		if len(members) <= maxSize {
 			continue
 		}
@@ -113,7 +135,9 @@ func clusterSnapshot(g *memGraph) {
 			}
 		}
 		if subTotal > 0 {
-			louvainPass(members, subAdj, subK, subTotal, comm, 15)
+			if err := louvainPass(ctx, members, subAdj, subK, subTotal, comm, 15, paused, pacer); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -191,16 +215,37 @@ func clusterSnapshot(g *memGraph) {
 			TopNodes: top,
 		}
 	}
+	return nil
+}
+
+func checkClusterYield(ctx context.Context, paused func() bool, pacer *indexer.Pacer) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if paused != nil && paused() {
+		return errPaused
+	}
+	if pacer != nil {
+		if err := pacer.Yield(ctx, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func louvainPass(
+	ctx context.Context,
 	nodes []int,
 	adj [][]nbrWeight,
 	kNode []float64,
 	totalWeight float64,
 	comm []int,
 	maxIter int,
-) {
+	paused func() bool,
+	pacer *indexer.Pacer,
+) error {
 	m2 := 2.0 * totalWeight
 	commTot := make(map[int]float64, len(nodes))
 	for _, u := range nodes {
@@ -209,10 +254,18 @@ func louvainPass(
 
 	nbrCommW := make(map[int]float64, 32)
 	cands := make([]int, 0, 32)
+	visits := 0
 
 	for iter := 0; iter < maxIter; iter++ {
 		moved := false
 		for _, u := range nodes {
+			visits++
+			if visits%louvainYieldInterval == 0 {
+				if err := checkClusterYield(ctx, paused, pacer); err != nil {
+					return err
+				}
+			}
+
 			cu := comm[u]
 			ku := kNode[u]
 			commTot[cu] -= ku
@@ -249,6 +302,7 @@ func louvainPass(
 			break
 		}
 	}
+	return nil
 }
 
 func groupByCommIdx(nodeIdxs []int, comm []int) map[int][]int {

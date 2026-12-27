@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/engine/ignore"
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 	"github.com/retail-cortex/blitz/pkg/engine/table"
 )
 
@@ -71,6 +72,7 @@ func (x *Index) spend(day string, used int) error {
 // unreadable items are marked done without a call.
 func (x *Index) enrichPending(ctx context.Context) error {
 	day, used := x.budget()
+	x.ReportProgress(indexer.Progress{Phase: indexer.PhaseEnriching, Processed: used, Total: x.enrichPerDay})
 	for ctx.Err() == nil && used < x.enrichPerDay {
 		if x.paused != nil && x.paused() {
 			return nil
@@ -105,6 +107,11 @@ func (x *Index) enrichPending(ctx context.Context) error {
 			if ctx.Err() != nil || used >= x.enrichPerDay || (x.paused != nil && x.paused()) {
 				return ctx.Err()
 			}
+			if x.pacer != nil {
+				if err := x.pacer.Yield(ctx, nil); err != nil {
+					return err
+				}
+			}
 			text, err := x.docText(ctx, it.id)
 			if err != nil {
 				return err
@@ -134,6 +141,7 @@ func (x *Index) enrichPending(ctx context.Context) error {
 			if err := errors.Join(x.setAbout(it.id, it.hash, d), x.spend(day, used)); err != nil {
 				return err
 			}
+			x.ReportProgress(indexer.Progress{Phase: indexer.PhaseEnriching, Processed: used, Total: x.enrichPerDay})
 		}
 	}
 	return ctx.Err()
@@ -253,9 +261,51 @@ func (x *Index) Concepts(ctx context.Context, source, ref string) ([]EntityNote,
 	return blob.Entities, blob.Relations, nil
 }
 
+// DocConcepts holds the conceptual entities and relationships extracted for a
+// single indexed document (Implements: PIDX-07).
+type DocConcepts struct {
+	Entities  []EntityNote
+	Relations []RelationNote
+}
+
+// ConceptKey returns the canonical map key for (source, ref) in AllConcepts
+// (Implements: PIDX-07).
+func ConceptKey(source, ref string) string {
+	return source + "\x00" + ref
+}
+
+// AllConcepts bulk-fetches all non-empty concept blobs across the index in a
+// single SQL query, eliminating N+1 per-file queries during graph sync
+// (Implements: PIDX-07).
+func (x *Index) AllConcepts(ctx context.Context) (map[string]DocConcepts, error) {
+	rows, err := x.db.QueryContext(ctx, `SELECT source, ref, concepts FROM docs WHERE concepts != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]DocConcepts)
+	for rows.Next() {
+		var source, ref, raw string
+		if err := rows.Scan(&source, &ref, &raw); err != nil {
+			return nil, err
+		}
+		var blob conceptBlob
+		if err := json.Unmarshal([]byte(raw), &blob); err != nil {
+			continue
+		}
+		if len(blob.Entities) > 0 || len(blob.Relations) > 0 {
+			out[ConceptKey(source, ref)] = DocConcepts(blob)
+		}
+	}
+	return out, rows.Err()
+}
+
 // aboutMatch is the documents whose summary or tags match, as their first
 // chunks, best first, under folder ("" for all).
 func (x *Index) aboutMatch(ctx context.Context, expr string, sources []string, folder string, limit int) ([]candidate, error) {
+	if len(sources) == 0 {
+		return nil, nil
+	}
 	in := strings.TrimSuffix(strings.Repeat("?, ", len(sources)), ", ")
 	args := []any{expr}
 	for _, s := range sources {

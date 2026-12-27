@@ -6,6 +6,7 @@ package graph
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,16 +17,19 @@ import (
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/engine/ignore"
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 	_ "modernc.org/sqlite" // pure-Go SQLite driver
 )
 
 const (
-	schemaVersion   = "2"
+	// schemaVersion 3 introduces rowid-keyed nodes/nodes_fts and edges_src/edges_tgt
+	// indexes (Implements: GRPH-10, PIDX-05).
+	schemaVersion   = "3"
 	defaultMaxNodes = 50000
 	defaultMaxEdges = 200000
 	maxNodesPerDoc  = 500
 	maxEdgesPerDoc  = 2000
-	syncBatchSize   = 200
+	syncBatchSize   = 50
 	defaultIdleTTL  = 5 * time.Minute
 )
 
@@ -39,7 +43,8 @@ CREATE TABLE IF NOT EXISTS graph_docs(
 	PRIMARY KEY(source, ref)
 );
 CREATE TABLE IF NOT EXISTS nodes(
-	id TEXT PRIMARY KEY,
+	rowid INTEGER PRIMARY KEY,
+	id TEXT UNIQUE NOT NULL,
 	label TEXT NOT NULL,
 	kind TEXT NOT NULL,
 	source TEXT NOT NULL,
@@ -60,6 +65,8 @@ CREATE TABLE IF NOT EXISTS edges(
 	weight REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS edges_doc ON edges(doc_source, doc_ref);
+CREATE INDEX IF NOT EXISTS edges_src ON edges(src_id);
+CREATE INDEX IF NOT EXISTS edges_tgt ON edges(tgt_id);
 CREATE TABLE IF NOT EXISTS communities(
 	id INTEGER PRIMARY KEY,
 	label TEXT NOT NULL,
@@ -116,11 +123,37 @@ func WithPaused(fn func() bool) Option {
 	}
 }
 
+// WithPacer configures cooperative CPU duty-cycle pacing for Sync, clustering,
+// and Brandes betweenness calculations (Implements: PIDX-05, PIDX-06).
+func WithPacer(p *indexer.Pacer) Option {
+	return func(x *Index) {
+		x.pacer = p
+	}
+}
+
+// WithProgress sets an optional callback invoked with indexing and clustering
+// phase progress updates (Implements: PIDX-05, PIDX-06).
+func WithProgress(fn func(indexer.Progress)) Option {
+	return func(x *Index) {
+		x.progress = fn
+	}
+}
+
 // WithWorkspaceDir binds the graph database to a canonical workspace directory.
 // If an existing database belongs to a different workspace, Open rebuilds it.
 func WithWorkspaceDir(dir string) Option {
 	return func(x *Index) {
 		x.workspaceDir = canonicalWorkspaceDir(dir)
+	}
+}
+
+// WithNamespace configures the graph's canonical URN namespace (for example
+// "urn:blitz:workspaces:<uuid>" or "urn:blitz:plugins:gmail") used to qualify
+// programmatic node IDs and tag every returned Node with Namespace and URN
+// (Implements: PIDX-08).
+func WithNamespace(ns string) Option {
+	return func(x *Index) {
+		x.namespace = strings.TrimRight(strings.TrimSpace(ns), "/")
 	}
 }
 
@@ -160,6 +193,7 @@ func canonicalWorkspaceDir(dir string) string {
 type Index struct {
 	db           *sql.DB
 	allowed      AllowedFunc
+	namespace    string
 	workspaceDir string
 	extRoots     []string
 	extRootsSet  bool
@@ -167,6 +201,8 @@ type Index struct {
 	maxEdges     int
 	idleTTL      time.Duration
 	paused       func() bool
+	pacer        *indexer.Pacer
+	progress     func(indexer.Progress)
 
 	syncMu   sync.Mutex
 	mu       sync.RWMutex
@@ -174,6 +210,10 @@ type Index struct {
 	lastUsed atomic.Int64
 	closed   bool
 }
+
+// Namespace returns the canonical URN namespace configured for this graph
+// (empty when unset; Implements: PIDX-08).
+func (x *Index) Namespace() string { return x.namespace }
 
 // Open opens or creates the knowledge graph database in dir.
 func Open(dir string, allowed AllowedFunc, opts ...Option) (*Index, error) {
@@ -227,19 +267,33 @@ func (x *Index) migrate() error {
 	var v string
 	err := x.db.QueryRow(`SELECT value FROM meta WHERE key = 'version'`).Scan(&v)
 	if err == nil && v == schemaVersion {
-		if x.workspaceDir == "" {
+		rebuild := false
+		if x.workspaceDir != "" {
+			var existingDir string
+			dirErr := x.db.QueryRow(`SELECT value FROM meta WHERE key = 'workspace_dir'`).Scan(&existingDir)
+			if dirErr == nil && existingDir != "" && existingDir != x.workspaceDir {
+				rebuild = true
+			} else if dirErr != nil || existingDir == "" {
+				if _, err := x.db.Exec(`INSERT OR REPLACE INTO meta(key, value) VALUES('workspace_dir', ?)`, x.workspaceDir); err != nil {
+					return err
+				}
+			}
+		}
+		if !rebuild && x.namespace != "" {
+			var existingNS string
+			nsErr := x.db.QueryRow(`SELECT value FROM meta WHERE key = 'namespace'`).Scan(&existingNS)
+			if nsErr == nil && existingNS != "" && existingNS != x.namespace {
+				rebuild = true
+			} else if nsErr != nil || existingNS == "" {
+				if _, err := x.db.Exec(`INSERT OR REPLACE INTO meta(key, value) VALUES('namespace', ?)`, x.namespace); err != nil {
+					return err
+				}
+			}
+		}
+		if !rebuild {
 			return nil
 		}
-		var existingDir string
-		dirErr := x.db.QueryRow(`SELECT value FROM meta WHERE key = 'workspace_dir'`).Scan(&existingDir)
-		if dirErr == nil && existingDir == x.workspaceDir {
-			return nil
-		}
-		if dirErr != nil || existingDir == "" {
-			_, err = x.db.Exec(`INSERT OR REPLACE INTO meta(key, value) VALUES('workspace_dir', ?)`, x.workspaceDir)
-			return err
-		}
-		// Different workspace_dir: fall through to clean schema rebuild.
+		// Different workspace_dir or namespace: fall through to clean schema rebuild.
 	}
 	for _, t := range []string{"meta", "graph_docs", "nodes", "edges", "communities", "nodes_fts"} {
 		if _, err := x.db.Exec(`DROP TABLE IF EXISTS ` + t); err != nil {
@@ -257,12 +311,43 @@ func (x *Index) migrate() error {
 			return err
 		}
 	}
+	if x.namespace != "" {
+		if _, err := x.db.Exec(`INSERT INTO meta(key, value) VALUES('namespace', ?)`, x.namespace); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
+func (x *Index) reportProgress(p indexer.Progress) {
+	if x.progress != nil {
+		x.progress(p)
+	}
+}
+
+func setClustersDirtyTx(ctx context.Context, tx *sql.Tx, dirty bool) error {
+	val := "0"
+	if dirty {
+		val = "1"
+	}
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO meta(key, value) VALUES('clusters_dirty', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		val,
+	)
+	return err
+}
+
+func (x *Index) isClustersDirty() bool {
+	var v string
+	if err := x.db.QueryRow(`SELECT value FROM meta WHERE key = 'clusters_dirty'`).Scan(&v); err != nil {
+		return false
+	}
+	return v == "1"
+}
+
 // Sync incrementally synchronizes the graph with docs, skipping unchanged
-// hashes, dropping removed/ignored/disallowed docs, and re-clustering if
-// anything changed.
+// hashes, dropping removed/ignored/disallowed docs, and running PhaseClustering
+// once sync catches up without pausing (Implements: PIDX-05, PIDX-06).
 func (x *Index) Sync(ctx context.Context, docs []DocInput) error {
 	x.syncMu.Lock()
 	defer x.syncMu.Unlock()
@@ -319,27 +404,49 @@ func (x *Index) Sync(ctx context.Context, docs []DocInput) error {
 		}
 	}
 
+	wasLoaded := x.isSnapLoaded()
 	if len(toDrop) == 0 && len(toPut) == 0 {
+		if x.isClustersDirty() && ctx.Err() == nil && (x.paused == nil || !x.paused()) {
+			if err := x.reclusterLocked(ctx, wasLoaded); err != nil && !errors.Is(err, errPaused) {
+				return err
+			}
+		}
 		return nil
 	}
 
-	wasLoaded := x.isSnapLoaded()
+	if x.pacer != nil {
+		x.pacer.Reset()
+	}
+
+	totalWork := len(toDrop) + len(toPut)
+	processed := 0
 	mutated := false
+	pausedOut := false
 	var syncErr error
 
-	// Drop in batches of syncBatchSize.
+	x.reportProgress(indexer.Progress{
+		Phase:     indexer.PhaseIndexingGraph,
+		Processed: 0,
+		Total:     totalWork,
+	})
+
+	// Drop in batches of syncBatchSize (Implements: PIDX-05).
 	for i := 0; i < len(toDrop); i += syncBatchSize {
 		if err := ctx.Err(); err != nil {
 			syncErr = err
 			break
 		}
 		if x.paused != nil && x.paused() {
+			pausedOut = true
 			break
 		}
-		end := i + syncBatchSize
-		if end > len(toDrop) {
-			end = len(toDrop)
+		if i > 0 && x.pacer != nil {
+			if err := x.pacer.Yield(ctx, nil); err != nil {
+				syncErr = err
+				break
+			}
 		}
+		end := min(i+syncBatchSize, len(toDrop))
 		tx, err := x.db.BeginTx(ctx, nil)
 		if err != nil {
 			syncErr = err
@@ -352,6 +459,12 @@ func (x *Index) Sync(ctx context.Context, docs []DocInput) error {
 				break
 			}
 		}
+		if syncErr == nil {
+			if err := setClustersDirtyTx(ctx, tx, true); err != nil {
+				tx.Rollback()
+				syncErr = err
+			}
+		}
 		if syncErr != nil {
 			break
 		}
@@ -360,10 +473,16 @@ func (x *Index) Sync(ctx context.Context, docs []DocInput) error {
 			break
 		}
 		mutated = true
+		processed += end - i
+		x.reportProgress(indexer.Progress{
+			Phase:     indexer.PhaseIndexingGraph,
+			Processed: processed,
+			Total:     totalWork,
+		})
 	}
 
-	// Put in batches of syncBatchSize.
-	if syncErr == nil {
+	// Put in batches of syncBatchSize (Implements: PIDX-05).
+	if syncErr == nil && !pausedOut {
 		now := time.Now().Unix()
 		capReached := false
 		for i := 0; i < len(toPut) && !capReached; i += syncBatchSize {
@@ -372,24 +491,36 @@ func (x *Index) Sync(ctx context.Context, docs []DocInput) error {
 				break
 			}
 			if x.paused != nil && x.paused() {
+				pausedOut = true
 				break
 			}
-			end := i + syncBatchSize
-			if end > len(toPut) {
-				end = len(toPut)
+			if (i > 0 || len(toDrop) > 0) && x.pacer != nil {
+				if err := x.pacer.Yield(ctx, nil); err != nil {
+					syncErr = err
+					break
+				}
 			}
+			end := min(i+syncBatchSize, len(toPut))
 			tx, err := x.db.BeginTx(ctx, nil)
 			if err != nil {
 				syncErr = err
 				break
 			}
+			stmts, err := prepareDocTxStmts(ctx, tx)
+			if err != nil {
+				tx.Rollback()
+				syncErr = err
+				break
+			}
 			var curNodes, curEdges int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM nodes`).Scan(&curNodes); err != nil {
+				stmts.Close()
 				tx.Rollback()
 				syncErr = err
 				break
 			}
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM edges`).Scan(&curEdges); err != nil {
+				stmts.Close()
 				tx.Rollback()
 				syncErr = err
 				break
@@ -397,13 +528,11 @@ func (x *Index) Sync(ctx context.Context, docs []DocInput) error {
 			batchMutated := false
 			for _, d := range toPut[i:end] {
 				if err := ctx.Err(); err != nil {
-					tx.Rollback()
 					syncErr = err
 					break
 				}
 				// Delete old nodes/edges for this doc before counting/inserting.
 				if err := deleteDocTx(ctx, tx, d.Source, d.Ref); err != nil {
-					tx.Rollback()
 					syncErr = err
 					break
 				}
@@ -427,15 +556,21 @@ func (x *Index) Sync(ctx context.Context, docs []DocInput) error {
 					capReached = true
 					break
 				}
-				if err := insertDocTx(ctx, tx, d, nodes, edges, now); err != nil {
-					tx.Rollback()
+				if err := insertDocTxWithStmts(ctx, stmts, d, nodes, edges, now); err != nil {
 					syncErr = err
 					break
 				}
 				curNodes += len(nodes)
 				curEdges += len(edges)
 			}
+			stmts.Close()
+			if syncErr == nil && batchMutated {
+				if err := setClustersDirtyTx(ctx, tx, true); err != nil {
+					syncErr = err
+				}
+			}
 			if syncErr != nil {
+				tx.Rollback()
 				break
 			}
 			if err := tx.Commit(); err != nil {
@@ -445,15 +580,54 @@ func (x *Index) Sync(ctx context.Context, docs []DocInput) error {
 			if batchMutated {
 				mutated = true
 			}
+			processed += end - i
+			x.reportProgress(indexer.Progress{
+				Phase:     indexer.PhaseIndexingGraph,
+				Processed: processed,
+				Total:     totalWork,
+			})
 		}
 	}
 
-	if mutated {
-		if err := x.rebuildSnapshot(true, wasLoaded); err != nil && syncErr == nil {
+	// Hoisted orphan file-stub cleanup runs once at the end of Sync (Implements: PIDX-05).
+	if mutated && ctx.Err() == nil {
+		if err := x.cleanupOrphanFileStubs(ctx); err != nil && syncErr == nil {
+			syncErr = err
+		}
+	}
+
+	// Defer Louvain clustering when Sync paused or failed mid-way (Implements: PIDX-06).
+	if pausedOut || syncErr != nil {
+		if mutated {
+			x.invalidateSnap()
+		}
+		x.reportProgress(indexer.Progress{
+			Phase:     indexer.PhaseIndexingGraph,
+			Processed: processed,
+			Total:     totalWork,
+			Paused:    pausedOut,
+		})
+		return syncErr
+	}
+
+	if mutated || x.isClustersDirty() {
+		if err := x.reclusterLocked(ctx, wasLoaded); err != nil && !errors.Is(err, errPaused) {
 			return err
 		}
 	}
-	return syncErr
+	return nil
+}
+
+func (x *Index) cleanupOrphanFileStubs(ctx context.Context) error {
+	tx, err := x.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := deleteOrphanFileStubsTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // PutDoc inserts or updates a single document in the graph.
@@ -501,10 +675,19 @@ func (x *Index) PutDoc(ctx context.Context, d DocInput) error {
 			return err
 		}
 	}
+	if err := deleteOrphanFileStubsTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := setClustersDirtyTx(ctx, tx, true); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	return x.rebuildSnapshot(true, x.isSnapLoaded())
+	if err := x.reclusterLocked(ctx, x.isSnapLoaded()); err != nil && !errors.Is(err, errPaused) {
+		return err
+	}
+	return nil
 }
 
 // DropDoc removes a document and its nodes/edges from the graph.
@@ -523,10 +706,19 @@ func (x *Index) dropDocLocked(ctx context.Context, source, ref string) error {
 	if err := deleteDocTx(ctx, tx, source, ref); err != nil {
 		return err
 	}
+	if err := deleteOrphanFileStubsTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := setClustersDirtyTx(ctx, tx, true); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	return x.rebuildSnapshot(true, x.isSnapLoaded())
+	if err := x.reclusterLocked(ctx, x.isSnapLoaded()); err != nil && !errors.Is(err, errPaused) {
+		return err
+	}
+	return nil
 }
 
 type docKey struct {
@@ -534,38 +726,82 @@ type docKey struct {
 	ref    string
 }
 
+// deleteNodesByRowIDsTx deletes nodes and their rowid-keyed FTS5 entries
+// without scanning nodes_fts (Implements: PIDX-05).
+func deleteNodesByRowIDsTx(ctx context.Context, tx *sql.Tx, rowIDs []int64) error {
+	if len(rowIDs) == 0 {
+		return nil
+	}
+	delFTS, err := tx.PrepareContext(ctx, `DELETE FROM nodes_fts WHERE rowid = ?`)
+	if err != nil {
+		return err
+	}
+	defer delFTS.Close()
+	delNode, err := tx.PrepareContext(ctx, `DELETE FROM nodes WHERE rowid = ?`)
+	if err != nil {
+		return err
+	}
+	defer delNode.Close()
+	for _, rid := range rowIDs {
+		if _, err := delFTS.ExecContext(ctx, rid); err != nil {
+			return err
+		}
+		if _, err := delNode.ExecContext(ctx, rid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func collectRowIDsTx(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var rid int64
+		if err := rows.Scan(&rid); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, rid)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	return ids, nil
+}
+
 func deleteDocTx(ctx context.Context, tx *sql.Tx, source, ref string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE doc_source = ? AND doc_ref = ?`, source, ref); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes_fts WHERE id IN (SELECT id FROM nodes WHERE source = ? AND ref = ? AND NOT (kind = 'file' AND id IN (SELECT tgt_id FROM edges)))`, source, ref); err != nil {
+	rowIDs, err := collectRowIDsTx(ctx, tx, `SELECT rowid FROM nodes
+		WHERE source = ? AND ref = ?
+		  AND NOT (kind = 'file' AND EXISTS (SELECT 1 FROM edges WHERE tgt_id = nodes.id))`, source, ref)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE source = ? AND ref = ? AND NOT (kind = 'file' AND id IN (SELECT tgt_id FROM edges))`, source, ref); err != nil {
+	if err := deleteNodesByRowIDsTx(ctx, tx, rowIDs); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM graph_docs WHERE source = ? AND ref = ?`, source, ref); err != nil {
-		return err
-	}
-	return deleteOrphanFileStubsTx(ctx, tx)
+	_, err = tx.ExecContext(ctx, `DELETE FROM graph_docs WHERE source = ? AND ref = ?`, source, ref)
+	return err
 }
 
 func deleteOrphanFileStubsTx(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes_fts WHERE id IN (
-		SELECT id FROM nodes
+	rowIDs, err := collectRowIDsTx(ctx, tx, `SELECT rowid FROM nodes
 		WHERE kind = 'file'
 		  AND NOT EXISTS (SELECT 1 FROM graph_docs gd WHERE gd.source = nodes.source AND gd.ref = nodes.ref)
-		  AND id NOT IN (SELECT src_id FROM edges)
-		  AND id NOT IN (SELECT tgt_id FROM edges)
-	)`); err != nil {
+		  AND NOT EXISTS (SELECT 1 FROM edges WHERE src_id = nodes.id)
+		  AND NOT EXISTS (SELECT 1 FROM edges WHERE tgt_id = nodes.id)`)
+	if err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM nodes
-		WHERE kind = 'file'
-		  AND NOT EXISTS (SELECT 1 FROM graph_docs gd WHERE gd.source = nodes.source AND gd.ref = nodes.ref)
-		  AND id NOT IN (SELECT src_id FROM edges)
-		  AND id NOT IN (SELECT tgt_id FROM edges)`)
-	return err
+	return deleteNodesByRowIDsTx(ctx, tx, rowIDs)
 }
 
 func (x *Index) purgeRemovedExternalRoots() error {
@@ -626,10 +862,11 @@ func (x *Index) purgeRemovedExternalRoots() error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE doc_ref = ?`, ref); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM nodes_fts WHERE id IN (SELECT id FROM nodes WHERE ref = ?)`, ref); err != nil {
+		rowIDs, err := collectRowIDsTx(ctx, tx, `SELECT rowid FROM nodes WHERE ref = ?`, ref)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE ref = ?`, ref); err != nil {
+		if err := deleteNodesByRowIDsTx(ctx, tx, rowIDs); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM graph_docs WHERE ref = ?`, ref); err != nil {
@@ -640,51 +877,120 @@ func (x *Index) purgeRemovedExternalRoots() error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE src_id = ? OR tgt_id = ?`, id, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM nodes_fts WHERE id = ?`, id); err != nil {
+		rowIDs, err := collectRowIDsTx(ctx, tx, `SELECT rowid FROM nodes WHERE id = ?`, id)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ?`, id); err != nil {
+		if err := deleteNodesByRowIDsTx(ctx, tx, rowIDs); err != nil {
 			return err
 		}
 	}
 	if err := deleteOrphanFileStubsTx(ctx, tx); err != nil {
 		return err
 	}
+	if err := setClustersDirtyTx(ctx, tx, true); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	return x.rebuildSnapshot(true, false)
+	return x.reclusterWithPauseLocked(ctx, false, nil)
+}
+
+type docTxStmts struct {
+	putDoc       *sql.Stmt
+	selNodeRowID *sql.Stmt
+	insNode      *sql.Stmt
+	updNode      *sql.Stmt
+	delFTSRowID  *sql.Stmt
+	insFTSRowID  *sql.Stmt
+	insEdge      *sql.Stmt
+}
+
+func prepareDocTxStmts(ctx context.Context, tx *sql.Tx) (*docTxStmts, error) {
+	s := &docTxStmts{}
+	var err error
+	if s.putDoc, err = tx.PrepareContext(ctx, `INSERT OR REPLACE INTO graph_docs(source, ref, hash, updated) VALUES(?, ?, ?, ?)`); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if s.selNodeRowID, err = tx.PrepareContext(ctx, `SELECT rowid FROM nodes WHERE id = ?`); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if s.insNode, err = tx.PrepareContext(ctx, `INSERT INTO nodes(id, label, kind, source, ref, line, end_line, community, degree) VALUES(?, ?, ?, ?, ?, ?, ?, -1, 0)`); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if s.updNode, err = tx.PrepareContext(ctx, `UPDATE nodes SET label = ?, kind = ?, source = ?, ref = ?, line = ?, end_line = ?, community = -1, degree = 0 WHERE rowid = ?`); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if s.delFTSRowID, err = tx.PrepareContext(ctx, `DELETE FROM nodes_fts WHERE rowid = ?`); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if s.insFTSRowID, err = tx.PrepareContext(ctx, `INSERT INTO nodes_fts(rowid, id, label, ref, kind) VALUES(?, ?, ?, ?, ?)`); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if s.insEdge, err = tx.PrepareContext(ctx, `INSERT INTO edges(doc_source, doc_ref, src_id, tgt_id, relation, confidence, weight) VALUES(?, ?, ?, ?, ?, ?, ?)`); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *docTxStmts) Close() {
+	for _, st := range []*sql.Stmt{s.putDoc, s.selNodeRowID, s.insNode, s.updNode, s.delFTSRowID, s.insFTSRowID, s.insEdge} {
+		if st != nil {
+			_ = st.Close()
+		}
+	}
 }
 
 func insertDocTx(ctx context.Context, tx *sql.Tx, d DocInput, nodes []Node, edges []Edge, now int64) error {
-	if _, err := tx.ExecContext(ctx,
-		`INSERT OR REPLACE INTO graph_docs(source, ref, hash, updated) VALUES(?, ?, ?, ?)`,
-		d.Source, d.Ref, docStoredHash(d), now,
-	); err != nil {
+	stmts, err := prepareDocTxStmts(ctx, tx)
+	if err != nil {
+		return err
+	}
+	defer stmts.Close()
+	return insertDocTxWithStmts(ctx, stmts, d, nodes, edges, now)
+}
+
+func insertDocTxWithStmts(ctx context.Context, stmts *docTxStmts, d DocInput, nodes []Node, edges []Edge, now int64) error {
+	if _, err := stmts.putDoc.ExecContext(ctx, d.Source, d.Ref, docStoredHash(d), now); err != nil {
 		return err
 	}
 	for _, n := range nodes {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT OR REPLACE INTO nodes(id, label, kind, source, ref, line, end_line, community, degree) VALUES(?, ?, ?, ?, ?, ?, ?, -1, 0)`,
-			n.ID, n.Label, string(n.Kind), n.Source, n.Ref, n.Line, n.EndLine,
-		); err != nil {
+		var rowID int64
+		err := stmts.selNodeRowID.QueryRowContext(ctx, n.ID).Scan(&rowID)
+		switch {
+		case err == nil:
+			if _, err := stmts.delFTSRowID.ExecContext(ctx, rowID); err != nil {
+				return err
+			}
+			if _, err := stmts.updNode.ExecContext(ctx, n.Label, string(n.Kind), n.Source, n.Ref, n.Line, n.EndLine, rowID); err != nil {
+				return err
+			}
+		case errors.Is(err, sql.ErrNoRows):
+			res, err := stmts.insNode.ExecContext(ctx, n.ID, n.Label, string(n.Kind), n.Source, n.Ref, n.Line, n.EndLine)
+			if err != nil {
+				return err
+			}
+			rowID, err = res.LastInsertId()
+			if err != nil {
+				return err
+			}
+		default:
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM nodes_fts WHERE id = ?`, n.ID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO nodes_fts(id, label, ref, kind) VALUES(?, ?, ?, ?)`,
-			n.ID, n.Label, n.Ref, string(n.Kind),
-		); err != nil {
+		if _, err := stmts.insFTSRowID.ExecContext(ctx, rowID, n.ID, n.Label, n.Ref, string(n.Kind)); err != nil {
 			return err
 		}
 	}
 	for _, e := range edges {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO edges(doc_source, doc_ref, src_id, tgt_id, relation, confidence, weight) VALUES(?, ?, ?, ?, ?, ?, ?)`,
-			d.Source, d.Ref, e.SourceID, e.TargetID, string(e.Relation), string(e.Confidence), e.Weight,
-		); err != nil {
+		if _, err := stmts.insEdge.ExecContext(ctx, d.Source, d.Ref, e.SourceID, e.TargetID, string(e.Relation), string(e.Confidence), e.Weight); err != nil {
 			return err
 		}
 	}
@@ -705,13 +1011,13 @@ func (x *Index) SearchNodes(ctx context.Context, query string, limit int) ([]Nod
 	seen := make(map[string]bool)
 	var out []Node
 
-	// 1. FTS5 search.
+	// 1. FTS5 search joined by integer rowid (Implements: PIDX-05).
 	ftsQuery := buildFTSQuery(q)
 	if ftsQuery != "" {
 		rows, err := x.db.QueryContext(ctx,
 			`SELECT n.id, n.label, n.kind, n.source, n.ref, n.line, n.end_line, n.community, n.degree
 			 FROM nodes_fts f
-			 JOIN nodes n ON n.id = f.id
+			 JOIN nodes n ON n.rowid = f.rowid
 			 WHERE nodes_fts MATCH ?
 			 ORDER BY bm25(nodes_fts)
 			 LIMIT ?`, ftsQuery, limit*2)
@@ -721,6 +1027,7 @@ func (x *Index) SearchNodes(ctx context.Context, query string, limit int) ([]Nod
 				var kind string
 				if err := rows.Scan(&n.ID, &n.Label, &kind, &n.Source, &n.Ref, &n.Line, &n.EndLine, &n.Community, &n.Degree); err == nil {
 					n.Kind = Kind(kind)
+					x.tagNode(&n)
 					if x.isAllowed(n.Source, n.Ref) && !seen[n.ID] {
 						seen[n.ID] = true
 						out = append(out, n)
@@ -752,6 +1059,7 @@ func (x *Index) SearchNodes(ctx context.Context, query string, limit int) ([]Nod
 			var kind string
 			if err := rows.Scan(&n.ID, &n.Label, &kind, &n.Source, &n.Ref, &n.Line, &n.EndLine, &n.Community, &n.Degree); err == nil {
 				n.Kind = Kind(kind)
+				x.tagNode(&n)
 				if x.isAllowed(n.Source, n.Ref) && !seen[n.ID] {
 					seen[n.ID] = true
 					out = append(out, n)

@@ -10,7 +10,7 @@ import { message } from "./errors";
 import { configChanged } from "./events";
 import type { SearchStatus } from "./gen/blitz/v1/workspace_pb";
 import { t } from "./i18n";
-import { indexCounts, searchSources, startSources, toggleSource } from "./search";
+import { indexCounts, indexingProgressLabel, searchSources, startSources, toggleSource } from "./search";
 import { Button, Chip, Field, Icon, Switch, useSnackbar } from "@blitz/webui";
 
 /** Embedding models to suggest: Gemini's, OpenAI's, and a local one. */
@@ -144,11 +144,20 @@ export function SearchSettings({ workspace, status, onChanged }: { workspace: st
             </p>
           )}
           <div className="row" style={{ gap: 12, alignItems: "center" }}>
-            <span className="t-body-sm muted" style={{ flex: 1 }}>
+            <span className="t-body-sm muted" role={status?.scanning ? "status" : undefined} aria-live={status?.scanning ? "polite" : undefined} style={{ flex: 1 }}>
               {!status?.enabled || status.scanning || !status.lastScan
-                ? t("desktop.search.scanning")
+                ? indexingProgressLabel(status)
                 : indexCounts(status)}
             </span>
+            {status?.scanning && status.progressTotal > 0 && (
+              <progress
+                className="search-progress"
+                max={status.progressTotal}
+                value={status.progressDone}
+                aria-label={indexingProgressLabel(status)}
+                style={{ width: 110, flexShrink: 0 }}
+              />
+            )}
             <Button small icon={mdiRefresh} disabled={!status?.enabled || status.scanning} onClick={() => workspaces.reindex({ workspace }).then(onChanged, (e) => snack(message(e), { error: true }))}>
               {t("desktop.search.reindex")}
             </Button>

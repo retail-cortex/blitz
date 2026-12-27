@@ -73,11 +73,13 @@ func TestPrintSearch(t *testing.T) {
 		status api.SearchStatus
 		want   []string
 	}{
-		"off":       {api.SearchStatus{}, []string{"workspace search is off"}},
-		"scanning":  {api.SearchStatus{Enabled: true, Scanning: true}, []string{"Last scan: not yet", "still being indexed"}},
-		"problems":  {api.SearchStatus{Enabled: true, Unreadable: 2, Error: "disk full", LastScan: time.Now()}, []string{"2 items couldn't be read.", "disk full"}},
-		"semantic":  {api.SearchStatus{Enabled: true, LastScan: time.Now(), EmbeddingModel: "gemini/text-embedding-004", Embedded: 40, EmbedError: "quota"}, []string{"Semantic search: gemini/text-embedding-004, 40 chunks embedded.", "Embedding stopped: quota"}},
-		"described": {api.SearchStatus{Enabled: true, LastScan: time.Now(), Enriched: 3, EnrichError: "rate limited"}, []string{"3 items have a summary.", "Describing files stopped: rate limited"}},
+		"off":            {api.SearchStatus{}, []string{"workspace search is off"}},
+		"scanning":       {api.SearchStatus{Enabled: true, Scanning: true}, []string{"Last scan: not yet", "still being indexed"}},
+		"scanning_phase": {api.SearchStatus{Enabled: true, Scanning: true, Phase: "embedding", ProgressDone: 12, ProgressTotal: 40}, []string{"Indexing (embedding: 12/40)..."}},
+		"phase_no_total": {api.SearchStatus{Enabled: true, Scanning: true, Phase: "clustering"}, []string{"Indexing (clustering)..."}},
+		"problems":       {api.SearchStatus{Enabled: true, Unreadable: 2, Error: "disk full", LastScan: time.Now()}, []string{"2 items couldn't be read.", "disk full"}},
+		"semantic":       {api.SearchStatus{Enabled: true, LastScan: time.Now(), EmbeddingModel: "gemini/text-embedding-004", Embedded: 40, EmbedError: "quota"}, []string{"Semantic search: gemini/text-embedding-004, 40 chunks embedded.", "Embedding stopped: quota"}},
+		"described":      {api.SearchStatus{Enabled: true, LastScan: time.Now(), Enriched: 3, EnrichError: "rate limited"}, []string{"3 items have a summary.", "Describing files stopped: rate limited"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := captureStdout(t, func() { PrintSearchStatus(os.Stdout, tc.status) })
@@ -183,4 +185,24 @@ func (scanningBackend) Search(context.Context, api.SearchQuery) (api.SearchResul
 
 func (scanningBackend) SearchStatus() api.SearchStatus {
 	return api.SearchStatus{Enabled: true, Scanning: true}
+}
+
+// TestSearchNamespaceParsingAndPluginHitProvenance verifies --namespace / --urn
+// handling in /search and URN provenance output in PrintSearchHits (Implements: PIDX-14).
+func TestSearchNamespaceParsingAndPluginHitProvenance(t *testing.T) {
+	ns, rest := extractLeadingNamespaces("--namespace urn:blitz:plugins:gmail --urn=workspace budget review")
+	assert.Equal(t, []string{"urn:blitz:plugins:gmail", "workspace"}, ns)
+	assert.Equal(t, "budget review", rest)
+
+	out := stripANSI(captureStdout(t, func() {
+		PrintSearchHits(os.Stdout, []api.SearchHit{{
+			Namespace: "urn:blitz:plugins:gmail",
+			URN:       "urn:blitz:plugins:gmail/messages/msg-1",
+			Source:    "messages",
+			Ref:       "msg-1",
+			Snippet:   "budget approved",
+		}})
+	}))
+	assert.Contains(t, out, "1. msg-1")
+	assert.Contains(t, out, "urn:blitz:plugins:gmail")
 }

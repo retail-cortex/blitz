@@ -31,6 +31,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/netutil"
 	"github.com/retail-cortex/blitz/pkg/observability"
 	"github.com/retail-cortex/blitz/pkg/plugins"
+	"github.com/retail-cortex/blitz/pkg/redact"
 	"github.com/retail-cortex/blitz/pkg/textutil"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -166,6 +167,9 @@ type ScriptHooks struct {
 	// oauth resolves fresh short-lived OAuth access tokens for plugin hooks
 	// declaring oauth providers (guarded by mu; Implements: OAUTH-11, OAUTH-12).
 	oauth OAuthTokenResolver
+	// indexBroker issues scoped PluginIndexBroker leases for plugin command
+	// hooks declaring index permissions (guarded by mu; Implements: PIDX-12, PIDX-13).
+	indexBroker PluginIndexBroker
 
 	// ifs are the hooks' if rules, parsed, by their text.
 	ifs map[string]PermissionRule
@@ -245,6 +249,27 @@ func (s *ScriptHooks) oauthResolver() OAuthTokenResolver {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.oauth
+}
+
+// SetPluginIndexBroker attaches the PluginIndexBroker used to inject scoped
+// index leases into plugin command hooks declaring index permissions
+// (Implements: PIDX-12, PIDX-13).
+func (s *ScriptHooks) SetPluginIndexBroker(broker PluginIndexBroker) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.indexBroker = broker
+	s.mu.Unlock()
+}
+
+func (s *ScriptHooks) pluginIndexBroker() PluginIndexBroker {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.indexBroker
 }
 
 // MatchesTool reports whether any configured hook for event matches one of tools.
@@ -751,7 +776,20 @@ func (s *ScriptHooks) command(ctx context.Context, h config.HookConfig, payload 
 			return "", nil, err
 		}
 	}
-	if len(h.Env) > 0 || oauthTokensJSON != "" {
+	var indexEnv []string
+	if broker := s.pluginIndexBroker(); broker != nil {
+		if leaseReq, ok := hookIndexLeaseRequest(h); ok {
+			lease, lerr := broker.IssueLease(leaseReq)
+			if lerr != nil {
+				cmd.abandon()
+				return "", nil, fmt.Errorf("hook %s: issuing plugin index lease: %w", h.Describe(), lerr)
+			}
+			defer broker.Revoke(lease.ID)
+			redact.Remember(lease.Token)
+			indexEnv = lease.Env()
+		}
+	}
+	if len(h.Env) > 0 || oauthTokensJSON != "" || len(indexEnv) > 0 {
 		env := cmd.Env
 		if env == nil {
 			env = os.Environ()
@@ -762,6 +800,7 @@ func (s *ScriptHooks) command(ctx context.Context, h config.HookConfig, payload 
 		if oauthTokensJSON != "" {
 			env = append(env, plugins.OAuthTokensEnvVar+"="+oauthTokensJSON)
 		}
+		env = append(env, indexEnv...)
 		cmd.Env = env
 	}
 	cmd.Stdin = bytes.NewReader(payload)

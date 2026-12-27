@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "indexer",
+    srcs = [
+        "governor.go",
+        "pacer.go",
+        "phase.go",
+    ],
+    importpath = "github.com/retail-cortex/blitz/pkg/engine/indexer",
+    visibility = ["//pkg/engine:__subpackages__"],
+)
+
+go_test(
+    name = "indexer_test",
+    srcs = ["governor_test.go"],
+    embed = [":indexer"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

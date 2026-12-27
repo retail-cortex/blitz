@@ -6,6 +6,7 @@ package search
 import (
 	"context"
 	"errors"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -91,19 +92,52 @@ var ErrUnknownMode = errors.New("unknown search mode (keyword, semantic or hybri
 
 // Hit is one item found: where, its best passage and how well it matched.
 // Line is the passage's line in the item's text (1-based); Section labels
-// it (a PDF's page).
+// it (a PDF's page). Namespace and URN identify the canonical provenance
+// namespace and item URN when WithNamespace is configured (Implements: PIDX-08).
 type Hit struct {
-	Source  string
-	Ref     string
-	Title   string
-	Line    int
-	Section string
-	Snippet string
-	Score   float64
+	Namespace string
+	URN       string
+	Source    string
+	Ref       string
+	Title     string
+	Line      int
+	Section   string
+	Snippet   string
+	Score     float64
 	// Summary and Tags are what a model wrote of the item (SRCH-51), if
 	// it has.
 	Summary string
 	Tags    []string
+}
+
+// composeHitURN builds a deterministic URN from an index namespace, source,
+// and ref (Implements: PIDX-08).
+func composeHitURN(ns, source, ref string) string {
+	if ns == "" {
+		return ""
+	}
+	cleanRef := strings.TrimLeft(strings.ReplaceAll(ref, `\`, "/"), "/")
+	if strings.HasPrefix(cleanRef, ns+"/") || strings.HasPrefix(cleanRef, ns+":") {
+		return cleanRef
+	}
+	var b strings.Builder
+	b.WriteString(ns)
+	writeEscaped := func(p string) {
+		for _, seg := range strings.Split(p, "/") {
+			if seg == "" {
+				continue
+			}
+			b.WriteByte('/')
+			b.WriteString(url.PathEscape(seg))
+		}
+	}
+	if source != "" {
+		writeEscaped(source)
+	}
+	if cleanRef != "" {
+		writeEscaped(cleanRef)
+	}
+	return b.String()
 }
 
 // DefaultLimit is how many hits a query without a limit returns.
@@ -189,6 +223,13 @@ func (x *Index) Search(ctx context.Context, q Query) ([]Hit, error) {
 	sources := q.Sources
 	if len(sources) == 0 {
 		sources = x.Sources()
+	}
+	if len(sources) == 0 {
+		var err error
+		sources, err = x.storedSources(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	mode := q.Mode
 	switch mode {
@@ -310,7 +351,17 @@ func (x *Index) fuse(lists [][]candidate, ts []string, limit int, hidden bool, f
 		}
 		seen[key] = true
 		line, snippet := passage(c.body, ts)
-		hits = append(hits, Hit{Source: c.source, Ref: c.ref, Title: c.title, Line: c.line + line, Section: c.section, Snippet: snippet, Score: score[id]})
+		hits = append(hits, Hit{
+			Namespace: x.namespace,
+			URN:       composeHitURN(x.namespace, c.source, c.ref),
+			Source:    c.source,
+			Ref:       c.ref,
+			Title:     c.title,
+			Line:      c.line + line,
+			Section:   c.section,
+			Snippet:   snippet,
+			Score:     score[id],
+		})
 		if len(hits) == limit {
 			break
 		}

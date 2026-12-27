@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-// Implements: DESK-12, DSK-126, PLG-55, OAUTH-10
+// Implements: DESK-12, DSK-126, PLG-55, OAUTH-10, PIDX-14
 
 import {
   mdiAccountKeyOutline,
   mdiAlertCircleOutline,
   mdiChevronDown,
   mdiChevronRight,
+  mdiDatabaseSearchOutline,
   mdiDeleteOutline,
   mdiRefresh,
   mdiShieldAlertOutline,
@@ -20,7 +21,7 @@ import {
 import { Button, Chip, Icon, IconButton, Switch } from "@blitz/webui";
 import type { InstalledPlugin } from "./gen/blitz/v1/config_pb";
 import { t } from "./i18n";
-import { PluginOAuthRequirements } from "./PluginDialog";
+import { collectPluginIndexScopes, PluginIndexCapabilities, PluginOAuthRequirements } from "./PluginDialog";
 
 /** Props for an installed plugin card in Settings › Resources › Plugins. */
 export interface InstalledPluginCardProps {
@@ -69,6 +70,9 @@ function TrustChip({ plugin }: { plugin: InstalledPlugin }) {
 }
 
 function PluginComponentChips({ plugin: p }: { plugin: InstalledPlugin }) {
+  const indexCaps: string[] = [];
+  if (p.index?.search) indexCaps.push(t("desktop.plugin.index_search"));
+  if (p.index?.graph) indexCaps.push(t("desktop.plugin.index_graph"));
   return (
     <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
       {p.cli && <Chip className="static">{t("desktop.settings.plugins.comp_cli")}</Chip>}
@@ -80,6 +84,11 @@ function PluginComponentChips({ plugin: p }: { plugin: InstalledPlugin }) {
       {p.oauth.length > 0 && (
         <Chip className="static" icon={mdiAccountKeyOutline} tone={p.oauth.some((o) => o.required) ? "warn" : undefined}>
           {t("desktop.settings.plugins.comp_oauth", { providers: p.oauth.map((o) => o.provider).join(", ") })}
+        </Chip>
+      )}
+      {indexCaps.length > 0 && (
+        <Chip className="static" icon={mdiDatabaseSearchOutline}>
+          {t("desktop.settings.plugins.comp_index", { capabilities: indexCaps.join(", ") })}
         </Chip>
       )}
     </div>
@@ -145,6 +154,7 @@ function PluginExpandedDetails({ plugin: p }: { plugin: InstalledPlugin }) {
         </div>
       )}
       <PluginOAuthRequirements requirements={p.oauth} />
+      <PluginIndexCapabilities capability={p.index} scopes={collectPluginIndexScopes(p.cli)} />
       {p.cli && p.cli.commands.length > 0 && (
         <div className="stack" style={{ gap: 4 }}>
           <span className="t-label muted">{t("desktop.plugin.audit_commands")}</span>
@@ -161,6 +171,11 @@ function PluginExpandedDetails({ plugin: p }: { plugin: InstalledPlugin }) {
                 {c.network && (
                   <Chip className="static" tone="warn">
                     {t("desktop.plugin.cap_network")}
+                  </Chip>
+                )}
+                {c.index.length > 0 && (
+                  <Chip className="static" icon={mdiDatabaseSearchOutline}>
+                    {t("desktop.plugin.cap_index", { scopes: c.index.join(", ") })}
                   </Chip>
                 )}
               </div>

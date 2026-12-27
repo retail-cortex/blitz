@@ -254,11 +254,12 @@ func (r *Registry) CheckpointsErr() error { return r.checkpointsErr }
 type RegistryOption func(*registryOptions)
 
 type registryOptions struct {
-	sharedProcesses *ProcessManager
-	pluginRunner    *PluginCLI
-	pluginProvider  PluginCommandProvider
-	oauthResolver   OAuthTokenResolver
-	oauthBroker     OAuthBroker
+	sharedProcesses   *ProcessManager
+	pluginRunner      *PluginCLI
+	pluginProvider    PluginCommandProvider
+	oauthResolver     OAuthTokenResolver
+	oauthBroker       OAuthBroker
+	pluginIndexBroker PluginIndexBroker
 }
 
 // WithOAuth attaches an OAuthTokenResolver and OAuthBroker to the registry's
@@ -268,6 +269,15 @@ func WithOAuth(resolver OAuthTokenResolver, broker OAuthBroker) RegistryOption {
 	return func(o *registryOptions) {
 		o.oauthResolver = resolver
 		o.oauthBroker = broker
+	}
+}
+
+// WithPluginIndexBroker attaches a PluginIndexBroker to the registry's MCP
+// manager and script hooks for scoped plugin index lease delivery
+// (Implements: PIDX-12, PIDX-13).
+func WithPluginIndexBroker(broker PluginIndexBroker) RegistryOption {
+	return func(o *registryOptions) {
+		o.pluginIndexBroker = broker
 	}
 }
 
@@ -826,6 +836,7 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 	}
 	r.mcp.Ask = r.hooks.askUser
 	r.mcp.SetOAuth(o.oauthResolver, o.oauthBroker)
+	r.mcp.SetPluginIndexBroker(o.pluginIndexBroker)
 	// Hooks are the user's own trusted scripts from config: they keep the
 	// process guard but run outside the OS sandbox with the full environment.
 	if r.scripts, err = NewScriptHooks(cfg.Hooks, &ExecEnv{Shell: shell}, ws.Dir(), nil); err != nil {
@@ -833,6 +844,7 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		return nil, err
 	}
 	r.scripts.SetOAuth(o.oauthResolver)
+	r.scripts.SetPluginIndexBroker(o.pluginIndexBroker)
 	// What commands aren't given, an HTTP hook's headers don't carry
 	// either (N26 api-client-config#2).
 	r.scripts.HeaderScrub = sb.ScrubEnv

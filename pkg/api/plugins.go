@@ -35,7 +35,20 @@ var (
 	// ErrPluginApplyExpired means a staged plugin write token is unknown,
 	// expired, or already applied/discarded (PLG-53).
 	ErrPluginApplyExpired = errors.New("staged plugin changes not found or expired")
+	// ErrPluginIndexNotDeclared means the plugin does not declare [index]
+	// search or graph capability in plugin.toml (Implements: PIDX-10, PIDX-11).
+	ErrPluginIndexNotDeclared = errors.New("plugin does not declare [index] capability")
 )
+
+// PluginIndexCapability describes indexing capabilities declared in a plugin's
+// plugin.toml [index] table (Implements: PIDX-11).
+type PluginIndexCapability struct {
+	Search     bool
+	Graph      bool
+	Embeddings bool
+	MaxDocs    int
+	Reason     string
+}
 
 // PluginOAuthRequirement describes an OAuth 2.0 provider credential declared in
 // a plugin's plugin.toml [[oauth]] table (Implements: OAUTH-09, OAUTH-10).
@@ -48,7 +61,7 @@ type PluginOAuthRequirement struct {
 
 // PluginCLICommand describes one subcommand declared in a plugin's cli.toml
 // (spec_033_plugins PLG-50).
-// Implements: SRV-09, PLG-50, OAUTH-09
+// Implements: SRV-09, PLG-50, OAUTH-09, PIDX-11
 type PluginCLICommand struct {
 	Name            string
 	Summary         string
@@ -58,6 +71,7 @@ type PluginCLICommand struct {
 	Network         bool
 	ReloadWorkspace bool
 	OAuth           []string
+	Index           []string
 }
 
 // PluginCLI describes the micro-CLI manifest declared in a plugin's cli.toml
@@ -101,11 +115,12 @@ type PluginStatus struct {
 	Summary         []string
 	CLI             *PluginCLI
 	OAuth           []PluginOAuthRequirement
+	Index           *PluginIndexCapability
 }
 
 // PluginReview is the full trust audit card shown to the user before installing
 // or manually trusting a plugin (spec_033_plugins PLG-52, PLG-55).
-// Implements: SRV-09, PLG-52, PLG-55, OAUTH-10
+// Implements: SRV-09, PLG-52, PLG-55, OAUTH-10, PIDX-11
 type PluginReview struct {
 	Name            string
 	Version         string
@@ -124,6 +139,7 @@ type PluginReview struct {
 	Summary         []string
 	CLI             *PluginCLI
 	OAuth           []PluginOAuthRequirement
+	Index           *PluginIndexCapability
 	Skills          []string
 	Commands        []string
 	Agents          []string

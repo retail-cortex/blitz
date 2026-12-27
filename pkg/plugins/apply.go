@@ -117,9 +117,10 @@ func add(cfg *config.Config, p *Plugin) []string {
 		cfg.PluginCommandDirs = append(cfg.PluginCommandDirs, config.PluginDir{Dir: filepath.Join(p.Dir, CommandsDir), Plugin: p.Name})
 	}
 	oauthDeclared := p.OAuthByProvider()
-	cfg.Hooks = config.AppendHooks(cfg.Hooks, config.WithSource(attachHooksOAuth(rooted(p.Hooks, p.Dir, configJSON), oauthDeclared), source))
+	hooks := attachHooksIndex(attachHooksOAuth(rooted(p.Hooks, p.Dir, configJSON), oauthDeclared), p.Name, p.Index)
+	cfg.Hooks = config.AppendHooks(cfg.Hooks, config.WithSource(hooks, source))
 	for _, s := range p.MCP {
-		s = attachServerOAuth(rootedServer(s, p.Dir, configJSON), p.Name, oauthDeclared)
+		s = attachServerIndex(attachServerOAuth(rootedServer(s, p.Dir, configJSON), p.Name, oauthDeclared), p.Name, p.Index)
 		switch err := cfg.AddMCPServer(s); {
 		case errors.Is(err, config.ErrOrgMCP):
 			problems = append(problems, fmt.Sprintf("plugin %s: MCP server %s isn't used: %v", p.Name, s.Name, err))
@@ -203,6 +204,35 @@ func attachServerOAuth(s config.MCPServerConfig, pluginName string, oauthDeclare
 	s.OAuth = slices.Clone(s.OAuth)
 	s.OAuthScopes, s.OAuthRequired = filterOAuthMetadata(oauthDeclared, s.OAuth)
 	s.OAuthPlugin = pluginName
+	return s
+}
+
+func attachHooksIndex(h config.HooksConfig, pluginName string, cap *IndexCapability) config.HooksConfig {
+	if !cap.Enabled() {
+		return h
+	}
+	return h.Map(func(list []config.HookConfig) []config.HookConfig {
+		out := slices.Clone(list)
+		for i := range out {
+			if len(out[i].Index) > 0 {
+				out[i].Index = slices.Clone(out[i].Index)
+				out[i].IndexPlugin = pluginName
+				out[i].IndexSearch = cap.Search
+				out[i].IndexGraph = cap.Graph
+			}
+		}
+		return out
+	})
+}
+
+func attachServerIndex(s config.MCPServerConfig, pluginName string, cap *IndexCapability) config.MCPServerConfig {
+	if len(s.Index) == 0 || !cap.Enabled() {
+		return s
+	}
+	s.Index = slices.Clone(s.Index)
+	s.IndexPlugin = pluginName
+	s.IndexSearch = cap.Search
+	s.IndexGraph = cap.Graph
 	return s
 }
 

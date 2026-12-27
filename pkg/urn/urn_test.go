@@ -104,3 +104,86 @@ func TestText(t *testing.T) {
 	assert.Equal(t, n, back.URN)
 	assert.Error(t, json.Unmarshal([]byte(`{"URN": "urn:blitz:moons"}`), &back))
 }
+
+func TestPluginsAndHelpers(t *testing.T) {
+	// PIDX-01: valid plugin URNs
+	for _, tc := range []struct {
+		name, in, out, ns string
+		want              Name
+	}{
+		{name: "collection", in: "urn:blitz:plugins", ns: "urn:blitz:plugins", want: Name{Kind: Plugins}},
+		{name: "plugin only", in: "urn:blitz:plugins:gmail", ns: "urn:blitz:plugins:gmail", want: Name{Kind: Plugins, IDs: []string{"gmail"}}},
+		{name: "upper case normalized", in: "URN:BLITZ:plugins:GMAIL:Primary", out: "urn:blitz:plugins:gmail:primary", ns: "urn:blitz:plugins:gmail:primary", want: Name{Kind: Plugins, IDs: []string{"gmail", "primary"}}},
+		{name: "plugin with path", in: "urn:blitz:plugins:gmail/threads/123", ns: "urn:blitz:plugins:gmail", want: Name{Kind: Plugins, IDs: []string{"gmail"}, Path: "threads/123"}},
+		{name: "plugin partition and path", in: "urn:blitz:plugins:gmail:work/msg%201", ns: "urn:blitz:plugins:gmail:work", want: Name{Kind: Plugins, IDs: []string{"gmail", "work"}, Path: "msg 1"}},
+		{name: "punctuation allowed", in: "urn:blitz:plugins:my_plugin-v1.2", ns: "urn:blitz:plugins:my_plugin-v1.2", want: Name{Kind: Plugins, IDs: []string{"my_plugin-v1.2"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, err := Parse(tc.in)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, n)
+			out := tc.out
+			if out == "" {
+				out = tc.in
+			}
+			assert.Equal(t, out, n.String())
+			assert.Equal(t, tc.ns, n.Namespace())
+		})
+	}
+
+	// PIDX-01: invalid plugin URNs
+	for _, in := range []string{
+		"urn:blitz:plugins:",
+		"urn:blitz:plugins:-bad",
+		"urn:blitz:plugins:bad$name",
+		"urn:blitz:plugins:a:b:c",
+		"urn:blitz:plugins/orphan",
+		"urn:blitz:plugins:gmail/../escape",
+		"urn:blitz:plugins:gmail/a//b",
+	} {
+		t.Run("reject_"+in, func(t *testing.T) {
+			_, err := Parse(in)
+			assert.ErrorIs(t, err, ErrName)
+		})
+	}
+
+	p, err := ForPlugin("Gmail", "Work", "msg/42")
+	require.NoError(t, err)
+	assert.Equal(t, "urn:blitz:plugins:gmail:work/msg/42", p.String())
+	assert.Equal(t, "urn:blitz:plugins:gmail:work", p.Namespace())
+
+	_, err = ForPlugin("", "", "msg/42")
+	assert.ErrorIs(t, err, ErrName)
+
+	// PIDX-02: deterministic local workspace UUIDv5
+	w1 := ForWorkspace("/tmp/repo-a")
+	w2 := ForWorkspace("/tmp/repo-a")
+	w3 := ForWorkspace("/tmp/repo-b")
+	assert.Equal(t, w1, w2)
+	assert.NotEqual(t, w1, w3)
+	parsed, err := Parse(w1.String())
+	require.NoError(t, err)
+	assert.Equal(t, w1, parsed)
+	assert.Equal(t, w1.String(), w1.Namespace())
+	assert.Equal(t, LocalWorkspaceID("/tmp/repo-a"), w1.IDs[0])
+
+	// PIDX-03: HasPrefix
+	scopeAll, _ := Parse("urn:blitz:plugins")
+	scopeGmail, _ := Parse("urn:blitz:plugins:gmail")
+	scopeWork, _ := Parse("urn:blitz:plugins:gmail:work")
+	scopeMsg, _ := Parse("urn:blitz:plugins:gmail:work/msg")
+	scopeOther, _ := Parse("urn:blitz:plugins:slack")
+
+	assert.True(t, p.HasPrefix(scopeAll))
+	assert.True(t, p.HasPrefix(scopeGmail))
+	assert.True(t, p.HasPrefix(scopeWork))
+	assert.True(t, p.HasPrefix(scopeMsg))
+	assert.False(t, p.HasPrefix(scopeOther))
+	assert.False(t, scopeGmail.HasPrefix(scopeWork))
+	assert.False(t, p.HasPrefix(w1))
+
+	msgExact, _ := Parse("urn:blitz:plugins:gmail:work/msg")
+	msgSibling, _ := Parse("urn:blitz:plugins:gmail:work/msg2")
+	assert.True(t, msgExact.HasPrefix(scopeMsg))
+	assert.False(t, msgSibling.HasPrefix(scopeMsg))
+}

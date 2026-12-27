@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { blockAt, defaultSources, findTerms, hitTarget, indexCounts, markTerms, matchSpans, queryTerms, scanPending, startSources, toggleSource } from "./search";
+import { blockAt, defaultSources, findTerms, hitTarget, indexCounts, indexingProgressLabel, markTerms, matchSpans, queryTerms, scanPending, startSources, toggleSource } from "./search";
 
 describe("hitTarget", () => {
   it.each([
@@ -105,5 +105,14 @@ describe("the index's state", () => {
   it("says what it holds, unreadable items too", () => {
     expect(indexCounts(s)).toContain("3");
     expect(indexCounts(s).split(" · ")).toHaveLength(5);
+  });
+  // Implements: PIDX-14
+  it.each([
+    { name: "undefined status", status: undefined, want: "Indexing the workspace…" },
+    { name: "idle phase falls back", status: { phase: "idle", progressDone: 0, progressTotal: 0 }, want: "Indexing the workspace…" },
+    { name: "active phase with counts", status: { phase: "scanning", progressDone: 12, progressTotal: 40 }, want: "Indexing (scanning: 12/40)…" },
+    { name: "active phase without total", status: { phase: "clustering", progressDone: 0, progressTotal: 0 }, want: "Indexing (clustering)…" },
+  ])("formats indexing progress: $name", ({ status, want }) => {
+    expect(indexingProgressLabel(status)).toBe(want);
   });
 });

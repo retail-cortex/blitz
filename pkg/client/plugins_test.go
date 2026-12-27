@@ -305,6 +305,7 @@ func TestPluginErrorSentinelsRoundTrip(t *testing.T) {
 		{"PLUGIN_SANDBOX_UNAVAILABLE", api.ErrPluginSandboxUnavailable},
 		{"PLUGIN_GO_UNAVAILABLE", api.ErrPluginGoUnavailable},
 		{"PLUGIN_APPLY_EXPIRED", api.ErrPluginApplyExpired},
+		{"PLUGIN_INDEX_NOT_DECLARED", api.ErrPluginIndexNotDeclared},
 	}
 	for _, tc := range cases {
 		t.Run(tc.reason, func(t *testing.T) {
@@ -343,6 +344,8 @@ func TestPluginsSettingsErrors(t *testing.T) {
 		{"RemovePluginMarketplace", func() error { return settings.RemovePluginMarketplace(ctx, "x") }},
 		{"GetPluginConfig", func() error { _, err := settings.GetPluginConfig(ctx, "x", ""); return err }},
 		{"SetPluginConfig", func() error { _, err := settings.SetPluginConfig(ctx, "x", "", nil, nil, ""); return err }},
+		{"GetPluginIndexStatus", func() error { _, err := settings.GetPluginIndexStatus(ctx, "x"); return err }},
+		{"ClearPluginIndex", func() error { _, err := settings.ClearPluginIndex(ctx, "x"); return err }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -353,6 +356,8 @@ func TestPluginsSettingsErrors(t *testing.T) {
 	assert.Equal(t, InstalledPlugin{}, installedPluginFromProto(nil))
 	assert.Equal(t, PluginMarketplace{}, marketplaceFromProto(nil))
 	assert.Nil(t, pluginCLIFromProto(nil))
+	assert.Nil(t, pluginIndexCapFromProto(nil))
+	assert.Equal(t, &PluginIndexStatus{}, pluginIndexStatusFromProto(nil))
 	assert.Equal(t, api.PluginStatus{}, pluginStatusFromProto(nil))
 	assert.Equal(t, &api.RunPluginCommandResult{}, runPluginCommandFromProto(nil))
 

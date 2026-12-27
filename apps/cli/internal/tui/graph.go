@@ -32,9 +32,14 @@ func runSlashGraph(ctx context.Context, app *App, rest string, interrupts <-chan
 }
 
 func parseSlashGraphQuery(rest string) (api.GraphQuery, error) {
-	fields := strings.Fields(rest)
+	namespaces, body := extractLeadingNamespaces(rest)
+	ns := ""
+	if len(namespaces) > 0 {
+		ns = namespaces[0]
+	}
+	fields := strings.Fields(body)
 	if len(fields) == 0 {
-		return api.GraphQuery{Operation: "overview"}, nil
+		return api.GraphQuery{Operation: "overview", Namespace: ns}, nil
 	}
 	switch fields[0] {
 	case "overview", "query", "neighbors", "path", "community":
@@ -42,7 +47,7 @@ func parseSlashGraphQuery(rest string) (api.GraphQuery, error) {
 		args := fields[1:]
 		switch op {
 		case "path":
-			q := api.GraphQuery{Operation: "path"}
+			q := api.GraphQuery{Operation: "path", Namespace: ns}
 			if len(args) >= 1 {
 				q.Query = args[0]
 			}
@@ -51,7 +56,7 @@ func parseSlashGraphQuery(rest string) (api.GraphQuery, error) {
 			}
 			return q, nil
 		case "community":
-			q := api.GraphQuery{Operation: "community"}
+			q := api.GraphQuery{Operation: "community", Namespace: ns}
 			if len(args) >= 1 {
 				id, err := strconv.Atoi(args[0])
 				if err != nil {
@@ -61,10 +66,10 @@ func parseSlashGraphQuery(rest string) (api.GraphQuery, error) {
 			}
 			return q, nil
 		default:
-			return api.GraphQuery{Operation: op, Query: strings.Join(args, " ")}, nil
+			return api.GraphQuery{Operation: op, Query: strings.Join(args, " "), Namespace: ns}, nil
 		}
 	default:
-		return api.GraphQuery{Operation: "query", Query: strings.TrimSpace(rest)}, nil
+		return api.GraphQuery{Operation: "query", Query: strings.TrimSpace(body), Namespace: ns}, nil
 	}
 }
 

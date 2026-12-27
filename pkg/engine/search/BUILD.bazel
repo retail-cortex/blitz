@@ -8,6 +8,7 @@ go_library(
     srcs = [
         "enrich.go",
         "index.go",
+        "push.go",
         "query.go",
         "scan.go",
         "vectors.go",
@@ -18,6 +19,7 @@ go_library(
     visibility = ["//pkg/engine:__subpackages__"],
     deps = [
         "//pkg/engine/ignore",
+        "//pkg/engine/indexer",
         "//pkg/engine/table",
         "@com_github_philippgille_chromem_go//:chromem-go",
         "@org_modernc_sqlite//:sqlite",
@@ -31,11 +33,14 @@ go_test(
         "enrich_test.go",
         "external_roots_test.go",
         "faults_test.go",
+        "push_test.go",
         "search_test.go",
+        "throttle_test.go",
         "vectors_test.go",
     ],
     embed = [":search"],
     deps = [
+        "//pkg/engine/indexer",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

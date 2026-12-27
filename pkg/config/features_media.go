@@ -76,6 +76,50 @@ type SearchConfig struct {
 	// GraphMaxNodes caps the number of nodes in the workspace knowledge
 	// graph (default 50000).
 	GraphMaxNodes int `toml:"graph_max_nodes"`
+	// MaxIndexConcurrency caps how many workspaces or plugins may run heavy
+	// background indexing concurrently (1 to 8; 0 uses the default, 1;
+	// Implements: PIDX-04).
+	MaxIndexConcurrency int `toml:"max_index_concurrency"`
+	// IndexCPUBudgetPct sets the target CPU duty cycle percentage for
+	// background indexing (1 to 100; 0 uses the default, 40;
+	// Implements: PIDX-04).
+	IndexCPUBudgetPct int `toml:"index_cpu_budget_pct"`
+}
+
+// Defaults and bounds for background indexing resource governance
+// (Implements: PIDX-04).
+const (
+	DefaultMaxIndexConcurrency = 1
+	MaxAllowedIndexConcurrency = 8
+	DefaultIndexCPUBudgetPct   = 40
+	MinIndexCPUBudgetPct       = 1
+	MaxIndexCPUBudgetPct       = 100
+)
+
+// EffectiveMaxIndexConcurrency returns MaxIndexConcurrency clamped to
+// [1, MaxAllowedIndexConcurrency], defaulting to DefaultMaxIndexConcurrency
+// when unset or non-positive (Implements: PIDX-04).
+func (s SearchConfig) EffectiveMaxIndexConcurrency() int {
+	if s.MaxIndexConcurrency <= 0 {
+		return DefaultMaxIndexConcurrency
+	}
+	if s.MaxIndexConcurrency > MaxAllowedIndexConcurrency {
+		return MaxAllowedIndexConcurrency
+	}
+	return s.MaxIndexConcurrency
+}
+
+// EffectiveIndexCPUBudgetPct returns IndexCPUBudgetPct clamped to
+// [MinIndexCPUBudgetPct, MaxIndexCPUBudgetPct], defaulting to
+// DefaultIndexCPUBudgetPct when unset or non-positive (Implements: PIDX-04).
+func (s SearchConfig) EffectiveIndexCPUBudgetPct() int {
+	if s.IndexCPUBudgetPct <= 0 {
+		return DefaultIndexCPUBudgetPct
+	}
+	if s.IndexCPUBudgetPct > MaxIndexCPUBudgetPct {
+		return MaxIndexCPUBudgetPct
+	}
+	return s.IndexCPUBudgetPct
 }
 
 // AudioConfig is spoken audio: the generate_audio tool reads text aloud

@@ -13,6 +13,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine"
+	"github.com/retail-cortex/blitz/pkg/engine/pluginindex"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/plugins"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
@@ -41,6 +42,30 @@ func (s *Server) pluginStore() *plugins.Store {
 		return plugins.Default()
 	}
 	return &plugins.Store{Dir: filepath.Join(dir, "plugins")}
+}
+
+// WithPluginIndex attaches the shared per-plugin isolated index manager and
+// scoped broker owned by the daemon process (Implements: PIDX-09, PIDX-14).
+func WithPluginIndex(mgr *pluginindex.Manager, broker *pluginindex.Broker) Option {
+	return func(s *Server) {
+		s.pluginIdxMgr = mgr
+		s.pluginIdxBrk = broker
+	}
+}
+
+// pluginIndexManager returns the configured plugin index manager, lazily
+// creating one rooted at the server's plugin store directory when
+// WithPluginIndex was not supplied (Implements: PIDX-09, PIDX-14).
+func (s *Server) pluginIndexManager() *pluginindex.Manager {
+	s.pluginIdxMu.Lock()
+	defer s.pluginIdxMu.Unlock()
+	if s.pluginIdxMgr != nil {
+		return s.pluginIdxMgr
+	}
+	s.pluginIdxMgr = pluginindex.NewManager(pluginindex.Config{
+		BaseDir: s.pluginStore().Dir,
+	})
+	return s.pluginIdxMgr
 }
 
 // pluginTrust returns the global hash-pinned plugin trust store rooted in the
@@ -240,6 +265,7 @@ func workspacePluginToProto(p api.PluginStatus) *pb.WorkspacePlugin {
 		Summary:         p.Summary,
 		Cli:             pluginCLIToProto(p.CLI),
 		Oauth:           pluginOAuthReqsToProto(p.OAuth),
+		Index:           pluginIndexCapToProto(p.Index),
 	}
 }
 
@@ -270,6 +296,52 @@ func pluginReviewToProto(r *api.PluginReview) *pb.PluginReview {
 		Hooks:           r.Hooks,
 		McpServers:      r.MCPServers,
 		Oauth:           pluginOAuthReqsToProto(r.OAuth),
+		Index:           pluginIndexCapToProto(r.Index),
+	}
+}
+
+func pluginIndexCapToProto(c *api.PluginIndexCapability) *pb.PluginIndexCapability {
+	if c == nil || (!c.Search && !c.Graph) {
+		return nil
+	}
+	return &pb.PluginIndexCapability{
+		Search:     c.Search,
+		Graph:      c.Graph,
+		Embeddings: c.Embeddings,
+		MaxDocs:    int32(c.MaxDocs),
+		Reason:     c.Reason,
+	}
+}
+
+func pluginSpecIndexToProto(c *plugins.IndexCapability) *pb.PluginIndexCapability {
+	if !c.Enabled() {
+		return nil
+	}
+	return &pb.PluginIndexCapability{
+		Search:     c.Search,
+		Graph:      c.Graph,
+		Embeddings: c.Embeddings,
+		MaxDocs:    int32(c.MaxDocs),
+		Reason:     c.Reason,
+	}
+}
+
+func pluginIndexStatusToProto(st pluginindex.PluginStatus) *pb.PluginIndexStatus {
+	return &pb.PluginIndexStatus{
+		Plugin:      st.Plugin,
+		Namespace:   st.Namespace,
+		Dir:         st.Dir,
+		Open:        st.Open,
+		Docs:        int32(st.Docs),
+		Nodes:       int32(st.Nodes),
+		Edges:       int32(st.Edges),
+		Communities: int32(st.Communities),
+		Quotas: &pb.PluginIndexQuotas{
+			MaxDocs:     int32(st.Quotas.MaxDocs),
+			MaxNodes:    int32(st.Quotas.MaxNodes),
+			MaxEdges:    int32(st.Quotas.MaxEdges),
+			MaxDocBytes: int32(st.Quotas.MaxDocBytes),
+		},
 	}
 }
 
@@ -320,6 +392,7 @@ func pluginCLIToProto(c *api.PluginCLI) *pb.PluginCLI {
 			Network:         cmd.Network,
 			ReloadWorkspace: cmd.ReloadWorkspace,
 			Oauth:           cmd.OAuth,
+			Index:           cmd.Index,
 		}
 	}
 	return &pb.PluginCLI{
@@ -350,6 +423,7 @@ func pluginSpecCLIToProto(c *plugins.CLISpec) *pb.PluginCLI {
 			Network:         cmd.Network,
 			ReloadWorkspace: cmd.ReloadWorkspace,
 			Oauth:           cmd.OAuth,
+			Index:           cmd.Index,
 		}
 	}
 	return &pb.PluginCLI{

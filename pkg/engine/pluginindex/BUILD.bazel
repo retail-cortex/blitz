@@ -1,0 +1,49 @@
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "pluginindex",
+    srcs = [
+        "broker.go",
+        "broker_graph.go",
+        "broker_search.go",
+        "manager.go",
+        "store.go",
+    ],
+    importpath = "github.com/retail-cortex/blitz/pkg/engine/pluginindex",
+    visibility = [
+        "//pkg/engine:__subpackages__",
+        "//pkg/service:__subpackages__",
+    ],
+    deps = [
+        "//pkg/config",
+        "//pkg/engine/graph",
+        "//pkg/engine/indexer",
+        "//pkg/engine/search",
+        "//pkg/plugins",
+        "//pkg/redact",
+        "//pkg/urn",
+    ],
+)
+
+go_test(
+    name = "pluginindex_test",
+    srcs = [
+        "broker_test.go",
+        "coverage_test.go",
+        "manager_test.go",
+    ],
+    embed = [":pluginindex"],
+    deps = [
+        "//pkg/config",
+        "//pkg/engine/graph",
+        "//pkg/engine/indexer",
+        "//pkg/engine/search",
+        "//pkg/plugins",
+        "//pkg/redact",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

@@ -15,6 +15,7 @@ import {
   ApplyPluginChangesResponseSchema,
   PluginCLICommandSchema,
   PluginCLISchema,
+  PluginIndexCapabilitySchema,
   PluginOAuthRequirementSchema,
   PluginReviewSchema,
   RunPluginCommandResponseSchema,
@@ -463,5 +464,71 @@ describe("PluginTrustDialog & PluginDiffDialog (DESK-12, DSK-128)", () => {
     expect(dialog.textContent).toContain("OAuth access");
     expect(dialog.textContent).toContain("google");
     expect(dialog.textContent).toContain("Reads recent inbox threads for triage.");
+  });
+
+  // Implements: PIDX-14
+  it("surfaces declared [index] capabilities, requested scopes, and author reason in Review & Trust and Install Preview dialogs", async () => {
+    const reviewWithIndex = create(PluginReviewSchema, {
+      name: "gmail",
+      version: "1.2.0",
+      hash: "sha256:index123",
+      runsCode: true,
+      index: create(PluginIndexCapabilitySchema, {
+        search: true,
+        graph: true,
+        embeddings: true,
+        maxDocs: 25000,
+        reason: "Local Gmail messages & sender relationships",
+      }),
+      cli: create(PluginCLISchema, {
+        runtime: "python",
+        commands: [
+          create(PluginCLICommandSchema, {
+            name: "sync",
+            usage: "sync",
+            index: ["read", "write"],
+          }),
+        ],
+      }),
+    });
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+
+    await act(async () => {
+      root!.render(
+        <SnackbarProvider>
+          <PluginTrustDialog review={reviewWithIndex} onDone={vi.fn()} />
+        </SnackbarProvider>,
+      );
+      await new Promise<void>((r) => setTimeout(r, 20));
+    });
+    let dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    for (const expected of [
+      "Index access",
+      "Search",
+      "Graph",
+      "Embeddings",
+      "Max docs: 25000",
+      "Scopes: read, write",
+      "Local Gmail messages & sender relationships",
+      "Index: read, write",
+    ]) {
+      expect(dialog.textContent).toContain(expected);
+    }
+
+    await act(async () => {
+      root!.render(
+        <SnackbarProvider>
+          <InstallPreviewDialog review={reviewWithIndex} busy={false} onCancel={vi.fn()} onConfirm={vi.fn()} />
+        </SnackbarProvider>,
+      );
+      await new Promise<void>((r) => setTimeout(r, 20));
+    });
+    dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Index access");
+    expect(dialog.textContent).toContain("Search");
+    expect(dialog.textContent).toContain("Graph");
+    expect(dialog.textContent).toContain("Local Gmail messages & sender relationships");
   });
 });

@@ -265,6 +265,7 @@ func (w *Workspace) setupPluginCLI(cfg *config.Config, box tools.ScriptBox) {
 		Redactor:    SecretRedactor(cfg),
 		OAuth:       oauthResolver,
 		OAuthBroker: oauthBroker,
+		IndexBroker: w.PluginIndexBroker(),
 	})
 	w.tools.SetPluginCLI(w.pluginCLI, w)
 }

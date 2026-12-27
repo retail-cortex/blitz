@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/retail-cortex/blitz/pkg/engine/indexer"
 )
 
 // Chunks are about this many lines or bytes, so a hit lands near its line
@@ -23,8 +25,8 @@ const (
 	maxLine = 4096
 )
 
-// batchSize is how many changed items go in one transaction.
-const batchSize = 100
+// batchSize is how many changed items go in one transaction (Implements: PIDX-07).
+const batchSize = 40
 
 // unreadableHash marks an item its source couldn't read: kept, without
 // text, so it isn't read again until it changes (a PDF that takes the
@@ -47,29 +49,44 @@ type known struct {
 func (x *Index) Scan(ctx context.Context) error {
 	x.scanMu.Lock()
 	defer x.scanMu.Unlock()
-	x.setStatus(func(s *Status) { s.Scanning = true })
+	if x.pacer != nil {
+		x.pacer.Reset()
+	}
+	x.setStatus(func(s *Status) {
+		s.Scanning = true
+		s.Phase = indexer.PhaseIndexingSearch.String()
+		s.ProgressDone = 0
+		s.ProgressTotal = 0
+	})
 	var errs []error
+	pausedOut := false
 	for _, src := range x.sources {
-		if err := x.scanSource(ctx, src); err != nil {
+		paused, err := x.scanSource(ctx, src)
+		if err != nil {
 			errs = append(errs, err)
+		}
+		if paused {
+			pausedOut = true
+			break
 		}
 		if ctx.Err() != nil {
 			break
 		}
 	}
 	var embedErr, enrichErr error
-	if x.embedder != nil && ctx.Err() == nil {
+	if x.embedder != nil && ctx.Err() == nil && !pausedOut {
 		embedErr = x.embedPending(ctx)
 	}
-	if x.enricher != nil && ctx.Err() == nil {
+	if x.enricher != nil && ctx.Err() == nil && !pausedOut {
 		enrichErr = x.enrichPending(ctx)
 	}
-	if x.postScan != nil && ctx.Err() == nil {
+	if x.postScan != nil && ctx.Err() == nil && !pausedOut {
 		x.postScan(ctx)
 	}
 	err := errors.Join(errs...)
 	finished := time.Now()
-	if ctx.Err() == nil { // kept, so the next process knows how fresh the index is
+	complete := ctx.Err() == nil && !pausedOut
+	if complete { // kept, so the next process knows how fresh the index is
 		_, _ = x.db.Exec(`INSERT INTO meta(key, value) VALUES('last_scan', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, strconv.FormatInt(finished.UnixNano(), 10))
 	}
 	counts, _ := x.counts()
@@ -83,6 +100,9 @@ func (x *Index) Scan(ctx context.Context) error {
 			s.EnrichErr = enrichErr.Error()
 		}
 		s.Scanning = false
+		s.Phase = indexer.PhaseIdle.String()
+		s.ProgressDone = 0
+		s.ProgressTotal = 0
 		s.Items = counts
 		s.Unreadable = unreadable
 		s.Embedded = embedded
@@ -94,7 +114,7 @@ func (x *Index) Scan(ctx context.Context) error {
 		if err != nil {
 			s.Err = err.Error()
 		}
-		if ctx.Err() == nil {
+		if complete {
 			s.LastScan = finished
 		}
 	})
@@ -107,23 +127,39 @@ func (x *Index) setStatus(f func(*Status)) {
 	f(&x.status)
 }
 
-// scanSource scans one source.
-func (x *Index) scanSource(ctx context.Context, src Source) error {
+// scanSource scans one source in paced batches, pausing cleanly without
+// losing already-committed progress (Implements: PIDX-07).
+func (x *Index) scanSource(ctx context.Context, src Source) (bool, error) {
 	name := src.Name()
 	items, err := src.List(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	have, err := x.known(name)
 	if err != nil {
-		return err
+		return false, err
 	}
+	x.ReportProgress(indexer.Progress{
+		Phase:     indexer.PhaseIndexingSearch,
+		Processed: 0,
+		Total:     len(items),
+	})
 	b := &batch{x: x}
 	defer b.rollback()
 	seen := make(map[string]bool, len(items))
-	for _, it := range items {
+	for idx, it := range items {
 		if ctx.Err() != nil {
-			return b.commit()
+			return false, b.commit()
+		}
+		if x.paused != nil && x.paused() {
+			err := b.commit()
+			x.ReportProgress(indexer.Progress{
+				Phase:     indexer.PhaseIndexingSearch,
+				Processed: idx,
+				Total:     len(items),
+				Paused:    true,
+			})
+			return true, err
 		}
 		if x.allowed != nil && !x.allowed(name, it.Ref) {
 			continue // dropped below, if it was indexed
@@ -133,17 +169,31 @@ func (x *Index) scanSource(ctx context.Context, src Source) error {
 		}
 		seen[it.Ref] = true
 		k, ok := have[it.Ref]
+		committed := false
 		if ok && k.size == it.Size && k.mtime == it.Modified.UnixNano() {
 			if k.hidden != it.Hidden { // a .gitignore changed, not the file
 				tx, err := b.tx()
 				if err != nil {
-					return err
+					return false, err
 				}
 				if _, err := tx.Exec(`UPDATE docs SET hidden = ? WHERE id = ?`, it.Hidden, k.id); err != nil {
-					return err
+					return false, err
 				}
-				if err := b.done(); err != nil {
-					return err
+				committed, err = b.done()
+				if err != nil {
+					return false, err
+				}
+			}
+			if committed || (idx+1)%batchSize == 0 {
+				x.ReportProgress(indexer.Progress{
+					Phase:     indexer.PhaseIndexingSearch,
+					Processed: idx + 1,
+					Total:     len(items),
+				})
+				if x.pacer != nil {
+					if err := x.pacer.Yield(ctx, nil); err != nil {
+						return false, b.commit()
+					}
 				}
 			}
 			continue
@@ -156,7 +206,7 @@ func (x *Index) scanSource(ctx context.Context, src Source) error {
 		if err != nil && ctx.Err() != nil {
 			// Stopped part way through its read, not unreadable: left as
 			// it was, read at the next scan (N26 engine-sub-2#19).
-			return b.commit()
+			return false, b.commit()
 		}
 		hash := digest(doc)
 		if err != nil { // remembered, so it isn't read again until it changes
@@ -164,35 +214,60 @@ func (x *Index) scanSource(ctx context.Context, src Source) error {
 		}
 		tx, err := b.tx()
 		if err != nil {
-			return err
+			return false, err
 		}
 		if ok && k.hash == hash { // touched, not changed
 			if _, err := tx.Exec(`UPDATE docs SET size = ?, mtime = ?, hidden = ? WHERE id = ?`, it.Size, it.Modified.UnixNano(), it.Hidden, k.id); err != nil {
-				return err
+				return false, err
 			}
 		} else if err := put(tx, name, it, doc, hash, k.id); err != nil {
-			return err
+			return false, err
 		}
-		if err := b.done(); err != nil {
-			return err
+		committed, err = b.done()
+		if err != nil {
+			return false, err
+		}
+		if committed || (idx+1)%batchSize == 0 {
+			x.ReportProgress(indexer.Progress{
+				Phase:     indexer.PhaseIndexingSearch,
+				Processed: idx + 1,
+				Total:     len(items),
+			})
+			if x.pacer != nil {
+				if err := x.pacer.Yield(ctx, nil); err != nil {
+					return false, b.commit()
+				}
+			}
 		}
 	}
 	for ref, k := range have {
 		if seen[ref] {
 			continue
 		}
+		if ctx.Err() != nil {
+			return false, b.commit()
+		}
+		if x.paused != nil && x.paused() {
+			return true, b.commit()
+		}
 		tx, err := b.tx()
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := drop(tx, k.id); err != nil {
-			return err
+			return false, err
 		}
-		if err := b.done(); err != nil {
-			return err
+		committed, err := b.done()
+		if err != nil {
+			return false, err
+		}
+		if committed && x.pacer != nil {
+			if err := x.pacer.Yield(ctx, nil); err != nil {
+				return false, nil
+			}
 		}
 	}
-	return b.commit()
+	return false, b.commit()
 }
 
 // known is what the index holds of source's items, by reference.
@@ -232,12 +307,13 @@ func (b *batch) tx() (*sql.Tx, error) {
 	return b.t, nil
 }
 
-// done counts a change, committing every batchSize.
-func (b *batch) done() error {
+// done counts a change, committing every batchSize. It reports whether a
+// commit occurred.
+func (b *batch) done() (bool, error) {
 	if b.n++; b.n >= batchSize {
-		return b.commit()
+		return true, b.commit()
 	}
-	return nil
+	return false, nil
 }
 
 func (b *batch) commit() error {
@@ -258,42 +334,50 @@ func (b *batch) rollback() {
 
 // put stores an item's document in place of what id held (0: new).
 func put(tx *sql.Tx, source string, it Item, doc Doc, hash string, id int64) error {
+	_, err := putDoc(tx, source, it, doc, hash, id)
+	return err
+}
+
+// putDoc stores an item's document in place of what id held (0: new) and
+// returns the number of FTS5 chunks inserted (Implements: PIDX-08).
+func putDoc(tx *sql.Tx, source string, it Item, doc Doc, hash string, id int64) (int, error) {
 	now := time.Now().UnixNano()
 	if id != 0 {
 		if err := dropChunks(tx, id); err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := tx.Exec(`UPDATE docs SET title = ?, size = ?, mtime = ?, hash = ?, indexed = ?, hidden = ? WHERE id = ?`,
 			doc.Title, it.Size, it.Modified.UnixNano(), hash, now, it.Hidden, id); err != nil {
-			return err
+			return 0, err
 		}
 	} else {
 		res, err := tx.Exec(`INSERT INTO docs(source, ref, title, size, mtime, hash, indexed, hidden) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
 			source, it.Ref, doc.Title, it.Size, it.Modified.UnixNano(), hash, now, it.Hidden)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if id, err = res.LastInsertId(); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	for _, c := range chunk(doc) {
+	pieces := chunk(doc)
+	for _, c := range pieces {
 		res, err := tx.Exec(`INSERT INTO chunks(doc, start_line, section) VALUES(?, ?, ?)`, id, c.line, c.section)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		cid, err := res.LastInsertId()
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := tx.Exec(`INSERT INTO words(rowid, title, body) VALUES(?, ?, ?)`, cid, doc.Title, c.text); err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := tx.Exec(`INSERT INTO grams(rowid, body) VALUES(?, ?)`, cid, c.text); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return len(pieces), nil
 }
 
 // drop removes a document and its chunks.
