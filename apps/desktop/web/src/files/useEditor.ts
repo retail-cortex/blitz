@@ -133,6 +133,8 @@ export interface EditorModel {
   activate: (path: string) => void;
   /** Focuses an editor group in the split layout (Implements: DESK-14). */
   focusGroup: (groupId: string) => void;
+  /** Synchronously checks whether groupId is focused in the latest layout state (Implements: DESK-14). */
+  isGroupFocused?: (groupId: string) => boolean;
   /** Activates (or opens) path inside a specific editor group and focuses it (Implements: DESK-14). */
   activateInGroup: (groupId: string, path: string) => void;
   /** Splits groupId in direction with path (moving web: tabs rather than duplicating; Implements: DESK-14). */
@@ -509,6 +511,8 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
     },
     [updateLayout],
   );
+
+  const isGroupFocused = useCallback((groupId: string) => layoutRef.current.focusedGroupId === groupId, []);
 
   const activateInGroup = useCallback(
     (groupId: string, path: string) => {
@@ -998,6 +1002,7 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       openScratch,
       activate,
       focusGroup,
+      isGroupFocused,
       activateInGroup,
       splitTab,
       close,
@@ -1035,6 +1040,7 @@ export function useEditor(dir: string, language?: Omit<LanguageHooks, "open">): 
       openScratch,
       activate,
       focusGroup,
+      isGroupFocused,
       activateInGroup,
       splitTab,
       close,

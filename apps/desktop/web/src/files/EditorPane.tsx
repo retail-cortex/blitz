@@ -107,6 +107,7 @@ export function EditorPane({
   sourceIdRef.current = sourceId;
   const focusedRef = useRef(groupFocused);
   focusedRef.current = groupFocused;
+  const programmaticFocus = useRef(false);
   const activateTab = (path: string) => (onActivateTab ? onActivateTab(path) : model.activate(path));
   const closeManyTabs = (paths: readonly string[]) => {
     if (paths.length === 1 && onCloseTab) onCloseTab(paths[0]);
@@ -491,7 +492,16 @@ export function EditorPane({
       const saved = sourceScrolls.current.get(tab.path);
       v.scrollDOM.scrollTop = saved?.top ?? 0;
       v.scrollDOM.scrollLeft = saved?.left ?? 0;
-      if (focusedRef.current) v.focus();
+      // Guard against stale passive effects stealing focus back after the user focused another split group.
+      const stillFocused = groupId && model.isGroupFocused ? model.isGroupFocused(groupId) : focusedRef.current;
+      if (stillFocused) {
+        programmaticFocus.current = true;
+        try {
+          v.focus();
+        } finally {
+          programmaticFocus.current = false;
+        }
+      }
     }
   }, [state, tab, model.wrap, paneTabs]);
 
@@ -664,9 +674,10 @@ export function EditorPane({
       aria-label={t("desktop.files.editor")}
       style={{ "--zoom": zoom / 100 } as CSSProperties}
       data-doc-width={prefs.doc_width}
-      onMouseDown={() => onFocusGroup?.()}
       onMouseDownCapture={() => onFocusGroup?.()}
-      onFocusCapture={() => onFocusGroup?.()}
+      onFocusCapture={() => {
+        if (!programmaticFocus.current) onFocusGroup?.();
+      }}
     >
       <div className="editor-tabs" role="tablist" onDragOver={handleTabBarDragOver} onDrop={(e) => handleTabBarDrop(e)}>
         {paneTabs.map((x, idx) => {
