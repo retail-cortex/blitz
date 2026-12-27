@@ -159,10 +159,33 @@ html.dark .hextra-tabs-panel {
   border-radius: 8px;
 }
 
-/* Mermaid diagrams */
+/* Mermaid diagrams: styled as polished cards matching desktop app */
 .mermaid {
-  margin: 1.5rem 0;
-  text-align: center;
+  margin: 1.5rem auto;
+  padding: 1.25rem;
+  border-radius: 10px;
+  background-color: var(--blitz-surface) !important;
+  border: 1px solid var(--blitz-border);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow-x: auto;
+}
+
+html.dark .mermaid {
+  background-color: var(--blitz-surface-container) !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.mermaid svg {
+  max-width: 100% !important;
+  height: auto !important;
+}
+
+/* Crisp node typography in diagrams */
+.mermaid text {
+  font-family: var(--blitz-font) !important;
 }
 
 /* Search dialog refinement */

@@ -77,10 +77,16 @@ export function mermaidConfig(theme: Theme, token: (name: (typeof mermaidTokens)
   set("signalColor", "--md-on-surface");
   set("signalTextColor", "--md-on-surface");
   set("fontFamily", "--md-font");
+  // Hextra-aligned contrast: clean modern borders and crisp line weights
+  v.lineColor = theme === "dark" ? "#8e918f" : "#747775";
+  v.edgeLabelBackground = theme === "dark" ? "#1e1f20" : "#f0f4f9";
+  v.nodeBorder = theme === "dark" ? "#a8c7fa" : "#0b57d0";
+  v.mainBkg = theme === "dark" ? "#0842a0" : "#d3e3fd";
+  v.nodeTextColor = theme === "dark" ? "#d3e3fd" : "#041e49";
   return {
     startOnLoad: false,
     securityLevel: "strict" as const,
-    theme: "base" as const,
+    theme: (theme === "dark" ? "dark" : "default") as "dark" | "default" | "base",
     darkMode: theme === "dark",
     fontSize: 14,
     themeVariables: v,
