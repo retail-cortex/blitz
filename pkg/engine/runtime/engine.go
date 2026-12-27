@@ -70,8 +70,9 @@ const (
 	// Escalation stages for the two-stage Advisor -> Pruned Promote state
 	// machine (.agents/specs/009 TIER-05, TIER-06).
 	escalationNone     int32 = 0 // not yet escalated
-	escalationAdvised  int32 = 1 // Stage 1: Frontier Advisor consulted (lower-tier cache stays hot)
-	escalationPromoted int32 = 2 // Stage 2: promoted directly to Frontier with pruned history
+	escalationAdvising int32 = 1 // Stage 1 Advisor call in flight (prevents parallel batch race to Stage 2)
+	escalationAdvised  int32 = 2 // Stage 1: Frontier Advisor consulted (lower-tier cache stays hot)
+	escalationPromoted int32 = 3 // Stage 2: promoted directly to Frontier with pruned history
 
 	// maxFailureHistory bounds the ring of recent failure summaries kept on
 	// runState for building compact Failure Dossiers.
@@ -117,14 +118,26 @@ type runState struct {
 	// ("" when pinned or untiered) for callbacks and telemetry (Implements: TIER-03, TIER-13).
 	agentTiers map[string]string
 	// activeModel dynamically resolves the active provider/model key for
-	// sub-agents whose endpoint may live-swap via escalatingModel.
-	activeModel func() string
+	// agents whose endpoint may live-swap via escalatingModel.
+	activeModel func(agentName string) string
 	// taskID is the background task this run is ("" for a turn): its
 	// usage is counted for the task too.
 	taskID string
 	// failures counts the run's failed calls by tool, arguments and error
 	// (*atomic.Int32), to tell the agent when it repeats one.
 	failures sync.Map
+	// duplicates counts identical successful calls to pure lookup tools by
+	// tool and canonical JSON arguments (*atomic.Int32), to break read-only
+	// churn loops (Implements: HE-07a).
+	duplicates sync.Map
+	// consecutiveRefusals counts back-to-back churn refusals (repeated failure
+	// or duplicate lookup) so beforeModel can stop runaway loops when tiering
+	// is disabled or already on Frontier (Implements: HE-07a).
+	consecutiveRefusals atomic.Int32
+	// refusedResults tracks response map pointers returned by beforeTool churn
+	// refusals (uintptr -> struct{}) so ADK's subsequent afterTool pass does
+	// not double-count the same refused call into repeatedFailure/escalation.
+	refusedResults sync.Map
 	// holds are the answers streaming in the run, held back while their
 	// end may be a secret still arriving (see guardOutput).
 	holds sync.Map
@@ -140,17 +153,27 @@ type runState struct {
 	// tierOverride routes an unpinned root turn to a specific tier (e.g.
 	// /plan -> frontier, CarryOutPrompt -> mid; Implements: TIER-11).
 	tierOverride string
-	// promoteModel swaps a lower-tier sub-agent's active endpoint to Frontier
-	// after Stage 2 escalation triggers (Implements: TIER-05, TIER-11).
+	// promoteModel swaps lower-tier active endpoints to Frontier after Stage 2
+	// escalation triggers (Implements: TIER-05, TIER-11).
 	promoteModel func(model.LLM)
 	// promotedToFrontier records that promoteModel swapped this run to Frontier.
 	promotedToFrontier atomic.Bool
+	// promotedModel returns the promoted Frontier model's Name() and true when
+	// agentName has been promoted via escalatingModel, or ("", false) for
+	// non-escalated (pinned, untiered, or already-Frontier) transfer targets
+	// (Implements: TIER-13).
+	promotedModel func(agentName string) (string, bool)
 	// tierFailures counts consecutive deterministic tool/command failures in
 	// this run for waterfall and budget-cap escalation (Implements: TIER-05, TIER-06).
 	tierFailures atomic.Int64
 	// escalationStage tracks the two-stage Advisor -> Pruned Promote state
-	// machine: 0 = none, 1 = advised, 2 = promoted (Implements: TIER-05, TIER-06).
+	// machine: 0 = none, 1 = advising, 2 = advised, 3 = promoted (Implements: TIER-05, TIER-06).
 	escalationStage atomic.Int32
+	// seenPruneCut and seenSwitchCut track the last pruning horizons observed
+	// by beforeModel so st.duplicates clears whenever older observations are
+	// pruned/archived out of context (Implements: HE-07a).
+	seenPruneCut  atomic.Int64
+	seenSwitchCut atomic.Int64
 	// postAdvisorFailures counts deterministic failures occurring after
 	// Stage 1 Advisor guidance has been delivered.
 	postAdvisorFailures atomic.Int64
@@ -191,7 +214,22 @@ type runState struct {
 }
 
 func (st *runState) escalated() bool {
-	return st != nil && st.escalationStage.Load() > escalationNone
+	return st != nil && st.escalationStage.Load() >= escalationAdvised
+}
+
+// agentPromoted reports whether agentName's active endpoint has been promoted
+// to Frontier in this run. When promotedModel is wired (tiered trees and
+// escalating sub-agents), it checks that specific agent so pinned, untiered,
+// or already-Frontier transfer targets keep their own tier and pricing.
+func (st *runState) agentPromoted(agentName string) bool {
+	if st == nil {
+		return false
+	}
+	if st.promotedModel != nil {
+		_, ok := st.promotedModel(agentName)
+		return ok
+	}
+	return st.promotedToFrontier.Load()
 }
 
 func (st *runState) recordFailure(summary string) {
@@ -844,6 +882,33 @@ func (e *Engine) runnerFor(ctx context.Context, st *runState, attended bool) (*r
 		st.modelKeys[name] = modelKeyOf(m, e.cfg)
 	}
 	st.agentTiers = t.tiers
+	if len(t.escalators) > 0 {
+		escalators := t.escalators
+		st.promoteModel = func(promoted model.LLM) {
+			if promoted == nil {
+				return
+			}
+			wrapped := withImages(promoted, e.media)
+			for _, esc := range escalators {
+				esc.promote(wrapped)
+			}
+			st.promotedToFrontier.Store(true)
+		}
+		st.activeModel = func(agentName string) string {
+			if esc, ok := escalators[agentName]; ok {
+				return modelKeyOf(esc, e.cfg)
+			}
+			return ""
+		}
+		st.promotedModel = func(agentName string) (string, bool) {
+			if esc, ok := escalators[agentName]; ok {
+				if cur, promoted := esc.current(); promoted {
+					return cur.Name(), true
+				}
+			}
+			return "", false
+		}
+	}
 	return t.runner, active, t.models[active].Name(), t.tiers[active], nil
 }
 
@@ -978,12 +1043,24 @@ func (e *Engine) InvokeSubagent(ctx context.Context, agentName, prompt string) (
 		subState.adkSessionID = sessionID
 		subState.resolvedTiers = e.resolvedTiers(subState)
 		if llm != nil {
-			subState.activeModel = func() string { return modelKeyOf(llm, e.cfg) }
+			subState.activeModel = func(string) string { return modelKeyOf(llm, e.cfg) }
 		}
 		if esc != nil {
 			subState.promoteModel = func(promoted model.LLM) {
-				esc.promote(promoted)
+				if promoted == nil {
+					return
+				}
+				esc.promote(withImages(promoted, e.media))
 				subState.promotedToFrontier.Store(true)
+			}
+			subState.promotedModel = func(name string) (string, bool) {
+				if name != "" && name != agentName {
+					return "", false
+				}
+				if cur, promoted := esc.current(); promoted {
+					return cur.Name(), true
+				}
+				return "", false
 			}
 		}
 	}

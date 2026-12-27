@@ -331,6 +331,7 @@ type tree struct {
 	compaction *compaction.Config
 	models     map[string]model.LLM
 	tiers      map[string]string
+	escalators map[string]*escalatingModel
 	point      int // the root model's compaction point, automatic or not
 }
 
@@ -405,6 +406,7 @@ func (e *Engine) buildTreeLocked(active string, override runModel, personal bool
 	t := tree{models: map[string]model.LLM{}}
 	if override.tierEnabled {
 		t.tiers = map[string]string{}
+		t.escalators = map[string]*escalatingModel{}
 	}
 
 	var subAgents []agent.Agent
@@ -413,6 +415,11 @@ func (e *Engine) buildTreeLocked(active string, override runModel, personal bool
 			continue
 		}
 		llm, agentTier := e.modelInTreeLocked(spec.Name, active, spec, override)
+		if override.tierEnabled && isLowerTier(agentTier) && llm != nil {
+			esc := &escalatingModel{primary: llm}
+			t.escalators[spec.Name] = esc
+			llm = esc
+		}
 		t.models[spec.Name] = llm
 		if override.tierEnabled {
 			t.tiers[spec.Name] = agentTier
@@ -428,6 +435,11 @@ func (e *Engine) buildTreeLocked(active string, override runModel, personal bool
 
 	// MCP servers choose their agents; by default only the primary agent.
 	llm, rootTier := e.modelInTreeLocked(active, active, rootSpec, override)
+	if override.tierEnabled && isLowerTier(rootTier) && llm != nil {
+		esc := &escalatingModel{primary: llm}
+		t.escalators[active] = esc
+		llm = esc
+	}
 	t.models[active] = llm
 	if override.tierEnabled {
 		t.tiers[active] = rootTier

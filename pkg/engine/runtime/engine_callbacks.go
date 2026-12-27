@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"strings"
 	"sync/atomic"
 
@@ -34,14 +35,66 @@ import (
 // repeatWarnAt is how many times the same call may fail the same way in a
 // run before the agent is told to stop repeating it; repeatRefuseAt is
 // when the call is refused outright before running (Implements: HE-07, HE-07a).
+// duplicateWarnAt and duplicateRefuseAt apply the same circuit-breaker to
+// identical successful calls to pureLookupTools, and
+// maxConsecutiveChurnRefusals is the hard stop when refused calls keep
+// repeating without progress (Implements: HE-07a).
 const (
-	repeatWarnAt   = 3
-	repeatRefuseAt = 4
+	repeatWarnAt                = 3
+	repeatRefuseAt              = 4
+	duplicateWarnAt             = 2
+	duplicateRefuseAt           = 3
+	maxConsecutiveChurnRefusals = 6
 )
+
+// pureLookupTools are local read-only lookup/search tools whose identical calls
+// in the same turn (with no intervening workspace mutation) return the same
+// result and therefore indicate a churn loop when repeated (Implements: HE-07a).
+// External/mutable network & MCP tools (web_fetch, web_search,
+// list_mcp_resources, read_mcp_resource) and polling, interactive,
+// plan-transition, and mutating tools (e.g. task_output, list_tasks, list_jobs,
+// todo, ask_user_question, invoke_agent, enter_plan_mode, exit_plan_mode,
+// open_file, remember, harness_propose) are intentionally excluded.
+var pureLookupTools = map[string]bool{
+	"read_file":             true,
+	"list_files":            true,
+	"glob":                  true,
+	"grep":                  true,
+	"search_workspace":      true,
+	"graph_workspace":       true,
+	"lsp":                   true,
+	"inspect_table":         true,
+	"view_image":            true,
+	"view_document":         true,
+	"view_media":            true,
+	"list_agents":           true,
+	"list_or_search_skills": true,
+	"activate_skill":        true,
+	"read_skill_file":       true,
+	"recall_session":        true,
+	"recall_observation":    true,
+	"harness_evidence":      true,
+}
 
 type callFailure struct {
 	count int
 	why   string
+}
+
+func canonicalCallKey(toolName string, args map[string]any) string {
+	if len(args) == 0 {
+		return toolName + "\x00{}"
+	}
+	b, _ := json.Marshal(args) // map keys sorted: the same arguments, the same key
+	return toolName + "\x00" + string(b)
+}
+
+func cloneResultMap(m map[string]any) map[string]any {
+	cp := maps.Clone(m)
+	if cp == nil {
+		return map[string]any{}
+	}
+	return cp
 }
 
 // repeatedFailure counts a failed call in ctx's run and returns how often
@@ -52,20 +105,20 @@ func repeatedFailure(ctx context.Context, tool string, args map[string]any, why 
 	if st == nil {
 		return 0
 	}
-	b, _ := json.Marshal(args) // map keys sorted: the same arguments, the same key
-	callKey := tool + "\x00" + string(b)
+	callKey := canonicalCallKey(tool, args)
 	n, _ := st.failures.LoadOrStore(callKey+"\x00"+why, new(atomic.Int32))
 	count := int(n.(*atomic.Int32).Add(1))
 	st.failures.Store(callKey, callFailure{count: count, why: why})
 	return count
 }
 
-// clearFailures resets the run's repeated-failure breaker after a tool call
-// that may have changed workspace state, so a previously failing call (such
-// as reading a file that was just created) may run again (HE-07a).
+// clearFailures resets the run's repeated-failure and duplicate-lookup
+// breakers after a tool call that may have changed workspace state, so a
+// previously failing or repeated lookup call may run again (Implements: HE-07a).
 func clearFailures(ctx context.Context) {
 	if st := stateFrom(ctx); st != nil {
 		st.failures.Clear()
+		st.duplicates.Clear()
 	}
 }
 
@@ -77,8 +130,7 @@ func repeatedRefusal(ctx context.Context, tool string, args map[string]any) map[
 	if st == nil {
 		return nil
 	}
-	b, _ := json.Marshal(args)
-	v, ok := st.failures.Load(tool + "\x00" + string(b))
+	v, ok := st.failures.Load(canonicalCallKey(tool, args))
 	if !ok {
 		return nil
 	}
@@ -91,12 +143,90 @@ func repeatedRefusal(ctx context.Context, tool string, args map[string]any) map[
 	}
 }
 
+// recordDuplicateCall counts identical successful calls to pureLookupTools in
+// ctx's run and returns the updated count (0 for non-pure tools or outside a
+// run; Implements: HE-07a).
+func recordDuplicateCall(ctx context.Context, toolName string, args map[string]any) int {
+	if !pureLookupTools[toolName] {
+		return 0
+	}
+	st := stateFrom(ctx)
+	if st == nil {
+		return 0
+	}
+	n, _ := st.duplicates.LoadOrStore(canonicalCallKey(toolName, args), new(atomic.Int32))
+	return int(n.(*atomic.Int32).Add(1))
+}
+
+// duplicateRefusal checks whether this exact pure lookup call has already
+// succeeded at least duplicateRefuseAt-1 times in ctx's run without any
+// intervening workspace change, and refuses it before execution (Implements: HE-07a).
+func duplicateRefusal(ctx context.Context, toolName string, args map[string]any) map[string]any {
+	if !pureLookupTools[toolName] {
+		return nil
+	}
+	st := stateFrom(ctx)
+	if st == nil {
+		return nil
+	}
+	v, ok := st.duplicates.Load(canonicalCallKey(toolName, args))
+	if !ok {
+		return nil
+	}
+	c, ok := v.(*atomic.Int32)
+	if !ok {
+		return nil
+	}
+	count := int(c.Load())
+	if count < duplicateRefuseAt-1 {
+		return nil
+	}
+	return map[string]any{
+		"error": fmt.Sprintf("refused: this exact %s call has already succeeded %d times in this turn with identical arguments and no intervening changes. Use the previous result, change the arguments, try another approach, or answer the user.", toolName, count),
+	}
+}
+
+// escalateToolIssue records a deterministic tool failure, duplicate-call
+// warning, or churn refusal onto runState and drives the two-stage Frontier
+// escalation state machine (Implements: TIER-05, TIER-11, TIER-13).
+func (e *Engine) escalateToolIssue(ctx agent.Context, toolName string, args map[string]any, errMsg, detail string) string {
+	st := stateFrom(ctx)
+	if st == nil {
+		return ""
+	}
+	st.taskToolFailures.Add(1)
+	fails := st.tierFailures.Add(1)
+	st.recordFailure(formatFailureSummary(toolName, args, errMsg, detail))
+	return e.maybeEscalateFailures(tierCtxForAgent(ctx), st, fails)
+}
+
+// handleChurnRefusal tracks consecutive churn refusals and feeds them into
+// Frontier escalation (Implements: HE-07a, TIER-05, TIER-11, TIER-13).
+func (e *Engine) handleChurnRefusal(ctx agent.Context, toolName string, args, refusal map[string]any) map[string]any {
+	if st := stateFrom(ctx); st != nil {
+		st.consecutiveRefusals.Add(1)
+		if refusal != nil {
+			st.refusedResults.Store(reflect.ValueOf(refusal).Pointer(), struct{}{})
+		}
+	}
+	errMsg, _ := refusal["error"].(string)
+	if diag := e.escalateToolIssue(ctx, toolName, args, errMsg, ""); diag != "" {
+		refusal["frontier_escalation"] = diag
+	}
+	return refusal
+}
+
 // beforeModel enforces the per-run model-call budget (a sub-agent's own
 // and every calling run's), runs the conversation's optimizer over copies
 // of the request's messages (.agents/specs/008), tells the read log which
 // read_file results the request carries (FS-83), and puts {secrets:key}
 // values into the request's messages.
 func (e *Engine) beforeModel(ctx agent.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
+	if st := stateFrom(ctx); st != nil {
+		if n := st.consecutiveRefusals.Load(); n >= maxConsecutiveChurnRefusals {
+			return nil, fmt.Errorf("stopped: agent repeated refused tool calls %d times without progress", n)
+		}
+	}
 	for st := stateFrom(ctx); st != nil; st = st.parent {
 		n := st.turns.Add(1)
 		if st.maxTurns > 0 && n > int64(st.maxTurns) {
@@ -115,6 +245,11 @@ func (e *Engine) beforeModel(ctx agent.Context, req *model.LLMRequest) (*model.L
 		}
 		req.Contents = pruneRequestContentsWithSwitch(req.Contents, cut, switchCut, archive)
 		if st := stateFrom(ctx); st != nil {
+			prevCut := st.seenPruneCut.Swap(int64(cut))
+			prevSwitch := st.seenSwitchCut.Swap(int64(switchCut))
+			if (cut > 0 && int64(cut) > prevCut) || (switchCut > 0 && int64(switchCut) > prevSwitch) {
+				st.duplicates.Clear()
+			}
 			st.pruned.Store(true)
 		}
 		tctx := tierCtxForAgent(ctx)
@@ -133,11 +268,15 @@ func (e *Engine) beforeModel(ctx agent.Context, req *model.LLMRequest) (*model.L
 // whether it came from an explicit promotion or per-agent tree mapping.
 func resolveAgentCtxTier(ctx agent.Context) (string, bool) {
 	if st := stateFrom(ctx); st != nil {
-		if st.promotedToFrontier.Load() {
+		agentName := ""
+		if ctx != nil {
+			agentName = ctx.AgentName()
+		}
+		if st.agentPromoted(agentName) {
 			return tiers.Frontier, true
 		}
 		if ctx != nil && st.agentTiers != nil {
-			if t, ok := st.agentTiers[ctx.AgentName()]; ok {
+			if t, ok := st.agentTiers[agentName]; ok {
 				return t, true
 			}
 		}
@@ -183,7 +322,11 @@ func modelKeyOf(llm model.LLM, cfg *config.Config) string {
 func (e *Engine) activeModelKey(ctx agent.Context, req *model.LLMRequest) string {
 	if st := stateFrom(ctx); st != nil {
 		if st.activeModel != nil {
-			if k := st.activeModel(); k != "" {
+			agentName := ""
+			if ctx != nil {
+				agentName = ctx.AgentName()
+			}
+			if k := st.activeModel(agentName); k != "" {
 				return k
 			}
 		}
@@ -307,8 +450,15 @@ func (e *Engine) afterModel(ctx agent.Context, resp *model.LLMResponse, respErr 
 	}
 	if served == "" || (!e.usage.HasPrice(served) && !isFallback(resp)) {
 		name, _ := e.AgentModel(ctx.AgentName()) // the calling agent's model (it may be pinned)
-		if st := stateFrom(ctx); st != nil && st.models[ctx.AgentName()] != "" {
-			name = st.models[ctx.AgentName()] // a run with its own agent or model
+		if st := stateFrom(ctx); st != nil {
+			if st.models[ctx.AgentName()] != "" {
+				name = st.models[ctx.AgentName()] // a run with its own agent or model
+			}
+			if st.promotedModel != nil {
+				if promoted, ok := st.promotedModel(ctx.AgentName()); ok && promoted != "" {
+					name = promoted // promoted live to Frontier (Implements: TIER-13)
+				}
+			}
 		}
 		served = name
 	}
@@ -404,7 +554,18 @@ func (e *Engine) beforeTool(ctx agent.Context, t tool.Tool, args map[string]any)
 		return r, nil
 	}
 	if r := repeatedRefusal(ctx, t.Name(), args); r != nil {
-		return r, nil
+		return e.handleChurnRefusal(ctx, t.Name(), args, r), nil
+	}
+	if r := duplicateRefusal(ctx, t.Name(), args); r != nil {
+		errMsg, _ := r["error"].(string)
+		log.LogContext(ctx, audit.Entry{
+			Kind:     audit.KindDenial,
+			Tool:     t.Name(),
+			Args:     args,
+			Decision: "duplicate-call",
+			Detail:   errMsg,
+		})
+		return e.handleChurnRefusal(ctx, t.Name(), args, r), nil
 	}
 	if rule := e.toolReg.Rules().ToolDenied(t.Name(), args); rule != nil {
 		log.LogContext(ctx, audit.Entry{Kind: audit.KindDenial, Tool: t.Name(), Decision: "rule-deny " + rule.String()})
@@ -498,6 +659,12 @@ func exitCode(result map[string]any) int {
 // the user sent while the turn was running (see Steer).
 func (e *Engine) afterTool(ctx agent.Context, t tool.Tool, args, result map[string]any, toolErr error) (map[string]any, error) {
 	id := tools.CallID(ctx)
+	alreadyRefused := false
+	if result != nil {
+		if st := stateFrom(ctx); st != nil {
+			_, alreadyRefused = st.refusedResults.LoadAndDelete(reflect.ValueOf(result).Pointer())
+		}
+	}
 	e.toolReg.Hooks().EndCall(ctx)
 	e.toolReg.ScriptHooks().PostTool(ctx, e.sessionOf(ctx), t.Name(), args, result, toolErr)
 	entry := audit.Entry{Kind: audit.KindToolResult, Tool: t.Name(), Decision: "ok"}
@@ -514,7 +681,13 @@ func (e *Engine) afterTool(ctx agent.Context, t tool.Tool, args, result map[stri
 		out, _ := result["output"].(string)
 		entry.Decision, entry.Error, entry.Detail = "exit", fmt.Sprintf("exit code %d", code), textutil.Tail(strings.TrimSpace(out), 300)
 	}
-	e.recordSkillTool(ctx, t.Name(), args, result, entry.Decision)
+	if !alreadyRefused {
+		e.recordSkillTool(ctx, t.Name(), args, result, entry.Decision)
+	}
+	inPlanMode := tools.PlanGateFrom(ctx).Planning()
+	if st := stateFrom(ctx); st != nil && st.planOnly {
+		inPlanMode = true
+	}
 	if entry.Decision != "ok" {
 		entry.Args = args
 	} else {
@@ -522,10 +695,13 @@ func (e *Engine) afterTool(ctx agent.Context, t tool.Tool, args, result map[stri
 			st.wroteFiles.Store(true)
 			st.recordTouchedFiles(writtenPathsFrom(t.Name(), args, result)...)
 		}
-		if !PlanAllows(t.Name()) {
-			clearFailures(ctx) // a successful state-changing call resets the churn breaker (HE-07a)
+		stateChanging := !PlanAllows(t.Name()) && !pureLookupTools[t.Name()]
+		if stateChanging || (t.Name() == "invoke_agent" && !inPlanMode) {
+			clearFailures(ctx) // a successful state-changing call resets the churn breaker (Implements: HE-07a)
+		}
+		if stateChanging {
 			if st := stateFrom(ctx); st != nil {
-				st.tierFailures.Store(0) // reset deterministic failure streak (TIER-05)
+				st.tierFailures.Store(0) // reset deterministic failure streak (Implements: TIER-05)
 			}
 		}
 	}
@@ -546,45 +722,46 @@ func (e *Engine) afterTool(ctx agent.Context, t tool.Tool, args, result map[stri
 		out, changed = r, true
 	}
 	if d := e.toolReg.EditDiagnostics(ctx, t.Name(), args, out); len(d) > 0 {
-		out = maps.Clone(out)
-		if out == nil {
-			out = map[string]any{}
-		}
+		out = cloneResultMap(out)
 		out["diagnostics"] = d
 		changed = true
 	}
 	// The same call failing the same way again (spec_048_harness_learning
 	// HE-07): say so, so the agent changes course instead of retrying.
 	if entry.Decision != "ok" {
-		if n := repeatedFailure(ctx, t.Name(), args, entry.Error); n >= repeatWarnAt {
-			out = maps.Clone(out)
-			if out == nil {
-				out = map[string]any{}
-			}
-			out["repeated_failure"] = fmt.Sprintf("This exact call has now failed %d times in this turn with the same error. Don't make it again: read the error, then change the call, try another way, or ask the user.", n)
-			changed = true
-		}
-		// Confidence-based waterfall escalation on deterministic tool/command
-		// failures (.agents/specs/009 TIER-05, TIER-13).
-		if st := stateFrom(ctx); st != nil {
-			st.taskToolFailures.Add(1)
-			fails := st.tierFailures.Add(1)
-			st.recordFailure(formatFailureSummary(t.Name(), args, entry.Error, entry.Detail))
-			if diag := e.maybeEscalateFailures(tierCtxForAgent(ctx), st, fails); diag != "" {
-				out = maps.Clone(out)
-				if out == nil {
-					out = map[string]any{}
+		if !alreadyRefused {
+			if n := repeatedFailure(ctx, t.Name(), args, entry.Error); n >= repeatWarnAt {
+				if st := stateFrom(ctx); st != nil {
+					st.consecutiveRefusals.Add(1)
 				}
+				out = cloneResultMap(out)
+				out["repeated_failure"] = fmt.Sprintf("This exact call has now failed %d times in this turn with the same error. Don't make it again: read the error, then change the call, try another way, or ask the user.", n)
+				changed = true
+			}
+			// Confidence-based waterfall escalation on deterministic tool/command
+			// failures (.agents/specs/009 TIER-05, TIER-13).
+			if diag := e.escalateToolIssue(ctx, t.Name(), args, entry.Error, entry.Detail); diag != "" {
+				out = cloneResultMap(out)
 				out["frontier_escalation"] = diag
 				changed = true
 			}
 		}
+	} else {
+		dupCount := recordDuplicateCall(ctx, t.Name(), args)
+		if dupCount >= duplicateWarnAt {
+			warn := fmt.Sprintf("This exact %s call has now succeeded %d times in this turn with identical arguments and no intervening changes. Don't repeat it again (the next identical call will be refused): use the previous result, change the arguments, or answer the user.", t.Name(), dupCount)
+			out = cloneResultMap(out)
+			out["repeated_call"] = warn
+			changed = true
+			if diag := e.escalateToolIssue(ctx, t.Name(), args, warn, ""); diag != "" {
+				out["frontier_escalation"] = diag
+			}
+		} else if st := stateFrom(ctx); st != nil {
+			st.consecutiveRefusals.Store(0)
+		}
 	}
 	if text, ok := e.hookContext.LoadAndDelete(id); ok && id != "" {
-		out = maps.Clone(out)
-		if out == nil {
-			out = map[string]any{}
-		}
+		out = cloneResultMap(out)
 		out["hook_context"] = text
 		changed = true
 	}

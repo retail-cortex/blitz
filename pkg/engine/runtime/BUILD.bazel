@@ -173,6 +173,8 @@ go_test(
         "aside_test.go",
         "bulkhead_test.go",
         "cachekey_test.go",
+        "churn_escalation_safety_test.go",
+        "churn_escalation_test.go",
         "cloud_test.go",
         "cloudvoice_live_test.go",
         "cloudvoice_test.go",

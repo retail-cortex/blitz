@@ -45,6 +45,10 @@ Blitz 1.9.0 delivers first-class **OAuth 2.0 provider integration and plugin run
 - **Connect RPC Protocol Contracts (`OAUTH-13`).**
   - Extended `ConfigService` in `proto/blitz/v1/config.proto` with `ListOAuthProviders`, `SaveOAuthProvider`, `RemoveOAuthProvider`, `OAuthConnect` (server-streaming URL emission and completion status), and `OAuthDisconnect`.
   - Added `PluginOAuthRequirement` protobuf fields across plugin metadata and status definitions.
+- **Engine Loop Protection & Root-Agent Tier Promotion (`TIER-05`, `TIER-11`, `HE-07a`).**
+  - Added duplicate pure-lookup tool call detection and circuit breaking (`search_workspace`, `grep`, `glob`, `list_files`, `read_file`, `inspect_table`, etc.): warns on the 2nd identical call in unchanged workspace state, refuses on the 3rd, and feeds churn directly into two-stage waterfall escalation (Stage 1 Frontier Advisor → Stage 2 live Frontier promotion), plus a hard consecutive-refusal safety stop.
+  - Wired `escalatingModel` live promotion for the root `conductor` and tree agents (not only sub-agents), with per-agent pricing/tier isolation across `transfer_to_agent` handoffs and race-safe parallel batch escalation.
+  - Fixed a split-editor focus race where a delayed tab-load `useEffect` could steal focus back from another split group (`DESK-14`).
 
 ### Good to know
 

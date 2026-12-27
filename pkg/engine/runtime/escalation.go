@@ -215,9 +215,13 @@ func (e *Engine) buildFailureDossier(ctx context.Context, st *runState, fromTier
 
 // maybeEscalateFailures executes the two-stage escalation state machine on
 // deterministic tool/command failures (Implements: TIER-05, TIER-11):
-//   - Stage 1 (escalationNone -> escalationAdvised): builds a compact Failure
-//     Dossier and consults Frontier as an Advisor without promoting the active
-//     model, keeping Mid's prompt cache hot.
+//   - Stage 1 (escalationNone -> escalationAdvising -> escalationAdvised):
+//     builds a compact Failure Dossier and consults Frontier as an Advisor
+//     without promoting the active model, keeping Mid's prompt cache hot.
+//     Concurrent failures in the same parallel tool batch observe
+//     escalationAdvising and return "" instead of prematurely jumping to
+//     Stage 2; if the Advisor call fails, the stage rolls back to
+//     escalationNone so a subsequent failure can retry.
 //   - Stage 2 (escalationAdvised -> escalationPromoted): if another
 //     deterministic failure occurs after Stage 1 and st.promoteModel is set,
 //     promotes directly to Frontier without an extra blind diagnosis call;
@@ -239,15 +243,19 @@ func (e *Engine) maybeEscalateFailures(ctx context.Context, st *runState, fails 
 		if resolved.EscalateAfterFailures <= 0 || fails < int64(resolved.EscalateAfterFailures) {
 			return ""
 		}
-		if !st.escalationStage.CompareAndSwap(escalationNone, escalationAdvised) {
+		if !st.escalationStage.CompareAndSwap(escalationNone, escalationAdvising) {
 			return ""
 		}
 		diag, ok := e.adviseFailure(ctx, st, resolved, fromTier, "failures")
 		if !ok {
+			st.escalationStage.CompareAndSwap(escalationAdvising, escalationNone)
 			return ""
 		}
 		st.postAdvisorFailures.Store(0)
+		st.escalationStage.CompareAndSwap(escalationAdvising, escalationAdvised)
 		return diag
+	case escalationAdvising:
+		return ""
 	case escalationAdvised:
 		if st.promoteModel == nil {
 			return ""
@@ -377,6 +385,11 @@ func (e *Engine) promoteToFrontier(ctx context.Context, st *runState, resolved t
 		return false
 	}
 	st.promoteModel(llm)
+	// Reset churn/failure counters so the promoted Frontier model starts with a
+	// clean slate (Implements: HE-07a, TIER-05, TIER-11).
+	st.consecutiveRefusals.Store(0)
+	st.duplicates.Clear()
+	st.failures.Clear()
 	if notice := e.noticeTo(ctx); notice != nil {
 		notice(fmt.Sprintf("Promoted %s → %s (%s) via %s", fromTier, tiers.Frontier, reason, llm.Name()))
 	}
