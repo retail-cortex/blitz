@@ -80,6 +80,7 @@ func (w *Workers) RunWorker(ctx context.Context, name string, on func(api.Event)
 		return api.Run{}, fromAPI(err)
 	}
 	id := res.Msg.Run.Id
+	lastRun := workerRun(res.Msg.Run)
 	if stream, err := w.c.WatchWorkerRun(ctx, connect.NewRequest(&pb.WatchWorkerRunRequest{RunId: id})); err == nil {
 		for stream.Receive() {
 			if e, ok := event(stream.Msg().Event); ok && on != nil {
@@ -93,14 +94,18 @@ func (w *Workers) RunWorker(ctx context.Context, name string, on func(api.Event)
 	for {
 		got, err := w.c.GetWorkerRun(ctx, connect.NewRequest(&pb.GetWorkerRunRequest{RunId: id}))
 		if err != nil {
+			if ctx.Err() != nil {
+				return lastRun, ctx.Err()
+			}
 			return api.Run{}, fromAPI(err)
 		}
+		lastRun = workerRun(got.Msg.Run)
 		if got.Msg.Run.Status != pb.RunStatus_RUN_STATUS_RUNNING {
-			return workerRun(got.Msg.Run), nil
+			return lastRun, nil
 		}
 		select {
 		case <-ctx.Done():
-			return workerRun(got.Msg.Run), ctx.Err()
+			return lastRun, ctx.Err()
 		case <-time.After(pollEvery):
 		}
 	}

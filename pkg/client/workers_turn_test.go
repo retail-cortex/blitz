@@ -35,7 +35,16 @@ func (h *fakeWorkerHandler) RunWorker(_ context.Context, _ *connect.Request[pb.R
 	if h.err != nil {
 		return nil, h.err
 	}
-	return connect.NewResponse(&pb.RunWorkerResponse{Run: &pb.WorkerRun{Id: "wr-1", Status: pb.RunStatus_RUN_STATUS_RUNNING}}), nil
+	return connect.NewResponse(&pb.RunWorkerResponse{Run: &pb.WorkerRun{
+		Id:     "wr-1",
+		Status: pb.RunStatus_RUN_STATUS_RUNNING,
+		Refusals: []*pb.Refusal{{
+			Tool:   "shell",
+			Kind:   pb.ActionKind_ACTION_KIND_COMMAND,
+			Detail: "rm",
+			Time:   timestamppb.New(time.Unix(1700000000, 0).UTC()),
+		}},
+	}}), nil
 }
 
 func (h *fakeWorkerHandler) WatchWorkerRun(_ context.Context, _ *connect.Request[pb.WatchWorkerRunRequest], _ *connect.ServerStream[pb.WatchWorkerRunResponse]) error {
@@ -88,10 +97,19 @@ func TestWorkersRunUndoAndMoveToService(t *testing.T) {
 
 	// RunWorker returns ctx.Err() when cancelled while still running, plus Refusals conversion.
 	wRun := newFakeWorkers(t, &fakeWorkerHandler{keepRunning: true})
-	cctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-	defer cancel()
+	cctx, cancel := context.WithCancel(ctx)
+	// Cancel the context during watching or polling.
+	go func() {
+		for {
+			time.Sleep(10 * time.Millisecond)
+			if cctx.Err() == nil {
+				cancel()
+				return
+			}
+		}
+	}()
 	run, err := wRun.RunWorker(cctx, "nightly", nil)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorIs(t, err, context.Canceled)
 	require.Len(t, run.Refusals, 1)
 	assert.Equal(t, "shell", run.Refusals[0].Tool)
 
