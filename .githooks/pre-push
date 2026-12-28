@@ -1,0 +1,17 @@
+#!/bin/sh
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+# Pre-push hook: ensures preflight checks, specs verification, and docs build
+# pass before outgoing commits are pushed to the remote.
+# Bypass only in extreme emergency with `git push --no-verify`.
+
+set -e
+
+# Only run if Bazel is available and we are inside the workspace
+if [ -f "WORKSPACE" ] || [ -f "MODULE.bazel" ]; then
+	echo "==> Running pre-push checks (.agents/scripts/preflight.sh)..."
+	.agents/scripts/preflight.sh
+fi
+
+exit 0

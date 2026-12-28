@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Ryan McGuinness
 # SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
-# Runs format, license headers, dependency isolation, and build tidy checks.
+# Runs format, license headers, dependency isolation, specs, and build tidy checks.
 # How to run: .agents/scripts/preflight.sh
 # Needs: Bazel 9.2, bash
 set -euo pipefail
@@ -13,6 +13,12 @@ tools/check_format.sh
 
 echo "=== Running dependency boundaries check ==="
 bazel run --noshow_progress --ui_event_filters=-info,-stderr //tools:check_deps
+
+echo "=== Running specs verification ==="
+bazel run --noshow_progress --ui_event_filters=-info,-stderr //tools/specs
+
+echo "=== Building documentation site ==="
+bazel build --noshow_progress --ui_event_filters=-info,-stderr //docs:site
 
 echo "=== Running build & Go module tidy ==="
 bazel run --noshow_progress --ui_event_filters=-info,-stderr //tools:tidy
