@@ -120,7 +120,7 @@ func Save(dir string, spec *AgentSpec, previous string, builtin func(string) boo
 		return "", problems, nil
 	}
 
-	data, err := spec.Marshal()
+	data, err := marshalForSave(spec, old)
 	if err != nil {
 		return "", nil, err
 	}
@@ -145,6 +145,17 @@ func Save(dir string, spec *AgentSpec, previous string, builtin func(string) boo
 		}
 	}
 	return path, nil, nil
+}
+
+func marshalForSave(spec *AgentSpec, oldPath string) ([]byte, error) {
+	if oldPath == "" {
+		return spec.Marshal()
+	}
+	existing, err := os.ReadFile(oldPath)
+	if err != nil {
+		return nil, err
+	}
+	return spec.MarshalPreserving(existing)
 }
 
 // Delete removes the file in dir that defines name.

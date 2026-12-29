@@ -421,6 +421,32 @@ func (b *Broker) Revoke(leaseID string) {
 	}
 }
 
+// RevokePlugin immediately invalidates all active leases issued for plugin,
+// tears down any per-lease Unix domain socket listeners and directories, and
+// returns the number of leases revoked (Implements: PIDX-12).
+func (b *Broker) RevokePlugin(plugin string) int {
+	if b == nil {
+		return 0
+	}
+	target := strings.ToLower(strings.TrimSpace(plugin))
+	if target == "" {
+		return 0
+	}
+	b.mu.Lock()
+	var revoked []*activeLease
+	for id, l := range b.leases {
+		if l.plugin == target {
+			revoked = append(revoked, l)
+			delete(b.leases, id)
+		}
+	}
+	b.mu.Unlock()
+	for _, l := range revoked {
+		stopLeaseSocket(l)
+	}
+	return len(revoked)
+}
+
 // Close revokes all active leases, tears down all per-lease Unix domain socket
 // listeners, and shuts down the loopback HTTP server (Implements: PIDX-12).
 func (b *Broker) Close() error {

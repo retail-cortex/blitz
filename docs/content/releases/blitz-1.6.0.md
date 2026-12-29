@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.6.0
-weight: 10
+weight: 11
 ---
 
 Blitz 1.6.0 adds **inline review comments on specs, visual Markdown files, and plans** (`REV-01`–`REV-04`), a **spec-aware GitHub PR Steward** (`STWD-01`–`STWD-03`), **automatic cross-session knowledge distillation** (`MEM-01`–`MEM-03`), **scoped remote control via Slack Socket Mode and direct mTLS / org relay** (`REM-01`–`REM-03`), and a **native JetBrains IDE plugin** (`JB-01`–`JB-03`).

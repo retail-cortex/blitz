@@ -213,3 +213,27 @@ func TestReplaceExternalDirs(t *testing.T) {
 	_, ok = reg.Get("base-agent")
 	assert.True(t, ok)
 }
+
+func TestRegistryHideExternalSwitchOff(t *testing.T) {
+	dir := t.TempDir()
+	writeAgent(t, dir, "visible.md", "visible", "Visible")
+	writeAgent(t, dir, "hidden.md", "hidden", "Hidden")
+
+	reg, err := NewRegistry()
+	require.NoError(t, err)
+	assert.Equal(t, 0, reg.External())
+
+	reg.Hide(func(_, name string) bool { return name == "hidden" })
+	require.NoError(t, reg.LoadExternalAgents(dir))
+	assert.Equal(t, 1, reg.External())
+	_, ok := reg.Get("visible")
+	assert.True(t, ok)
+	_, ok = reg.Get("hidden")
+	assert.False(t, ok)
+
+	// SwitchOff removes built-in agents while keeping their names reserved and ignoring unknown names.
+	reg.SwitchOff([]string{"seeker", "does-not-exist"})
+	_, ok = reg.Get("seeker")
+	assert.False(t, ok)
+	assert.True(t, reg.IsBuiltin("seeker"))
+}

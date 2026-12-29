@@ -144,9 +144,10 @@ const maxHookFailures = 5
 // come from the user's own settings), and they're still killed with
 // Blitz.
 type ScriptHooks struct {
-	mu    sync.RWMutex
-	hooks map[string][]config.HookConfig // by event, guarded by mu
-	exec  *ExecEnv
+	mu         sync.RWMutex
+	hooks      map[string][]config.HookConfig // by event, guarded by mu
+	exec       *ExecEnv
+	pluginExec *ExecEnv // sandboxed ExecEnv for plugin command hooks (guarded by mu; Implements: PLG-52, SEC-01)
 	// HeaderScrub are the variables (sandbox.scrub_env's globs) an HTTP
 	// hook's headers never carry, even when its allowed_env_vars name them;
 	// command hooks keep the full environment.
@@ -170,6 +171,9 @@ type ScriptHooks struct {
 	// indexBroker issues scoped PluginIndexBroker leases for plugin command
 	// hooks declaring index permissions (guarded by mu; Implements: PIDX-12, PIDX-13).
 	indexBroker PluginIndexBroker
+	// pluginTrusted verifies live plugin integrity and global trust before
+	// delivering OAuth tokens or index leases (guarded by mu; Implements: PLG-52, SEC-01).
+	pluginTrusted func(string) bool
 
 	// ifs are the hooks' if rules, parsed, by their text.
 	ifs map[string]PermissionRule
@@ -210,9 +214,11 @@ func NewScriptHooks(cfg config.HooksConfig, env *ExecEnv, workspace string, log 
 	if err != nil {
 		return nil, err
 	}
+	httpClient := netutil.NewClient(0)
+	httpClient.CheckRedirect = strictOriginRedirect
 	return &ScriptHooks{
 		hooks: hooks, exec: env, workspace: workspace, audit: log, Warn: func(string) {},
-		HTTP: netutil.NewClient(0), ifs: ifs, failures: map[string][]HookFailure{},
+		HTTP: httpClient, ifs: ifs, failures: map[string][]HookFailure{},
 	}, nil
 }
 
@@ -270,6 +276,72 @@ func (s *ScriptHooks) pluginIndexBroker() PluginIndexBroker {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.indexBroker
+}
+
+// SetPluginTrustCheck configures the live trust predicate checked before
+// delivering OAuth tokens or PluginIndexBroker leases to plugin hooks
+// (Implements: PLG-52, OAUTH-11, PIDX-13, SEC-01).
+func (s *ScriptHooks) SetPluginTrustCheck(fn func(plugin string) bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.pluginTrusted = fn
+	s.mu.Unlock()
+}
+
+func (s *ScriptHooks) isPluginTrusted(plugin string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	fn := s.pluginTrusted
+	s.mu.RUnlock()
+	if fn == nil {
+		return true
+	}
+	return fn(plugin)
+}
+
+// SetPluginExec configures the sandboxed ExecEnv used to run plugin command
+// hooks (Implements: PLG-52, SEC-01).
+func (s *ScriptHooks) SetPluginExec(env *ExecEnv) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.pluginExec = env
+	s.mu.Unlock()
+}
+
+// SetPluginSandbox atomically updates the OS sandbox used for plugin command
+// hooks (Implements: PLG-52, SEC-01).
+func (s *ScriptHooks) SetPluginSandbox(sb *OSSandbox) {
+	if s == nil {
+		return
+	}
+	s.mu.RLock()
+	pe := s.pluginExec
+	s.mu.RUnlock()
+	if pe != nil {
+		pe.SetSandbox(sb)
+	}
+}
+
+func (s *ScriptHooks) execForHook(h config.HookConfig) *ExecEnv {
+	if isPluginHook(h) {
+		s.mu.RLock()
+		pe := s.pluginExec
+		s.mu.RUnlock()
+		if pe != nil {
+			return pe
+		}
+	}
+	return s.exec
+}
+
+func isPluginHook(h config.HookConfig) bool {
+	return h.IndexPlugin != "" || h.OAuthPlugin != "" || strings.HasPrefix(h.Source, "plugin ")
 }
 
 // MatchesTool reports whether any configured hook for event matches one of tools.
@@ -753,22 +825,29 @@ func readReply(event, text string) (Outcome, string, error) {
 }
 
 // command runs a command hook: command in the command shell (bash; on
-// Windows PowerShell), or args without a shell. Exit 2 blocks with stderr
-// as the reason; other failures are errors.
+// Windows PowerShell), or args without a shell. Plugin command hooks run in
+// pluginExec (OS-sandboxed + scrubbed env). Exit 2 blocks with stderr as the
+// reason; other failures are errors.
+// Implements: PLG-52, OAUTH-11, OAUTH-12, PIDX-13, SEC-01
 func (s *ScriptHooks) command(ctx context.Context, h config.HookConfig, payload []byte) (string, *Outcome, error) {
+	execEnv := s.execForHook(h)
 	var cmd *guardedCmd
 	var err error
 	if len(h.Args) > 0 {
-		cmd, err = s.exec.command(ctx, h.Args)
+		cmd, err = execEnv.command(ctx, h.Args)
 	} else {
-		cmd, err = s.exec.shellCommand(ctx, h.Command)
+		cmd, err = execEnv.shellCommand(ctx, h.Command)
 	}
 	if err != nil {
 		return "", nil, err
 	}
 	cmd.Dir = s.workspace
 	var oauthTokensJSON string
-	if len(h.OAuth) > 0 {
+	if len(h.OAuth) > 0 && h.OAuthPlugin != "" {
+		if !s.isPluginTrusted(h.OAuthPlugin) {
+			cmd.abandon()
+			return "", nil, fmt.Errorf("hook %s: plugin %q is not trusted", h.Describe(), h.OAuthPlugin)
+		}
 		required := requiredMapForProviders(h.OAuth, h.OAuthRequired)
 		oauthTokensJSON, _, err = resolveOAuthTokensJSON(ctx, s.oauthResolver(), "hook "+h.Describe(), h.OAuth, h.OAuthScopes, required)
 		if err != nil {
@@ -777,8 +856,12 @@ func (s *ScriptHooks) command(ctx context.Context, h config.HookConfig, payload 
 		}
 	}
 	var indexEnv []string
-	if broker := s.pluginIndexBroker(); broker != nil {
-		if leaseReq, ok := hookIndexLeaseRequest(h); ok {
+	if leaseReq, ok := hookIndexLeaseRequest(h); ok {
+		if !s.isPluginTrusted(leaseReq.Plugin) {
+			cmd.abandon()
+			return "", nil, fmt.Errorf("hook %s: plugin %q is not trusted", h.Describe(), leaseReq.Plugin)
+		}
+		if broker := s.pluginIndexBroker(); broker != nil {
 			lease, lerr := broker.IssueLease(leaseReq)
 			if lerr != nil {
 				cmd.abandon()
@@ -835,7 +918,10 @@ func (s *ScriptHooks) post(ctx context.Context, h config.HookConfig, payload []b
 		scrub = append(scrub, s.exec.ScrubEnv...)
 	}
 	var oauthCache map[string]string
-	if len(h.OAuth) > 0 && hasOAuthHeaderPlaceholders(h.Headers) {
+	if len(h.OAuth) > 0 && h.OAuthPlugin != "" && hasOAuthHeaderPlaceholders(h.Headers) {
+		if !s.isPluginTrusted(h.OAuthPlugin) {
+			return "", fmt.Errorf("hook %s: plugin %q is not trusted", h.Describe(), h.OAuthPlugin)
+		}
 		oauthCache = make(map[string]string)
 	}
 	for k, v := range h.Headers {

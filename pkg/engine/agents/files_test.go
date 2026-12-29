@@ -212,6 +212,77 @@ func TestListFiles(t *testing.T) {
 	assert.Empty(t, none)
 }
 
+// TestThirdPartyAgentListLoadAndSavePreserving verifies that external agents
+// with unsupported vendor frontmatter keys load cleanly in ListFiles and
+// Registry.LoadExternalAgents, and preserve third-party keys across Save
+// (Implements: AG-02, AG-45, TIER-02).
+func TestThirdPartyAgentListLoadAndSavePreserving(t *testing.T) {
+	dir := t.TempDir()
+	raw := `---
+name: third-party
+description: Claude Code style agent
+model: claude-sonnet-4
+color: cyan
+permissionMode: plan
+tools: Read, Grep, Glob
+skills: [sql-review@1.x]
+lock: org
+groups: [security]
+---
+Review the diff carefully.
+`
+	agentPath := filepath.Join(dir, "third-party.md")
+	require.NoError(t, os.WriteFile(agentPath, []byte(raw), 0o644))
+
+	files, err := ListFiles(dir, noBuiltins)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Empty(t, files[0].Problem)
+	require.NotNil(t, files[0].Spec)
+	assert.Equal(t, []string{"color", "model", "permissionMode"}, files[0].Spec.IgnoredFrontmatter)
+	assert.Equal(t, []string{"Read", "Grep", "Glob"}, files[0].Spec.Tools)
+	assert.Empty(t, files[0].Spec.PermissionMode)
+
+	reg, err := NewRegistry()
+	require.NoError(t, err)
+	require.NoError(t, reg.LoadExternalAgents(dir))
+	loaded, ok := reg.Get("third-party")
+	require.True(t, ok)
+	assert.Equal(t, []string{"color", "model", "permissionMode"}, loaded.IgnoredFrontmatter)
+
+	// Simulate Studio save editing description/tools without setting skills/lock/groups.
+	edited := &AgentSpec{
+		AgentMetadata: AgentMetadata{
+			Name:        "third-party",
+			Description: "Updated description",
+			Tools:       []string{"read_file", "grep"},
+			Tier:        TierLightweight,
+		},
+		SystemPrompt: "Updated prompt.",
+	}
+	savedPath, problems, err := Save(dir, edited, "third-party", noBuiltins)
+	require.NoError(t, err)
+	require.Empty(t, problems)
+	assert.Equal(t, agentPath, savedPath)
+
+	savedBytes, err := os.ReadFile(savedPath)
+	require.NoError(t, err)
+	savedText := string(savedBytes)
+	assert.Contains(t, savedText, "model: claude-sonnet-4")
+	assert.Contains(t, savedText, "color: cyan")
+	assert.Contains(t, savedText, "permissionMode: plan")
+	assert.Contains(t, savedText, "sql-review@1.x")
+	assert.Contains(t, savedText, "lock: org")
+	assert.Contains(t, savedText, "groups:")
+
+	reloaded, err := ParseMarkdownSpec(savedBytes)
+	require.NoError(t, err)
+	assert.Equal(t, "Updated description", reloaded.Description)
+	assert.Equal(t, []string{"read_file", "grep"}, reloaded.Tools)
+	assert.Equal(t, TierLightweight, reloaded.Tier)
+	assert.Equal(t, []string{"color", "model", "permissionMode"}, reloaded.IgnoredFrontmatter)
+}
+
 func TestRefresh(t *testing.T) {
 	reg, err := NewRegistry()
 	require.NoError(t, err)
@@ -291,4 +362,94 @@ func TestPromptsThatWriteAgentsNameTheLevels(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, telling, 3, "project-setup, harness-maintain/references/update.md, and agent-creator")
+}
+
+// TestSecurityBoundaryFieldsFailClosed verifies that recognized security and
+// execution-boundary Blitz keys fail closed on invalid YAML types in
+// ReadMarkdownSpec, ParseMarkdownSpec, and Registry.LoadExternalAgents while
+// keeping unknown third-party keys ignored in IgnoredFrontmatter
+// (Implements: AG-02, TIER-02).
+func TestSecurityBoundaryFieldsFailClosed(t *testing.T) {
+	cases := []struct {
+		name    string
+		front   string
+		wantErr string
+	}{
+		{"permission_mode sequence", "permission_mode: [plan]", "permission_mode: must be a string"},
+		{"permission_mode mapping", "permission_mode: {mode: plan}", "permission_mode: must be a string"},
+		{"agency_level mapping", "agency_level: {x: 1}", "agency_level: must be a string"},
+		{"isolation sequence", "isolation: [worktree]", "isolation: must be a string"},
+		{"max_turns string", "max_turns: \"abc\"", "max_turns: must be an integer"},
+		{"max_turns sequence", "max_turns: [5]", "max_turns: must be an integer"},
+		{"tier sequence", "tier: [mid]", "tier: must be a string"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := "---\nname: guarded\ndescription: Guarded agent\nmodel: claude-sonnet-4\ncolor: blue\npermissionMode: plan\n" + tc.front + "\n---\nGuard prompt.\n"
+
+			spec, err := ReadMarkdownSpec([]byte(doc))
+			require.ErrorContains(t, err, tc.wantErr)
+			require.NotNil(t, spec, "ReadMarkdownSpec returns parsed spec so editor can fix it")
+			assert.Equal(t, "guarded", spec.Name)
+			assert.Equal(t, "Guard prompt.", spec.SystemPrompt)
+			assert.Equal(t, []string{"color", "model", "permissionMode"}, spec.IgnoredFrontmatter)
+
+			parsed, err := ParseMarkdownSpec([]byte(doc))
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.Nil(t, parsed)
+
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "guarded.md"), []byte(doc), 0o644))
+			reg, err := NewRegistry()
+			require.NoError(t, err)
+			loadErr := reg.LoadExternalAgents(dir)
+			require.ErrorContains(t, loadErr, tc.wantErr)
+			_, loaded := reg.Get("guarded")
+			assert.False(t, loaded, "invalid security/boundary field must prevent agent from loading")
+		})
+	}
+}
+
+func TestSaveAndDeleteEdgeCases(t *testing.T) {
+	t.Run("target file already exists", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "clash.md"), []byte("unparsable"), 0o644))
+		path, problems, err := Save(dir, &AgentSpec{AgentMetadata: AgentMetadata{Name: "clash", Description: "d"}, SystemPrompt: "p"}, "", noBuiltins)
+		require.NoError(t, err)
+		assert.Empty(t, path)
+		require.Len(t, problems, 1)
+		assert.Contains(t, problems[0], "already exists")
+	})
+
+	t.Run("mkdir and write failures", func(t *testing.T) {
+		fileAsDir := filepath.Join(t.TempDir(), "not-a-dir")
+		require.NoError(t, os.WriteFile(fileAsDir, []byte("x"), 0o644))
+		nested := filepath.Join(fileAsDir, "sub")
+		_, _, err := Save(nested, &AgentSpec{AgentMetadata: AgentMetadata{Name: "a", Description: "d"}, SystemPrompt: "p"}, "", noBuiltins)
+		require.Error(t, err)
+	})
+
+	t.Run("unreadable directory errors in ListFiles Save Delete", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores chmod")
+		}
+		dir := t.TempDir()
+		sub := filepath.Join(dir, "locked")
+		require.NoError(t, os.MkdirAll(sub, 0o755))
+		require.NoError(t, os.Chmod(sub, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+
+		_, err := ListFiles(dir, noBuiltins)
+		require.Error(t, err)
+		_, _, err = Save(dir, &AgentSpec{AgentMetadata: AgentMetadata{Name: "a", Description: "d"}, SystemPrompt: "p"}, "", noBuiltins)
+		require.Error(t, err)
+		require.Error(t, Delete(dir, "a"))
+
+		roDir := t.TempDir()
+		require.NoError(t, os.Chmod(roDir, 0o555))
+		t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
+		_, _, err = Save(roDir, &AgentSpec{AgentMetadata: AgentMetadata{Name: "a", Description: "d"}, SystemPrompt: "p"}, "", noBuiltins)
+		require.Error(t, err)
+	})
 }

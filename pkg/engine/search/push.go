@@ -26,6 +26,18 @@ const (
 
 	// maxRefBytes bounds document ref length in programmatic push APIs.
 	maxRefBytes = 1024
+
+	// maxTitleBytes bounds PushDoc.Title length in programmatic push APIs
+	// (Implements: PIDX-08).
+	maxTitleBytes = 1024
+
+	// maxSectionsPerDoc bounds PushDoc.Sections count in programmatic push APIs
+	// (Implements: PIDX-08).
+	maxSectionsPerDoc = 2048
+
+	// maxSectionLabelBytes bounds each PushDoc section label length
+	// (Implements: PIDX-08).
+	maxSectionLabelBytes = 256
 )
 
 // Sentinel errors returned by push-based search indexing APIs (Implements: PIDX-08).
@@ -126,8 +138,23 @@ func preparePushDoc(d PushDoc, maxBytes int) (preparedPushDoc, error) {
 	if err := validatePushRef(d.Ref); err != nil {
 		return preparedPushDoc{}, err
 	}
-	if len(d.Text) > maxBytes {
-		return preparedPushDoc{}, fmt.Errorf("%w: %s (%d bytes > %d)", ErrDocTooLarge, d.Ref, len(d.Text), maxBytes)
+	// Bound Title, Sections count/labels, and total payload size (Implements: PIDX-08).
+	if len(d.Title) > maxTitleBytes {
+		return preparedPushDoc{}, fmt.Errorf("%w: %s title (%d bytes > %d)", ErrDocTooLarge, d.Ref, len(d.Title), maxTitleBytes)
+	}
+	if len(d.Sections) > maxSectionsPerDoc {
+		return preparedPushDoc{}, fmt.Errorf("%w: %s sections (%d > %d)", ErrDocTooLarge, d.Ref, len(d.Sections), maxSectionsPerDoc)
+	}
+	totalSectionBytes := 0
+	for _, sec := range d.Sections {
+		if len(sec.Label) > maxSectionLabelBytes {
+			return preparedPushDoc{}, fmt.Errorf("%w: %s section label (%d bytes > %d)", ErrDocTooLarge, d.Ref, len(sec.Label), maxSectionLabelBytes)
+		}
+		totalSectionBytes += len(sec.Label)
+	}
+	totalBytes := len(d.Title) + len(d.Text) + totalSectionBytes
+	if totalBytes > maxBytes {
+		return preparedPushDoc{}, fmt.Errorf("%w: %s (%d bytes > %d)", ErrDocTooLarge, d.Ref, totalBytes, maxBytes)
 	}
 	title := d.Title
 	if title == "" {
@@ -142,7 +169,7 @@ func preparePushDoc(d PushDoc, maxBytes int) (preparedPushDoc, error) {
 		source: src,
 		item: Item{
 			Ref:      d.Ref,
-			Size:     int64(len(d.Text)),
+			Size:     int64(totalBytes),
 			Modified: mod,
 			Hidden:   d.Hidden,
 		},

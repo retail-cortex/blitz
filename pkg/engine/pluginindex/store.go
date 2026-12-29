@@ -82,6 +82,16 @@ func DefaultQuotas() Quotas {
 	}
 }
 
+// EffectiveMaxDocs clamps a plugin manifest's requested max_docs to
+// DefaultMaxDocs so a plugin can tighten its quota below the host default
+// without raising it above DefaultMaxDocs (Implements: PIDX-09, PIDX-11).
+func EffectiveMaxDocs(requested int) int {
+	if requested <= 0 || requested > DefaultMaxDocs {
+		return DefaultMaxDocs
+	}
+	return requested
+}
+
 func normalizeQuotas(q Quotas) Quotas {
 	def := DefaultQuotas()
 	if q.MaxDocs <= 0 {

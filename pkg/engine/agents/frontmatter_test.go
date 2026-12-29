@@ -6,6 +6,7 @@ package agents
 import (
 	"testing"
 
+	"github.com/retail-cortex/blitz/pkg/agentpkg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -212,15 +213,16 @@ func TestAgentRunDefaults(t *testing.T) {
 // with an error naming the problem.
 func TestParseMarkdownSpecRejects(t *testing.T) {
 	cases := map[string]struct{ spec, want string }{
-		"no closing delimiter": {"---\nname: x\n", "closing"},
-		"bad yaml":             {"---\nname: [x\n---\nbody", "YAML"},
-		"no name":              {"---\ndescription: x\n---\nbody", "name"},
-		"bad permission mode":  {"---\nname: x\npermission_mode: wild\n---\nbody", "permission_mode"},
-		"negative max turns":   {"---\nname: x\nmax_turns: -1\n---\nbody", "max_turns"},
-		"bad isolation":        {"---\nname: x\nisolation: vm\n---\nbody", "isolation"},
-		// N26 engine-sub-1 #1: a key it doesn't know isn't dropped.
-		"a misspelt mode":       {"---\nname: x\npermissionMode: plan\n---\nbody", `unknown key "permissionMode"`},
-		"a command's model key": {"---\nname: x\nmodel: anthropic/claude-haiku-4-5\n---\nbody", `unknown key "model"`},
+		"no closing delimiter":    {"---\nname: x\n", "closing"},
+		"bad yaml":                {"---\nname: [x\n---\nbody", "YAML"},
+		"non-mapping frontmatter": {"---\n- a\n- b\n---\nbody", "mapping"},
+		"empty frontmatter":       {"---\n---\nbody", "name"},
+		"null frontmatter":        {"---\nnull\n---\nbody", "name"},
+		"non-scalar name":         {"---\nname: [x]\n---\nbody", "name"},
+		"no name":                 {"---\ndescription: x\n---\nbody", "name"},
+		"bad permission mode":     {"---\nname: x\npermission_mode: wild\n---\nbody", "permission_mode"},
+		"negative max turns":      {"---\nname: x\nmax_turns: -1\n---\nbody", "max_turns"},
+		"bad isolation":           {"---\nname: x\nisolation: vm\n---\nbody", "isolation"},
 		// #3: checked on load, not only on save.
 		"an unknown agency":  {"---\nname: x\nagency_level: maximal\n---\nbody", "agency_level"},
 		"a name with spaces": {"---\nname: My Reviewer\n---\nbody", "lowercase"},
@@ -237,6 +239,238 @@ func TestParseMarkdownSpecRejects(t *testing.T) {
 			assert.ErrorContains(t, err, tc.want)
 		})
 	}
+}
+
+// TestParseMarkdownSpecLenient verifies that unknown top-level keys, scalar
+// tools lists, and malformed optional shapes load cleanly with
+// IgnoredFrontmatter populated while keeping safe defaults (Implements: AG-02, AG-45, TIER-02).
+func TestParseMarkdownSpecLenient(t *testing.T) {
+	cases := []struct {
+		name        string
+		front       string
+		wantIgnored []string
+		check       func(t *testing.T, spec *AgentSpec)
+	}{
+		{
+			name:        "unknown vendor keys ignored safely",
+			front:       "name: x\npermissionMode: plan\nmodel: anthropic/claude-haiku-4-5\ncolor: blue\nhooks:\n  pre: echo hi\nmemory: user\ndisallowedTools: [Bash]\nvendor_null: null\n",
+			wantIgnored: []string{"color", "disallowedTools", "hooks", "memory", "model", "permissionMode", "vendor_null"},
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Empty(t, spec.PermissionMode, "unknown permissionMode must leave safe workspace default")
+				assert.Empty(t, spec.DefaultModel)
+			},
+		},
+		{
+			name:        "comma-separated scalar tools",
+			front:       "name: x\ntools: Read, Grep, Glob\n",
+			wantIgnored: nil,
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Equal(t, []string{"Read", "Grep", "Glob"}, spec.Tools)
+			},
+		},
+		{
+			name:        "whitespace-separated scalar tools",
+			front:       "name: x\ntools: \"read_file  grep\"\n",
+			wantIgnored: nil,
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Equal(t, []string{"read_file", "grep"}, spec.Tools)
+			},
+		},
+		{
+			name:        "malformed tools sequence entry",
+			front:       "name: x\ntools:\n  - read_file\n  - {bad: 1}\n",
+			wantIgnored: []string{"tools (unsupported value)"},
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Equal(t, []string{"read_file"}, spec.Tools)
+			},
+		},
+		{
+			name:        "mapping tools ignored",
+			front:       "name: x\ntools: {read_file: true}\n",
+			wantIgnored: []string{"tools (unsupported value)"},
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Nil(t, spec.Tools)
+			},
+		},
+		{
+			name:        "third-party skills map shape ignored",
+			front:       "name: x\nskills:\n  sql-review: true\n",
+			wantIgnored: []string{"skills (unsupported value)"},
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Empty(t, spec.Skills)
+			},
+		},
+		{
+			name:        "skills sequence with third-party object and valid dep",
+			front:       "name: x\nskills:\n  - tone\n  - {repo: github.com/org/skill, enabled: true}\n  - {version: 1.0}\n  - {name: [bad]}\n  - {name: ok, version: [bad]}\n  - {name: ok2, version: null}\n  - [nested]\n  - null\n",
+			wantIgnored: []string{"skills (unsupported value)"},
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Equal(t, []agentpkg.Dep{{Name: "tone"}, {Name: "ok2"}}, spec.Skills)
+			},
+		},
+		{
+			name:  "malformed optional scalar and list settings",
+			front: "name: x\ndisplay_name: [bad]\nbackground: maybe\ntemperature: hot\ntop_p: [0.5]\nmax_tokens: {n: 1}\nthinking_budget: none\nlock: [bad]\ngroups: {a: b}\n",
+			wantIgnored: []string{
+				"background (unsupported value)",
+				"display_name (unsupported value)",
+				"groups (unsupported value)",
+				"lock (unsupported value)",
+				"max_tokens (unsupported value)",
+				"temperature (unsupported value)",
+				"thinking_budget (unsupported value)",
+				"top_p (unsupported value)",
+			},
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Equal(t, "x", spec.Name)
+				assert.Zero(t, spec.MaxTurns)
+				assert.Nil(t, spec.Temperature)
+			},
+		},
+		{
+			name:        "non-scalar numeric and bool nodes",
+			front:       "name: x\nmax_tokens: [1]\nbackground: [true]\ntemperature: [0.5]\n",
+			wantIgnored: []string{"background (unsupported value)", "max_tokens (unsupported value)", "temperature (unsupported value)"},
+		},
+		{
+			name:        "yaml alias and null optional fields",
+			front:       "name: x\ntools: &t\n  - read_file\ngroups: *t\ntemperature: null\nskills: null\nlock: org\n",
+			wantIgnored: nil,
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Equal(t, []string{"read_file"}, spec.Tools)
+				assert.Equal(t, []string{"read_file"}, spec.Groups)
+				assert.Equal(t, "org", spec.Lock)
+			},
+		},
+		{
+			name:        "groups with malformed element",
+			front:       "name: x\ngroups: [eng, {bad: 1}]\n",
+			wantIgnored: []string{"groups (unsupported value)"},
+			check: func(t *testing.T, spec *AgentSpec) {
+				t.Helper()
+				assert.Equal(t, []string{"eng"}, spec.Groups)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := ParseMarkdownSpec([]byte("---\n" + tc.front + "---\nBody prompt.\n"))
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantIgnored, spec.IgnoredFrontmatter)
+			assert.Equal(t, "Body prompt.", spec.SystemPrompt)
+			if tc.check != nil {
+				tc.check(t, spec)
+			}
+		})
+	}
+}
+
+// TestMarshalPreserving verifies that MarshalPreserving updates edited Blitz
+// fields while keeping untouched third-party keys and unset skills/lock/groups
+// in place, including explicitly zero pointer settings (Implements: AG-02, AG-45, TIER-02).
+func TestMarshalPreserving(t *testing.T) {
+	existing := []byte(`---
+name: reviewer
+model: sonnet
+color: purple
+description: Old description
+tools: Read, Grep
+permissionMode: plan
+skills:
+  - sql-review@1.x
+lock: org
+groups: [platform]
+hooks:
+  pre: echo hi
+---
+Old prompt.
+`)
+	edited := &AgentSpec{
+		AgentMetadata: AgentMetadata{
+			Name:           "reviewer",
+			DisplayName:    "Reviewer",
+			Description:    "New description",
+			Tools:          []string{"read_file", "grep"},
+			Tier:           TierMid,
+			AgencyLevel:    "high",
+			PermissionMode: "plan",
+			MaxTurns:       8,
+			Background:     true,
+			Isolation:      "worktree",
+			Temperature:    new(0.0),
+			TopP:           new(0.9),
+			MaxTokens:      new(2048),
+			Effort:         "medium",
+			ThinkingBudget: new(0),
+		},
+		SystemPrompt: "New prompt.\n\n{agency_instructions}",
+	}
+
+	out, err := edited.MarshalPreserving(existing)
+	require.NoError(t, err)
+	text := string(out)
+	assert.Contains(t, text, "model: sonnet")
+	assert.Contains(t, text, "color: purple")
+	assert.Contains(t, text, "permissionMode: plan")
+	assert.Contains(t, text, "hooks:")
+	assert.Contains(t, text, "sql-review@1.x")
+	assert.Contains(t, text, "lock: org")
+	assert.Contains(t, text, "groups:")
+
+	parsed, err := ParseMarkdownSpec(out)
+	require.NoError(t, err, text)
+	assert.Equal(t, "New description", parsed.Description)
+	assert.Equal(t, []string{"read_file", "grep"}, parsed.Tools)
+	assert.Equal(t, TierMid, parsed.Tier)
+	require.NotNil(t, parsed.Temperature)
+	assert.Equal(t, 0.0, *parsed.Temperature)
+	require.NotNil(t, parsed.ThinkingBudget)
+	assert.Equal(t, 0, *parsed.ThinkingBudget)
+	assert.Equal(t, []agentpkg.Dep{{Name: "sql-review", Version: "1.x"}}, parsed.Skills)
+	assert.Equal(t, "org", parsed.Lock)
+	assert.Equal(t, []string{"platform"}, parsed.Groups)
+	assert.Equal(t, []string{"color", "hooks", "model", "permissionMode"}, parsed.IgnoredFrontmatter)
+
+	// Explicitly overwriting skills, lock, groups, non-zero temperature, and clearing thinking_budget.
+	updated := *edited
+	updated.Temperature = new(0.5)
+	updated.ThinkingBudget = nil
+	updated.Skills = []agentpkg.Dep{{Name: "go"}, {Name: "sql-review", Version: "2.x"}}
+	updated.Lock = "team"
+	updated.Groups = []string{"core"}
+	out2, err := updated.MarshalPreserving(out)
+	require.NoError(t, err)
+	parsed2, err := ParseMarkdownSpec(out2)
+	require.NoError(t, err, string(out2))
+	require.NotNil(t, parsed2.Temperature)
+	assert.Equal(t, 0.5, *parsed2.Temperature)
+	assert.Nil(t, parsed2.ThinkingBudget)
+	assert.Equal(t, updated.Skills, parsed2.Skills)
+	assert.Equal(t, "team", parsed2.Lock)
+	assert.Equal(t, []string{"core"}, parsed2.Groups)
+	assert.Equal(t, []string{"color", "hooks", "model", "permissionMode"}, parsed2.IgnoredFrontmatter)
+
+	// Setting temperature back to 0.0 replaces existing non-zero key in place.
+	updated.Temperature = new(0.0)
+	out3, err := updated.MarshalPreserving(out2)
+	require.NoError(t, err)
+	parsed3, err := ParseMarkdownSpec(out3)
+	require.NoError(t, err, string(out3))
+	require.NotNil(t, parsed3.Temperature)
+	assert.Equal(t, 0.0, *parsed3.Temperature)
+
+	// Error path: non-mapping existing frontmatter.
+	_, err = edited.MarshalPreserving([]byte("---\n- not-a-map\n---\nbody\n"))
+	assert.ErrorContains(t, err, "agent frontmatter")
 }
 
 // TestParseMarkdownSpecDelimiter checks that only a --- line ends the

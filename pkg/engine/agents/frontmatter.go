@@ -153,11 +153,18 @@ type AgentSpec struct {
 	SystemPrompt string
 	// Path is the file it came from ("" for a built-in agent).
 	Path string
+	// IgnoredFrontmatter lists unsupported or ignored frontmatter keys (or
+	// malformed optional fields) encountered during lenient parsing, sorted
+	// and deduplicated (Implements: AG-02, AG-45, TIER-02).
+	IgnoredFrontmatter []string
 }
 
-// ParseMarkdownSpec parses a markdown file containing YAML frontmatter. A
-// key it doesn't know is an error: a misspelt permission_mode would leave
-// the agent in the workspace's mode.
+// ParseMarkdownSpec parses a markdown file containing YAML frontmatter.
+// Unknown top-level frontmatter keys (such as third-party vendor keys) are
+// ignored without failing load and recorded in IgnoredFrontmatter; ignoring
+// an unknown key like permissionMode leaves PermissionMode empty (the safe
+// workspace default). Invalid Blitz values are still rejected by Check
+// (Implements: AG-02, AG-45, TIER-02).
 func ParseMarkdownSpec(content []byte) (*AgentSpec, error) {
 	spec, err := ReadMarkdownSpec(content)
 	if err != nil {
@@ -171,7 +178,7 @@ func ParseMarkdownSpec(content []byte) (*AgentSpec, error) {
 // it is one an agent can't have (an agency_level that isn't one, written
 // by a model that guessed), what it says is returned with the error, so
 // the editor can show the agent and have the value put right. Such an
-// agent is never loaded.
+// agent is never loaded (Implements: AG-02, AG-45, TIER-02).
 func ReadMarkdownSpec(content []byte) (*AgentSpec, error) {
 	if !bytes.HasPrefix(bytes.TrimSpace(bytes.TrimPrefix(content, []byte("\ufeff"))), []byte("---")) {
 		return nil, fmt.Errorf("markdown spec missing starting frontmatter delimiter '---'")
@@ -181,21 +188,33 @@ func ReadMarkdownSpec(content []byte) (*AgentSpec, error) {
 		return nil, fmt.Errorf("markdown spec missing closing frontmatter delimiter '---'")
 	}
 
-	var meta AgentMetadata
-	if err := frontmatter.Strict(frontmatterBytes, &meta); err != nil {
+	decoded, err := decodeAgentFrontmatter(frontmatterBytes)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse YAML frontmatter: %w", err)
 	}
-
+	meta, ignored := decoded.meta, decoded.ignored
+	if err := decoded.validationErr; err != nil {
+		return &AgentSpec{
+			AgentMetadata:      meta,
+			SystemPrompt:       string(promptBytes),
+			IgnoredFrontmatter: ignored,
+		}, err
+	}
 	if err := meta.Check(); err != nil {
-		return &AgentSpec{AgentMetadata: meta, SystemPrompt: string(promptBytes)}, err
+		return &AgentSpec{
+			AgentMetadata:      meta,
+			SystemPrompt:       string(promptBytes),
+			IgnoredFrontmatter: ignored,
+		}, err
 	}
 	if meta.Effort != "" {
 		meta.Effort, _ = config.ParseEffort(meta.Effort)
 	}
 
 	return &AgentSpec{
-		AgentMetadata: meta,
-		SystemPrompt:  string(promptBytes),
+		AgentMetadata:      meta,
+		SystemPrompt:       string(promptBytes),
+		IgnoredFrontmatter: ignored,
 	}, nil
 }
 
@@ -218,6 +237,132 @@ func (spec *AgentSpec) Marshal() ([]byte, error) {
 		b.WriteString("\n")
 	}
 	return b.Bytes(), nil
+}
+
+// MarshalPreserving writes spec as an agent file while preserving untouched
+// and third-party frontmatter keys from existing in place (mirroring
+// skills.Render). Fields such as skills, lock, and groups are kept as-is when
+// not set on spec (Implements: AG-02, AG-45, TIER-02).
+func (spec *AgentSpec) MarshalPreserving(existing []byte) ([]byte, error) {
+	meta := spec.AgentMetadata
+	data, err := frontmatter.Edit(existing, spec.SystemPrompt, func(f frontmatter.Fields) {
+		writeAgentEditFields(f, meta)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("agent frontmatter: %w", err)
+	}
+	return patchZeroNumericFields(data, meta)
+}
+
+func writeAgentEditFields(f frontmatter.Fields, meta AgentMetadata) {
+	f.String("name", meta.Name)
+	f.String("display_name", meta.DisplayName)
+	f.String("description", meta.Description)
+	f.List("tools", meta.Tools)
+	f.String("default_model", meta.DefaultModel)
+	f.String("tier", meta.Tier)
+	f.String("agency_level", meta.AgencyLevel)
+	f.String("permission_mode", meta.PermissionMode)
+	f.Int("max_turns", meta.MaxTurns)
+	f.Bool("background", meta.Background)
+	f.String("isolation", meta.Isolation)
+	writeOptionalFloat(f, "temperature", meta.Temperature)
+	writeOptionalFloat(f, "top_p", meta.TopP)
+	writeOptionalInt(f, "max_tokens", meta.MaxTokens)
+	f.String("effort", meta.Effort)
+	writeOptionalInt(f, "thinking_budget", meta.ThinkingBudget)
+	writePreservedAgentFields(f, meta)
+}
+
+func writeOptionalFloat(f frontmatter.Fields, key string, v *float64) {
+	if v == nil {
+		f.Float(key, 0)
+		return
+	}
+	if *v != 0 {
+		f.Float(key, *v)
+	}
+}
+
+func writeOptionalInt(f frontmatter.Fields, key string, v *int) {
+	if v == nil {
+		f.Int(key, 0)
+		return
+	}
+	if *v != 0 {
+		f.Int(key, *v)
+	}
+}
+
+func writePreservedAgentFields(f frontmatter.Fields, meta AgentMetadata) {
+	if len(meta.Skills) > 0 {
+		formatted := make([]string, len(meta.Skills))
+		for i, d := range meta.Skills {
+			formatted[i] = d.Name
+			if d.Version != "" {
+				formatted[i] = d.Name + "@" + d.Version
+			}
+		}
+		f.List("skills", formatted)
+	}
+	if meta.Lock != "" {
+		f.String("lock", meta.Lock)
+	}
+	if len(meta.Groups) > 0 {
+		f.List("groups", meta.Groups)
+	}
+}
+
+// patchZeroNumericFields restores explicitly zero pointer numeric settings
+// (temperature: 0, thinking_budget: 0) that frontmatter.Fields.Float/Int treat
+// as unset.
+func patchZeroNumericFields(data []byte, meta AgentMetadata) ([]byte, error) {
+	var keys []string
+	if meta.Temperature != nil && *meta.Temperature == 0 {
+		keys = append(keys, "temperature")
+	}
+	if meta.ThinkingBudget != nil && *meta.ThinkingBudget == 0 {
+		keys = append(keys, "thinking_budget")
+	}
+	if len(keys) == 0 {
+		return data, nil
+	}
+	front, body, ok := frontmatter.Split(data)
+	if !ok {
+		return data, nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(front, &doc); err != nil {
+		return data, err
+	}
+	m := doc.Content[0]
+	for _, key := range keys {
+		setMappingZero(m, key)
+	}
+	marshaled, err := yaml.Marshal(&doc)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	b.WriteString("---\n")
+	b.Write(marshaled)
+	b.WriteString("---\n\n")
+	if p := strings.TrimSpace(string(body)); p != "" {
+		b.WriteString(p)
+		b.WriteString("\n")
+	}
+	return b.Bytes(), nil
+}
+
+func setMappingZero(m *yaml.Node, key string) {
+	val := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "0"}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			m.Content[i+1] = val
+			return
+		}
+	}
+	m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, val)
 }
 
 // InterpolatePrompt fills in the agency rules for agencyLevel ("" is high).

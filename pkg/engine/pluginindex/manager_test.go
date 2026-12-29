@@ -175,10 +175,38 @@ func TestManagerQuotas(t *testing.T) {
 	}})
 	require.ErrorIs(t, err, graph.ErrQuotaExceeded)
 
-	// SetQuotas raises limits and reopens cleanly.
+	// SetQuotas short-circuits without closing open handle when quotas are unchanged.
 	require.NoError(t, mgr.SetQuotas("p1", Quotas{MaxDocs: 5, MaxNodes: 5, MaxEdges: 5, MaxDocBytes: 1024}))
 	_, err = mgr.UpsertDocs(ctx, "p1", []search.PushDoc{{Ref: "d3", Text: "three"}})
 	require.NoError(t, err)
+	assert.True(t, mgr.IsOpen("p1"))
+
+	require.NoError(t, mgr.SetQuotas("p1", Quotas{MaxDocs: 5, MaxNodes: 5, MaxEdges: 5, MaxDocBytes: 1024}))
+	assert.True(t, mgr.IsOpen("p1"), "unchanged SetQuotas must not close open handle")
+
+	require.NoError(t, mgr.SetQuotas("p1", Quotas{MaxDocs: 6, MaxNodes: 5, MaxEdges: 5, MaxDocBytes: 1024}))
+	assert.False(t, mgr.IsOpen("p1"), "changed SetQuotas must close open handle so next access reopens with new limits")
+}
+
+// Implements: PIDX-09, PIDX-11
+func TestEffectiveMaxDocsClamping(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		requested int
+		want      int
+	}{
+		{"negative uses default", -1, DefaultMaxDocs},
+		{"zero uses default", 0, DefaultMaxDocs},
+		{"tighter manifest limit preserved", 2500, 2500},
+		{"equal to default preserved", DefaultMaxDocs, DefaultMaxDocs},
+		{"above default clamped", DefaultMaxDocs + 50000, DefaultMaxDocs},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, EffectiveMaxDocs(tc.requested))
+		})
+	}
 }
 
 // Implements: PIDX-09

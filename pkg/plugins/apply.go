@@ -21,14 +21,26 @@ type Loaded struct {
 	Installed *Installed
 }
 
-// Apply loads the plugins cfg enables and adds what they bring to cfg:
+// Apply loads the plugins cfg enables and adds what they bring to cfg without
+// hash-pinned trust filtering (for unit tests and offline inspection).
+// Runtime callers must use ApplyWithTrust to enforce PLG-52 hash-pinned trust.
+func Apply(cfg *config.Config, store *Store) ([]Loaded, []string) {
+	return ApplyWithTrust(cfg, store, nil)
+}
+
+// ApplyWithTrust loads the plugins cfg enables and adds what they bring to cfg:
 // the store's enabled plugins (and those [plugins] enable names, from the
 // user or a trusted project), less those [plugins] disable names, then
 // cfg.Plugins.Dirs (--plugin-dir). A plugin whose files changed since it
-// was installed isn't loaded. Problems are returned, not fatal. When the
-// organization's policy turns off the person's own plugins, none loads,
-// and that's said once if any would have (spec_053_enterprise EN-35).
-func Apply(cfg *config.Config, store *Store) ([]Loaded, []string) {
+// was installed or that contains a symbolic link isn't loaded. When trust is
+// non-nil, only plugins globally trusted at their live content hash have their
+// skills, agents, commands, hooks, and MCP servers added to cfg; untrusted
+// plugins are still returned in []Loaded so Workspace.Plugins(), PluginReview,
+// and TrustPlugin can surface them for review (Implements: PLG-45, PLG-48, PLG-52, SEC-01).
+// Problems are returned, not fatal. When the organization's policy turns off
+// the person's own plugins, none loads, and that's said once if any would have
+// (spec_053_enterprise EN-35).
+func ApplyWithTrust(cfg *config.Config, store *Store, trust *config.HashTrust) ([]Loaded, []string) {
 	var problems []string
 	list, err := store.List()
 	if err != nil {
@@ -46,9 +58,26 @@ func Apply(cfg *config.Config, store *Store) ([]Loaded, []string) {
 	loaded = append(loaded, dirLoaded...)
 	problems = append(problems, dirProblems...)
 	for _, l := range loaded {
+		if trust != nil && !isTrustedLoaded(l, trust) {
+			continue
+		}
 		problems = append(problems, add(cfg, l.Plugin)...)
 	}
 	return loaded, problems
+}
+
+func isTrustedLoaded(l Loaded, trust *config.HashTrust) bool {
+	if l.Plugin == nil || trust == nil || HasSymlink(l.Dir) {
+		return false
+	}
+	liveHash, err := Hash(l.Dir)
+	if err != nil || liveHash == "" {
+		return false
+	}
+	if l.Installed != nil && l.Installed.Hash != "" && liveHash != l.Installed.Hash {
+		return false
+	}
+	return trust.Reviewed(l.Dir, liveHash)
 }
 
 func isPluginEnabled(cfg *config.Config, i Installed) bool {
@@ -92,7 +121,13 @@ func loadPluginDirs(dirs []string) ([]Loaded, []string) {
 	var loaded []Loaded
 	var problems []string
 	for _, d := range dirs {
-		p, err := Read(config.ExpandHome(d))
+		dir := config.ExpandHome(d)
+		// Reject --plugin-dir trees containing symbolic links (Implements: PLG-45, PLG-52, SEC-01).
+		if HasSymlink(dir) {
+			problems = append(problems, fmt.Sprintf("--plugin-dir %s: contains a symbolic link (not loaded)", d))
+			continue
+		}
+		p, err := Read(dir)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("--plugin-dir %s: %v", d, err))
 			continue
@@ -117,7 +152,7 @@ func add(cfg *config.Config, p *Plugin) []string {
 		cfg.PluginCommandDirs = append(cfg.PluginCommandDirs, config.PluginDir{Dir: filepath.Join(p.Dir, CommandsDir), Plugin: p.Name})
 	}
 	oauthDeclared := p.OAuthByProvider()
-	hooks := attachHooksIndex(attachHooksOAuth(rooted(p.Hooks, p.Dir, configJSON), oauthDeclared), p.Name, p.Index)
+	hooks := attachHooksIndex(attachHooksOAuth(rooted(p.Hooks, p.Dir, configJSON), p.Name, oauthDeclared), p.Name, p.Index)
 	cfg.Hooks = config.AppendHooks(cfg.Hooks, config.WithSource(hooks, source))
 	for _, s := range p.MCP {
 		s = attachServerIndex(attachServerOAuth(rootedServer(s, p.Dir, configJSON), p.Name, oauthDeclared), p.Name, p.Index)
@@ -146,11 +181,15 @@ func expandPluginVars(s, dir, configJSON string) string {
 }
 
 // rooted puts the plugin's directory and resolved settings in its hooks.
+// Shell-evaluated Command expands only ${BLITZ_PLUGIN_ROOT} (never
+// ${BLITZ_PLUGIN_CONFIG}) to prevent shell metacharacter injection via
+// settings values; command hooks read settings from the BLITZ_PLUGIN_CONFIG
+// environment variable (Implements: PLG-52, SEC-01).
 func rooted(h config.HooksConfig, dir, configJSON string) config.HooksConfig {
 	return h.Map(func(list []config.HookConfig) []config.HookConfig {
 		out := slices.Clone(list)
 		for i := range out {
-			out[i].Command = expandPluginVars(out[i].Command, dir, configJSON)
+			out[i].Command = strings.ReplaceAll(out[i].Command, RootVar, dir)
 			out[i].Args = replaceAll(out[i].Args, dir, configJSON)
 			env := make(map[string]string, len(out[i].Env)+1)
 			for k, v := range out[i].Env {
@@ -163,7 +202,7 @@ func rooted(h config.HooksConfig, dir, configJSON string) config.HooksConfig {
 	})
 }
 
-func attachHooksOAuth(h config.HooksConfig, oauthDeclared map[string]OAuthRequirement) config.HooksConfig {
+func attachHooksOAuth(h config.HooksConfig, pluginName string, oauthDeclared map[string]OAuthRequirement) config.HooksConfig {
 	if len(oauthDeclared) == 0 {
 		return h
 	}
@@ -173,6 +212,7 @@ func attachHooksOAuth(h config.HooksConfig, oauthDeclared map[string]OAuthRequir
 			if len(out[i].OAuth) > 0 {
 				out[i].OAuth = slices.Clone(out[i].OAuth)
 				out[i].OAuthScopes, out[i].OAuthRequired = filterOAuthMetadata(oauthDeclared, out[i].OAuth)
+				out[i].OAuthPlugin = pluginName
 			}
 		}
 		return out

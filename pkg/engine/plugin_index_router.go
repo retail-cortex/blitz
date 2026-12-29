@@ -90,6 +90,47 @@ func (w *Workspace) ClosePluginIndex(name string) error {
 	return mgr.ClosePlugin(name)
 }
 
+// revokePluginLeases immediately invalidates active PluginIndexBroker and OAuth
+// TokenBroker leases owned by plugin name (Implements: PLG-52, OAUTH-11, PIDX-12).
+func (w *Workspace) revokePluginLeases(name string) {
+	if w == nil || name == "" {
+		return
+	}
+	w.pluginIdxMu.Lock()
+	broker := w.pluginIdxBroker
+	w.pluginIdxMu.Unlock()
+	if broker != nil {
+		broker.RevokePlugin(name)
+	}
+	if w.oauthBroker != nil {
+		w.oauthBroker.RevokePlugin(name)
+	}
+}
+
+// applyPluginIndexQuota applies a plugin manifest's [index] max_docs quota
+// (clamped to pluginindex.DefaultMaxDocs) on the workspace's plugin index
+// manager when max_docs > 0 (Implements: PIDX-09, PIDX-11).
+func (w *Workspace) applyPluginIndexQuota(name string, cap *plugins.IndexCapability) {
+	if w == nil || name == "" || cap == nil || cap.MaxDocs <= 0 {
+		return
+	}
+	effective := pluginindex.EffectiveMaxDocs(cap.MaxDocs)
+	_ = w.PluginIndexManager().SetQuotas(name, pluginindex.Quotas{MaxDocs: effective})
+}
+
+// applyLoadedPluginIndexQuotas applies manifest [index] max_docs quotas for
+// every trusted loaded plugin declaring max_docs > 0 (Implements: PIDX-09, PIDX-11).
+func (w *Workspace) applyLoadedPluginIndexQuotas(loaded []plugins.Loaded) {
+	for _, l := range loaded {
+		if l.Index == nil || l.Index.MaxDocs <= 0 {
+			continue
+		}
+		if w.pluginTrusted(l.Name) {
+			w.applyPluginIndexQuota(l.Name, l.Index)
+		}
+	}
+}
+
 // PurgePluginIndex closes any open handles for plugin name and deletes its
 // isolated index directory under <pluginsDir>/<name>/index/ (Implements: PIDX-09).
 func (w *Workspace) PurgePluginIndex(name string) error {
@@ -291,6 +332,7 @@ func (w *Workspace) searchPlugin(ctx context.Context, t namespaceTarget, q api.S
 	if t.indexCap == nil || !t.indexCap.Search {
 		return api.SearchResult{}, fmt.Errorf("%w: %s (search disabled)", ErrPluginIndexNotDeclared, t.pluginName)
 	}
+	w.applyPluginIndexQuota(t.pluginName, t.indexCap)
 	var sources []string
 	if t.partition != "" {
 		sources = []string{t.partition}
@@ -323,6 +365,7 @@ func (w *Workspace) queryPluginGraph(ctx context.Context, t namespaceTarget, q a
 	if t.indexCap == nil || !t.indexCap.Graph {
 		return api.GraphResult{}, fmt.Errorf("%w: %s (graph disabled)", ErrPluginIndexNotDeclared, t.pluginName)
 	}
+	w.applyPluginIndexQuota(t.pluginName, t.indexCap)
 	mgr := w.PluginIndexManager()
 	var hintRefs []string
 	op := strings.ToLower(strings.TrimSpace(q.Operation))
@@ -346,7 +389,9 @@ func (w *Workspace) queryPluginGraph(ctx context.Context, t namespaceTarget, q a
 	var res api.GraphResult
 	err := mgr.WithGraph(ctx, t.pluginName, func(g *graph.Index) error {
 		var qerr error
-		res, qerr = w.dispatchGraphQuery(ctx, g, func() []string { return hintRefs }, q)
+		// Scope graph queries strictly to t.partition when a partition URN was requested
+		// (Implements: PIDX-10).
+		res, qerr = w.dispatchGraphQuery(ctx, g.ForSource(t.partition), func() []string { return hintRefs }, q)
 		return qerr
 	})
 	return res, err

@@ -55,6 +55,7 @@ interface FakePluginRecord {
   mcpServers: string[];
   summary: string[];
   cli?: FakeCLI;
+  indexScopes?: string[];
   configParams?: { key: string; displayName: string; description: string; type: string; defaultValueJson: string; listValues: string[] }[];
   problem: string;
 }
@@ -232,6 +233,7 @@ function toReview(p: FakePluginRecord) {
     agents: p.agents,
     hooks: p.hooks,
     mcpServers: p.mcpServers,
+    indexScopes: p.indexScopes ?? [],
   };
 }
 

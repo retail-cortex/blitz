@@ -99,10 +99,11 @@ func TestHITLTierNames(t *testing.T) {
 	}
 	_, err := ParseHITLTier("TIER_9")
 	assert.Error(t, err, "unknown tier accepted")
-	// A number is ambiguous (the proto numbers tier 2 as 3), so it's refused.
-	_, err = ParseSkillMD([]byte("---\nname: x\nexecution_hints:\n  hitl_tier: 2\n---\n"), "")
-	require.Error(t, err, "numeric tier")
-	require.Contains(t, err.Error(), "not a number", "numeric tier: %v", err)
+	// A numeric tier is recorded as a problem and fails safe to Tier 3 without blocking core skill load (Implements: SK-10a).
+	sNum, err := ParseSkillMD([]byte("---\nname: x\nexecution_hints:\n  hitl_tier: 2\n---\nInstructions.\n"), "")
+	require.NoError(t, err, "numeric tier should still load core skill")
+	assert.Equal(t, Tier3MandatoryApproval, sNum.DeclaredTier(), "numeric tier fails safe to tier 3")
+	assert.Contains(t, strings.Join(sNum.Problems, "\n"), "not a number")
 	// Omitted means unspecified, never a bypass.
 	s, _ := ParseSkillMD([]byte("---\nname: x\n---\n"), "")
 	require.Equal(t, TierUnspecified, s.DeclaredTier(), "omitted tier = %v", s.DeclaredTier())
@@ -151,8 +152,13 @@ tool_requirements:
 			assert.Contains(t, all, want, "missing problem %q in:\n%s", want, all)
 		})
 	}
-	_, err = ParseSkillMD([]byte("---\nname: x\nscripts:\n  - name: s\n    language: cobol\n---\n"), "")
-	assert.Error(t, err, "unknown language accepted")
+	// Unsupported script language keeps the core skill loading while marking the script unrunnable (Implements: SK-10a).
+	sUnsupported, err := ParseSkillMD([]byte("---\nname: x\nscripts:\n  - name: s\n    language: cobol\n    inline_code: \"DISPLAY 'HI'\"\n---\nUse these instructions.\n"), "")
+	require.NoError(t, err, "unsupported language should still load core skill")
+	require.Len(t, sUnsupported.Scripts, 1)
+	assert.Equal(t, LanguageUnspecified, sUnsupported.Scripts[0].Language)
+	assert.Contains(t, strings.Join(sUnsupported.Problems, "\n"), "cobol")
+	assert.Contains(t, sUnsupported.IgnoredFrontmatter, "scripts[0].language (unsupported value)")
 }
 
 func TestInBundle(t *testing.T) {
@@ -195,12 +201,11 @@ func TestContentHashCoversEveryFileAndSkipsSymlinks(t *testing.T) {
 func TestDiscoveryReportsUnparseableSkills(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "broken"), 0o755)
-	os.WriteFile(filepath.Join(dir, "broken", "SKILL.md"), []byte("---\nname: broken\nexecution_hints:\n  hitl_tier: TIER_7\n---\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "broken", "SKILL.md"), []byte("---\nname: [broken\n---\n"), 0o644)
 	p, _ := NewProvider()
 	err := p.DiscoverExternal([]string{dir})
 	require.Error(t, err, "error")
 	require.Contains(t, err.Error(), "broken/SKILL.md", "error: %v", err)
-	require.Contains(t, err.Error(), "TIER_7", "error: %v", err)
 	_, ok := p.Get("broken")
 	require.False(t, ok, "an unparseable skill was loaded")
 }

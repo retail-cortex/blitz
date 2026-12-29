@@ -104,7 +104,7 @@ func (w *Workspace) ReloadPlugins(ctx context.Context) {
 	defer w.pluginReloadMu.Unlock()
 
 	scratch, skillsEnabled, baseMCPCount := w.buildPluginScratchConfig()
-	loaded, problems := plugins.Apply(&scratch, w.pluginStoreOrDefault())
+	loaded, problems := plugins.ApplyWithTrust(&scratch, w.pluginStoreOrDefault(), w.pluginTrustStore())
 
 	newSkillDirs := slices.Clone(scratch.Skills.Paths[len(w.pluginState.baseSkillPaths):])
 	newAgentDirs := slices.Clone(scratch.PluginAgentDirs[len(w.pluginState.baseAgentDirs):])
@@ -124,6 +124,7 @@ func (w *Workspace) ReloadPlugins(ctx context.Context) {
 			_ = w.ClosePluginIndex(prev.Name)
 		}
 	}
+	w.applyLoadedPluginIndexQuotas(loaded)
 
 	w.cfgMu.Lock()
 	w.cfg.PluginCommandDirs = scratch.PluginCommandDirs
@@ -233,12 +234,12 @@ func (w *Workspace) TrustPlugin(name, hash string) error {
 	if err := w.pluginTrustStore().Trust(l.Dir, liveHash); err != nil {
 		return err
 	}
-	w.rebuildAfterPluginTrustChange(context.Background())
+	w.ReloadPlugins(context.Background())
 	return nil
 }
 
 // RevokePluginTrust removes global trust for loaded plugin name (PLG-52).
-// Implements: PLG-48, PLG-52, PLG-54
+// Implements: PLG-48, PLG-52, PLG-54, PIDX-12, OAUTH-11
 func (w *Workspace) RevokePluginTrust(name string) error {
 	if w.pluginsOrgOff() {
 		return ErrPluginOrgDisabled
@@ -250,9 +251,28 @@ func (w *Workspace) RevokePluginTrust(name string) error {
 	if err := w.pluginTrustStore().Forget(l.Dir); err != nil {
 		return err
 	}
+	w.revokePluginLeases(l.Name)
 	_ = w.PurgePluginIndex(l.Name)
-	w.rebuildAfterPluginTrustChange(context.Background())
+	w.ReloadPlugins(context.Background())
 	return nil
+}
+
+// pluginTrusted verifies live plugin integrity (no symlinks, intact hash) and
+// global hash-pinned trust before delivering OAuth tokens or PluginIndexBroker
+// leases to plugin hooks or MCP servers (Implements: PLG-45, PLG-48, PLG-52, OAUTH-11, PIDX-13, SEC-01).
+func (w *Workspace) pluginTrusted(name string) bool {
+	if w == nil || name == "" || w.pluginsOrgOff() {
+		return false
+	}
+	l, err := w.findLoadedPlugin(name)
+	if err != nil {
+		return false
+	}
+	liveHash, err := w.verifyLoadedIntegrity(l)
+	if err != nil {
+		return false
+	}
+	return w.pluginTrustStore().Reviewed(l.Dir, liveHash)
 }
 
 // RunPluginCommand runs a declared micro-CLI command on a loaded plugin
@@ -273,6 +293,7 @@ func (w *Workspace) RunPluginCommand(ctx context.Context, in RunPluginCommandInp
 			Review:     w.reviewFor(l, liveHash),
 		}, fmt.Errorf("%w: %s", ErrPluginNotTrusted, l.Name)
 	}
+	w.applyPluginIndexQuota(l.Name, l.Index)
 	reviewWrites, _ := w.pluginPrefs(l)
 	runRes, runErr := w.pluginCLI.Run(ctx, tools.PluginCLIRequest{
 		Plugin:       l.Plugin,
@@ -421,6 +442,7 @@ func (w *Workspace) statusWithHash(l plugins.Loaded, liveHash string, hashErr bo
 		CLI:             pluginCLIToAPI(l.CLI),
 		OAuth:           pluginOAuthToAPI(l.OAuth),
 		Index:           pluginIndexToAPI(l.Index),
+		IndexScopes:     l.IndexScopes(),
 	}
 }
 
@@ -445,6 +467,7 @@ func (w *Workspace) reviewFor(l plugins.Loaded, liveHash string) *PluginReview {
 		CLI:             s.CLI,
 		OAuth:           s.OAuth,
 		Index:           s.Index,
+		IndexScopes:     s.IndexScopes,
 		Skills:          s.Skills,
 		Commands:        s.Commands,
 		Agents:          s.Agents,

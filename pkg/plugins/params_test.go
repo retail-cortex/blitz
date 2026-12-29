@@ -255,7 +255,7 @@ func TestApplyConfigDelivery(t *testing.T) {
 			{"display_name":"Limit","description":"Max","key":"limit","type":"number","default_value":10},
 			{"display_name":"Mode","description":"Mode","key":"mode","type":"select","default_value":"fast","list_values":["fast","deep"]}
 		]`,
-		HooksFile: "[[post_tool]]\nmatch = \"create_file\"\ncommand = \"${BLITZ_PLUGIN_ROOT}/hook.sh '${BLITZ_PLUGIN_CONFIG}'\"\n",
+		HooksFile: "[[post_tool]]\nmatch = \"create_file\"\ncommand = \"${BLITZ_PLUGIN_ROOT}/hook.sh '${BLITZ_PLUGIN_CONFIG}'\"\n\n[[pre_tool]]\nmatch = \"create_file\"\nargs = [\"${BLITZ_PLUGIN_ROOT}/hook.sh\", \"--cfg\", \"${BLITZ_PLUGIN_CONFIG}\"]\n",
 		MCPFile:   "[[servers]]\nname = \"cfgd\"\ncommand = \"${BLITZ_PLUGIN_ROOT}/cfgd\"\nargs = [\"--cfg\", \"${BLITZ_PLUGIN_CONFIG}\"]\n",
 	})
 
@@ -270,8 +270,14 @@ func TestApplyConfigDelivery(t *testing.T) {
 
 	expectedJSON := `{"limit":42,"mode":"fast"}`
 	require.Len(t, cfg.Hooks.PostTool, 1)
-	assert.Equal(t, dir+"/hook.sh '"+expectedJSON+"'", cfg.Hooks.PostTool[0].Command)
+	// Shell-evaluated Command expands ${BLITZ_PLUGIN_ROOT} only (never ${BLITZ_PLUGIN_CONFIG}) to prevent shell injection (SEC-01).
+	assert.Equal(t, dir+"/hook.sh '${BLITZ_PLUGIN_CONFIG}'", cfg.Hooks.PostTool[0].Command)
 	assert.Equal(t, expectedJSON, cfg.Hooks.PostTool[0].Env[ConfigEnvVar])
+
+	// Non-shell Args and Env still expand both ${BLITZ_PLUGIN_ROOT} and ${BLITZ_PLUGIN_CONFIG}.
+	require.Len(t, cfg.Hooks.PreTool, 1)
+	assert.Equal(t, []string{dir + "/hook.sh", "--cfg", expectedJSON}, cfg.Hooks.PreTool[0].Args)
+	assert.Equal(t, expectedJSON, cfg.Hooks.PreTool[0].Env[ConfigEnvVar])
 
 	require.Len(t, cfg.MCP.Servers, 1)
 	assert.Equal(t, []string{"--cfg", expectedJSON}, cfg.MCP.Servers[0].Args)

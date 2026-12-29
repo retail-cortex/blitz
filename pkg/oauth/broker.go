@@ -154,6 +154,24 @@ func (b *TokenBroker) RevokeLease(id string) {
 	b.mu.Unlock()
 }
 
+// RevokePlugin immediately invalidates every active lease issued for plugin
+// and returns the number of leases revoked (Implements: OAUTH-11, OAUTH-12).
+func (b *TokenBroker) RevokePlugin(plugin string) int {
+	if b == nil || plugin == "" {
+		return 0
+	}
+	b.mu.Lock()
+	revoked := 0
+	for id, l := range b.leases {
+		if l.plugin == plugin {
+			delete(b.leases, id)
+			revoked++
+		}
+	}
+	b.mu.Unlock()
+	return revoked
+}
+
 // Close revokes all active leases and cleanly shuts down the loopback server.
 func (b *TokenBroker) Close() error {
 	b.mu.Lock()

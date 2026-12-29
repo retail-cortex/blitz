@@ -434,3 +434,133 @@ func TestPushEdgeCasesAndErrorPaths(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+// TestPushBoundsAndSectionChunking verifies Title/Sections push bounds, total
+// size accounting, section-aware content digests, and O(lines + sections)
+// chunking with unsorted or duplicate section lines (Implements: PIDX-08).
+func TestPushBoundsAndSectionChunking(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tooManySections := make([]Section, maxSectionsPerDoc+1)
+	for i := range tooManySections {
+		tooManySections[i] = Section{Line: i + 1, Label: "s"}
+	}
+
+	boundCases := []struct {
+		name     string
+		maxBytes int
+		doc      PushDoc
+	}{
+		{
+			name:     "title exceeds maxTitleBytes",
+			maxBytes: DefaultMaxDocBytes,
+			doc:      PushDoc{Ref: "t1", Title: strings.Repeat("t", maxTitleBytes+1), Text: "ok"},
+		},
+		{
+			name:     "section count exceeds maxSectionsPerDoc",
+			maxBytes: DefaultMaxDocBytes,
+			doc:      PushDoc{Ref: "s1", Text: "ok", Sections: tooManySections},
+		},
+		{
+			name:     "section label exceeds maxSectionLabelBytes",
+			maxBytes: DefaultMaxDocBytes,
+			doc:      PushDoc{Ref: "l1", Text: "ok", Sections: []Section{{Line: 1, Label: strings.Repeat("l", maxSectionLabelBytes+1)}}},
+		},
+		{
+			name:     "combined title text and sections exceeds maxBytes",
+			maxBytes: 64,
+			doc: PushDoc{
+				Ref:      "c1",
+				Title:    strings.Repeat("t", 30),
+				Text:     strings.Repeat("b", 25),
+				Sections: []Section{{Line: 1, Label: strings.Repeat("s", 10)}},
+			},
+		},
+	}
+
+	for _, tc := range boundCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			idx, err := Open(t.TempDir(), nil, nil, WithMaxDocBytes(tc.maxBytes))
+			require.NoError(t, err)
+			defer idx.Close()
+
+			_, err = idx.UpsertDocs(ctx, []PushDoc{tc.doc})
+			require.ErrorIs(t, err, ErrDocTooLarge)
+		})
+	}
+
+	t.Run("Item.Size accounts for title text and section labels", func(t *testing.T) {
+		t.Parallel()
+		pd, err := preparePushDoc(PushDoc{
+			Ref:      "sz",
+			Title:    "hello",
+			Text:     "world!",
+			Sections: []Section{{Line: 1, Label: "intro"}},
+		}, 128)
+		require.NoError(t, err)
+		assert.Equal(t, int64(5+6+5), pd.item.Size)
+	})
+
+	t.Run("digest includes sections and triggers reindex on section change", func(t *testing.T) {
+		t.Parallel()
+		idx, err := Open(t.TempDir(), nil, nil)
+		require.NoError(t, err)
+		defer idx.Close()
+
+		d1 := PushDoc{
+			Source:   "docs",
+			Ref:      "sec-doc",
+			Title:    "Guide",
+			Text:     "line one\nline two\n",
+			Sections: []Section{{Line: 1, Label: "Alpha"}},
+		}
+		st1, err := idx.UpsertDocs(ctx, []PushDoc{d1})
+		require.NoError(t, err)
+		assert.Equal(t, 1, st1.Upserted)
+
+		d2 := d1
+		d2.Sections = []Section{{Line: 1, Label: "Beta"}}
+		st2, err := idx.UpsertDocs(ctx, []PushDoc{d2})
+		require.NoError(t, err)
+		assert.Equal(t, 1, st2.Upserted)
+		assert.Equal(t, 0, st2.Unchanged)
+	})
+
+	t.Run("chunk handles unsorted and duplicate sections linearly without mutating input", func(t *testing.T) {
+		t.Parallel()
+		orig := []Section{
+			{Line: 3, Label: "Third"},
+			{Line: 1, Label: "FirstOld"},
+			{Line: 1, Label: "FirstWinner"},
+			{Line: 2, Label: "Second"},
+		}
+		before := append([]Section(nil), orig...)
+		pieces := chunk(Doc{
+			Title:    "Order",
+			Text:     "one\ntwo\nthree\nfour",
+			Sections: orig,
+		})
+		assert.Equal(t, before, orig, "chunk must not mutate doc.Sections")
+		require.Len(t, pieces, 3)
+		assert.Equal(t, "FirstWinner", pieces[0].section)
+		assert.Equal(t, 1, pieces[0].line)
+		assert.Equal(t, "Second", pieces[1].section)
+		assert.Equal(t, 2, pieces[1].line)
+		assert.Equal(t, "Third", pieces[2].section)
+		assert.Equal(t, 3, pieces[2].line)
+
+		// Large section count (2048 sections across 2048 lines) completes fast.
+		var lines []string
+		manySecs := make([]Section, maxSectionsPerDoc)
+		for i := range maxSectionsPerDoc {
+			lines = append(lines, fmt.Sprintf("body line %d", i+1))
+			manySecs[i] = Section{Line: maxSectionsPerDoc - i, Label: fmt.Sprintf("sec-%d", maxSectionsPerDoc-i)}
+		}
+		manyPieces := chunk(Doc{Title: "Many", Text: strings.Join(lines, "\n"), Sections: manySecs})
+		require.Len(t, manyPieces, maxSectionsPerDoc)
+		assert.Equal(t, "sec-1", manyPieces[0].section)
+		assert.Equal(t, fmt.Sprintf("sec-%d", maxSectionsPerDoc), manyPieces[maxSectionsPerDoc-1].section)
+	})
+}

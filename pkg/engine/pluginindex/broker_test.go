@@ -426,3 +426,253 @@ func TestBrokerRateLimitSocketGuardAndClose(t *testing.T) {
 	_, err = broker.IssueLease(LeaseRequest{Plugin: "gmail", AllowSearch: true, AllowRead: true})
 	require.ErrorIs(t, err, ErrBrokerClosed)
 }
+
+// TestBrokerGraphAndSearchConfinement verifies node/edge URN confinement,
+// partition-vs-source conflict rejection (403 namespace_forbidden), and
+// partition-scoped graph delete and query isolation (Implements: PIDX-08, PIDX-09, PIDX-12).
+func TestBrokerGraphAndSearchConfinement(t *testing.T) {
+	t.Parallel()
+	_, broker := newTestBroker(t)
+
+	lease, err := broker.IssueLease(LeaseRequest{
+		Plugin:      "gmail",
+		AllowSearch: true,
+		AllowGraph:  true,
+		AllowRead:   true,
+		AllowWrite:  true,
+	})
+	require.NoError(t, err)
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	forbiddenCases := []struct {
+		name string
+		path string
+		body any
+	}{
+		{
+			name: "graph node ID forged workspace URN",
+			path: "/v1/graph/upsert",
+			body: GraphUpsertRequest{
+				Namespace: "urn:blitz:plugins:gmail",
+				Records: []graph.EntityDoc{{
+					Ref:   "r1",
+					Nodes: []graph.Node{{ID: "urn:blitz:workspaces:11111111-1111-4111-8111-111111111111", Kind: graph.KindEntity}},
+				}},
+			},
+		},
+		{
+			name: "graph node ID forged other plugin URN",
+			path: "/v1/graph/upsert",
+			body: GraphUpsertRequest{
+				Namespace: "urn:blitz:plugins:gmail",
+				Records: []graph.EntityDoc{{
+					Ref:   "r1",
+					Nodes: []graph.Node{{ID: "urn:blitz:plugins:slack/user/1", Kind: graph.KindPerson}},
+				}},
+			},
+		},
+		{
+			name: "graph edge SourceID forged cross-namespace URN",
+			path: "/v1/graph/upsert",
+			body: GraphUpsertRequest{
+				Namespace: "urn:blitz:plugins:gmail",
+				Records: []graph.EntityDoc{{
+					Ref:   "r1",
+					Nodes: []graph.Node{{ID: "a", Kind: graph.KindEntity}},
+					Edges: []graph.Edge{{SourceID: "urn:blitz:plugins:slack/a", TargetID: "a", Relation: "links_to"}},
+				}},
+			},
+		},
+		{
+			name: "graph edge TargetID forged cross-namespace URN",
+			path: "/v1/graph/upsert",
+			body: GraphUpsertRequest{
+				Namespace: "urn:blitz:plugins:gmail",
+				Records: []graph.EntityDoc{{
+					Ref:   "r1",
+					Nodes: []graph.Node{{ID: "a", Kind: graph.KindEntity}},
+					Edges: []graph.Edge{{SourceID: "a", TargetID: "urn:blitz:workspaces:11111111-1111-4111-8111-111111111111", Relation: "links_to"}},
+				}},
+			},
+		},
+		{
+			name: "graph upsert source conflicts with partition",
+			path: "/v1/graph/upsert",
+			body: GraphUpsertRequest{
+				Namespace: "urn:blitz:plugins:gmail:inbox",
+				Records: []graph.EntityDoc{{
+					Source: "sent",
+					Ref:    "r1",
+					Nodes:  []graph.Node{{ID: "a", Kind: graph.KindEntity}},
+				}},
+			},
+		},
+		{
+			name: "graph node source conflicts with partition",
+			path: "/v1/graph/upsert",
+			body: GraphUpsertRequest{
+				Namespace: "urn:blitz:plugins:gmail:inbox",
+				Records: []graph.EntityDoc{{
+					Ref:   "r1",
+					Nodes: []graph.Node{{ID: "a", Source: "sent", Kind: graph.KindEntity}},
+				}},
+			},
+		},
+		{
+			name: "graph node ID targets another partition",
+			path: "/v1/graph/upsert",
+			body: GraphUpsertRequest{
+				Namespace: "urn:blitz:plugins:gmail:inbox",
+				Records: []graph.EntityDoc{{
+					Ref:   "r1",
+					Nodes: []graph.Node{{ID: "urn:blitz:plugins:gmail:sent/a", Kind: graph.KindEntity}},
+				}},
+			},
+		},
+		{
+			name: "search upsert source conflicts with partition",
+			path: "/v1/search/upsert",
+			body: SearchUpsertRequest{
+				Namespace: "urn:blitz:plugins:gmail:inbox",
+				Docs: []BrokerSearchDoc{{
+					PushDoc: search.PushDoc{Source: "sent", Ref: "m1", Text: "secret"},
+				}},
+			},
+		},
+		{
+			name: "search delete source conflicts with partition",
+			path: "/v1/search/delete",
+			body: SearchDeleteRequest{
+				Namespace: "urn:blitz:plugins:gmail:inbox",
+				Source:    "sent",
+				Refs:      []string{"m1"},
+			},
+		},
+		{
+			name: "search query source conflicts with partition",
+			path: "/v1/search/query",
+			body: SearchQueryRequest{
+				Namespace: "urn:blitz:plugins:gmail:inbox",
+				Query:     "secret",
+				Sources:   []string{"sent"},
+			},
+		},
+	}
+
+	for _, tc := range forbiddenCases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, body := doBrokerRequest(t, client, http.MethodPost, lease.URL+tc.path, lease.Token, tc.body)
+			assert.Equal(t, http.StatusForbidden, code, string(body))
+			assert.Contains(t, string(body), "namespace_forbidden")
+		})
+	}
+
+	// Upsert same doc ref into two separate partitions ("inbox" and "sent").
+	code, body := doBrokerRequest(t, client, http.MethodPost, lease.URL+"/v1/graph/upsert", lease.Token, GraphUpsertRequest{
+		Namespace: "urn:blitz:plugins:gmail:inbox",
+		Records: []graph.EntityDoc{{
+			Ref: "shared-doc",
+			Nodes: []graph.Node{
+				{ID: "inbox:alice", Label: "Alice SharedTerm", Kind: graph.KindPerson},
+				{ID: "inbox:t1", Label: "Inbox Topic", Kind: graph.KindThread},
+			},
+			Edges: []graph.Edge{{SourceID: "inbox:alice", TargetID: "inbox:t1", Relation: "authored"}},
+		}},
+	})
+	require.Equal(t, http.StatusOK, code, string(body))
+
+	code, body = doBrokerRequest(t, client, http.MethodPost, lease.URL+"/v1/graph/upsert", lease.Token, GraphUpsertRequest{
+		Namespace: "urn:blitz:plugins:gmail:sent",
+		Records: []graph.EntityDoc{{
+			Ref: "shared-doc",
+			Nodes: []graph.Node{
+				{ID: "sent:bob", Label: "Bob SharedTerm", Kind: graph.KindPerson},
+				{ID: "sent:t2", Label: "Sent Topic", Kind: graph.KindThread},
+			},
+			Edges: []graph.Edge{{SourceID: "sent:bob", TargetID: "sent:t2", Relation: "authored"}},
+		}},
+	})
+	require.Equal(t, http.StatusOK, code, string(body))
+
+	// Partition-scoped overview and query return ONLY "inbox" data.
+	code, body = doBrokerRequest(t, client, http.MethodPost, lease.URL+"/v1/graph/query", lease.Token, GraphQueryRequest{
+		Namespace: "urn:blitz:plugins:gmail:inbox",
+		Operation: "overview",
+	})
+	require.Equal(t, http.StatusOK, code, string(body))
+	var ov GraphQueryResponse
+	require.NoError(t, json.Unmarshal(body, &ov))
+	require.NotNil(t, ov.Stats)
+	assert.Equal(t, 1, ov.Stats.Docs)
+	assert.Equal(t, 2, ov.Stats.Nodes)
+
+	code, body = doBrokerRequest(t, client, http.MethodPost, lease.URL+"/v1/graph/query", lease.Token, GraphQueryRequest{
+		Namespace: "urn:blitz:plugins:gmail:inbox",
+		Operation: "query",
+		Query:     "SharedTerm",
+	})
+	require.Equal(t, http.StatusOK, code, string(body))
+	var qr GraphQueryResponse
+	require.NoError(t, json.Unmarshal(body, &qr))
+	require.NotEmpty(t, qr.Nodes)
+	for _, n := range qr.Nodes {
+		assert.Equal(t, "inbox", n.Source)
+	}
+
+	// Partition-scoped delete removes only "inbox"'s shared-doc, preserving "sent".
+	code, body = doBrokerRequest(t, client, http.MethodPost, lease.URL+"/v1/graph/delete", lease.Token, GraphDeleteRequest{
+		Namespace: "urn:blitz:plugins:gmail:inbox",
+		DocRefs:   []string{"shared-doc"},
+	})
+	require.Equal(t, http.StatusOK, code, string(body))
+
+	code, body = doBrokerRequest(t, client, http.MethodPost, lease.URL+"/v1/graph/query", lease.Token, GraphQueryRequest{
+		Namespace: "urn:blitz:plugins:gmail:inbox",
+		Operation: "overview",
+	})
+	require.Equal(t, http.StatusOK, code, string(body))
+	var ovInbox GraphQueryResponse
+	require.NoError(t, json.Unmarshal(body, &ovInbox))
+	assert.Equal(t, 0, ovInbox.Stats.Nodes)
+
+	code, body = doBrokerRequest(t, client, http.MethodPost, lease.URL+"/v1/graph/query", lease.Token, GraphQueryRequest{
+		Namespace: "urn:blitz:plugins:gmail:sent",
+		Operation: "overview",
+	})
+	require.Equal(t, http.StatusOK, code, string(body))
+	var ovSent GraphQueryResponse
+	require.NoError(t, json.Unmarshal(body, &ovSent))
+	assert.Equal(t, 2, ovSent.Stats.Nodes)
+}
+
+// TestBrokerRevokePlugin verifies bulk per-plugin lease revocation across HTTP
+// and Unix domain socket transports without affecting other plugins (Implements: PIDX-12).
+func TestBrokerRevokePlugin(t *testing.T) {
+	t.Parallel()
+	_, broker := newTestBroker(t)
+
+	var nilBroker *Broker
+	assert.Equal(t, 0, nilBroker.RevokePlugin("gmail"))
+	assert.Equal(t, 0, broker.RevokePlugin(""))
+	assert.Equal(t, 0, broker.RevokePlugin("unknown"))
+
+	lHTTP, err := broker.IssueLease(LeaseRequest{Plugin: "gmail", AllowSearch: true, AllowRead: true})
+	require.NoError(t, err)
+	lUnix, err := broker.IssueLease(LeaseRequest{Plugin: "gmail", AllowSearch: true, AllowRead: true, UseUnixSocket: true})
+	require.NoError(t, err)
+	lOther, err := broker.IssueLease(LeaseRequest{Plugin: "slack", AllowSearch: true, AllowRead: true})
+	require.NoError(t, err)
+
+	require.FileExists(t, lUnix.SocketPath)
+	assert.Equal(t, 2, broker.RevokePlugin("Gmail"))
+	assert.Equal(t, 0, broker.RevokePlugin("gmail"))
+	_, statErr := os.Stat(lUnix.SocketPath)
+	assert.True(t, os.IsNotExist(statErr), "Unix socket should be removed after RevokePlugin")
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	code, _ := doBrokerRequest(t, client, http.MethodGet, lHTTP.URL+"/v1/search/status", lHTTP.Token, nil)
+	assert.Equal(t, http.StatusUnauthorized, code)
+
+	code, _ = doBrokerRequest(t, client, http.MethodGet, lOther.URL+"/v1/search/status", lOther.Token, nil)
+	assert.Equal(t, http.StatusOK, code)
+}

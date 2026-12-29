@@ -351,3 +351,43 @@ func TestTokenBrokerWithManagerEndToEnd(t *testing.T) {
 	close(start)
 	wg.Wait()
 }
+
+// TestTokenBrokerRevokePlugin verifies bulk revocation of all leases owned by
+// one plugin while leaving other plugins' leases active (Implements: OAUTH-11, OAUTH-12).
+func TestTokenBrokerRevokePlugin(t *testing.T) {
+	t.Parallel()
+
+	src := &stubTokenSource{
+		tokens: map[string]Token{
+			"google": {Provider: "google", AccessToken: "tok-google-123456", TokenType: "Bearer"},
+			"github": {Provider: "github", AccessToken: "tok-github-654321", TokenType: "Bearer"},
+		},
+	}
+	broker := NewTokenBroker(src)
+	t.Cleanup(func() { require.NoError(t, broker.Close()) })
+
+	var nilBroker *TokenBroker
+	assert.Equal(t, 0, nilBroker.RevokePlugin("gmail"))
+	assert.Equal(t, 0, broker.RevokePlugin(""))
+	assert.Equal(t, 0, broker.RevokePlugin("nonexistent"))
+
+	l1, err := broker.IssueLease("gmail", map[string][]string{"google": {"gmail.readonly"}})
+	require.NoError(t, err)
+	l2, err := broker.IssueLease("gmail", map[string][]string{"google": {"gmail.send"}})
+	require.NoError(t, err)
+	other, err := broker.IssueLease("github-bot", map[string][]string{"github": {"repo"}})
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, broker.RevokePlugin("gmail"))
+	assert.Equal(t, 0, broker.RevokePlugin("gmail"))
+
+	for _, revoked := range []Lease{l1, l2} {
+		resp, body := brokerRequest(t, http.MethodGet, revoked.URL+"?provider=google", "Bearer "+revoked.Token)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		assert.Equal(t, "invalid_lease", body["error"])
+	}
+
+	resp, body := brokerRequest(t, http.MethodGet, other.URL+"?provider=github", "Bearer "+other.Token)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "tok-github-654321", body["access_token"])
+}

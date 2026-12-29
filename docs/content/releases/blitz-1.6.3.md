@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.6.3
-weight: 7
+weight: 8
 ---
 
 Blitz 1.6.3 introduces **Skill Evals Parity** (`SKEV-01`–`SKEV-08`), **Artifact-Wide SIFT & Live Studio Eventing** (`SIFTA-01`–`SIFTA-06`, `SIFTU-01`–`SIFTU-03`), **Plan Mode Visual & Source Markdown Review** with inline commenting, and **Session Prompt & Command History Navigation** across both terminal CLI and Desktop UI.

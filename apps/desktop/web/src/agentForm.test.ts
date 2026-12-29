@@ -77,15 +77,18 @@ describe("the agent form", () => {
       maxTokens: 4096,
       effort: "high",
       thinkingBudget: 0,
+      tier: "frontier",
       prompt: "You test.",
     });
     const f = formFromAgent(def);
     expect(f.temperature).toBe("0");
     expect(f.thinkingBudget).toBe("0");
+    expect(f.tier).toBe("frontier");
     expect(advancedCount(f)).toBe(11);
     expect(agentFromForm(f)).toEqual(def);
     expect(sameForm(f, formFromAgent(def))).toBe(true);
     expect(sameForm(f, { ...f, prompt: "Other." })).toBe(false);
+    expect(sameForm(f, { ...f, tier: "mid" })).toBe(false);
   });
 
   it.each([

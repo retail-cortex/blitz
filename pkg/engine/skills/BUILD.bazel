@@ -8,6 +8,8 @@ go_library(
     srcs = [
         "definition.go",
         "folder.go",
+        "frontmatter.go",
+        "frontmatter_blocks.go",
         "policy.go",
         "provider.go",
         "save.go",

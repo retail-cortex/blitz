@@ -68,11 +68,11 @@ func (b *Broker) handleGraphUpsert(w http.ResponseWriter, r *http.Request, lease
 	}
 	records := make([]graph.EntityDoc, len(req.Records))
 	for i, rec := range req.Records {
-		if err := validateGraphEntityDoc(lease, rec); err != nil {
+		if err := validateGraphEntityDoc(lease, partition, rec); err != nil {
 			writeJSONError(w, http.StatusForbidden, "namespace_forbidden", err.Error())
 			return
 		}
-		if rec.Source == "" && partition != "" {
+		if partition != "" {
 			rec.Source = partition
 		}
 		records[i] = rec
@@ -84,22 +84,60 @@ func (b *Broker) handleGraphUpsert(w http.ResponseWriter, r *http.Request, lease
 	writeJSON(w, http.StatusOK, map[string]any{"upserted": len(records)})
 }
 
-func validateGraphEntityDoc(lease *activeLease, rec graph.EntityDoc) error {
-	if err := validateRefConfinement(lease, rec.Ref); err != nil {
+func validateGraphEntityDoc(lease *activeLease, partition string, rec graph.EntityDoc) error {
+	if err := validatePartitionRef(lease, partition, rec.Ref); err != nil {
+		return err
+	}
+	if err := validatePartitionSource(partition, "record", rec.Source); err != nil {
 		return err
 	}
 	for _, n := range rec.Nodes {
-		if _, err := validateLeaseNamespace(lease, n.Namespace); err != nil {
+		if err := validateGraphNode(lease, partition, n); err != nil {
 			return err
 		}
-		if _, err := validateLeaseNamespace(lease, n.URN); err != nil {
-			return err
-		}
-		if err := validateRefConfinement(lease, n.Ref); err != nil {
+	}
+	for _, e := range rec.Edges {
+		if err := validateGraphEdge(lease, partition, e); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func validatePartitionSource(partition, kind, raw string) error {
+	if partition == "" {
+		return nil
+	}
+	if src := strings.TrimSpace(raw); src != "" && src != partition {
+		return fmt.Errorf("%w: %s source %q conflicts with namespace partition %q", errNamespaceForbidden, kind, raw, partition)
+	}
+	return nil
+}
+
+func validateGraphNode(lease *activeLease, partition string, n graph.Node) error {
+	if err := validatePartitionNamespace(lease, partition, n.Namespace); err != nil {
+		return err
+	}
+	if err := validatePartitionNamespace(lease, partition, n.URN); err != nil {
+		return err
+	}
+	if err := validatePartitionRef(lease, partition, n.Ref); err != nil {
+		return err
+	}
+	if err := validatePartitionRef(lease, partition, n.ID); err != nil {
+		return err
+	}
+	return validatePartitionSource(partition, "node", n.Source)
+}
+
+func validateGraphEdge(lease *activeLease, partition string, e graph.Edge) error {
+	if err := validatePartitionRef(lease, partition, e.SourceID); err != nil {
+		return err
+	}
+	if err := validatePartitionRef(lease, partition, e.TargetID); err != nil {
+		return err
+	}
+	return validatePartitionRef(lease, partition, e.DocRef)
 }
 
 func (b *Broker) handleGraphDelete(w http.ResponseWriter, r *http.Request, lease *activeLease) {
@@ -107,17 +145,18 @@ func (b *Broker) handleGraphDelete(w http.ResponseWriter, r *http.Request, lease
 	if !b.decodeJSON(w, r, &req) {
 		return
 	}
-	if _, err := validateLeaseNamespace(lease, req.Namespace); err != nil {
+	partition, err := validateLeaseNamespace(lease, req.Namespace)
+	if err != nil {
 		writeJSONError(w, http.StatusForbidden, "namespace_forbidden", err.Error())
 		return
 	}
 	for _, ref := range req.DocRefs {
-		if err := validateRefConfinement(lease, ref); err != nil {
+		if err := validatePartitionRef(lease, partition, ref); err != nil {
 			writeJSONError(w, http.StatusForbidden, "namespace_forbidden", err.Error())
 			return
 		}
 	}
-	if err := b.mgr.DeleteSubgraphDocs(r.Context(), lease.plugin, req.DocRefs); err != nil {
+	if err := b.mgr.DeleteSubgraphDocsForSource(r.Context(), lease.plugin, partition, req.DocRefs); err != nil {
 		writeIndexError(w, err)
 		return
 	}
@@ -129,14 +168,15 @@ func (b *Broker) handleGraphQuery(w http.ResponseWriter, r *http.Request, lease 
 	if !b.decodeJSON(w, r, &req) {
 		return
 	}
-	if _, err := validateLeaseNamespace(lease, req.Namespace); err != nil {
+	partition, err := validateLeaseNamespace(lease, req.Namespace)
+	if err != nil {
 		writeJSONError(w, http.StatusForbidden, "namespace_forbidden", err.Error())
 		return
 	}
 	var resp GraphQueryResponse
-	err := b.mgr.WithGraph(r.Context(), lease.plugin, func(g *graph.Index) error {
+	err = b.mgr.WithGraph(r.Context(), lease.plugin, func(g *graph.Index) error {
 		var qerr error
-		resp, qerr = executeBrokerGraphQuery(r.Context(), g, lease.urnPrefix, req)
+		resp, qerr = executeBrokerGraphQuery(r.Context(), g.ForSource(partition), lease.urnPrefix, req)
 		return qerr
 	})
 	if err != nil {

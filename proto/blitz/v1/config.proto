@@ -2418,6 +2418,9 @@ message InstalledPlugin {
   repeated PluginOAuthRequirement oauth = 26;
   // Declared [index] capability from plugin.toml (PIDX-11, PIDX-14).
   PluginIndexCapability index = 27;
+  // Deduplicated index access scopes ("read", "write") aggregated across CLI,
+  // hooks, and MCP manifests (PIDX-11, PIDX-14).
+  repeated string index_scopes = 28;
 }
 
 // Dynamic configuration parameter declared in a plugin's config-parameters.json

@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.4.0
-weight: 18
+weight: 19
 ---
 
 Blitz 1.4.0 introduces **Model Tiering**, routing each turn, sub-agent, and auxiliary call to the smallest model tier that fits, dialing thinking effort dynamically, and escalating to a Frontier model when a loop stalls. It also hardens ACP subprocess lifecycles, prompt optimizer edge cases, and session model inheritance.

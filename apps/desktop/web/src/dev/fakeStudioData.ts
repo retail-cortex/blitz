@@ -65,7 +65,7 @@ export function saveAgent(workspace: string, scope: AgentScope, previous: string
 export type FakeScenario = { name: string; description: string; prompt: string; executes: boolean; expectedSkills: string[]; threshold: number; outcome: string };
 
 /** Studio project skill fixture. */
-export type FakeSkill = { name: string; description: string; tools: string; agents: string[]; members: string[]; instructions: string; files: Record<string, string>; triggers?: string[]; scenarios?: FakeScenario[] };
+export type FakeSkill = { name: string; description: string; tools: string; agents: string[]; members: string[]; instructions: string; files: Record<string, string>; triggers?: string[]; scenarios?: FakeScenario[]; ignoredFrontmatter?: string[] };
 
 /** Workspace-local skills in Studio. */
 export const fakeProjectSkills: FakeSkill[] = [
@@ -111,7 +111,7 @@ export const fakeSkillInfo = (workspace: string, x: FakeSkill) => {
   const packageFiles = ["scripts/requirements.txt", "requirements.txt", "scripts/pyproject.toml", "pyproject.toml", "scripts/package.json", "package.json"].filter((f) => f in x.files);
   const kind = x.members.length ? "meta" : scripts.length ? "scripts" : refs.length ? "references" : "simple";
   const hash = "sha256:" + JSON.stringify(x.files).length;
-  return { name: x.name, description: x.description, dir: `${workspace}/.agents/skills/${x.name}`, kind, project: true, references: refs, scripts, packageFiles, agents: x.agents, members: x.members, blocked: [] as string[], hash, needsReview: scripts.length > 0 && fakeTrusted.get(x.name) !== hash, triggers: x.triggers ?? [], scenarios: x.scenarios?.length ?? 0 };
+  return { name: x.name, description: x.description, dir: `${workspace}/.agents/skills/${x.name}`, kind, project: true, references: refs, scripts, packageFiles, agents: x.agents, members: x.members, blocked: [] as string[], hash, needsReview: scripts.length > 0 && fakeTrusted.get(x.name) !== hash, triggers: x.triggers ?? [], scenarios: x.scenarios?.length ?? 0, ignoredFrontmatter: x.ignoredFrontmatter ?? [] };
 };
 
 /** Builds SkillFile message for a FakeSkill. */

@@ -313,4 +313,43 @@ describe("Skill Evals Parity (SKEV-04..SKEV-08, SIFTU-09)", () => {
     act(() => skillSiftBtn.click());
     expect(siftTargets).toContain("skill:sql");
   });
+
+  it("SkillsPane renders non-blocking ignoredFrontmatter banner in General tab without blocking save (SK-10a, SK-100)", async () => {
+    const lenientInfo = create(SkillInfoSchema, {
+      ...makeSkillInfo("vendor-skill", "Imported skill"),
+      ignoredFrontmatter: ["context", "model"],
+    });
+    listSkillsMock.mockResolvedValue({ skills: [lenientInfo] });
+    listEvalsMock.mockResolvedValue({ evals: [] });
+    getSkillFileMock.mockResolvedValue({
+      file: create(SkillFileSchema, {
+        path: ".agents/skills/vendor-skill/SKILL.md",
+        hash: "h-lenient",
+        editable: true,
+        skill: lenientInfo,
+        spec: makeSkillSpec("vendor-skill", "Imported skill", "Follow steps."),
+      }),
+    });
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <SnackbarProvider>
+          <SkillsPane workspace="/ws" />
+        </SnackbarProvider>,
+      );
+    });
+    await vi.waitFor(() => expect(host?.textContent).toContain("vendor-skill"));
+
+    const row = Array.from(host.querySelectorAll<HTMLButtonElement>("button.row-open")).find((b) => b.textContent?.includes("vendor-skill"))!;
+    await act(async () => {
+      row.click();
+    });
+    await vi.waitFor(() => expect(host?.querySelector('[role="note"]')?.textContent).toContain("context, model"));
+
+    // Form remains editable (not blocked by an error screen).
+    const descInput = Array.from(host.querySelectorAll<HTMLInputElement>("input")).find((i) => i.value === "Imported skill");
+    expect(descInput).toBeDefined();
+  });
 });

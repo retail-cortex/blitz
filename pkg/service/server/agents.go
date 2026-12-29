@@ -131,6 +131,7 @@ func agentFileMsg(f agents.File) *pb.AgentFile {
 	out := &pb.AgentFile{Path: f.Path, Problem: f.Problem}
 	if f.Spec != nil {
 		out.Agent = agentDefinition(f.Spec)
+		out.IgnoredFrontmatter = f.Spec.IgnoredFrontmatter
 	}
 	return out
 }
@@ -141,6 +142,7 @@ func agentDefinition(s *agents.AgentSpec) *pb.AgentDefinition {
 		DefaultModel: s.DefaultModel, AgencyLevel: s.AgencyLevel, PermissionMode: s.PermissionMode,
 		MaxTurns: int32(s.MaxTurns), Background: s.Background, Isolation: s.Isolation,
 		Temperature: s.Temperature, TopP: s.TopP, Effort: s.Effort, Prompt: s.SystemPrompt,
+		Tier: s.Tier, // Implements: TIER-02, STU-15
 	}
 	if s.MaxTokens != nil {
 		d.MaxTokens = new(int32(*s.MaxTokens))
@@ -157,6 +159,7 @@ func agentSpec(d *pb.AgentDefinition) *agents.AgentSpec {
 		DefaultModel: d.DefaultModel, AgencyLevel: d.AgencyLevel, PermissionMode: d.PermissionMode,
 		MaxTurns: int(d.MaxTurns), Background: d.Background, Isolation: d.Isolation,
 		Temperature: d.Temperature, TopP: d.TopP, Effort: d.Effort, SystemPrompt: d.Prompt,
+		Tier: d.Tier, // Implements: TIER-02, STU-15
 	}
 	if d.MaxTokens != nil {
 		s.MaxTokens = new(int(*d.MaxTokens))

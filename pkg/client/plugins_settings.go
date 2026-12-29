@@ -44,6 +44,7 @@ type InstalledPlugin struct {
 	CLI             *api.PluginCLI
 	OAuth           []api.PluginOAuthRequirement
 	Index           *api.PluginIndexCapability
+	IndexScopes     []string
 	Problem         string
 	ConfigParams    []PluginConfigParam
 }
@@ -474,6 +475,7 @@ func installedPluginFromProto(p *pb.InstalledPlugin) InstalledPlugin {
 		CLI:             pluginCLIFromProto(p.Cli),
 		OAuth:           pluginOAuthReqsFromProto(p.Oauth),
 		Index:           pluginIndexCapFromProto(p.Index),
+		IndexScopes:     p.IndexScopes,
 		Problem:         p.Problem,
 		ConfigParams:    pluginConfigParamsFromProto(p.ConfigParams),
 	}

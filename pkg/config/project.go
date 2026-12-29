@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -184,7 +185,7 @@ var neverFromProject = []string{
 	"sandbox.shell", "sandbox.allow_network", "sandbox.allowed_paths", "sandbox.read_only_paths",
 	"sandbox.scrub_env", "sandbox.commands", "sandbox.share_adc",
 	"tools.auto_approve_commands", "tools.approvals_file", "tools.uc_tools_dir", "tools.workspace_dir",
-	"mcp.servers.auto_approve", "mcp.servers.sandbox",
+	"mcp.servers.auto_approve", "mcp.servers.sandbox", "mcp.servers.oauth", "mcp.servers.index",
 	"skills.policy.trusted_hashes", "skills.policy.allow_hitl_bypass", "skills.policy.network",
 	"skills.policy.network_allow", "skills.policy.env_passthrough", "skills.policy.sandbox",
 	// Plugin trust and installed.toml global preferences are never settable from a project (PAR-CFG-03; Implements: PLG-52).
@@ -330,6 +331,29 @@ func readProjectFile(workspace, name string) (*projectFile, []ProjectItem, error
 		pf.Plugins.Settings = extracted
 	}
 	var ignored []ProjectItem
+	// Strip plugin-only oauth and index grants from project hooks and record
+	// them as never allowed from project settings (Implements: OAUTH-09, PIDX-11, PRJ-24, SEC-01).
+	events := pf.Hooks.Events()
+	for _, event := range slices.Sorted(maps.Keys(events)) {
+		list := *events[event]
+		var strippedOAuth, strippedIndex bool
+		for i := range list {
+			if len(list[i].OAuth) > 0 {
+				list[i].OAuth = nil
+				strippedOAuth = true
+			}
+			if len(list[i].Index) > 0 {
+				list[i].Index = nil
+				strippedIndex = true
+			}
+		}
+		if strippedOAuth {
+			ignored = append(ignored, ProjectItem{File: name, Kind: ProjectSetting, Key: "hooks." + event + ".oauth", Reason: ReasonNever})
+		}
+		if strippedIndex {
+			ignored = append(ignored, ProjectItem{File: name, Kind: ProjectSetting, Key: "hooks." + event + ".index", Reason: ReasonNever})
+		}
+	}
 	for _, k := range md.Undecoded() {
 		if isProjectPluginSettingsKey(md, k) {
 			continue

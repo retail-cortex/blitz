@@ -159,3 +159,29 @@ func TestSkillErr(t *testing.T) {
 		})
 	}
 }
+
+// TestSkillIgnoredFrontmatterOverAPI verifies unsupported/unknown frontmatter
+// keys are surfaced on SkillInfo in ListSkills, GetSkill, and GetSkillFile
+// without blocking skill loading or editing (Implements: SK-10a, SK-100).
+func TestSkillIgnoredFrontmatterOverAPI(t *testing.T) {
+	c, _ := serve(t, nil)
+	ctx := context.Background()
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	skillDir := filepath.Join(dir, ".agents", "skills", "vendor-skill")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: vendor-skill\ndescription: Imported vendor skill\nmodel: external-only\ncontext: fork\n---\nFollow these steps.\n"), 0o644))
+
+	got, err := c.workspaces.GetSkill(ctx, connect.NewRequest(&pb.GetSkillRequest{Workspace: dir, Name: "vendor-skill"}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"context", "model"}, got.Msg.Skill.IgnoredFrontmatter)
+
+	fileRes, err := c.workspaces.GetSkillFile(ctx, connect.NewRequest(&pb.GetSkillFileRequest{Workspace: dir, Name: "vendor-skill"}))
+	require.NoError(t, err)
+	assert.True(t, fileRes.Msg.File.Editable)
+	assert.Equal(t, []string{"context", "model"}, fileRes.Msg.File.Skill.IgnoredFrontmatter)
+
+	listRes, err := c.workspaces.ListSkills(ctx, connect.NewRequest(&pb.ListSkillsRequest{Workspace: dir, Query: "vendor-skill"}))
+	require.NoError(t, err)
+	require.Len(t, listRes.Msg.Skills, 1)
+	assert.Equal(t, []string{"context", "model"}, listRes.Msg.Skills[0].IgnoredFrontmatter)
+}

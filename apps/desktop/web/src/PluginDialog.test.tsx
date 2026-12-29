@@ -10,7 +10,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { ConfigService } from "./gen/blitz/v1/config_pb";
+import { ConfigService, InstalledPluginSchema } from "./gen/blitz/v1/config_pb";
 import {
   ApplyPluginChangesResponseSchema,
   PluginCLICommandSchema,
@@ -28,6 +28,8 @@ win.document.write("<!doctype html><html><head></head><body></body></html>");
 let setTransport: typeof import("./api").setTransport;
 let PluginTrustDialog: typeof import("./PluginDialog").PluginTrustDialog;
 let PluginDiffDialog: typeof import("./PluginDialog").PluginDiffDialog;
+let collectPluginIndexScopes: typeof import("./PluginDialog").collectPluginIndexScopes;
+let InstalledPluginCard: typeof import("./InstalledPluginCard").InstalledPluginCard;
 let InstallPreviewDialog: typeof import("./PluginMarketplacesSection").InstallPreviewDialog;
 let SnackbarProvider: typeof import("@blitz/webui").SnackbarProvider;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -60,7 +62,8 @@ beforeAll(async () => {
   vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   ({ setTransport } = await import("./api"));
-  ({ PluginTrustDialog, PluginDiffDialog } = await import("./PluginDialog"));
+  ({ PluginTrustDialog, PluginDiffDialog, collectPluginIndexScopes } = await import("./PluginDialog"));
+  ({ InstalledPluginCard } = await import("./InstalledPluginCard"));
   ({ InstallPreviewDialog } = await import("./PluginMarketplacesSection"));
   ({ SnackbarProvider } = await import("@blitz/webui"));
   ({ createRoot } = await import("react-dom/client"));
@@ -530,5 +533,80 @@ describe("PluginTrustDialog & PluginDiffDialog (DESK-12, DSK-128)", () => {
     expect(dialog.textContent).toContain("Search");
     expect(dialog.textContent).toContain("Graph");
     expect(dialog.textContent).toContain("Local Gmail messages & sender relationships");
+  });
+
+  // Implements: PIDX-11, PIDX-14
+  it("surfaces aggregated hook/MCP indexScopes in PluginTrustDialog and InstalledPluginCard even without a micro-CLI", async () => {
+    expect(collectPluginIndexScopes(undefined, ["read", "write", "read"])).toEqual(["read", "write"]);
+    expect(
+      collectPluginIndexScopes(
+        create(PluginCLISchema, {
+          commands: [create(PluginCLICommandSchema, { name: "sync", index: ["write"] })],
+        }),
+        [],
+      ),
+    ).toEqual(["write"]);
+
+    const hookMcpReview = create(PluginReviewSchema, {
+      name: "hook-indexer",
+      version: "1.0.0",
+      hash: "sha256:hookidx",
+      runsCode: true,
+      index: create(PluginIndexCapabilitySchema, {
+        search: true,
+        graph: false,
+        reason: "Indexes notes from hooks and MCP",
+      }),
+      indexScopes: ["read", "write"],
+      cli: undefined,
+    });
+
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+
+    await act(async () => {
+      root!.render(
+        <SnackbarProvider>
+          <PluginTrustDialog review={hookMcpReview} onDone={vi.fn()} />
+        </SnackbarProvider>,
+      );
+      await new Promise<void>((r) => setTimeout(r, 20));
+    });
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Scopes: read, write");
+
+    const installedHookPlug = create(InstalledPluginSchema, {
+      name: "hook-indexer",
+      version: "1.0.0",
+      hash: "sha256:hookidx",
+      enabled: true,
+      trusted: true,
+      index: hookMcpReview.index,
+      indexScopes: ["read", "write"],
+      cli: undefined,
+    });
+
+    await act(async () => {
+      root!.render(
+        <SnackbarProvider>
+          <InstalledPluginCard
+            plugin={installedHookPlug}
+            busy={false}
+            orgDisabled={false}
+            expanded
+            onToggleExpand={vi.fn()}
+            onToggleEnabled={vi.fn()}
+            onReview={vi.fn()}
+            onRevoke={vi.fn()}
+            onSetReviewWrites={vi.fn()}
+            onSetAllowAgentTools={vi.fn()}
+            onUpdate={vi.fn()}
+            onRemove={vi.fn()}
+          />
+        </SnackbarProvider>,
+      );
+      await new Promise<void>((r) => setTimeout(r, 20));
+    });
+    expect(host.textContent).toContain("Scopes: read, write");
   });
 });

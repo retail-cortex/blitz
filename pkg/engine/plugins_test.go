@@ -4,8 +4,10 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,8 @@ import (
 
 	"github.com/retail-cortex/blitz/pkg/api"
 	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/engine/pluginindex"
+	"github.com/retail-cortex/blitz/pkg/engine/search"
 	"github.com/retail-cortex/blitz/pkg/engine/tools"
 	"github.com/retail-cortex/blitz/pkg/plugins"
 	"github.com/stretchr/testify/assert"
@@ -108,8 +112,9 @@ name = "info"
 summary = "Print info"
 `
 
-// An installed plugin's command, agent and hook are there when the
-// workspace opens.
+// An installed plugin's command, agent and hook are withheld until the plugin
+// is globally hash-trusted (PLG-52), appear immediately upon TrustPlugin, and
+// are immediately removed upon RevokePluginTrust (Implements: PLG-52, SEC-01).
 func TestPluginsLoad(t *testing.T) {
 	w, _ := openTestWith(t, func(c *config.Config) {
 		src := filepath.Join(t.TempDir(), "kit")
@@ -128,22 +133,51 @@ func TestPluginsLoad(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	var sources []string
-	for _, c := range w.ListCommands() {
-		if c.Name == "greet" {
-			sources = append(sources, c.Source)
+	cmdSources := func() []string {
+		var sources []string
+		for _, c := range w.ListCommands() {
+			if c.Name == "greet" {
+				sources = append(sources, c.Source)
+			}
 		}
+		return sources
 	}
-	assert.Equal(t, []string{"plugin kit"}, sources)
-	var agents []string
-	for _, a := range w.ListAgents() {
-		agents = append(agents, a.Name)
+	agentNames := func() []string {
+		var out []string
+		for _, a := range w.ListAgents() {
+			out = append(out, a.Name)
+		}
+		return out
 	}
-	assert.Contains(t, agents, "greeter")
+
+	// Before trust: plugin is discoverable for review, but adds no commands, agents, or hooks.
+	list := w.Plugins()
+	require.Len(t, list, 1)
+	assert.Equal(t, "kit", list[0].Name)
+	assert.False(t, list[0].Trusted)
+	assert.Empty(t, cmdSources())
+	assert.NotContains(t, agentNames(), "greeter")
+	assert.Empty(t, w.ListHooks())
+	assert.False(t, w.pluginTrusted("kit"))
+
+	// Trust at live hash: commands, agents, and hooks load immediately.
+	rev, err := w.PluginReview("kit")
+	require.NoError(t, err)
+	require.NoError(t, w.TrustPlugin("kit", rev.Hash))
+	assert.True(t, w.pluginTrusted("kit"))
+	assert.Equal(t, []string{"plugin kit"}, cmdSources())
+	assert.Contains(t, agentNames(), "greeter")
 	hooks := w.ListHooks()
 	require.Len(t, hooks, 1)
 	assert.Equal(t, "plugin kit", hooks[0].Source)
 	assert.Equal(t, filepath.Join(plugins.Default().Dir, "kit", "0.0.0", "stop.sh"), hooks[0].Runs)
+
+	// Revoke trust: commands, agents, and hooks are removed immediately.
+	require.NoError(t, w.RevokePluginTrust("kit"))
+	assert.False(t, w.pluginTrusted("kit"))
+	assert.Empty(t, cmdSources())
+	assert.NotContains(t, agentNames(), "greeter")
+	assert.Empty(t, w.ListHooks())
 }
 
 // TestPluginLifecycleTrustReviewAndRun verifies Plugins(), PluginReview(),
@@ -592,13 +626,14 @@ func TestReloadPluginsLifecycle(t *testing.T) {
 	_, err = w.pluginStore.Install(st)
 	require.NoError(t, err)
 
-	// ReloadPlugins brings every plugin component into the already-open workspace.
+	// ReloadPlugins discovers the plugin for review, withholding components until trusted (PLG-52).
 	w.ReloadPlugins(ctx)
 
 	list := w.Plugins()
 	require.Len(t, list, 1)
 	assert.Equal(t, "dynkit", list[0].Name)
 	assert.Equal(t, "1.0.0", list[0].Version)
+	assert.False(t, list[0].Trusted)
 
 	hasCmd := func(name string) bool {
 		for _, c := range w.ListCommands() {
@@ -620,6 +655,21 @@ func TestReloadPluginsLifecycle(t *testing.T) {
 		}
 		return false
 	}
+	assert.False(t, hasCmd("dyncmd"))
+	assert.False(t, hasAgent("dynagent"))
+	_, ok := w.Skills().Get("dyn-s")
+	assert.False(t, ok)
+	assert.Empty(t, w.ListHooks())
+	assert.False(t, hasMCP("plug-mcp"))
+	assert.True(t, hasMCP("user-mcp"))
+
+	// Trust + opt in allow_agent_tools -> TrustPlugin reloads every plugin component + run_plugin_command.
+	allowOn := true
+	_, err = w.pluginStore.SetPreferences("dynkit", nil, &allowOn)
+	require.NoError(t, err)
+	rev, err := w.PluginReview("dynkit")
+	require.NoError(t, err)
+	require.NoError(t, w.TrustPlugin("dynkit", rev.Hash))
 	assert.True(t, hasCmd("dyncmd"))
 	assert.True(t, hasAgent("dynagent"))
 	sk, ok := w.Skills().Get("dyn-s")
@@ -629,18 +679,10 @@ func TestReloadPluginsLifecycle(t *testing.T) {
 	assert.Equal(t, "plugin dynkit", w.ListHooks()[0].Source)
 	assert.True(t, hasMCP("plug-mcp"))
 	assert.True(t, hasMCP("user-mcp"))
-
-	// Trust + opt in allow_agent_tools -> ReloadPlugins exposes run_plugin_command.
-	allowOn := true
-	_, err = w.pluginStore.SetPreferences("dynkit", nil, &allowOn)
-	require.NoError(t, err)
-	rev, err := w.PluginReview("dynkit")
-	require.NoError(t, err)
-	require.NoError(t, w.TrustPlugin("dynkit", rev.Hash))
 	assert.Len(t, w.EligiblePlugins(), 1)
 	assert.Contains(t, w.pluginInstructions(), "dynkit init")
 
-	// Update plugin to v1.1.0 -> ReloadPlugins updates version, skill, and drops trust.
+	// Update plugin to v1.1.0 -> ReloadPlugins updates version, drops trust, and withholds components until re-trusted.
 	writeFiles(map[string]string{
 		"plugin.toml":           "name = \"dynkit\"\nversion = \"1.1.0\"\ndescription = \"Dynamic v2\"\n",
 		"skills/dyn-s/SKILL.md": "---\nname: dyn-s\ndescription: Dyn skill v2\n---\nUpdated.\n",
@@ -655,9 +697,19 @@ func TestReloadPluginsLifecycle(t *testing.T) {
 	require.Len(t, list, 1)
 	assert.Equal(t, "1.1.0", list[0].Version)
 	assert.False(t, list[0].Trusted)
+	_, ok = w.Skills().Get("dyn-s")
+	assert.False(t, ok, "updated untrusted plugin skill must not load before re-trust")
+	assert.Empty(t, w.ListHooks())
+	assert.False(t, hasMCP("plug-mcp"))
+
+	// Re-trust v1.1.0 -> updated skill v2 and components load immediately.
+	rev2, err := w.PluginReview("dynkit")
+	require.NoError(t, err)
+	require.NoError(t, w.TrustPlugin("dynkit", rev2.Hash))
 	sk, ok = w.Skills().Get("dyn-s")
 	require.True(t, ok)
 	assert.Equal(t, "Dyn skill v2", sk.Description)
+	assert.True(t, hasMCP("plug-mcp"))
 
 	// Disable plugin -> ReloadPlugins removes plugin components but keeps user MCP.
 	require.NoError(t, w.pluginStore.SetEnabled("dynkit", false))
@@ -671,7 +723,7 @@ func TestReloadPluginsLifecycle(t *testing.T) {
 	assert.False(t, hasMCP("plug-mcp"))
 	assert.True(t, hasMCP("user-mcp"))
 
-	// Re-enable plugin -> ReloadPlugins brings it back.
+	// Re-enable plugin (still trusted at v1.1.0 hash) -> ReloadPlugins brings it back.
 	require.NoError(t, w.pluginStore.SetEnabled("dynkit", true))
 	w.ReloadPlugins(ctx)
 	require.Len(t, w.Plugins(), 1)
@@ -688,4 +740,120 @@ func TestReloadPluginsLifecycle(t *testing.T) {
 	assert.False(t, hasAgent("dynagent"))
 	_, ok = w.Skills().Get("dyn-s")
 	assert.False(t, ok)
+}
+
+// TestPluginTrustedLiveCallback verifies Workspace.pluginTrusted enforces org
+// policy, live symlink/hash integrity, and global trust (Implements: PLG-45, PLG-48, PLG-52, SEC-01).
+func TestPluginTrustedLiveCallback(t *testing.T) {
+	var installedDir string
+	w, _ := openTestWith(t, func(c *config.Config) {
+		inst := installCLIPlugin(t, "live-trust", map[string]string{
+			"plugin.toml": "name = \"live-trust\"\nversion = \"1.0.0\"\n",
+			"cli.toml":    sampleBootstrapCLI,
+			"cli/main.py": sampleBootstrapPy,
+		})
+		installedDir = plugins.Default().PluginDir(inst)
+	})
+
+	var nilWS *Workspace
+	assert.False(t, nilWS.pluginTrusted("live-trust"))
+	assert.False(t, w.pluginTrusted(""))
+	assert.False(t, w.pluginTrusted("unknown"))
+	assert.False(t, w.pluginTrusted("live-trust"))
+
+	rev, err := w.PluginReview("live-trust")
+	require.NoError(t, err)
+	require.NoError(t, w.TrustPlugin("live-trust", rev.Hash))
+	assert.True(t, w.pluginTrusted("live-trust"))
+
+	// Adding a symlink invalidates live trust immediately.
+	symPath := filepath.Join(installedDir, "evil-sym")
+	require.NoError(t, os.Symlink(filepath.Join(installedDir, "plugin.toml"), symPath))
+	assert.False(t, w.pluginTrusted("live-trust"))
+	require.NoError(t, os.Remove(symPath))
+	assert.True(t, w.pluginTrusted("live-trust"))
+
+	// Org policy turning off plugins invalidates live trust immediately.
+	off := false
+	w.setSettings(func(c *config.Config) {
+		c.Org = config.OrgLayer{Defaults: "/org", Locked: "/org-locked"}
+		c.Org.Policy.Plugins.Own = &off
+	})
+	assert.False(t, w.pluginTrusted("live-trust"))
+}
+
+// TestPluginIndexScopesQuotasAndRevokeLeases verifies that:
+// 1. Status and Review surface aggregated IndexScopes from hooks and MCP (PIDX-11, PIDX-14).
+// 2. Trusted plugin manifest max_docs > 0 tightens the PluginIndexManager quota and clamps above DefaultMaxDocs (PIDX-09, PIDX-11).
+// 3. Workspace.RevokePluginTrust revokes active PluginIndexBroker leases before purging the index (PLG-52, PIDX-12).
+func TestPluginIndexScopesQuotasAndRevokeLeases(t *testing.T) {
+	ctx := context.Background()
+	w, _ := openTestWith(t, func(c *config.Config) {
+		installCLIPlugin(t, "hookidx", map[string]string{
+			"plugin.toml": "name = \"hookidx\"\nversion = \"1.0.0\"\n[index]\nsearch = true\ngraph = true\nmax_docs = 2\n",
+			"hooks.toml":  "[[stop]]\ncommand = \"echo ok\"\nindex = [\"write\"]\n",
+			"mcp.toml":    "[[servers]]\nname = \"idx-mcp\"\nurl = \"https://example.com/mcp\"\nindex = [\"read\"]\n",
+		})
+		installCLIPlugin(t, "hugeidx", map[string]string{
+			"plugin.toml": "name = \"hugeidx\"\nversion = \"1.0.0\"\n[index]\nsearch = true\nmax_docs = 500000\n",
+		})
+	})
+
+	// IndexScopes aggregates hooks ("write") and MCP ("read") even without cli.toml.
+	list := w.Plugins()
+	byName := map[string]PluginStatus{}
+	for _, p := range list {
+		byName[p.Name] = p
+	}
+	require.Contains(t, byName, "hookidx")
+	assert.Equal(t, []string{"read", "write"}, byName["hookidx"].IndexScopes)
+
+	rev, err := w.PluginReview("hookidx")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"read", "write"}, rev.IndexScopes)
+
+	// Trust both plugins -> manifest max_docs quotas apply (2 for hookidx, clamped DefaultMaxDocs for hugeidx).
+	require.NoError(t, w.TrustPlugin("hookidx", rev.Hash))
+	hugeRev, err := w.PluginReview("hugeidx")
+	require.NoError(t, err)
+	require.NoError(t, w.TrustPlugin("hugeidx", hugeRev.Hash))
+
+	stHook, err := w.PluginIndexManager().Status(ctx, "hookidx")
+	require.NoError(t, err)
+	assert.Equal(t, 2, stHook.Quotas.MaxDocs)
+
+	stHuge, err := w.PluginIndexManager().Status(ctx, "hugeidx")
+	require.NoError(t, err)
+	assert.Equal(t, pluginindex.DefaultMaxDocs, stHuge.Quotas.MaxDocs)
+
+	// Upserting > 2 docs into hookidx enforces the manifest quota of 2.
+	_, err = w.PluginIndexManager().UpsertDocs(ctx, "hookidx", []search.PushDoc{
+		{Source: "s", Ref: "1", Text: "one"},
+		{Source: "s", Ref: "2", Text: "two"},
+	})
+	require.NoError(t, err)
+	_, err = w.PluginIndexManager().UpsertDocs(ctx, "hookidx", []search.PushDoc{
+		{Source: "s", Ref: "3", Text: "three"},
+	})
+	require.ErrorIs(t, err, search.ErrQuotaExceeded)
+
+	// Issue a live PluginIndexBroker lease for hookidx, then revoke trust.
+	lease, err := w.PluginIndexBroker().IssueLease(pluginindex.LeaseRequest{
+		Plugin:      "hookidx",
+		AllowSearch: true,
+		AllowRead:   true,
+		AllowWrite:  true,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, w.RevokePluginTrust("hookidx"))
+
+	// Active lease must be rejected immediately with 401 Unauthorized after RevokePluginTrust.
+	req, err := http.NewRequest(http.MethodPost, lease.URL+"/v1/search/query", bytes.NewBufferString(`{"query":"one"}`))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+lease.Token)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }

@@ -154,7 +154,7 @@ function PluginExpandedDetails({ plugin: p }: { plugin: InstalledPlugin }) {
         </div>
       )}
       <PluginOAuthRequirements requirements={p.oauth} />
-      <PluginIndexCapabilities capability={p.index} scopes={collectPluginIndexScopes(p.cli)} />
+      <PluginIndexCapabilities capability={p.index} scopes={collectPluginIndexScopes(p.cli, p.indexScopes)} />
       {p.cli && p.cli.commands.length > 0 && (
         <div className="stack" style={{ gap: 4 }}>
           <span className="t-label muted">{t("desktop.plugin.audit_commands")}</span>

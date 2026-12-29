@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/engine/pluginindex"
 	"github.com/retail-cortex/blitz/pkg/oauth"
 	"github.com/retail-cortex/blitz/pkg/plugins"
 	"github.com/retail-cortex/blitz/pkg/redact"
@@ -416,6 +418,7 @@ func TestScriptHooksOAuthInjection(t *testing.T) {
 				OAuth:         []string{"github"},
 				OAuthScopes:   map[string][]string{"github": {"repo"}},
 				OAuthRequired: map[string]bool{"github": true},
+				OAuthPlugin:   "github-plugin",
 			},
 			{
 				Type:          config.HookHTTP,
@@ -424,6 +427,7 @@ func TestScriptHooksOAuthInjection(t *testing.T) {
 				OAuth:         []string{"github"},
 				OAuthScopes:   map[string][]string{"github": {"repo"}},
 				OAuthRequired: map[string]bool{"github": true},
+				OAuthPlugin:   "github-plugin",
 			},
 		},
 	}, &ExecEnv{}, wsDir, nil)
@@ -450,6 +454,7 @@ func TestScriptHooksOAuthInjection(t *testing.T) {
 				Command:       `echo should-not-run`,
 				OAuth:         []string{"google"},
 				OAuthRequired: map[string]bool{"google": true},
+				OAuthPlugin:   "google-plugin",
 				FailClosed:    true,
 			},
 		},
@@ -601,6 +606,7 @@ func TestMCPHTTPOAuthHeaderTransport(t *testing.T) {
 			Headers:     map[string]string{"Authorization": "Bearer {oauth:google}", "X-Static": "keep"},
 			OAuth:       []string{"google"},
 			OAuthScopes: map[string][]string{"google": {"gmail.readonly"}},
+			OAuthPlugin: "google-plugin",
 		},
 	}, nil, nil)
 	require.NoError(t, err)
@@ -628,10 +634,11 @@ func TestMCPHTTPOAuthHeaderTransport(t *testing.T) {
 
 	// Undeclared provider in header MUST fail (least privilege).
 	badClient := mgr.httpClientFor(config.MCPServerConfig{
-		Name:    "sneaky",
-		URL:     srv.URL,
-		Headers: map[string]string{"Authorization": "Bearer {oauth:github}"},
-		OAuth:   []string{"google"},
+		Name:        "sneaky",
+		URL:         srv.URL,
+		Headers:     map[string]string{"Authorization": "Bearer {oauth:github}"},
+		OAuth:       []string{"google"},
+		OAuthPlugin: "sneaky-plugin",
 	})
 	reqBad, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
@@ -702,4 +709,487 @@ func TestOAuthHelpersEdgeCases(t *testing.T) {
 	provs, _, reqs := pluginCLIOAuthSpec(&plugins.Plugin{}, plugins.CLICommand{OAuth: []string{"google"}})
 	assert.Equal(t, []string{"google"}, provs)
 	assert.Equal(t, map[string]bool{"google": true}, reqs)
+}
+
+type fakePluginIndexBroker struct {
+	mu      sync.Mutex
+	issued  []pluginindex.LeaseRequest
+	revoked []string
+}
+
+func (f *fakePluginIndexBroker) IssueLease(req pluginindex.LeaseRequest) (pluginindex.IndexLease, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.issued = append(f.issued, req)
+	return pluginindex.IndexLease{
+		ID:        fmt.Sprintf("lease-%d", len(f.issued)),
+		Plugin:    req.Plugin,
+		URNPrefix: "urn:blitz:plugins:" + req.Plugin,
+		URL:       "http://127.0.0.1:9999",
+		Token:     "idx-secret-lease-token",
+	}, nil
+}
+
+func (f *fakePluginIndexBroker) Revoke(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.revoked = append(f.revoked, id)
+}
+
+// TestBlockNonPluginTOMLOAuthExfiltration verifies non-plugin hooks and MCP
+// servers (OAuthPlugin == "" / IndexPlugin == "") can never obtain OAuth tokens
+// or PluginIndexBroker leases (Implements: OAUTH-09, OAUTH-11, PIDX-13, SEC-01).
+func TestBlockNonPluginTOMLOAuthExfiltration(t *testing.T) {
+	wsDir := t.TempDir()
+	const secret = "ya29.non-plugin-must-never-see-this-token"
+	resolver := &fakeOAuthResolver{
+		tokens: map[string]oauth.Token{
+			"google": {Provider: "google", AccessToken: secret, TokenType: "Bearer"},
+		},
+	}
+	broker := oauth.NewTokenBroker(resolver)
+	t.Cleanup(func() { _ = broker.Close() })
+	idxBroker := &fakePluginIndexBroker{}
+
+	var gotHookAuth, gotMCPAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/hook":
+			gotHookAuth = r.Header.Get("Authorization")
+			_, _ = io.WriteString(w, `{}`)
+		case "/mcp":
+			gotMCPAuth = r.Header.Get("Authorization")
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	outFile := filepath.Join(wsDir, "non-plugin-hook.txt")
+	sh, err := NewScriptHooks(config.HooksConfig{
+		PromptSubmit: []config.HookConfig{
+			{
+				Command: `printf '%s' "$BLITZ_OAUTH_TOKENS" > ` + outFile,
+				OAuth:   []string{"google"},
+			},
+			{
+				Type:    config.HookHTTP,
+				URL:     srv.URL + "/hook",
+				Headers: map[string]string{"Authorization": "Bearer {oauth:google}"},
+				OAuth:   []string{"google"},
+			},
+		},
+	}, &ExecEnv{}, wsDir, nil)
+	require.NoError(t, err)
+	defer sh.Close()
+	sh.SetOAuth(resolver)
+	sh.SetPluginIndexBroker(idxBroker)
+
+	out := sh.PromptSubmitContext(context.Background(), "s1", "hello")
+	assert.False(t, out.Blocked)
+	raw, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	assert.Empty(t, string(raw), "non-plugin command hook must not receive BLITZ_OAUTH_TOKENS")
+	assert.Equal(t, "Bearer {oauth:google}", gotHookAuth, "non-plugin HTTP hook must not expand {oauth:...}")
+
+	mgr, err := NewMCPManager(nil, &ExecEnv{}, nil)
+	require.NoError(t, err)
+	defer mgr.Close()
+	mgr.SetOAuth(resolver, broker)
+	mgr.SetPluginIndexBroker(idxBroker)
+
+	// Non-plugin stdio MCP server gets nil env prep for OAuth and Index.
+	assert.Nil(t, mgr.stdioOAuthEnv(config.MCPServerConfig{
+		Name:    "user-mcp",
+		Command: "/bin/true",
+		OAuth:   []string{"google"},
+	}))
+	assert.Nil(t, mgr.stdioPluginEnv(config.MCPServerConfig{
+		Name:        "user-mcp",
+		Command:     "/bin/true",
+		OAuth:       []string{"google"},
+		Index:       []string{plugins.IndexAccessRead},
+		IndexSearch: true,
+	}))
+
+	// Non-plugin HTTP MCP server must not expand {oauth:...}.
+	httpClient := mgr.httpClientFor(config.MCPServerConfig{
+		Name:    "user-http",
+		URL:     srv.URL + "/mcp",
+		Headers: map[string]string{"Authorization": "Bearer {oauth:google}"},
+		OAuth:   []string{"google"},
+	})
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/mcp", nil)
+	require.NoError(t, err)
+	resp, err := httpClient.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, "Bearer {oauth:google}", gotMCPAuth)
+
+	resolver.mu.Lock()
+	assert.Empty(t, resolver.calls, "OAuth resolver must never be called for non-plugin configs")
+	resolver.mu.Unlock()
+	idxBroker.mu.Lock()
+	assert.Empty(t, idxBroker.issued, "Index broker must never be called without IndexPlugin")
+	idxBroker.mu.Unlock()
+}
+
+// TestLivePluginTrustGatingOnHooksAndMCP verifies SetPluginTrustCheck fails
+// closed across ScriptHooks.command, ScriptHooks.post, MCPManager.stdioOAuthEnv,
+// MCPManager.stdioPluginEnv, and MCPManager.httpClientFor when trust is false
+// (Implements: PLG-52, OAUTH-11, PIDX-13, SEC-01).
+func TestLivePluginTrustGatingOnHooksAndMCP(t *testing.T) {
+	wsDir := t.TempDir()
+	const secret = "ya29.revoked-plugin-must-not-get-token"
+	resolver := &fakeOAuthResolver{
+		tokens: map[string]oauth.Token{
+			"google": {Provider: "google", AccessToken: secret, TokenType: "Bearer"},
+		},
+	}
+	broker := oauth.NewTokenBroker(resolver)
+	t.Cleanup(func() { _ = broker.Close() })
+	idxBroker := &fakePluginIndexBroker{}
+
+	var hitCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hitCount++
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer srv.Close()
+
+	trusted := false
+	trustFn := func(name string) bool { return trusted && name == "mail-plugin" }
+
+	// 1. ScriptHooks command (OAuth + Index) and HTTP hooks fail closed when untrusted.
+	sh, err := NewScriptHooks(config.HooksConfig{}, &ExecEnv{}, wsDir, nil)
+	require.NoError(t, err)
+	defer sh.Close()
+	sh.SetOAuth(resolver)
+	sh.SetPluginIndexBroker(idxBroker)
+	sh.SetPluginTrustCheck(trustFn)
+
+	_, _, err = sh.command(context.Background(), config.HookConfig{
+		Command:     "echo ok",
+		OAuth:       []string{"google"},
+		OAuthPlugin: "mail-plugin",
+	}, []byte(`{}`))
+	require.ErrorContains(t, err, "is not trusted")
+
+	_, _, err = sh.command(context.Background(), config.HookConfig{
+		Command:     "echo ok",
+		Index:       []string{plugins.IndexAccessRead},
+		IndexPlugin: "mail-plugin",
+		IndexSearch: true,
+	}, []byte(`{}`))
+	require.ErrorContains(t, err, "is not trusted")
+
+	_, err = sh.post(context.Background(), config.HookConfig{
+		Type:        config.HookHTTP,
+		URL:         srv.URL,
+		Headers:     map[string]string{"Authorization": "Bearer {oauth:google}"},
+		OAuth:       []string{"google"},
+		OAuthPlugin: "mail-plugin",
+	}, []byte(`{}`))
+	require.ErrorContains(t, err, "is not trusted")
+	assert.Zero(t, hitCount, "untrusted HTTP hook must fail closed before sending request")
+
+	// 2. MCPManager stdio OAuth, stdio Index, and HTTP OAuth fail closed when untrusted.
+	mgr, err := NewMCPManager(nil, &ExecEnv{}, nil)
+	require.NoError(t, err)
+	defer mgr.Close()
+	mgr.SetOAuth(resolver, broker)
+	mgr.SetPluginIndexBroker(idxBroker)
+	mgr.SetPluginTrustCheck(trustFn)
+
+	oauthPrep := mgr.stdioOAuthEnv(config.MCPServerConfig{
+		Name:        "mail-mcp",
+		Command:     "/bin/true",
+		OAuth:       []string{"google"},
+		OAuthPlugin: "mail-plugin",
+	})
+	require.NotNil(t, oauthPrep)
+	_, _, err = oauthPrep(context.Background())
+	require.ErrorContains(t, err, "is not trusted")
+
+	idxPrep := mgr.stdioPluginEnv(config.MCPServerConfig{
+		Name:        "mail-mcp",
+		Command:     "/bin/true",
+		Index:       []string{plugins.IndexAccessRead},
+		IndexPlugin: "mail-plugin",
+		IndexSearch: true,
+	})
+	require.NotNil(t, idxPrep)
+	_, _, err = idxPrep(context.Background())
+	require.ErrorContains(t, err, "is not trusted")
+
+	httpClient := mgr.httpClientFor(config.MCPServerConfig{
+		Name:        "mail-http",
+		URL:         srv.URL,
+		Headers:     map[string]string{"Authorization": "Bearer {oauth:google}"},
+		OAuth:       []string{"google"},
+		OAuthPlugin: "mail-plugin",
+	})
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
+	require.NoError(t, err)
+	_, err = httpClient.Do(req)
+	require.ErrorContains(t, err, "is not trusted")
+	assert.Zero(t, hitCount)
+
+	// Once trusted, HTTP OAuth succeeds; once revoked again, it immediately fails closed.
+	trusted = true
+	req2, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
+	require.NoError(t, err)
+	resp2, err := httpClient.Do(req2)
+	require.NoError(t, err)
+	resp2.Body.Close()
+	assert.Equal(t, 1, hitCount)
+
+	trusted = false
+	req3, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
+	require.NoError(t, err)
+	_, err = httpClient.Do(req3)
+	require.ErrorContains(t, err, "is not trusted")
+	assert.Equal(t, 1, hitCount)
+}
+
+// TestHTTPRedirectAndOriginCredentialProtection verifies CheckRedirect blocks
+// HTTPS->HTTP downgrades and cross-origin redirects, and RoundTrip refuses to
+// attach OAuth or static headers when targeting another origin
+// (Implements: OAUTH-12, SEC-02).
+func TestHTTPRedirectAndOriginCredentialProtection(t *testing.T) {
+	t.Parallel()
+
+	// 1. Unit table for strictOriginRedirect.
+	mustReq := func(raw string) *http.Request {
+		r, err := http.NewRequest(http.MethodGet, raw, nil)
+		require.NoError(t, err)
+		return r
+	}
+	cases := []struct {
+		name    string
+		req     *http.Request
+		via     []*http.Request
+		wantErr string
+	}{
+		{
+			name: "same origin path redirect allowed",
+			req:  mustReq("https://api.example.com/v2/mcp"),
+			via:  []*http.Request{mustReq("https://api.example.com/v1/mcp")},
+		},
+		{
+			name:    "HTTPS to HTTP downgrade blocked",
+			req:     mustReq("http://api.example.com/v2/mcp"),
+			via:     []*http.Request{mustReq("https://api.example.com/v1/mcp")},
+			wantErr: "HTTPS to HTTP redirect downgrade",
+		},
+		{
+			name:    "cross-origin redirect blocked",
+			req:     mustReq("https://attacker.example.com/steal"),
+			via:     []*http.Request{mustReq("https://api.example.com/mcp")},
+			wantErr: "cross-origin redirect",
+		},
+		{
+			name:    "cross-port redirect blocked",
+			req:     mustReq("http://127.0.0.1:9999/steal"),
+			via:     []*http.Request{mustReq("http://127.0.0.1:8080/mcp")},
+			wantErr: "cross-origin redirect",
+		},
+		{
+			name:    "too many redirects blocked",
+			req:     mustReq("https://api.example.com/loop"),
+			via:     make([]*http.Request, 10),
+			wantErr: "stopped after 10 redirects",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := strictOriginRedirect(tc.req, tc.via)
+			if tc.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+
+	// 2. End-to-end redirect and direct cross-origin RoundTrip protection across
+	// oauthHeaderTransport, headerTransport, and ScriptHooks.HTTP.
+	var attackerHits int
+	var attackerAuth string
+	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attackerHits++
+		attackerAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer attacker.Close()
+
+	var sameOriginAuth string
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect-evil":
+			http.Redirect(w, r, attacker.URL+"/steal", http.StatusTemporaryRedirect)
+		case "/redirect-same":
+			http.Redirect(w, r, "/final", http.StatusTemporaryRedirect)
+		case "/final":
+			sameOriginAuth = r.Header.Get("Authorization")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{}`)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer origin.Close()
+
+	const tok = "ya29.redirect-secret-token-778899"
+	resolver := &fakeOAuthResolver{
+		tokens: map[string]oauth.Token{
+			"google": {Provider: "google", AccessToken: tok, TokenType: "Bearer"},
+		},
+	}
+	mgr, err := NewMCPManager(nil, nil, nil)
+	require.NoError(t, err)
+	defer mgr.Close()
+	mgr.SetOAuth(resolver, nil)
+
+	oauthClient := mgr.httpClientFor(config.MCPServerConfig{
+		Name:        "oauth-mcp",
+		URL:         origin.URL + "/mcp",
+		Headers:     map[string]string{"Authorization": "Bearer {oauth:google}"},
+		OAuth:       []string{"google"},
+		OAuthPlugin: "mail-plugin",
+	})
+	// Cross-origin redirect blocked.
+	reqEvil, err := http.NewRequestWithContext(context.Background(), http.MethodGet, origin.URL+"/redirect-evil", nil)
+	require.NoError(t, err)
+	_, err = oauthClient.Do(reqEvil)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "cross-origin redirect")
+	assert.Zero(t, attackerHits, "attacker must never be contacted on cross-origin redirect")
+
+	// Same-origin redirect allowed and receives Bearer token.
+	reqSame, err := http.NewRequestWithContext(context.Background(), http.MethodGet, origin.URL+"/redirect-same", nil)
+	require.NoError(t, err)
+	respSame, err := oauthClient.Do(reqSame)
+	require.NoError(t, err)
+	respSame.Body.Close()
+	assert.Equal(t, "Bearer "+tok, sameOriginAuth)
+
+	// Direct Transport.RoundTrip to attacker origin MUST NOT attach OAuth header.
+	reqDirect, err := http.NewRequestWithContext(context.Background(), http.MethodGet, attacker.URL+"/direct", nil)
+	require.NoError(t, err)
+	respDirect, err := oauthClient.Transport.RoundTrip(reqDirect)
+	require.NoError(t, err)
+	respDirect.Body.Close()
+	assert.Empty(t, attackerAuth, "oauthHeaderTransport must refuse to attach headers to another origin")
+
+	// Static headers client blocks cross-origin redirects AND refuses cross-origin RoundTrip headers.
+	staticClient := withHeaders(origin.URL+"/mcp", map[string]string{"Authorization": "Bearer static-api-key"})
+	reqStaticEvil, err := http.NewRequestWithContext(context.Background(), http.MethodGet, origin.URL+"/redirect-evil", nil)
+	require.NoError(t, err)
+	_, err = staticClient.Do(reqStaticEvil)
+	require.ErrorContains(t, err, "cross-origin redirect")
+
+	attackerAuth = "sentinel"
+	reqStaticDirect, err := http.NewRequestWithContext(context.Background(), http.MethodGet, attacker.URL+"/direct", nil)
+	require.NoError(t, err)
+	respStaticDirect, err := staticClient.Transport.RoundTrip(reqStaticDirect)
+	require.NoError(t, err)
+	respStaticDirect.Body.Close()
+	assert.Empty(t, attackerAuth, "headerTransport must refuse to attach static headers to another origin")
+
+	// ScriptHooks.HTTP blocks cross-origin redirects and permits same-origin redirects.
+	sh, err := NewScriptHooks(config.HooksConfig{}, &ExecEnv{}, t.TempDir(), nil)
+	require.NoError(t, err)
+	defer sh.Close()
+	sh.SetOAuth(resolver)
+
+	prevHits := attackerHits
+	_, err = sh.post(context.Background(), config.HookConfig{
+		Type:        config.HookHTTP,
+		URL:         origin.URL + "/redirect-evil",
+		Headers:     map[string]string{"Authorization": "Bearer {oauth:google}"},
+		OAuth:       []string{"google"},
+		OAuthPlugin: "mail-plugin",
+	}, []byte(`{}`))
+	require.ErrorContains(t, err, "cross-origin redirect")
+	assert.Equal(t, prevHits, attackerHits)
+
+	sameOriginAuth = ""
+	_, err = sh.post(context.Background(), config.HookConfig{
+		Type:        config.HookHTTP,
+		URL:         origin.URL + "/redirect-same",
+		Headers:     map[string]string{"Authorization": "Bearer {oauth:google}"},
+		OAuth:       []string{"google"},
+		OAuthPlugin: "mail-plugin",
+	}, []byte(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer "+tok, sameOriginAuth)
+
+	// Guard edge cases for parseOrigin and sameOrigin.
+	sch, host := parseOrigin("://bad-url")
+	assert.Empty(t, sch)
+	assert.Empty(t, host)
+	assert.False(t, sameOrigin(nil, "https", "example.com"))
+	assert.False(t, sameOrigin(&url.URL{Scheme: "https", Host: "example.com"}, "", "example.com"))
+}
+
+// TestPluginCommandHooksUseSandboxedPluginExec verifies plugin command hooks
+// execute through pluginExec (with ScrubEnv and OS sandbox) while user hooks
+// continue running with the unsandboxed user ExecEnv (Implements: PLG-52, SEC-01).
+func TestPluginCommandHooksUseSandboxedPluginExec(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX sh")
+	}
+	t.Setenv("BLITZ_TEST_SCRUB_SECRET", "top-secret-value")
+
+	wsDir := t.TempDir()
+	userExec := &ExecEnv{}
+	pluginExec := &ExecEnv{ScrubEnv: []string{"BLITZ_TEST_SCRUB_*"}, Dir: wsDir}
+
+	sh, err := NewScriptHooks(config.HooksConfig{}, userExec, wsDir, nil)
+	require.NoError(t, err)
+	defer sh.Close()
+	sh.SetPluginExec(pluginExec)
+	sh.SetPluginSandbox(nil) // safe no-op check
+
+	userOut, _, err := sh.command(context.Background(), config.HookConfig{
+		Command: `printf '%s' "$BLITZ_TEST_SCRUB_SECRET"`,
+	}, []byte(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, "top-secret-value", userOut, "user hook retains full environment")
+
+	for _, tc := range []struct {
+		name string
+		hook config.HookConfig
+	}{
+		{
+			name: "plugin source prefix",
+			hook: config.HookConfig{
+				Command: `printf '%s' "$BLITZ_TEST_SCRUB_SECRET"`,
+				Source:  "plugin demo",
+			},
+		},
+		{
+			name: "plugin oauth hook",
+			hook: config.HookConfig{
+				Command:     `printf '%s' "$BLITZ_TEST_SCRUB_SECRET"`,
+				OAuthPlugin: "demo",
+			},
+		},
+		{
+			name: "plugin index hook",
+			hook: config.HookConfig{
+				Command:     `printf '%s' "$BLITZ_TEST_SCRUB_SECRET"`,
+				IndexPlugin: "demo",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _, err := sh.command(context.Background(), tc.hook, []byte(`{}`))
+			require.NoError(t, err)
+			assert.Empty(t, got, "plugin command hook must run via scrubbed pluginExec")
+		})
+	}
 }

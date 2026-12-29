@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.10.0
-weight: 1
+weight: 2
 ---
 
 Blitz 1.10.0 extends search and knowledge graph services from workspace code into a **federated, URN-namespaced indexing architecture** (`urn:blitz:plugins:<plugin>`, [Spec 023](https://github.com/retail-cortex/blitz/blob/main/.agents/specs/023-urn-plugin-indexing.md), `PIDX-01`–`PIDX-15`). It introduces a **CPU-safe phased indexing governor** that eliminates large-workspace indexing lockups, upgrades the knowledge graph to **schema v3** with integer `rowid`-keyed FTS5, and provides sandboxed plugins with a **scoped index broker** supporting both loopback HTTP and offline Unix domain sockets.

@@ -200,6 +200,7 @@ func pluginReviewFromProto(r *pb.PluginReview) *api.PluginReview {
 		CLI:             pluginCLIFromProto(r.Cli),
 		OAuth:           pluginOAuthReqsFromProto(r.Oauth),
 		Index:           pluginIndexCapFromProto(r.Index),
+		IndexScopes:     r.IndexScopes,
 		Skills:          r.Skills,
 		Commands:        r.Commands,
 		Agents:          r.Agents,
@@ -236,6 +237,7 @@ func pluginStatusFromProto(p *pb.WorkspacePlugin) api.PluginStatus {
 		CLI:             pluginCLIFromProto(p.Cli),
 		OAuth:           pluginOAuthReqsFromProto(p.Oauth),
 		Index:           pluginIndexCapFromProto(p.Index),
+		IndexScopes:     p.IndexScopes,
 	}
 }
 

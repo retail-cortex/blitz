@@ -86,3 +86,50 @@ func TestAgentFilesErrorsAndThinkingBudget(t *testing.T) {
 		assert.Error(t, err)
 	})
 }
+
+// TestAgentFileTierAndIgnoredFrontmatter verifies AgentDefinition.tier
+// round-trips through SaveAgentFile/ListAgentFiles and AgentFile.ignored_frontmatter
+// surfaces unsupported keys without blocking load (Implements: TIER-02, STU-15).
+func TestAgentFileTierAndIgnoredFrontmatter(t *testing.T) {
+	c, _ := serve(t, nil)
+	ctx := context.Background()
+	tierWS := t.TempDir()
+
+	saved, err := c.workspaces.SaveAgentFile(ctx, connect.NewRequest(&pb.SaveAgentFileRequest{
+		Workspace: tierWS,
+		Scope:     pb.AgentScope_AGENT_SCOPE_WORKSPACE,
+		Agent: &pb.AgentDefinition{
+			Name:        "tiered-agent",
+			Description: "Uses frontier tier",
+			Tier:        "frontier",
+			Prompt:      "Solve hard problems.",
+		},
+	}))
+	require.NoError(t, err)
+	require.Empty(t, saved.Msg.Problems)
+	require.NotNil(t, saved.Msg.File.GetAgent())
+	assert.Equal(t, "frontier", saved.Msg.File.Agent.Tier)
+
+	agentsDir := filepath.Join(tierWS, config.ProjectAgentsDir)
+	require.NoError(t, os.WriteFile(filepath.Join(agentsDir, "lenient.md"), []byte("---\nname: lenient\ndescription: Lenient agent\ntier: mid\ncolor: purple\nmodel: external-model\n---\nHelp gently.\n"), 0o644))
+
+	listed, err := c.workspaces.ListAgentFiles(ctx, connect.NewRequest(&pb.ListAgentFilesRequest{
+		Workspace: tierWS,
+		Scope:     pb.AgentScope_AGENT_SCOPE_WORKSPACE,
+	}))
+	require.NoError(t, err)
+	byName := map[string]*pb.AgentFile{}
+	for _, f := range listed.Msg.Files {
+		if f.Agent != nil {
+			byName[f.Agent.Name] = f
+		}
+	}
+	require.Contains(t, byName, "tiered-agent")
+	assert.Equal(t, "frontier", byName["tiered-agent"].Agent.Tier)
+	assert.Empty(t, byName["tiered-agent"].IgnoredFrontmatter)
+
+	require.Contains(t, byName, "lenient")
+	assert.Empty(t, byName["lenient"].Problem)
+	assert.Equal(t, "mid", byName["lenient"].Agent.Tier)
+	assert.Equal(t, []string{"color", "model"}, byName["lenient"].IgnoredFrontmatter)
+}

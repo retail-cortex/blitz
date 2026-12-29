@@ -1087,6 +1087,8 @@ message AgentDefinition {
   optional int32 thinking_budget = 15;
   // The system prompt: the file's body.
   string prompt = 16;
+  // Model complexity tier ("lightweight", "mid", "frontier", or empty; TIER-02).
+  string tier = 17;
 }
 
 // AgentFile is one agent file of a scope.
@@ -1099,6 +1101,8 @@ message AgentFile {
   // A global agent switched off in the workspace ListAgentFiles named
   // (STU-15): it isn't loaded there.
   bool off_here = 4;
+  // Unsupported or unknown frontmatter keys ignored while loading the core agent.
+  repeated string ignored_frontmatter = 5;
 }
 
 // Request message for WorkspaceService.ListAgentFiles.
@@ -1497,6 +1501,9 @@ message SkillInfo {
   repeated string triggers = 26;
   // How many scenarios (scenarios/*.md) it carries.
   int32 scenarios = 27;
+  // Unsupported or unknown frontmatter keys/values ignored while loading the
+  // core skill (SK-10a, SK-100).
+  repeated string ignored_frontmatter = 28;
 }
 
 // SkillTool is a tool a skill needs.
@@ -5745,6 +5752,9 @@ message PluginReview {
   repeated PluginOAuthRequirement oauth = 22;
   // Declared [index] capability from plugin.toml (PIDX-11, PIDX-14).
   PluginIndexCapability index = 23;
+  // Deduplicated index access scopes ("read", "write") aggregated across CLI,
+  // hooks, and MCP manifests (PIDX-11, PIDX-14).
+  repeated string index_scopes = 24;
 }
 
 // Workspace reload summary returned after a plugin micro-CLI applies writes
@@ -5784,6 +5794,9 @@ message WorkspacePlugin {
   repeated PluginOAuthRequirement oauth = 22;
   // Declared [index] capability from plugin.toml (PIDX-11, PIDX-14).
   PluginIndexCapability index = 23;
+  // Deduplicated index access scopes ("read", "write") aggregated across CLI,
+  // hooks, and MCP manifests (PIDX-11, PIDX-14).
+  repeated string index_scopes = 24;
 }
 
 // Request message for WorkspaceService.ListWorkspacePlugins.

@@ -243,10 +243,38 @@ func assertPluginOrgDisabledBlocksTrust(t *testing.T) {
 	require.NoError(t, os.MkdirAll(entDir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(entDir, "policy.json"), []byte(`{"policy":{"plugins":{"own":false}}}`), 0o600))
 
+	fetched := false
+	fetchSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fetched = true
+		http.Error(w, "should not be fetched", http.StatusInternalServerError)
+	}))
+	defer fetchSrv.Close()
+
 	cfgOffClient, _, _ := servePlugins(t, cfgOffDir, nil)
-	assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(unary(cfgOffClient.GetPluginReview, &pb.GetPluginReviewRequest{Name: "edge-plug"})))
-	assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(unary(cfgOffClient.TrustPlugin, &pb.TrustPluginRequest{Name: "edge-plug", Hash: "abc"})))
-	assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(unary(cfgOffClient.RevokePluginTrust, &pb.RevokePluginTrustRequest{Name: "edge-plug"})))
+	rwOff := false
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"GetPluginReview", unary(cfgOffClient.GetPluginReview, &pb.GetPluginReviewRequest{Name: "edge-plug"})},
+		{"TrustPlugin", unary(cfgOffClient.TrustPlugin, &pb.TrustPluginRequest{Name: "edge-plug", Hash: "abc"})},
+		{"RevokePluginTrust", unary(cfgOffClient.RevokePluginTrust, &pb.RevokePluginTrustRequest{Name: "edge-plug"})},
+		{"InstallPlugin", unary(cfgOffClient.InstallPlugin, &pb.InstallPluginRequest{Source: fetchSrv.URL + "/plug.zip"})},
+		{"UpdatePlugins", unary(cfgOffClient.UpdatePlugins, &pb.UpdatePluginsRequest{})},
+		{"SetPluginEnabled", unary(cfgOffClient.SetPluginEnabled, &pb.SetPluginEnabledRequest{Name: "edge-plug", Enabled: true})},
+		{"SetPluginPreferences", unary(cfgOffClient.SetPluginPreferences, &pb.SetPluginPreferencesRequest{Name: "edge-plug", ReviewWrites: &rwOff})},
+		{"GetPluginIndexStatus", unary(cfgOffClient.GetPluginIndexStatus, &pb.GetPluginIndexStatusRequest{Name: "edge-plug"})},
+		{"ClearPluginIndex", unary(cfgOffClient.ClearPluginIndex, &pb.ClearPluginIndexRequest{Name: "edge-plug"})},
+		{"AddPluginMarketplace", unary(cfgOffClient.AddPluginMarketplace, &pb.AddPluginMarketplaceRequest{Url: fetchSrv.URL + "/market.toml"})},
+		{"RemovePluginMarketplace", unary(cfgOffClient.RemovePluginMarketplace, &pb.RemovePluginMarketplaceRequest{Name: "official"})},
+	}
+	for _, tc := range cases {
+		t.Run("org_off_"+tc.name, func(t *testing.T) {
+			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(tc.err))
+			assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(tc.err))
+		})
+	}
+	assert.False(t, fetched, "InstallPlugin and AddPluginMarketplace must reject Org.PluginsOff before fetching remote sources")
 }
 
 func assertPluginUpdateAndCorruptErrors(t *testing.T, cfgClient pb.ConfigServiceClient, srcDir string, listed *pb.ListInstalledPluginsResponse) {
@@ -488,6 +516,8 @@ func TestNilInputsAndGuards(t *testing.T) {
 		assert.NotNil(t, nilSrv.pluginTrust())
 		assert.False(t, nilSrv.pluginsOrgOff())
 		nilSrv.refreshOpenWorkspacesPlugins(ctx)
+		nilSrv.revokePluginLeases("plug")
+		nilSrv.applyPluginIndexQuota(nil)
 	})
 
 	t.Run("nil request messages on configService and workspaceService", func(t *testing.T) {
@@ -495,4 +525,52 @@ func TestNilInputsAndGuards(t *testing.T) {
 		assertNilConfigServiceRequests(t, configService{s: s})
 		assertNilWorkspaceServiceRequests(t, workspaceService{s: s})
 	})
+}
+
+// TestPluginDirTrustSyncAcrossOpenWorkspaces verifies that trusting or revoking
+// a --plugin-dir plugin via one workspace syncs all other open workspaces
+// sharing that plugin directory (Implements: SRV-09, PLG-52, PLG-54).
+func TestPluginDirTrustSyncAcrossOpenWorkspaces(t *testing.T) {
+	ctx := context.Background()
+	plugDir := writePluginFixture(t, filepath.Join(t.TempDir(), "devplug"), map[string]string{
+		"plugin.toml":           "name = \"devplug\"\nversion = \"0.1.0\"\n",
+		"skills/dev-s/SKILL.md": "---\nname: dev-s\ndescription: Dev skill\n---\nHelp.\n",
+	})
+	cfgClient, wsClient, s := servePlugins(t, t.TempDir(), func(c *config.Config) {
+		c.Plugins.Dirs = []string{plugDir}
+	})
+	wsA := t.TempDir()
+	wsB := t.TempDir()
+
+	// Open both workspaces; neither sees dev-s while untrusted.
+	listA, err := wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsA}))
+	require.NoError(t, err)
+	require.Len(t, listA.Msg.Plugins, 1)
+	assert.False(t, listA.Msg.Plugins[0].Trusted)
+
+	listB, err := wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsB}))
+	require.NoError(t, err)
+	require.Len(t, listB.Msg.Plugins, 1)
+	assert.False(t, listB.Msg.Plugins[0].Trusted)
+
+	wB, err := s.workspace(ctx, wsB)
+	require.NoError(t, err)
+	_, ok := wB.Skills().Get("dev-s")
+	assert.False(t, ok)
+
+	// Trust via wsA -> wsB must immediately reload and see dev-s.
+	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{
+		Name: "devplug", Hash: listA.Msg.Plugins[0].Hash, Workspace: wsA,
+	}))
+	require.NoError(t, err)
+	_, ok = wB.Skills().Get("dev-s")
+	assert.True(t, ok, "trusting --plugin-dir via wsA must refresh wsB")
+
+	// Revoke via wsA -> wsB must immediately reload and drop dev-s.
+	_, err = cfgClient.RevokePluginTrust(ctx, connect.NewRequest(&pb.RevokePluginTrustRequest{
+		Name: "devplug", Workspace: wsA,
+	}))
+	require.NoError(t, err)
+	_, ok = wB.Skills().Get("dev-s")
+	assert.False(t, ok, "revoking --plugin-dir via wsA must refresh wsB")
 }

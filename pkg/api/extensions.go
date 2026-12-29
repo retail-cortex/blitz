@@ -60,6 +60,9 @@ type SkillInfo struct {
 	// Scenarios how many scenarios/*.md it carries (SK-111).
 	Triggers  []string
 	Scenarios int
+	// IgnoredFrontmatter lists unsupported or unknown frontmatter keys/values
+	// ignored while loading the core skill (Implements: SK-10a, SK-100).
+	IgnoredFrontmatter []string
 }
 
 // SkillTool is a tool a skill needs.

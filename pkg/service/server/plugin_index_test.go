@@ -17,6 +17,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/engine"
 	"github.com/retail-cortex/blitz/pkg/engine/pluginindex"
 	"github.com/retail-cortex/blitz/pkg/engine/runtime"
+	"github.com/retail-cortex/blitz/pkg/oauth"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,6 +108,7 @@ func TestPluginIndexRPCsAndCapabilityMapping(t *testing.T) {
 	assert.Equal(t, "Indexes local messages and sender graph", prev.Msg.Review.Index.Reason)
 	require.Len(t, prev.Msg.Review.GetCli().GetCommands(), 1)
 	assert.Equal(t, []string{"read", "write"}, prev.Msg.Review.Cli.Commands[0].Index)
+	assert.Equal(t, []string{"read", "write"}, prev.Msg.Review.IndexScopes)
 
 	inst, err := cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
 		Source:       plugSrc,
@@ -116,6 +118,7 @@ func TestPluginIndexRPCsAndCapabilityMapping(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, inst.Msg.Plugin.GetIndex())
 	assert.True(t, inst.Msg.Plugin.Index.Search)
+	assert.Equal(t, []string{"read", "write"}, inst.Msg.Plugin.IndexScopes)
 
 	// Trust the plugin so federated search and graph queries succeed.
 	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{
@@ -124,12 +127,13 @@ func TestPluginIndexRPCsAndCapabilityMapping(t *testing.T) {
 	}))
 	require.NoError(t, err)
 
-	// WorkspacePlugin also surfaces [index] capability.
+	// WorkspacePlugin also surfaces [index] capability and aggregated index_scopes.
 	wsList, err := wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
 	require.NoError(t, err)
 	require.Len(t, wsList.Msg.Plugins, 1)
 	require.NotNil(t, wsList.Msg.Plugins[0].GetIndex())
 	assert.True(t, wsList.Msg.Plugins[0].Index.Graph)
+	assert.Equal(t, []string{"read", "write"}, wsList.Msg.Plugins[0].IndexScopes)
 
 	// Populate plugin search and graph indices through the scoped Broker HTTP API.
 	lease, err := idxBroker.IssueLease(pluginindex.LeaseRequest{
@@ -157,7 +161,7 @@ func TestPluginIndexRPCsAndCapabilityMapping(t *testing.T) {
 	assert.Equal(t, int32(2), st.Nodes)
 	assert.Equal(t, int32(1), st.Edges)
 	require.NotNil(t, st.Quotas)
-	assert.Equal(t, int32(pluginindex.DefaultMaxDocs), st.Quotas.MaxDocs)
+	assert.Equal(t, int32(5000), st.Quotas.MaxDocs)
 
 	// SearchWorkspace routes to the plugin URN and returns Namespace & URN provenance.
 	searchRes, err := wsClient.SearchWorkspace(ctx, connect.NewRequest(&pb.SearchWorkspaceRequest{
@@ -213,4 +217,152 @@ func TestPluginIndexRPCsAndCapabilityMapping(t *testing.T) {
 
 	// Error mapping helper covers ErrPluginIndexNotDeclared.
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(toAPI(api.ErrPluginIndexNotDeclared)))
+}
+
+func assertIndexLeaseStatus(t *testing.T, lease pluginindex.IndexLease, wantStatus int) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, lease.URL+"/v1/search/query", bytes.NewBufferString(`{"query":"hello"}`))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+lease.Token)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, wantStatus, resp.StatusCode)
+}
+
+func assertOAuthLeaseStatus(t *testing.T, lease oauth.Lease, wantStatus int) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, lease.URL+"?provider=google", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+lease.Token)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, wantStatus, resp.StatusCode)
+}
+
+type brokerRevocationEnv struct {
+	cfgClient   pb.ConfigServiceClient
+	wsClient    pb.WorkspaceServiceClient
+	idxBroker   *pluginindex.Broker
+	oauthBroker *oauth.TokenBroker
+}
+
+func newBrokerRevocationEnv(t *testing.T) brokerRevocationEnv {
+	t.Helper()
+	cfgDir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODENV_PREFIX", "")
+
+	idxMgr := pluginindex.NewManager(pluginindex.Config{BaseDir: filepath.Join(cfgDir, "plugins")})
+	idxBroker := pluginindex.NewBroker(idxMgr)
+	oauthMgr := oauth.NewManager()
+	oauthBroker := oauth.NewTokenBroker(oauthMgr)
+
+	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
+		cfg := config.DefaultConfig()
+		cfg.Dir = cfgDir
+		cfg.Tools.WorkspaceDir = dir
+		cfg.Session.StorageDir = t.TempDir()
+		return engine.Open(ctx, cfg, engine.Options{
+			Model:             runtime.NewMockLLM("gemini-3.8-flash"),
+			PluginBox:         directTestScriptBox{},
+			OAuth:             oauthMgr,
+			OAuthBroker:       oauthBroker,
+			PluginIndex:       idxMgr,
+			PluginIndexBroker: idxBroker,
+		})
+	}, WithConfigDir(cfgDir), WithOAuth(oauthMgr, oauthBroker), WithPluginIndex(idxMgr, idxBroker))
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(func() { srv.Close(); s.Close() })
+
+	return brokerRevocationEnv{
+		cfgClient:   pb.NewConfigServiceClient(http.DefaultClient, srv.URL),
+		wsClient:    pb.NewWorkspaceServiceClient(http.DefaultClient, srv.URL),
+		idxBroker:   idxBroker,
+		oauthBroker: oauthBroker,
+	}
+}
+
+func (e brokerRevocationEnv) issueBoth(t *testing.T, plugin string) (pluginindex.IndexLease, oauth.Lease) {
+	t.Helper()
+	il, err := e.idxBroker.IssueLease(pluginindex.LeaseRequest{
+		Plugin: plugin, AllowSearch: true, AllowRead: true, AllowWrite: true,
+	})
+	require.NoError(t, err)
+	ol, err := e.oauthBroker.IssueLease(plugin, map[string][]string{"google": {"read"}})
+	require.NoError(t, err)
+	return il, ol
+}
+
+// TestPluginBrokerRevocationAndQuotaClamping verifies:
+//  1. Hook/MCP-only index_scopes surface across Review, InstalledPlugin, and WorkspacePlugin (PIDX-11, PIDX-14).
+//  2. Manifest max_docs > DefaultMaxDocs clamps to DefaultMaxDocs (PIDX-09, PIDX-11).
+//  3. Active PluginIndexBroker and OAuth TokenBroker leases are revoked before Close/Purge in
+//     ClearPluginIndex, SetPluginEnabled(false), RevokePluginTrust, and RemovePlugin (PLG-52, OAUTH-11, PIDX-12, PIDX-14).
+func TestPluginBrokerRevocationAndQuotaClamping(t *testing.T) {
+	env := newBrokerRevocationEnv(t)
+	wsDir := t.TempDir()
+	ctx := context.Background()
+
+	plugSrc := writePluginFixture(t, filepath.Join(t.TempDir(), "mcphook"), map[string]string{
+		"plugin.toml": "name = \"mcphook\"\nversion = \"1.0.0\"\n[index]\nsearch = true\nmax_docs = 500000\n",
+		"hooks.toml":  "[[stop]]\ncommand = \"echo ok\"\nindex = [\"write\"]\n",
+		"mcp.toml":    "[[servers]]\nname = \"idx-mcp\"\nurl = \"https://example.com/mcp\"\nindex = [\"read\"]\n",
+	})
+	prev, err := env.cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{Source: plugSrc}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"read", "write"}, prev.Msg.Review.IndexScopes)
+
+	inst, err := env.cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
+		Source: plugSrc, Confirm: true, ExpectedHash: prev.Msg.Review.Hash,
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"read", "write"}, inst.Msg.Plugin.IndexScopes)
+
+	_, err = env.cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "mcphook", Hash: prev.Msg.Review.Hash}))
+	require.NoError(t, err)
+
+	wsList, err := env.wsClient.ListWorkspacePlugins(ctx, connect.NewRequest(&pb.ListWorkspacePluginsRequest{Workspace: wsDir}))
+	require.NoError(t, err)
+	require.Len(t, wsList.Msg.Plugins, 1)
+	assert.Equal(t, []string{"read", "write"}, wsList.Msg.Plugins[0].IndexScopes)
+
+	// Clamped max_docs: 500000 -> DefaultMaxDocs.
+	stRes, err := env.cfgClient.GetPluginIndexStatus(ctx, connect.NewRequest(&pb.GetPluginIndexStatusRequest{Name: "mcphook"}))
+	require.NoError(t, err)
+	assert.Equal(t, int32(pluginindex.DefaultMaxDocs), stRes.Msg.Status.Quotas.MaxDocs)
+
+	actions := []struct {
+		name string
+		run  func() error
+	}{
+		{"ClearPluginIndex", func() error {
+			_, err := env.cfgClient.ClearPluginIndex(ctx, connect.NewRequest(&pb.ClearPluginIndexRequest{Name: "mcphook"}))
+			return err
+		}},
+		{"SetPluginEnabled(false)", func() error {
+			if _, err := env.cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{Name: "mcphook", Enabled: false})); err != nil {
+				return err
+			}
+			_, err := env.cfgClient.SetPluginEnabled(ctx, connect.NewRequest(&pb.SetPluginEnabledRequest{Name: "mcphook", Enabled: true}))
+			return err
+		}},
+		{"RevokePluginTrust", func() error {
+			_, err := env.cfgClient.RevokePluginTrust(ctx, connect.NewRequest(&pb.RevokePluginTrustRequest{Name: "mcphook"}))
+			return err
+		}},
+		{"RemovePlugin", func() error {
+			_, err := env.cfgClient.RemovePlugin(ctx, connect.NewRequest(&pb.RemovePluginRequest{Name: "mcphook"}))
+			return err
+		}},
+	}
+	for _, tc := range actions {
+		t.Run(tc.name, func(t *testing.T) {
+			il, ol := env.issueBoth(t, "mcphook")
+			require.NoError(t, tc.run())
+			assertIndexLeaseStatus(t, il, http.StatusUnauthorized)
+			assertOAuthLeaseStatus(t, ol, http.StatusUnauthorized)
+		})
+	}
 }

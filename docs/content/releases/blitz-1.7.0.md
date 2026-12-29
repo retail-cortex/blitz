@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.7.0
-weight: 6
+weight: 7
 ---
 
 Blitz 1.7.0 introduces **Scratch Pad & Typed Scratch Files** (`SCR-01`–`SCR-13`, Spec 020), **Full R Language Support** across LSP, Knowledge Graph, Desktop IDE, and the built-in `r` skill with `r.audit`, **Go Built-in Skill v2.1.0** with enterprise project layouts and SDLC checks, **Dynamic Sub-Agent Routing** in the Blitz router, relicensing to the **MIT + NO CLAUDE License (`MITNC-1.0`)**, and a fix for **per-tab source scroll position isolation** in the Desktop editor.

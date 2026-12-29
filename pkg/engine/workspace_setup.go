@@ -208,10 +208,11 @@ func (w *Workspace) loadPlugins(cfg *config.Config, warn func(string)) {
 		w.pluginStore = plugins.Default()
 	}
 	w.pluginTrust = config.OpenPluginTrust(dir)
-	loaded, problems := plugins.Apply(cfg, w.pluginStore)
+	loaded, problems := plugins.ApplyWithTrust(cfg, w.pluginStore, w.pluginTrustStore())
 	w.pluginsMu.Lock()
 	w.plugins = loaded
 	w.pluginsMu.Unlock()
+	w.applyLoadedPluginIndexQuotas(loaded)
 	w.pluginState.skillDirs = slices.Clone(cfg.Skills.Paths[skillPaths:])
 	w.pluginState.agentDirs = slices.Clone(cfg.PluginAgentDirs[agentDirs:])
 	w.pluginState.mcpNames = mcpServerNames(cfg.MCP.Servers[mcpCount:])
@@ -268,6 +269,12 @@ func (w *Workspace) setupPluginCLI(cfg *config.Config, box tools.ScriptBox) {
 		IndexBroker: w.PluginIndexBroker(),
 	})
 	w.tools.SetPluginCLI(w.pluginCLI, w)
+	if sh := w.tools.ScriptHooks(); sh != nil {
+		sh.SetPluginTrustCheck(w.pluginTrusted)
+	}
+	if mcpMgr := w.tools.MCP(); mcpMgr != nil {
+		mcpMgr.SetPluginTrustCheck(w.pluginTrusted)
+	}
 }
 
 // instructions are the extra system instructions: project memory plus, for

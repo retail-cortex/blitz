@@ -346,6 +346,7 @@ oauth = ["slack"]
 	assert.Equal(t, []string{"google"}, h.OAuth)
 	assert.Equal(t, map[string][]string{"google": {"gmail.readonly"}}, h.OAuthScopes)
 	assert.Equal(t, map[string]bool{"google": true}, h.OAuthRequired)
+	assert.Equal(t, "multi-oauth", h.OAuthPlugin)
 
 	require.Len(t, cfg.MCP.Servers, 1)
 	s := cfg.MCP.Servers[0]

@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -404,13 +405,14 @@ func verifyHotReloadInstallAndRun(t *testing.T, cfgClient pb.ConfigServiceClient
 	require.Len(t, wsList.Msg.Plugins, 1)
 	assert.Equal(t, "hotkit", wsList.Msg.Plugins[0].Name)
 	assert.Equal(t, "1.0.0", wsList.Msg.Plugins[0].Version)
-	assert.True(t, openWorkspaceHasPluginCmd(t, s, wsDir, "plugin hotkit", "hotcmd"))
+	// Untrusted plugin components are withheld until global trust is granted (PLG-52).
+	assert.False(t, openWorkspaceHasPluginCmd(t, s, wsDir, "plugin hotkit", "hotcmd"))
 	w, err := s.workspace(ctx, wsDir)
 	require.NoError(t, err)
 	_, ok := w.Skills().Get("hot-s")
-	assert.True(t, ok)
+	assert.False(t, ok)
 	_, ok = w.Agents().Get("hotagent")
-	assert.True(t, ok)
+	assert.False(t, ok)
 
 	untrusted, err := wsClient.RunPluginCommand(ctx, connect.NewRequest(&pb.RunPluginCommandRequest{
 		Workspace: wsDir, Plugin: "hotkit", Command: "info",
@@ -420,6 +422,11 @@ func verifyHotReloadInstallAndRun(t *testing.T, cfgClient pb.ConfigServiceClient
 
 	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "hotkit", Hash: untrusted.Msg.Review.Hash}))
 	require.NoError(t, err)
+	assert.True(t, openWorkspaceHasPluginCmd(t, s, wsDir, "plugin hotkit", "hotcmd"))
+	_, ok = w.Skills().Get("hot-s")
+	assert.True(t, ok)
+	_, ok = w.Agents().Get("hotagent")
+	assert.True(t, ok)
 	allowOn := true
 	_, err = cfgClient.SetPluginPreferences(ctx, connect.NewRequest(&pb.SetPluginPreferencesRequest{Name: "hotkit", AllowAgentTools: &allowOn}))
 	require.NoError(t, err)
@@ -460,6 +467,12 @@ func verifyHotReloadUpdateToggleRemove(t *testing.T, cfgClient pb.ConfigServiceC
 	require.Len(t, wsList.Msg.Plugins, 1)
 	assert.Equal(t, "1.1.0", wsList.Msg.Plugins[0].Version)
 	assert.False(t, wsList.Msg.Plugins[0].Trusted)
+	// Updated untrusted plugin withholds skills/commands until re-trusted (PLG-52).
+	_, ok := w.Skills().Get("hot-s")
+	assert.False(t, ok)
+
+	_, err = cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{Name: "hotkit", Hash: wsList.Msg.Plugins[0].Hash}))
+	require.NoError(t, err)
 	sk, ok := w.Skills().Get("hot-s")
 	require.True(t, ok)
 	assert.Equal(t, "Hot skill v2", sk.Description)
@@ -524,4 +537,52 @@ func TestPluginHotReloadOpenWorkspace(t *testing.T) {
 	})
 	verifyHotReloadInstallAndRun(t, cfgClient, wsClient, s, wsDir, src)
 	verifyHotReloadUpdateToggleRemove(t, cfgClient, wsClient, s, wsDir, src)
+}
+
+// TestPluginUpdateRevokesLeases verifies that applying an update via
+// UpdatePlugins immediately revokes active PluginIndexBroker and OAuth
+// TokenBroker leases from the previous plugin version, while Preview does not
+// (Implements: PLG-52, OAUTH-11, PIDX-12, PIDX-14).
+func TestPluginUpdateRevokesLeases(t *testing.T) {
+	env := newBrokerRevocationEnv(t)
+	ctx := context.Background()
+
+	plugSrc := writePluginFixture(t, filepath.Join(t.TempDir(), "leaseupd"), map[string]string{
+		"plugin.toml": "name = \"leaseupd\"\nversion = \"1.0.0\"\n[index]\nsearch = true\n",
+	})
+	prev, err := env.cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{Source: plugSrc}))
+	require.NoError(t, err)
+	_, err = env.cfgClient.InstallPlugin(ctx, connect.NewRequest(&pb.InstallPluginRequest{
+		Source: plugSrc, Confirm: true, ExpectedHash: prev.Msg.Review.Hash,
+	}))
+	require.NoError(t, err)
+	_, err = env.cfgClient.TrustPlugin(ctx, connect.NewRequest(&pb.TrustPluginRequest{
+		Name: "leaseupd", Hash: prev.Msg.Review.Hash,
+	}))
+	require.NoError(t, err)
+
+	// Stage a new version in the plugin source directory.
+	writePluginFixture(t, plugSrc, map[string]string{
+		"plugin.toml": "name = \"leaseupd\"\nversion = \"1.1.0\"\n[index]\nsearch = true\n",
+	})
+
+	il, ol := env.issueBoth(t, "leaseupd")
+
+	// Preview must not revoke active leases.
+	upPreview, err := env.cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{
+		Names: []string{"leaseupd"}, Preview: true,
+	}))
+	require.NoError(t, err)
+	require.Len(t, upPreview.Msg.Available, 1)
+	assertIndexLeaseStatus(t, il, http.StatusOK)
+
+	// Applying the update immediately revokes both index and OAuth leases.
+	upApply, err := env.cfgClient.UpdatePlugins(ctx, connect.NewRequest(&pb.UpdatePluginsRequest{
+		Names: []string{"leaseupd"},
+	}))
+	require.NoError(t, err)
+	require.Len(t, upApply.Msg.Updated, 1)
+	assert.Equal(t, "1.1.0", upApply.Msg.Updated[0].Version)
+	assertIndexLeaseStatus(t, il, http.StatusUnauthorized)
+	assertOAuthLeaseStatus(t, ol, http.StatusUnauthorized)
 }

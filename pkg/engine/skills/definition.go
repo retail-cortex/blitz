@@ -86,6 +86,9 @@ func ParseHITLTier(s string) (HITLTier, error) {
 
 // UnmarshalYAML reads a tier name (see ParseHITLTier).
 func (t *HITLTier) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode {
+		return fmt.Errorf("line %d: HITL tier must be a name such as TIER_2_AUDITED_WRITE", n.Line)
+	}
 	if n.Tag == "!!int" {
 		return fmt.Errorf("line %d: HITL tier must be a name such as TIER_2_AUDITED_WRITE, not a number", n.Line)
 	}
@@ -167,6 +170,9 @@ func (l ScriptLanguage) Platform() string {
 
 // UnmarshalYAML reads python / typescript, or the proto enum names.
 func (l *ScriptLanguage) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode {
+		return fmt.Errorf("line %d: script language must be a name (use python, typescript, javascript, shell, cmd, powershell or builtin)", n.Line)
+	}
 	v := strings.ToLower(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(n.Value)), "SCRIPT_LANGUAGE_"))
 	switch v {
 	case "", "unspecified":

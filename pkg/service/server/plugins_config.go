@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/retail-cortex/blitz/pkg/api"
+	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/plugins"
 	pb "github.com/retail-cortex/blitz/proto/blitz/v1"
 )
@@ -50,6 +51,9 @@ func (h configService) InstallPlugin(ctx context.Context, r req[pb.InstallPlugin
 	if err != nil {
 		return nil, err
 	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
+	}
 	src := strings.TrimSpace(msg.Source)
 	if src == "" {
 		return nil, invalid(errors.New("source is required"))
@@ -68,14 +72,13 @@ func (h configService) InstallPlugin(ctx context.Context, r req[pb.InstallPlugin
 	if err != nil {
 		return nil, pluginError(err)
 	}
-	orgOff := h.s.pluginsOrgOff()
 	review := reviewFromPlugin(st.Plugin, st.Source, liveHash, false, false, false, true, false)
 
 	if !msg.Confirm {
 		return ok(&pb.InstallPluginResponse{
 			NeedsConfirm:  true,
 			Review:        review,
-			OrgPluginsOff: orgOff,
+			OrgPluginsOff: false,
 		})
 	}
 	if msg.ExpectedHash != "" && liveHash != msg.ExpectedHash {
@@ -86,6 +89,7 @@ func (h configService) InstallPlugin(ctx context.Context, r req[pb.InstallPlugin
 	if err != nil {
 		return nil, pluginError(err)
 	}
+	h.s.applyPluginIndexQuota(st.Plugin)
 	h.s.refreshOpenWorkspacesPlugins(ctx)
 	installedMsg := h.installedPluginMsg(store, inst)
 	if review != nil {
@@ -99,7 +103,7 @@ func (h configService) InstallPlugin(ctx context.Context, r req[pb.InstallPlugin
 		NeedsConfirm:  false,
 		Review:        review,
 		Plugin:        installedMsg,
-		OrgPluginsOff: orgOff,
+		OrgPluginsOff: false,
 	})
 }
 
@@ -107,6 +111,9 @@ func (h configService) UpdatePlugins(ctx context.Context, r req[pb.UpdatePlugins
 	msg, err := reqMsg(r)
 	if err != nil {
 		return nil, err
+	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
 	}
 	store := h.s.pluginStore()
 	list, err := store.List()
@@ -164,6 +171,8 @@ func (h configService) updateOnePlugin(ctx context.Context, store *plugins.Store
 		out.Problems = append(out.Problems, fmt.Sprintf("%s: %v", inst.Name, err))
 		return
 	}
+	h.s.revokePluginLeases(inst.Name)
+	h.s.applyPluginIndexQuota(st.Plugin)
 	out.Updated = append(out.Updated, h.installedPluginMsg(store, updated))
 }
 
@@ -171,6 +180,9 @@ func (h configService) SetPluginEnabled(ctx context.Context, r req[pb.SetPluginE
 	msg, err := reqMsg(r)
 	if err != nil {
 		return nil, err
+	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
 	}
 	name := strings.TrimSpace(msg.Name)
 	if name == "" {
@@ -181,6 +193,7 @@ func (h configService) SetPluginEnabled(ctx context.Context, r req[pb.SetPluginE
 		return nil, pluginError(err)
 	}
 	if !msg.Enabled {
+		h.s.revokePluginLeases(name)
 		_ = h.s.pluginIndexManager().ClosePlugin(name)
 		for _, w := range h.s.openWorkspacesForScope("") {
 			_ = w.ClosePluginIndex(name)
@@ -213,6 +226,7 @@ func (h configService) RemovePlugin(ctx context.Context, r req[pb.RemovePluginRe
 		return nil, pluginError(err)
 	}
 	_ = h.s.pluginTrust().Forget(dir)
+	h.s.revokePluginLeases(name)
 	_ = h.s.pluginIndexManager().PurgePlugin(name)
 	for _, w := range h.s.openWorkspacesForScope("") {
 		_ = w.PurgePluginIndex(name)
@@ -228,13 +242,20 @@ func (h configService) GetPluginIndexStatus(ctx context.Context, r req[pb.GetPlu
 	if err != nil {
 		return nil, err
 	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
+	}
 	name := strings.TrimSpace(msg.Name)
 	if name == "" {
 		return nil, invalid(errors.New("name is required"))
 	}
-	inst, err := h.s.pluginStore().Get(name)
+	store := h.s.pluginStore()
+	inst, err := store.Get(name)
 	if err != nil {
 		return nil, pluginError(err)
+	}
+	if p, rerr := plugins.Read(store.PluginDir(inst)); rerr == nil {
+		h.s.applyPluginIndexQuota(p)
 	}
 	st, err := h.s.pluginIndexManager().Status(ctx, inst.Name)
 	if err != nil {
@@ -250,6 +271,9 @@ func (h configService) ClearPluginIndex(_ context.Context, r req[pb.ClearPluginI
 	if err != nil {
 		return nil, err
 	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
+	}
 	name := strings.TrimSpace(msg.Name)
 	if name == "" {
 		return nil, invalid(errors.New("name is required"))
@@ -263,6 +287,7 @@ func (h configService) ClearPluginIndex(_ context.Context, r req[pb.ClearPluginI
 	if err != nil {
 		return nil, invalid(err)
 	}
+	h.s.revokePluginLeases(inst.Name)
 	for _, w := range h.s.openWorkspacesForScope("") {
 		_ = w.PurgePluginIndex(inst.Name)
 	}
@@ -279,6 +304,9 @@ func (h configService) SetPluginPreferences(ctx context.Context, r req[pb.SetPlu
 	msg, err := reqMsg(r)
 	if err != nil {
 		return nil, err
+	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
 	}
 	name := strings.TrimSpace(msg.Name)
 	if name == "" {
@@ -343,6 +371,7 @@ func (h configService) installedPluginMsg(store *plugins.Store, inst plugins.Ins
 	msg.Cli = pluginSpecCLIToProto(p.CLI)
 	msg.Oauth = pluginSpecOAuthToProto(p.OAuth)
 	msg.Index = pluginSpecIndexToProto(p.Index)
+	msg.IndexScopes = p.IndexScopes()
 	if len(p.ConfigParams) > 0 {
 		if params, _, perr := buildPluginConfigState(h.s.configDir, "", inst.Name, p.ConfigParams); perr == nil {
 			msg.ConfigParams = params

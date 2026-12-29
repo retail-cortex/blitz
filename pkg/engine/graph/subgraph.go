@@ -33,29 +33,31 @@ func (x *Index) tagNode(n *Node) {
 	n.URN = x.nodeURN(*n)
 }
 
+func (x *Index) withinNamespace(id string) bool {
+	if u, err := urn.Parse(id); err == nil {
+		nsURN, nerr := urn.Parse(x.namespace)
+		return nerr == nil && u.HasPrefix(nsURN)
+	}
+	return strings.HasPrefix(id, x.namespace+"/") || strings.HasPrefix(id, x.namespace+":")
+}
+
 func (x *Index) nodeURN(n Node) string {
 	if x.namespace == "" {
 		return ""
 	}
-	if _, err := urn.Parse(n.ID); err == nil {
-		return n.ID
-	}
-	if strings.HasPrefix(n.ID, x.namespace+"/") || strings.HasPrefix(n.ID, x.namespace+":") {
+	if x.withinNamespace(n.ID) {
 		return n.ID
 	}
 	return qualifyWithNamespace(x.namespace, n.ID)
 }
 
 // qualifyNodeID qualifies id under the index's URN namespace unless id is
-// already a valid Blitz URN (Implements: PIDX-08).
+// already a valid Blitz URN confined to x.namespace (Implements: PIDX-08).
 func (x *Index) qualifyNodeID(id string) string {
 	if x.namespace == "" || id == "" {
 		return id
 	}
-	if _, err := urn.Parse(id); err == nil {
-		return id
-	}
-	if strings.HasPrefix(id, x.namespace+"/") || strings.HasPrefix(id, x.namespace+":") {
+	if x.withinNamespace(id) {
 		return id
 	}
 	return qualifyWithNamespace(x.namespace, id)
@@ -151,12 +153,14 @@ func (x *Index) prepareSubgraphNodes(docRef, src string, rawNodes []Node) ([]Nod
 			return nil, fmt.Errorf("%w: unknown kind %q", ErrInvalidNode, kind)
 		}
 		qid := x.qualifyNodeID(rawID)
+		// Pin every node's Source and Ref to its owning EntityDoc so doc deletion
+		// cannot leave orphaned nodes or remove another doc's nodes (Implements: PIDX-08, PIDX-09).
 		norm := Node{
 			ID:      qid,
 			Label:   firstNonEmpty(n.Label, rawID),
 			Kind:    kind,
-			Source:  firstNonEmpty(n.Source, src),
-			Ref:     firstNonEmpty(n.Ref, docRef),
+			Source:  src,
+			Ref:     docRef,
 			Line:    n.Line,
 			EndLine: n.EndLine,
 		}
@@ -299,13 +303,13 @@ func (x *Index) upsertSubgraphBatchLocked(ctx context.Context, batch []preparedS
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := deleteDocByRefTx(ctx, tx, ps.doc.Ref); err != nil {
+		if err := deleteDocByRefTx(ctx, tx, ps.doc.Source, ps.doc.Ref); err != nil {
 			return err
 		}
 		if err := x.checkQuotaTx(ctx, tx, len(ps.nodes), len(ps.edges)); err != nil {
 			return err
 		}
-		if err := insertDocTxWithStmts(ctx, stmts, ps.doc, ps.nodes, ps.edges, now); err != nil {
+		if err := insertDocTxWithStmts(ctx, stmts, ps.doc, ps.nodes, ps.edges, now, true); err != nil {
 			return err
 		}
 	}
@@ -333,25 +337,34 @@ func (x *Index) checkQuotaTx(ctx context.Context, tx *sql.Tx, addNodes, addEdges
 }
 
 // DeleteSubgraphDocs removes all nodes, edges, and document records owned by
-// docRefs in paced batches guarded by syncMu, marking clusters_dirty = '1'
-// for deferred clustering (Implements: PIDX-08).
+// docRefs across any source in paced batches guarded by syncMu, marking
+// clusters_dirty = '1' for deferred clustering (Implements: PIDX-08).
 func (x *Index) DeleteSubgraphDocs(ctx context.Context, docRefs []string) error {
+	return x.DeleteSubgraphDocsForSource(ctx, "", docRefs)
+}
+
+// DeleteSubgraphDocsForSource removes all nodes, edges, and document records
+// owned by docRefs in paced batches guarded by syncMu, marking
+// clusters_dirty = '1' for deferred clustering. When source is non-empty,
+// deletions are strictly confined to rows matching source (Implements: PIDX-08, PIDX-09).
+func (x *Index) DeleteSubgraphDocsForSource(ctx context.Context, source string, docRefs []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if len(docRefs) == 0 {
 		return nil
 	}
+	src := strings.TrimSpace(source)
 
 	x.syncMu.Lock()
 	defer x.syncMu.Unlock()
 
 	return x.runPacedBatchesLocked(ctx, len(docRefs), func(start, end int) error {
-		return x.deleteSubgraphBatchLocked(ctx, docRefs[start:end])
+		return x.deleteSubgraphBatchLocked(ctx, src, docRefs[start:end])
 	})
 }
 
-func (x *Index) deleteSubgraphBatchLocked(ctx context.Context, refs []string) error {
+func (x *Index) deleteSubgraphBatchLocked(ctx context.Context, source string, refs []string) error {
 	tx, err := x.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -359,7 +372,7 @@ func (x *Index) deleteSubgraphBatchLocked(ctx context.Context, refs []string) er
 	defer tx.Rollback()
 
 	for _, ref := range refs {
-		if err := deleteDocByRefTx(ctx, tx, ref); err != nil {
+		if err := deleteDocByRefTx(ctx, tx, source, ref); err != nil {
 			return err
 		}
 	}
@@ -367,6 +380,36 @@ func (x *Index) deleteSubgraphBatchLocked(ctx context.Context, refs []string) er
 		return err
 	}
 	return tx.Commit()
+}
+
+// ForSource returns a lightweight read-only view of x whose queries are
+// strictly confined to documents and nodes with source == src. When src is
+// empty, x itself is returned (Implements: PIDX-08, PIDX-10).
+func (x *Index) ForSource(src string) *Index {
+	src = strings.TrimSpace(src)
+	if x == nil || src == "" {
+		return x
+	}
+	snap := x.ensureSnap()
+	parentAllowed := x.allowed
+	v := &Index{
+		db:          x.db,
+		sourceScope: src,
+		namespace:   x.namespace,
+		pacer:       x.pacer,
+		snap:        snap,
+		allowed: func(s, ref string) bool {
+			if s != src {
+				return false
+			}
+			if parentAllowed != nil {
+				return parentAllowed(s, ref)
+			}
+			return true
+		},
+	}
+	v.lastUsed.Store(time.Now().UnixNano())
+	return v
 }
 
 // PurgeNamespace clears all graph documents, nodes, edges, FTS5 entries, and
@@ -405,7 +448,21 @@ func (x *Index) PurgeNamespace(ctx context.Context) error {
 	return nil
 }
 
-func deleteDocByRefTx(ctx context.Context, tx *sql.Tx, ref string) error {
+func deleteDocByRefTx(ctx context.Context, tx *sql.Tx, source, ref string) error {
+	if source != "" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE doc_source = ? AND doc_ref = ?`, source, ref); err != nil {
+			return err
+		}
+		rowIDs, err := collectRowIDsTx(ctx, tx, `SELECT rowid FROM nodes WHERE source = ? AND ref = ?`, source, ref)
+		if err != nil {
+			return err
+		}
+		if err := deleteNodesByRowIDsTx(ctx, tx, rowIDs); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM graph_docs WHERE source = ? AND ref = ?`, source, ref)
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE doc_ref = ?`, ref); err != nil {
 		return err
 	}

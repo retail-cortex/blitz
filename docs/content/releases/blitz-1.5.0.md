@@ -1,6 +1,6 @@
 ---
 title: Blitz 1.5.0
-weight: 15
+weight: 16
 ---
 
 Blitz 1.5.0 delivers **parallel git worktree threads and multi-chat**, **executable plugin micro-CLIs**, **Agent Client Protocol (`blitz acp`) server support**, **mid-turn prompt queueing and steering**, **PR & branch-diff review workflows**, **DOM region annotations and cookie import**, a **historical usage view**, and a **`blitzd` `/mcp` endpoint**.

@@ -116,6 +116,9 @@ type PluginStatus struct {
 	CLI             *PluginCLI
 	OAuth           []PluginOAuthRequirement
 	Index           *PluginIndexCapability
+	// IndexScopes lists deduplicated index access scopes ("read", "write")
+	// aggregated across CLI, hooks, and MCP manifests (Implements: PIDX-11, PIDX-14).
+	IndexScopes []string
 }
 
 // PluginReview is the full trust audit card shown to the user before installing
@@ -140,11 +143,14 @@ type PluginReview struct {
 	CLI             *PluginCLI
 	OAuth           []PluginOAuthRequirement
 	Index           *PluginIndexCapability
-	Skills          []string
-	Commands        []string
-	Agents          []string
-	Hooks           []string
-	MCPServers      []string
+	// IndexScopes lists deduplicated index access scopes ("read", "write")
+	// aggregated across CLI, hooks, and MCP manifests (Implements: PIDX-11, PIDX-14).
+	IndexScopes []string
+	Skills      []string
+	Commands    []string
+	Agents      []string
+	Hooks       []string
+	MCPServers  []string
 }
 
 // RunPluginCommandInput names a plugin micro-CLI subcommand and its arguments

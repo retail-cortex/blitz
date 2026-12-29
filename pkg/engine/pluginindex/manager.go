@@ -106,9 +106,10 @@ func (m *Manager) PluginDir(name string) (string, error) {
 	return filepath.Join(m.baseDir, u.IDs[0], "index"), nil
 }
 
-// SetQuotas overrides storage quotas for one plugin. If the plugin currently
-// has open handles, they are closed so the next access reopens with the new
-// limits (Implements: PIDX-09).
+// SetQuotas overrides storage quotas for one plugin. If the effective quotas
+// are unchanged, open handles are preserved without closing; otherwise open
+// handles are closed so the next access reopens with the new limits
+// (Implements: PIDX-09).
 func (m *Manager) SetQuotas(name string, q Quotas) error {
 	u, err := m.PluginURN(name)
 	if err != nil {
@@ -118,6 +119,15 @@ func (m *Manager) SetQuotas(name string, q Quotas) error {
 	norm := normalizeQuotas(q)
 
 	m.mu.Lock()
+	cur := m.quotas
+	if existing, ok := m.overrides[ns]; ok {
+		cur = existing
+	}
+	if cur == norm {
+		m.overrides[ns] = norm
+		m.mu.Unlock()
+		return nil
+	}
 	m.overrides[ns] = norm
 	m.mu.Unlock()
 	return m.ClosePlugin(name)
@@ -290,8 +300,15 @@ func (m *Manager) UpsertSubgraph(ctx context.Context, name string, records []gra
 }
 
 // DeleteSubgraphDocs removes graph documents from a plugin's isolated graph
-// index (Implements: PIDX-09).
+// index across any partition source (Implements: PIDX-09).
 func (m *Manager) DeleteSubgraphDocs(ctx context.Context, name string, docRefs []string) error {
+	return m.DeleteSubgraphDocsForSource(ctx, name, "", docRefs)
+}
+
+// DeleteSubgraphDocsForSource removes graph documents from a plugin's isolated
+// graph index. When source is non-empty, deletions are strictly confined to
+// rows matching source (Implements: PIDX-09, PIDX-12).
+func (m *Manager) DeleteSubgraphDocsForSource(ctx context.Context, name, source string, docRefs []string) error {
 	h, release, err := m.acquireHandle(ctx, name)
 	if err != nil {
 		return err
@@ -309,7 +326,7 @@ func (m *Manager) DeleteSubgraphDocs(ctx context.Context, name string, docRefs [
 		return err
 	}
 	h.touch()
-	return g.DeleteSubgraphDocs(ctx, docRefs)
+	return g.DeleteSubgraphDocsForSource(ctx, source, docRefs)
 }
 
 // WithGraph runs fn against a plugin's lazily-opened knowledge graph while

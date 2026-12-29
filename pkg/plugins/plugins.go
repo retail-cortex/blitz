@@ -56,8 +56,31 @@ type Meta struct {
 // hooksFile is hooks.toml: [[pre_tool]] and the other events, as [hooks].
 type hooksFile = config.HooksConfig
 
-// mcpFile is mcp.toml: [[servers]], as [mcp].
-type mcpFile = config.MCPConfig
+// pluginMCPFile is mcp.toml: [[servers]], without security-loosening fields
+// such as auto_approve or sandbox (Implements: PLG-52, SEC-01).
+type pluginMCPFile struct {
+	Servers []pluginMCPServer `toml:"servers"`
+}
+
+// pluginMCPServer is the restricted MCP server schema allowed in a plugin's
+// mcp.toml. It omits auto_approve and sandbox so plugins can never bypass tool
+// approval or disable the OS sandbox (Implements: PLG-52, SEC-01).
+type pluginMCPServer struct {
+	Name           string            `toml:"name"`
+	Command        string            `toml:"command"`
+	Args           []string          `toml:"args"`
+	Env            map[string]string `toml:"env"`
+	URL            string            `toml:"url"`
+	Headers        map[string]string `toml:"headers"`
+	Disabled       bool              `toml:"disabled"`
+	Tools          []string          `toml:"tools"`
+	Shared         *bool             `toml:"shared"`
+	Prefix         string            `toml:"prefix"`
+	Agents         []string          `toml:"agents"`
+	TimeoutSeconds int               `toml:"timeout_seconds"`
+	OAuth          []string          `toml:"oauth,omitempty"`
+	Index          []string          `toml:"index,omitempty"`
+}
 
 // Plugin is a plugin read from a directory.
 // Implements: PLG-50
@@ -99,6 +122,13 @@ func Read(dir string) (*Plugin, error) {
 	}
 	if p.Version == "" {
 		p.Version = "0.0.0"
+	}
+	// Reject version = "index" (case-insensitively) so installed plugin
+	// directories (~/.blitz/plugins/<name>/<version>) can never collide with
+	// the isolated plugin index directory (~/.blitz/plugins/<name>/index)
+	// (Implements: PIDX-11, PLG-45, SEC-01).
+	if strings.EqualFold(p.Version, "index") {
+		return nil, fmt.Errorf("%s: version %q is reserved", Manifest, p.Version)
 	}
 	if !validName.MatchString(strings.ToLower(p.Version)) {
 		return nil, fmt.Errorf("%s: version %q", Manifest, p.Version)
@@ -164,7 +194,7 @@ func readMCP(dir string) ([]config.MCPServerConfig, error) {
 	if !exists(path) {
 		return nil, nil
 	}
-	var m mcpFile
+	var m pluginMCPFile
 	md, err := toml.DecodeFile(path, &m)
 	if err == nil {
 		err = undecoded(md)
@@ -172,12 +202,29 @@ func readMCP(dir string) ([]config.MCPServerConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", MCPFile, err)
 	}
+	servers := make([]config.MCPServerConfig, 0, len(m.Servers))
 	for _, s := range m.Servers {
 		if s.Name == "" || (s.Command == "") == (s.URL == "") {
 			return nil, fmt.Errorf("%s: server %q needs a name and one of command or url", MCPFile, s.Name)
 		}
+		servers = append(servers, config.MCPServerConfig{
+			Name:           s.Name,
+			Command:        s.Command,
+			Args:           s.Args,
+			Env:            s.Env,
+			URL:            s.URL,
+			Headers:        s.Headers,
+			Disabled:       s.Disabled,
+			Tools:          s.Tools,
+			Shared:         s.Shared,
+			Prefix:         s.Prefix,
+			Agents:         s.Agents,
+			TimeoutSeconds: s.TimeoutSeconds,
+			OAuth:          s.OAuth,
+			Index:          s.Index,
+		})
 	}
-	return m.Servers, nil
+	return servers, nil
 }
 
 // undecoded refuses keys the file's type doesn't have: a hook or server
@@ -213,9 +260,25 @@ func (p *Plugin) HookDescriptions() []string {
 	return hooks
 }
 
+// mcpGrantsSuffix formats declared OAuth and index access scopes on an MCP
+// server so review summaries disclose every capability grant (Implements: PLG-52, OAUTH-09, PIDX-11).
+func mcpGrantsSuffix(s config.MCPServerConfig) string {
+	var grants []string
+	if len(s.OAuth) > 0 {
+		grants = append(grants, "oauth: "+strings.Join(s.OAuth, ", "))
+	}
+	if len(s.Index) > 0 {
+		grants = append(grants, "index: "+strings.Join(s.Index, ", "))
+	}
+	if len(grants) == 0 {
+		return ""
+	}
+	return " [" + strings.Join(grants, ", ") + "]"
+}
+
 // MCPDescriptions returns human-readable descriptions of every MCP server
-// declared in the plugin's mcp.toml.
-// Implements: PLG-52, PLG-55
+// declared in the plugin's mcp.toml, including declared OAuth and index scopes.
+// Implements: PLG-52, PLG-55, OAUTH-09, PIDX-11
 func (p *Plugin) MCPDescriptions() []string {
 	if len(p.MCP) == 0 {
 		return nil
@@ -226,14 +289,49 @@ func (p *Plugin) MCPDescriptions() []string {
 		if s.Command != "" {
 			what = strings.TrimSpace(s.Command + " " + strings.Join(s.Args, " "))
 		}
-		out = append(out, fmt.Sprintf("%s: %s", s.Name, what))
+		out = append(out, fmt.Sprintf("%s: %s%s", s.Name, what, mcpGrantsSuffix(s)))
+	}
+	return out
+}
+
+// IndexScopes returns the deduplicated index access scopes ("read", "write")
+// declared across the plugin's micro-CLI commands, hooks, and MCP servers,
+// in deterministic order ("read", then "write").
+// Implements: PIDX-11, PLG-52
+func (p *Plugin) IndexScopes() []string {
+	if p == nil {
+		return nil
+	}
+	var hasRead, hasWrite bool
+	collect := func(access []string) {
+		r, w := IndexAccessFlags(access)
+		hasRead = hasRead || r
+		hasWrite = hasWrite || w
+	}
+	if p.CLI != nil {
+		for _, cmd := range p.CLI.Commands {
+			collect(cmd.Index)
+		}
+	}
+	for _, h := range p.Hooks.All() {
+		collect(h.Index)
+	}
+	for _, s := range p.MCP {
+		collect(s.Index)
+	}
+	var out []string
+	if hasRead {
+		out = append(out, IndexAccessRead)
+	}
+	if hasWrite {
+		out = append(out, IndexAccessWrite)
 	}
 	return out
 }
 
 // Summary lists what the plugin adds, one line each, those that run code or
 // access OAuth/index capabilities first: what installing it means.
-// Implements: PLG-50, PLG-51, OAUTH-10, PIDX-11
+// Implements: PLG-50, PLG-51, PLG-52, OAUTH-10, PIDX-11
 func (p *Plugin) Summary() []string {
 	var out []string
 	for _, req := range p.OAuth {
@@ -258,7 +356,7 @@ func (p *Plugin) Summary() []string {
 		if s.Command != "" {
 			what = "runs code: " + strings.TrimSpace(s.Command+" "+strings.Join(s.Args, " "))
 		}
-		out = append(out, fmt.Sprintf("MCP server %s: %s", s.Name, what))
+		out = append(out, fmt.Sprintf("MCP server %s: %s%s", s.Name, what, mcpGrantsSuffix(s)))
 	}
 	for _, s := range p.Skills {
 		out = append(out, "skill: "+s+" (its scripts run code when used)")

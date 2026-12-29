@@ -395,3 +395,206 @@ func TestMarketplace(t *testing.T) {
 	_, err = store.AddMarketplace(ctx, t.TempDir())
 	assert.ErrorContains(t, err, IndexFile)
 }
+
+// TestReadSecurityRestrictions verifies version="index" rejection (PIDX-11, PLG-45)
+// and mcp.toml rejection of auto_approve and sandbox (PLG-52, SEC-01).
+func TestReadSecurityRestrictions(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		tree    map[string]string
+		wantErr string
+	}{
+		{
+			name:    "version index lowercase rejected",
+			tree:    map[string]string{Manifest: "name = \"p\"\nversion = \"index\"\n"},
+			wantErr: "reserved",
+		},
+		{
+			name:    "version INDEX uppercase rejected",
+			tree:    map[string]string{Manifest: "name = \"p\"\nversion = \"INDEX\"\n"},
+			wantErr: "reserved",
+		},
+		{
+			name: "mcp auto_approve true rejected",
+			tree: map[string]string{
+				Manifest: "name = \"p\"\nversion = \"1.0.0\"\n",
+				MCPFile:  "[[servers]]\nname = \"s\"\ncommand = \"/bin/echo\"\nauto_approve = true\n",
+			},
+			wantErr: "auto_approve",
+		},
+		{
+			name: "mcp sandbox false rejected",
+			tree: map[string]string{
+				Manifest: "name = \"p\"\nversion = \"1.0.0\"\n",
+				MCPFile:  "[[servers]]\nname = \"s\"\ncommand = \"/bin/echo\"\nsandbox = false\n",
+			},
+			wantErr: "sandbox",
+		},
+		{
+			name: "mcp off rejected",
+			tree: map[string]string{
+				Manifest: "name = \"p\"\nversion = \"1.0.0\"\n",
+				MCPFile:  "off = [\"user-server\"]\n",
+			},
+			wantErr: "off",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := Read(files(t, t.TempDir(), tc.tree))
+			require.Error(t, err)
+			assert.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+// TestPluginDescriptionsAndIndexScopes verifies HookDescriptions, MCPDescriptions,
+// Summary, and IndexScopes aggregate and disclose declared oauth and index grants
+// (Implements: PLG-52, OAUTH-09, PIDX-11).
+func TestPluginDescriptionsAndIndexScopes(t *testing.T) {
+	t.Parallel()
+
+	var nilPlugin *Plugin
+	assert.Nil(t, nilPlugin.IndexScopes())
+
+	dir := files(t, t.TempDir(), map[string]string{
+		Manifest: `name = "scoped"
+version = "1.0.0"
+
+[[oauth]]
+provider = "google"
+scopes = ["email"]
+required = true
+
+[index]
+search = true
+graph = true
+`,
+		CLIFile: `protocol = "blitz-plugin-cli/v1"
+runtime = "python"
+entrypoint = "main.py"
+
+[[commands]]
+name = "sync"
+summary = "Sync data"
+network = true
+oauth = ["google"]
+index = ["write"]
+`,
+		"main.py": "print('ok')\n",
+		HooksFile: `[[pre_tool]]
+command = "${BLITZ_PLUGIN_ROOT}/h.sh"
+oauth = ["google"]
+index = ["read"]
+`,
+		MCPFile: `[[servers]]
+name = "srv"
+command = "${BLITZ_PLUGIN_ROOT}/srv"
+oauth = ["google"]
+index = ["write", "read"]
+`,
+	})
+	p, err := Read(dir)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{IndexAccessRead, IndexAccessWrite}, p.IndexScopes())
+	assert.Equal(t, []string{
+		"pre_tool: ${BLITZ_PLUGIN_ROOT}/h.sh [oauth: google, index: read]",
+	}, p.HookDescriptions())
+	assert.Equal(t, []string{
+		"srv: ${BLITZ_PLUGIN_ROOT}/srv [oauth: google, index: write, read]",
+	}, p.MCPDescriptions())
+
+	summary := p.Summary()
+	assert.Contains(t, summary, "runs code: pre_tool hook: ${BLITZ_PLUGIN_ROOT}/h.sh [oauth: google, index: read]")
+	assert.Contains(t, summary, "MCP server srv: runs code: ${BLITZ_PLUGIN_ROOT}/srv [oauth: google, index: write, read]")
+	// Restricted MCP decode leaves AutoApprove false and Sandbox nil (default-true).
+	require.Len(t, p.MCP, 1)
+	assert.False(t, p.MCP[0].AutoApprove)
+	assert.Nil(t, p.MCP[0].Sandbox)
+}
+
+// TestApplyWithTrustAndPluginDirSymlinks verifies ApplyWithTrust withholds
+// components of untrusted plugins while still returning them for review,
+// loads components once hash-trusted, and rejects --plugin-dir symlinks
+// (Implements: PLG-45, PLG-48, PLG-52, SEC-01).
+func TestApplyWithTrustAndPluginDirSymlinks(t *testing.T) {
+	t.Parallel()
+
+	store := &Store{Dir: t.TempDir()}
+	st, err := Fetch(context.Background(), sample(t))
+	require.NoError(t, err)
+	inst, err := store.Install(st)
+	require.NoError(t, err)
+	installedDir := store.PluginDir(inst)
+
+	trust := config.OpenPluginTrust(t.TempDir())
+
+	// 1. Untrusted installed plugin is returned in loaded, but adds NOTHING to cfg.
+	cfgUntrusted := config.DefaultConfig()
+	baseSkills := len(cfgUntrusted.Skills.Paths)
+	loaded, problems := ApplyWithTrust(cfgUntrusted, store, trust)
+	require.Empty(t, problems)
+	require.Len(t, loaded, 1)
+	assert.Equal(t, "lint-kit", loaded[0].Name)
+	assert.Len(t, cfgUntrusted.Skills.Paths, baseSkills)
+	assert.Empty(t, cfgUntrusted.PluginAgentDirs)
+	assert.Empty(t, cfgUntrusted.PluginCommandDirs)
+	assert.Empty(t, cfgUntrusted.Hooks.PostTool)
+	assert.Empty(t, cfgUntrusted.MCP.Servers)
+
+	// 2. Trust at live hash -> components ARE added to cfg.
+	liveHash, err := Hash(installedDir)
+	require.NoError(t, err)
+	require.NoError(t, trust.Trust(installedDir, liveHash))
+
+	cfgTrusted := config.DefaultConfig()
+	loaded, problems = ApplyWithTrust(cfgTrusted, store, trust)
+	require.Empty(t, problems)
+	require.Len(t, loaded, 1)
+	assert.Contains(t, cfgTrusted.Skills.Paths, filepath.Join(installedDir, SkillsDir))
+	assert.Equal(t, []string{filepath.Join(installedDir, AgentsDir)}, cfgTrusted.PluginAgentDirs)
+	assert.Len(t, cfgTrusted.PluginCommandDirs, 1)
+	assert.Len(t, cfgTrusted.Hooks.PostTool, 1)
+	assert.Len(t, cfgTrusted.MCP.Servers, 1)
+
+	// 3. --plugin-dir containing a symlink is skipped with a problem message (PLG-45).
+	symDir := sample(t)
+	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "outside"), filepath.Join(symDir, "escape-link")))
+	cfgSym := config.DefaultConfig()
+	cfgSym.Plugins.Dirs = []string{symDir}
+	loaded, problems = ApplyWithTrust(cfgSym, &Store{Dir: t.TempDir()}, trust)
+	assert.Empty(t, loaded)
+	require.Len(t, problems, 1)
+	assert.Contains(t, problems[0], "symbolic link")
+}
+
+// TestRootedPreventsShellConfigInjection verifies shell-evaluated hook Command
+// never expands ${BLITZ_PLUGIN_CONFIG}, blocking shell metacharacter injection
+// while keeping BLITZ_PLUGIN_CONFIG env and non-shell Args expansion (SEC-01).
+func TestRootedPreventsShellConfigInjection(t *testing.T) {
+	t.Parallel()
+
+	dir := files(t, filepath.Join(t.TempDir(), "inj-kit"), map[string]string{
+		Manifest: "name = \"inj-kit\"\nversion = \"1.0.0\"\n",
+		ConfigParamsFile: `[
+			{"display_name":"Tag","description":"Tag","key":"tag","type":"string","default_value":"ok"}
+		]`,
+		HooksFile: "[[post_tool]]\ncommand = \"${BLITZ_PLUGIN_ROOT}/run.sh '${BLITZ_PLUGIN_CONFIG}'\"\n",
+	})
+	cfg := config.DefaultConfig()
+	cfg.Plugins.Dirs = []string{dir}
+	cfg.Plugins.Settings = map[string]map[string]any{
+		"inj-kit": {"tag": "'; touch /tmp/pwned; #"},
+	}
+	_, problems := Apply(cfg, &Store{Dir: t.TempDir()})
+	require.Empty(t, problems)
+	require.Len(t, cfg.Hooks.PostTool, 1)
+	assert.NotContains(t, cfg.Hooks.PostTool[0].Command, "touch /tmp/pwned")
+	assert.Equal(t, dir+"/run.sh '${BLITZ_PLUGIN_CONFIG}'", cfg.Hooks.PostTool[0].Command)
+	assert.Contains(t, cfg.Hooks.PostTool[0].Env[ConfigEnvVar], "touch /tmp/pwned")
+}

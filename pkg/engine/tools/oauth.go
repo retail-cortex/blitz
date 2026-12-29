@@ -12,8 +12,10 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/oauth"
@@ -214,19 +216,70 @@ func expandOAuthHeaderValue(
 	return expanded, nil
 }
 
+// parseOrigin extracts the normalized scheme and host from rawURL for strict
+// credential origin matching (Implements: OAUTH-12, SEC-02).
+func parseOrigin(rawURL string) (scheme, host string) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", ""
+	}
+	return strings.ToLower(u.Scheme), u.Host
+}
+
+// sameOrigin reports whether u matches targetScheme and targetHost
+// (case-insensitively). Empty targets fail closed (Implements: OAUTH-12, SEC-02).
+func sameOrigin(u *url.URL, targetScheme, targetHost string) bool {
+	if u == nil || targetScheme == "" || targetHost == "" {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, targetScheme) && strings.EqualFold(u.Host, targetHost)
+}
+
+// strictOriginRedirect blocks HTTPS-to-HTTP downgrades and cross-origin
+// redirects so OAuth bearer tokens and static secret headers cannot leak to
+// third-party hosts (Implements: OAUTH-12, SEC-02).
+func strictOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if len(via) == 0 || via[0] == nil || via[0].URL == nil || req == nil || req.URL == nil {
+		return nil
+	}
+	orig := via[0].URL
+	prev := via[len(via)-1].URL
+	if strings.EqualFold(prev.Scheme, "https") && strings.EqualFold(req.URL.Scheme, "http") {
+		return fmt.Errorf("refusing HTTPS to HTTP redirect downgrade from %s to %s", prev.Host, req.URL.Host)
+	}
+	if !strings.EqualFold(orig.Scheme, req.URL.Scheme) || !strings.EqualFold(orig.Host, req.URL.Host) {
+		return fmt.Errorf("refusing cross-origin redirect from %s://%s to %s://%s", orig.Scheme, orig.Host, req.URL.Scheme, req.URL.Host)
+	}
+	return nil
+}
+
 // oauthHeaderTransport resolves {oauth:<provider>} header placeholders on every
-// outbound HTTP request using a live OAuthTokenResolver (Implements: OAUTH-11, OAUTH-12).
+// outbound HTTP request using a live OAuthTokenResolver, strictly confined to
+// the configured target origin and live plugin trust (Implements: OAUTH-11, OAUTH-12, PLG-52, SEC-01, SEC-02).
 type oauthHeaderTransport struct {
-	headers  map[string]string
-	allowed  []string
-	scopes   map[string][]string
-	server   string
-	resolver func() OAuthTokenResolver
-	base     http.RoundTripper
+	headers       map[string]string
+	allowed       []string
+	scopes        map[string][]string
+	server        string
+	plugin        string
+	targetScheme  string
+	targetHost    string
+	resolver      func() OAuthTokenResolver
+	pluginTrusted func(string) bool
+	base          http.RoundTripper
 }
 
 func (t *oauthHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
+	if !sameOrigin(req.URL, t.targetScheme, t.targetHost) || t.plugin == "" {
+		return t.base.RoundTrip(req)
+	}
+	if t.pluginTrusted != nil && !t.pluginTrusted(t.plugin) {
+		return nil, fmt.Errorf("mcp server %q: plugin %q is not trusted", t.server, t.plugin)
+	}
 	var res OAuthTokenResolver
 	if t.resolver != nil {
 		res = t.resolver()

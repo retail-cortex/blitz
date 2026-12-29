@@ -83,6 +83,9 @@ func (h configService) TrustPlugin(ctx context.Context, r req[pb.TrustPluginRequ
 	if err := h.s.pluginTrust().Trust(dir, liveHash); err != nil {
 		return nil, pluginError(err)
 	}
+	if p, rerr := plugins.Read(dir); rerr == nil {
+		h.s.applyPluginIndexQuota(p)
+	}
 	h.s.refreshOpenWorkspacesPlugins(ctx)
 	rev, err := h.installedPluginReview(store, inst)
 	if err != nil {
@@ -123,6 +126,7 @@ func (h configService) trustWorkspacePlugin(ctx context.Context, wsDir, name, ha
 	if err := w.TrustPlugin(name, hash); err != nil {
 		return nil, pluginError(err)
 	}
+	h.s.refreshOpenWorkspacesPlugins(ctx)
 	rev, err := w.PluginReview(name)
 	if err != nil {
 		return nil, pluginError(err)
@@ -150,9 +154,11 @@ func (h configService) RevokePluginTrust(ctx context.Context, r req[pb.RevokePlu
 			if werr != nil {
 				return nil, werr
 			}
+			h.s.revokePluginLeases(name)
 			if rerr := w.RevokePluginTrust(name); rerr != nil {
 				return nil, pluginError(rerr)
 			}
+			h.s.refreshOpenWorkspacesPlugins(ctx)
 			return ok(&pb.RevokePluginTrustResponse{})
 		}
 		return nil, pluginError(err)
@@ -160,6 +166,7 @@ func (h configService) RevokePluginTrust(ctx context.Context, r req[pb.RevokePlu
 	if err := h.s.pluginTrust().Forget(store.PluginDir(inst)); err != nil {
 		return nil, pluginError(err)
 	}
+	h.s.revokePluginLeases(name)
 	_ = h.s.pluginIndexManager().PurgePlugin(name)
 	for _, w := range h.s.openWorkspacesForScope("") {
 		_ = w.PurgePluginIndex(name)
@@ -186,6 +193,9 @@ func (h configService) AddPluginMarketplace(ctx context.Context, r req[pb.AddPlu
 	msg, err := reqMsg(r)
 	if err != nil {
 		return nil, err
+	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
 	}
 	rawURL := strings.TrimSpace(msg.Url)
 	if rawURL == "" {
@@ -216,6 +226,9 @@ func (h configService) RemovePluginMarketplace(_ context.Context, r req[pb.Remov
 	msg, err := reqMsg(r)
 	if err != nil {
 		return nil, err
+	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
 	}
 	name := strings.TrimSpace(msg.Name)
 	if name == "" {
@@ -268,5 +281,6 @@ func reviewFromPlugin(p *plugins.Plugin, source, hash string, trusted, hashChang
 		McpServers:      p.MCPDescriptions(),
 		Oauth:           pluginSpecOAuthToProto(p.OAuth),
 		Index:           pluginSpecIndexToProto(p.Index),
+		IndexScopes:     p.IndexScopes(),
 	}
 }

@@ -839,10 +839,15 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 	r.mcp.SetPluginIndexBroker(o.pluginIndexBroker)
 	// Hooks are the user's own trusted scripts from config: they keep the
 	// process guard but run outside the OS sandbox with the full environment.
+	// Plugin command hooks run in a dedicated OS-sandboxed + env-scrubbed
+	// ExecEnv (Implements: PLG-52, SEC-01).
 	if r.scripts, err = NewScriptHooks(cfg.Hooks, &ExecEnv{Shell: shell}, ws.Dir(), nil); err != nil {
 		r.Close()
 		return nil, err
 	}
+	pluginExec := &ExecEnv{Sandbox: osb, ScrubEnv: sb.ScrubEnv, Dir: ws.Dir(), Shell: shell}
+	pluginExec.SetSandbox(osb)
+	r.scripts.SetPluginExec(pluginExec)
 	r.scripts.SetOAuth(o.oauthResolver)
 	r.scripts.SetPluginIndexBroker(o.pluginIndexBroker)
 	// What commands aren't given, an HTTP hook's headers don't carry
@@ -992,6 +997,9 @@ func (r *Registry) ReloadExternalRoots(cfg *config.Config) error {
 	}
 	if r.exec != nil {
 		r.exec.SetSandbox(osb)
+	}
+	if r.scripts != nil {
+		r.scripts.SetPluginSandbox(osb)
 	}
 	b := r.workspace.Blocked()
 	r.skillScripts.SetBlocked(b)

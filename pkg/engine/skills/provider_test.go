@@ -560,3 +560,111 @@ func TestReplaceExternalDirs(t *testing.T) {
 	_, ok = p.Get("base-skill")
 	assert.True(t, ok)
 }
+
+// TestProviderLoadsResilientSkillsAndPreservesOnSave verifies that external
+// skills with third-party/non-standard frontmatter (nested metadata, sequence
+// allowed-tools, string authors, unknown keys, unsupported script languages,
+// and invalid hitl_tier) all load cleanly into Provider with core instructions
+// intact, block unsafe scripts, and preserve unknown keys across Render/Save
+// (Implements: SK-10a, SK-97, SK-100).
+func TestProviderLoadsResilientSkillsAndPreservesOnSave(t *testing.T) {
+	dir := t.TempDir()
+	thirdPartyDoc := `---
+name: vendor-skill
+description: Third-party skill
+model: opus
+context: fork
+user-invocable: true
+disable-model-invocation: false
+argument-hint: "<target>"
+allowed-tools:
+  - Read
+  - Grep
+authors:
+  - Ada Lovelace
+metadata:
+  team: platform
+  nested:
+    tier: gold
+---
+Follow vendor instructions carefully.
+`
+	rubyDoc := `---
+name: ruby-helper
+description: Has unsupported script language
+scripts:
+  - name: check
+    language: ruby
+    inline_code: "puts 'hi'"
+---
+Ruby helper instructions.
+`
+	badTierDoc := `---
+name: bad-tier
+description: Has invalid HITL tier
+execution_hints:
+  hitl_tier: TIER_7
+scripts:
+  - name: run
+    language: python
+    inline_code: "print(1)"
+---
+Bad tier instructions.
+`
+	writeSkill(t, dir, "vendor-skill", thirdPartyDoc, nil)
+	writeSkill(t, dir, "ruby-helper", rubyDoc, nil)
+	writeSkill(t, dir, "bad-tier", badTierDoc, nil)
+
+	p, err := NewProvider()
+	require.NoError(t, err)
+	require.NoError(t, p.DiscoverExternal([]string{dir}))
+
+	vendor, ok := p.Get("vendor-skill")
+	require.True(t, ok)
+	assert.Equal(t, "Third-party skill", vendor.Description)
+	assert.Equal(t, "Follow vendor instructions carefully.", vendor.Content)
+	assert.Equal(t, "Read Grep", vendor.AllowedTools)
+	assert.Equal(t, []AuthorDetails{{Name: "Ada Lovelace"}}, vendor.Authors)
+	assert.Equal(t, map[string]string{"team": "platform"}, vendor.Metadata)
+	assert.Empty(t, vendor.Problems)
+	assert.Equal(t, []string{"argument-hint", "context", "disable-model-invocation", "metadata.nested", "model", "user-invocable"}, vendor.IgnoredFrontmatter)
+
+	ruby, ok := p.Get("ruby-helper")
+	require.True(t, ok)
+	assert.Equal(t, "Has unsupported script language", ruby.Description)
+	assert.Equal(t, "Ruby helper instructions.", ruby.Content)
+	assert.False(t, Evaluate(ruby, config.DefaultConfig().Skills.Policy).Runnable())
+
+	badTier, ok := p.Get("bad-tier")
+	require.True(t, ok)
+	assert.Equal(t, "Has invalid HITL tier", badTier.Description)
+	assert.Equal(t, "Bad tier instructions.", badTier.Content)
+	ev := Evaluate(badTier, config.DefaultConfig().Skills.Policy)
+	assert.Equal(t, Tier3MandatoryApproval, ev.Tier)
+	assert.False(t, ev.Runnable())
+
+	// Saving an edit through Save/Render preserves unknown keys and nested metadata.
+	savedPath, probs, err := Save(dir, Spec{
+		Name:         "vendor-skill",
+		Description:  "Updated third-party skill",
+		Tools:        "Read Grep",
+		Instructions: "Updated vendor instructions.",
+	}, "vendor-skill", "", nil)
+	require.NoError(t, err)
+	require.Empty(t, probs)
+
+	savedData, err := os.ReadFile(savedPath)
+	require.NoError(t, err)
+	savedText := string(savedData)
+	assert.Contains(t, savedText, "model: opus")
+	assert.Contains(t, savedText, "context: fork")
+	assert.Contains(t, savedText, "user-invocable: true")
+	assert.Contains(t, savedText, "argument-hint:")
+	assert.Contains(t, savedText, "tier: gold")
+
+	reparsed, err := ParseSkillMD(savedData, savedPath)
+	require.NoError(t, err)
+	assert.Equal(t, "Updated third-party skill", reparsed.Description)
+	assert.Equal(t, "Updated vendor instructions.", reparsed.Content)
+	assert.Equal(t, []string{"argument-hint", "context", "disable-model-invocation", "metadata.nested", "model", "user-invocable"}, reparsed.IgnoredFrontmatter)
+}

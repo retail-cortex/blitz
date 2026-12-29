@@ -21,9 +21,9 @@ Design, author, and validate high-precision custom agent specifications for Blit
 - Create a **custom agent** when the role benefits from **context isolation**, a **restricted toolset** (e.g. read-only auditor), a dedicated **model/tier/sampling profile**, `permission_mode: "plan"`, or **background git-worktree execution**.
 - Prefer a **skill** (`.agents/skills/<name>/SKILL.md`) when the user needs a sequential in-context procedure, domain reference docs (`references/`), or sandboxed helper scripts (`scripts/`) that should retain full conversation context.
 
-## 2. Author Strict YAML Frontmatter
+## 2. Author Canonical YAML Frontmatter
 
-Agent frontmatter is parsed strictly (`frontmatter.Strict` rejects unknown or misspelt keys such as `model` or `permissionMode` so security posture never degrades silently):
+Agent frontmatter is parsed leniently so third-party agent files still load: unknown or unsupported keys (such as `model`, `color`, `hooks`, or `permissionMode`) are ignored and surfaced in `IgnoredFrontmatter` (leaving `permission_mode` at the safe workspace default). Always author canonical Blitz keys below, because invalid values on recognized Blitz keys are still strictly validated on load:
 
 - **Required & core identity:**
   - `name`: lowercase alphanumeric identifier with `-` or `_`, max 64 chars (`^[a-z0-9][a-z0-9_-]{0,63}$`), never a built-in's name.

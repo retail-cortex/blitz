@@ -4,11 +4,13 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -409,12 +411,18 @@ func dropChunks(tx *sql.Tx, id int64) error {
 }
 
 // digest identifies a document's content, so a file touched but not
-// changed isn't indexed again.
+// changed isn't indexed again (Implements: PIDX-08).
 func digest(doc Doc) string {
 	h := sha256.New()
 	h.Write([]byte(doc.Title))
 	h.Write([]byte{0})
 	h.Write([]byte(doc.Text))
+	for _, sec := range doc.Sections {
+		h.Write([]byte{0})
+		h.Write([]byte(strconv.Itoa(sec.Line)))
+		h.Write([]byte{0})
+		h.Write([]byte(sec.Label))
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -426,22 +434,28 @@ type piece struct {
 }
 
 // chunk splits a document into pieces of about chunkLines lines or
-// chunkBytes bytes, never across a section's start.
+// chunkBytes bytes, never across a section's start, in O(lines + sections log sections)
+// time by sorting a copy of doc.Sections once and advancing cursors (Implements: PIDX-08).
 func chunk(doc Doc) []piece {
 	lines := strings.Split(doc.Text, "\n")
+	var secs []Section
+	if len(doc.Sections) > 0 {
+		secs = make([]Section, len(doc.Sections))
+		copy(secs, doc.Sections)
+		slices.SortStableFunc(secs, func(a, b Section) int {
+			return cmp.Compare(a.Line, b.Line)
+		})
+	}
+	secIdx := 0
+	curLabel := ""
 	label := func(line int) string { // the section line falls in
-		s := ""
-		for _, sec := range doc.Sections {
-			if sec.Line <= line {
-				s = sec.Label
-			}
+		for secIdx < len(secs) && secs[secIdx].Line <= line {
+			curLabel = secs[secIdx].Label
+			secIdx++
 		}
-		return s
+		return curLabel
 	}
-	starts := map[int]bool{}
-	for _, sec := range doc.Sections {
-		starts[sec.Line] = true
-	}
+	startIdx := 0
 	var out []piece
 	var b strings.Builder
 	first, n := 1, 0
@@ -454,7 +468,11 @@ func chunk(doc Doc) []piece {
 	}
 	for i, l := range lines {
 		line := i + 1
-		if n > 0 && (starts[line] || n >= chunkLines || b.Len() >= chunkBytes) {
+		for startIdx < len(secs) && secs[startIdx].Line < line {
+			startIdx++
+		}
+		isStart := startIdx < len(secs) && secs[startIdx].Line == line
+		if n > 0 && (isStart || n >= chunkLines || b.Len() >= chunkBytes) {
 			flush(line)
 		}
 		if len(l) > maxLine {

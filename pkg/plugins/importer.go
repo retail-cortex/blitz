@@ -159,19 +159,19 @@ func (r *Report) importClaudeMCP(src string) error {
 		}
 		return nil
 	}
-	var servers []config.MCPServerConfig
+	var servers []pluginMCPServer
 	for _, name := range sortedKeysOf(mcp.Servers) {
 		s := mcp.Servers[name]
 		if s.Type == "sse" {
 			r.Skipped = append(r.Skipped, "MCP server "+name+sseSkipReason)
 			continue
 		}
-		servers = append(servers, config.MCPServerConfig{
+		servers = append(servers, pluginMCPServer{
 			Name: name, Command: rootVars(s.Command), Args: rootVarsAll(s.Args), Env: rootVarsMap(s.Env), URL: s.URL, Headers: s.Headers,
 		})
 		r.Added = append(r.Added, "MCP server: "+name)
 	}
-	return writeTOML(filepath.Join(r.Out, MCPFile), config.MCPConfig{Servers: servers})
+	return writeTOML(filepath.Join(r.Out, MCPFile), pluginMCPFile{Servers: servers})
 }
 
 func (r *Report) start() error {

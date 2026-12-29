@@ -18,6 +18,7 @@ import {
   mdiDeleteOutline,
   mdiFileDocumentMultipleOutline,
   mdiFlaskOutline,
+  mdiInformationOutline,
   mdiLinkVariant,
   mdiPlus,
   mdiPuzzleOutline,
@@ -327,6 +328,13 @@ export function SkillsPane({
             )}
             {tab === "general" && (
               <div className="worker agent-form skill-form">
+                {file?.skill && file.skill.ignoredFrontmatter.length > 0 && (
+                  /* Non-blocking notice for unsupported frontmatter keys ignored on load (Implements: SK-10a, SK-100). */
+                  <div className="card row small-card" role="note">
+                    <Icon path={mdiInformationOutline} size="sm" />
+                    <span className="t-body-sm">{t("desktop.skills.ignored_frontmatter", { keys: file.skill.ignoredFrontmatter.join(", ") })}</span>
+                  </div>
+                )}
                 <DraftButton
                   workspace={workspace}
                   kind="skill"

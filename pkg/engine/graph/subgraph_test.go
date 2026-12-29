@@ -260,3 +260,168 @@ func TestSubgraphConcurrentAndPurge(t *testing.T) {
 	assert.Equal(t, 0, idx.Stats().Nodes)
 	assert.Equal(t, 0, idx.Stats().Docs)
 }
+
+// TestSubgraphURNConfinement verifies that forged cross-namespace URNs are
+// never emitted verbatim by qualifyNodeID or nodeURN (Implements: PIDX-08).
+func TestSubgraphURNConfinement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	const ns = "urn:blitz:plugins:gmail"
+	idx, err := Open(t.TempDir(), nil, WithNamespace(ns))
+	require.NoError(t, err)
+	defer idx.Close()
+
+	cases := []struct {
+		name      string
+		rawID     string
+		wantExact string
+	}{
+		{
+			name:      "in-namespace plugin URN preserved",
+			rawID:     "urn:blitz:plugins:gmail/person/alice",
+			wantExact: "urn:blitz:plugins:gmail/person/alice",
+		},
+		{
+			name:      "in-namespace partition URN preserved",
+			rawID:     "urn:blitz:plugins:gmail:inbox/msg/1",
+			wantExact: "urn:blitz:plugins:gmail:inbox/msg/1",
+		},
+		{
+			name:      "forged other plugin URN confined under namespace",
+			rawID:     "urn:blitz:plugins:other/person/bob",
+			wantExact: "urn:blitz:plugins:gmail/urn:blitz:plugins:other/person/bob",
+		},
+		{
+			name:      "forged workspace URN confined under namespace",
+			rawID:     "urn:blitz:workspaces:11111111-1111-4111-8111-111111111111",
+			wantExact: "urn:blitz:plugins:gmail/urn:blitz:workspaces:11111111-1111-4111-8111-111111111111",
+		},
+		{
+			name:      "uppercase forged URN confined under namespace",
+			rawID:     "URN:BLITZ:PLUGINS:OTHER/secret",
+			wantExact: "urn:blitz:plugins:gmail/URN:BLITZ:PLUGINS:OTHER/secret",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := idx.qualifyNodeID(tc.rawID)
+			assert.Equal(t, tc.wantExact, got)
+			assert.Equal(t, tc.wantExact, idx.nodeURN(Node{ID: tc.rawID}))
+			assert.True(t, strings.HasPrefix(got, ns), "qualified ID %q must stay under %s", got, ns)
+		})
+	}
+
+	// Upsert a forged cross-namespace node ID directly and verify stored/returned URN is confined.
+	require.NoError(t, idx.UpsertSubgraph(ctx, []EntityDoc{{
+		Source: "inbox",
+		Ref:    "forged-doc",
+		Nodes: []Node{{
+			ID:    "urn:blitz:workspaces:11111111-1111-4111-8111-111111111111",
+			Label: "Forged Workspace Target",
+			Kind:  KindEntity,
+		}},
+	}}))
+	found, err := idx.SearchNodes(ctx, "Forged Workspace", 5)
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	assert.Equal(t, ns, found[0].Namespace)
+	assert.Equal(t, "urn:blitz:plugins:gmail/urn:blitz:workspaces:11111111-1111-4111-8111-111111111111", found[0].ID)
+	assert.Equal(t, found[0].ID, found[0].URN)
+}
+
+// TestSubgraphPartitionAndDocumentIsolation verifies pinned document ownership,
+// source-scoped deletion, cross-partition overwrite rejection, and ForSource
+// query confinement (Implements: PIDX-08, PIDX-09, PIDX-10).
+func TestSubgraphPartitionAndDocumentIsolation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	const ns = "urn:blitz:plugins:gmail"
+	idx, err := Open(t.TempDir(), nil, WithNamespace(ns), WithPacer(indexer.UnthrottledPacer()))
+	require.NoError(t, err)
+	defer idx.Close()
+
+	// Nodes carrying mismatched Source/Ref are pinned to their owning EntityDoc.
+	require.NoError(t, idx.UpsertSubgraph(ctx, []EntityDoc{
+		{
+			Source: "inbox",
+			Ref:    "shared-ref",
+			Nodes: []Node{
+				{ID: "inbox:alice", Label: "Alice Inbox", Kind: KindPerson, Source: "sent", Ref: "other-doc"},
+				{ID: "inbox:msg1", Label: "Quarterly Report", Kind: KindMessage},
+			},
+			Edges: []Edge{
+				{SourceID: "inbox:alice", TargetID: "inbox:msg1", Relation: "authored"},
+			},
+		},
+		{
+			Source: "sent",
+			Ref:    "shared-ref",
+			Nodes: []Node{
+				{ID: "sent:bob", Label: "Bob Sent", Kind: KindPerson},
+				{ID: "sent:msg2", Label: "Quarterly Report", Kind: KindMessage},
+			},
+			Edges: []Edge{
+				{SourceID: "sent:bob", TargetID: "sent:msg2", Relation: "authored"},
+			},
+		},
+	}))
+
+	// Both partitions retain their own "shared-ref" document (no upsert clobbering).
+	assert.Equal(t, 2, idx.Stats().Docs)
+	assert.Equal(t, 4, idx.Stats().Nodes)
+
+	// Verify node Source and Ref were pinned to "inbox" / "shared-ref".
+	aliceNodes, err := idx.SearchNodes(ctx, "Alice Inbox", 5)
+	require.NoError(t, err)
+	require.Len(t, aliceNodes, 1)
+	assert.Equal(t, "inbox", aliceNodes[0].Source)
+	assert.Equal(t, "shared-ref", aliceNodes[0].Ref)
+
+	// Cross-partition node ID collision is rejected without overwriting inbox's node.
+	err = idx.UpsertSubgraph(ctx, []EntityDoc{{
+		Source: "sent",
+		Ref:    "hijack-doc",
+		Nodes:  []Node{{ID: "inbox:alice", Label: "Hijacked Alice", Kind: KindPerson}},
+	}})
+	require.ErrorIs(t, err, ErrInvalidNode)
+
+	aliceAfter, err := idx.SearchNodes(ctx, "Alice Inbox", 5)
+	require.NoError(t, err)
+	require.Len(t, aliceAfter, 1)
+	assert.Equal(t, "inbox", aliceAfter[0].Source)
+
+	// ForSource confines all query operations strictly to one partition.
+	assert.Same(t, idx, idx.ForSource(""))
+	var nilIdx *Index
+	assert.Nil(t, nilIdx.ForSource("inbox"))
+
+	inboxView := idx.ForSource("inbox")
+	assert.Equal(t, 1, inboxView.Stats().Docs)
+	assert.Equal(t, 2, inboxView.Stats().Nodes)
+	assert.Equal(t, 1, inboxView.Stats().Edges)
+
+	inboxSearch, err := inboxView.SearchNodes(ctx, "Quarterly", 5)
+	require.NoError(t, err)
+	require.Len(t, inboxSearch, 1)
+	assert.Equal(t, "inbox", inboxSearch[0].Source)
+
+	// Substring fallback path with sourceScope active.
+	inboxSub, err := inboxView.SearchNodes(ctx, "lice", 5)
+	require.NoError(t, err)
+	require.Len(t, inboxSub, 1)
+	assert.Equal(t, "inbox", inboxSub[0].Source)
+
+	// ShortestPath in inbox view cannot reach sent nodes.
+	_, err = inboxView.ShortestPath("inbox:alice", "sent:bob", 6)
+	require.ErrorIs(t, err, ErrNoPath)
+
+	// DeleteSubgraphDocsForSource removes only "inbox"'s shared-ref, preserving "sent".
+	require.NoError(t, idx.DeleteSubgraphDocsForSource(ctx, "inbox", []string{"shared-ref"}))
+	assert.Equal(t, 1, idx.Stats().Docs)
+	assert.Equal(t, 2, idx.Stats().Nodes)
+	assert.Equal(t, 0, idx.ForSource("inbox").Stats().Nodes)
+	assert.Equal(t, 2, idx.ForSource("sent").Stats().Nodes)
+}

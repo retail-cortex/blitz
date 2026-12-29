@@ -5,11 +5,17 @@ package plugins
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -577,4 +583,494 @@ func TestStoreUncoveredBranches(t *testing.T) {
 		_, err = store.SetPreferences("ro-kit", &on, nil)
 		require.Error(t, err)
 	})
+}
+
+func writeSpoofedZipBomb(t *testing.T, entryCount int, actualPayload []byte, claimedSize uint32) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for i := range entryCount {
+		h := &zip.FileHeader{
+			Name:   fmt.Sprintf("kit/part-%d.txt", i),
+			Method: zip.Deflate,
+		}
+		h.SetMode(0o644)
+		w, err := zw.CreateHeader(h)
+		require.NoError(t, err)
+		_, err = w.Write(actualPayload)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+
+	// Spoof the 4-byte uncompressed size field in every local file header
+	// (PK\x03\x04 + 22), data descriptor (PK\x07\x08 + 12), and central
+	// directory header (PK\x01\x02 + 24) so the archive claims a tiny size
+	// while decompressing to actualPayload.
+	raw := buf.Bytes()
+	wantSize := uint32(len(actualPayload))
+	for _, sig := range []struct {
+		magic  []byte
+		offset int
+	}{
+		{[]byte{0x50, 0x4b, 0x03, 0x04}, 22},
+		{[]byte{0x50, 0x4b, 0x07, 0x08}, 12},
+		{[]byte{0x50, 0x4b, 0x01, 0x02}, 24},
+	} {
+		for pos := 0; pos < len(raw); {
+			idx := bytes.Index(raw[pos:], sig.magic)
+			if idx < 0 {
+				break
+			}
+			at := pos + idx + sig.offset
+			if at+4 <= len(raw) && binary.LittleEndian.Uint32(raw[at:at+4]) == wantSize {
+				binary.LittleEndian.PutUint32(raw[at:at+4], claimedSize)
+			}
+			pos += idx + len(sig.magic)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "bomb.zip")
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+	return path
+}
+
+// TestArchiveZipBombAndEntryLimits verifies maxZipEntries enforcement and
+// actual-byte decompression accounting across entries even when zip headers
+// spoof small UncompressedSize64 values (Implements: PLG-30).
+func TestArchiveZipBombAndEntryLimits(t *testing.T) {
+	t.Parallel()
+
+	payload := bytes.Repeat([]byte("A"), 1024)
+	cases := []struct {
+		name        string
+		archive     func(t *testing.T) string
+		maxEntries  int
+		maxUnpacked int64
+		wantErr     string
+	}{
+		{
+			name: "rejects archive exceeding maxZipEntries",
+			archive: func(t *testing.T) string {
+				t.Helper()
+				entries := make([]zipEntry, 5)
+				for i := range entries {
+					entries[i] = zipEntry{name: fmt.Sprintf("kit/f%d", i), data: "x", mode: 0o644}
+				}
+				return zipWith(t, entries...)
+			},
+			maxEntries:  4,
+			maxUnpacked: 4096,
+			wantErr:     "entries (max 4)",
+		},
+		{
+			name: "rejects spoofed small header zip bomb",
+			archive: func(t *testing.T) string {
+				t.Helper()
+				return writeSpoofedZipBomb(t, 1, payload, 10)
+			},
+			maxEntries:  16,
+			maxUnpacked: 512,
+			wantErr:     "not a valid zip file",
+		},
+		{
+			name: "rejects multi-entry archive exceeding cumulative actual unpacked bytes",
+			archive: func(t *testing.T) string {
+				t.Helper()
+				return zipWith(t,
+					zipEntry{name: "kit/a.txt", data: string(payload), mode: 0o644},
+					zipEntry{name: "kit/b.txt", data: string(payload), mode: 0o644},
+					zipEntry{name: "kit/c.txt", data: string(payload), mode: 0o644},
+				)
+			},
+			maxEntries:  16,
+			maxUnpacked: 2048,
+			wantErr:     "larger than",
+		},
+		{
+			name: "accepts valid multi-entry archive within unpacked limit",
+			archive: func(t *testing.T) string {
+				t.Helper()
+				return zipWith(t,
+					zipEntry{name: "kit/plugin.toml", data: "name = \"kit\"\n", mode: 0o644},
+					zipEntry{name: "kit/data.txt", data: strings.Repeat("b", 100), mode: 0o644},
+				)
+			},
+			maxEntries:  16,
+			maxUnpacked: 256,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			arch := tc.archive(t)
+			_, err := unzipWithLimits(arch, filepath.Join(t.TempDir(), "out"), tc.maxEntries, tc.maxUnpacked)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// TestDownloadCheckRedirectSSRF verifies that downloadClient rejects redirects
+// from non-loopback HTTPS hosts to loopback/private/link-local hosts as well
+// as HTTPS-to-HTTP scheme downgrades (Implements: PLG-31).
+func TestDownloadCheckRedirectSSRF(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		fromURL string
+		toURL   string
+		wantErr string
+	}{
+		{"remote https to remote https allowed", "https://example.com/a.zip", "https://cdn.example.com/b.zip", ""},
+		{"loopback http to loopback http allowed", "http://127.0.0.1:8080/a.zip", "http://127.0.0.1:8080/b.zip", ""},
+		{"loopback https to loopback https allowed", "https://127.0.0.1:8443/a.zip", "https://127.0.0.1:8443/b.zip", ""},
+		{"remote https to 127.0.0.1 blocked", "https://example.com/a.zip", "https://127.0.0.1/secret", "local/private"},
+		{"remote https to localhost blocked", "https://example.com/a.zip", "https://localhost/secret", "local/private"},
+		{"remote https to subdomain localhost blocked", "https://example.com/a.zip", "https://api.localhost/secret", "local/private"},
+		{"remote https to ipv6 loopback blocked", "https://example.com/a.zip", "https://[::1]/secret", "local/private"},
+		{"remote https to 127.0.0.2 loopback blocked", "https://example.com/a.zip", "https://127.0.0.2/secret", "local/private"},
+		{"remote https to rfc1918 private ip blocked", "https://example.com/a.zip", "https://10.0.0.1/internal", "local/private"},
+		{"remote https to metadata link-local blocked", "https://example.com/a.zip", "https://169.254.169.254/latest/meta-data", "local/private"},
+		{"remote https to ipv4-mapped ipv6 loopback blocked", "https://example.com/a.zip", "https://[::ffff:127.0.0.1]/secret", "local/private"},
+		{"remote https to unspecified ip blocked", "https://example.com/a.zip", "https://0.0.0.0/secret", "local/private"},
+		{"https to http downgrade on loopback blocked", "https://127.0.0.1:8443/a.zip", "http://127.0.0.1:8080/b.zip", "scheme downgrade"},
+		{"remote https to http loopback blocked", "https://example.com/a.zip", "http://127.0.0.1:8080/b.zip", "scheme downgrade"},
+		{"remote https to file scheme blocked", "https://example.com/a.zip", "file:///etc/passwd", "unsupported redirect scheme"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			prev, err := http.NewRequest(http.MethodGet, tc.fromURL, nil)
+			require.NoError(t, err)
+			next, err := http.NewRequest(http.MethodGet, tc.toURL, nil)
+			require.NoError(t, err)
+
+			err = checkRedirect(next, []*http.Request{prev})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// TestRemoteMarketplaceSourceConfinement verifies that marketplaces fetched
+// over https:// or git reject absolute local paths, parent path traversal,
+// file:// URLs, and plain http:// (including loopback) plugin sources
+// (Implements: PLG-31).
+func TestRemoteMarketplaceSourceConfinement(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, isRemoteMarketplaceURL("https://example.com/marketplace.toml"))
+	assert.True(t, isRemoteMarketplaceURL("https://github.com/org/market"))
+	assert.True(t, isRemoteMarketplaceURL("git@github.com:org/market.git"))
+	assert.False(t, isRemoteMarketplaceURL("http://127.0.0.1:8080/marketplace.toml"))
+	assert.False(t, isRemoteMarketplaceURL("/local/path/marketplace.toml"))
+
+	cases := []struct {
+		name    string
+		market  Marketplace
+		src     string
+		want    string
+		wantErr string
+	}{
+		{
+			name:   "remote https allows relative zip",
+			market: Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:    "plugins/kit.zip",
+			want:   "https://example.com/m/plugins/kit.zip",
+		},
+		{
+			name:   "remote https allows https source",
+			market: Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:    "https://cdn.example.com/kit.zip",
+			want:   "https://cdn.example.com/kit.zip",
+		},
+		{
+			name:    "remote https rejects absolute local path",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "/etc/passwd",
+			wantErr: "absolute local path",
+		},
+		{
+			name:    "remote https rejects parent traversal",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "../secret.zip",
+			wantErr: "escapes marketplace base",
+		},
+		{
+			name:    "remote https rejects loopback http source",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "http://127.0.0.1:8080/p.zip",
+			wantErr: "plain http",
+		},
+		{
+			name:    "remote https rejects localhost http source",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "http://localhost:8080/p.zip",
+			wantErr: "plain http",
+		},
+		{
+			name:    "remote git rejects traversal ending in .git",
+			market:  Marketplace{Name: "gitm", base: "/tmp/blitz-market/m", remote: true},
+			src:     "../../evil.git",
+			wantErr: "escapes marketplace base",
+		},
+		{
+			name:    "remote https rejects relative ../escape.git",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "../escape.git",
+			wantErr: "escapes marketplace base",
+		},
+		{
+			name:    "remote https rejects absolute local .git path",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "/tmp/local.git",
+			wantErr: "absolute local path",
+		},
+		{
+			name:   "remote https confines relative .git inside marketplace base",
+			market: Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:    "plugins/sub.git",
+			want:   "https://example.com/m/plugins/sub.git",
+		},
+		{
+			name:    "remote marketplace rejects https loopback IP",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "https://127.0.0.1/p.zip",
+			wantErr: "local/private host",
+		},
+		{
+			name:    "remote marketplace rejects https link-local metadata IP",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "https://169.254.169.254/p.zip",
+			wantErr: "local/private host",
+		},
+		{
+			name:    "remote marketplace rejects ssh loopback IP",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "ssh://127.0.0.1/repo.git",
+			wantErr: "local/private host",
+		},
+		{
+			name:    "remote marketplace rejects git@localhost SCP source",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "git@localhost:org/repo.git",
+			wantErr: "local/private host",
+		},
+		{
+			name:    "remote marketplace rejects git@ipv6 loopback SCP source",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "git@[::1]:org/repo.git",
+			wantErr: "local/private host",
+		},
+		{
+			name:    "remote marketplace rejects git:// unencrypted scheme",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "git://example.com/repo.git",
+			wantErr: "git://",
+		},
+		{
+			name:    "remote marketplace rejects malformed git@ source",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "git@no-colon",
+			wantErr: "invalid git source",
+		},
+		{
+			name:    "remote marketplace rejects invalid https URL host",
+			market:  Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:     "https:///missing-host.zip",
+			wantErr: "invalid URL source",
+		},
+		{
+			name:   "remote marketplace allows public ssh and git@ sources",
+			market: Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:    "git@github.com:org/repo.git",
+			want:   "git@github.com:org/repo.git",
+		},
+		{
+			name:   "remote marketplace allows public ssh:// source",
+			market: Marketplace{Name: "web", base: "https://example.com/m", remote: true},
+			src:    "ssh://git.example.com/org/repo.git",
+			want:   "ssh://git.example.com/org/repo.git",
+		},
+		{
+			name:    "remote git rejects file URL",
+			market:  Marketplace{Name: "gitm", base: "/tmp/blitz-market/m", remote: true},
+			src:     "file:///tmp/evil.git",
+			wantErr: "file URL",
+		},
+		{
+			name:   "remote git allows relative subdir",
+			market: Marketplace{Name: "gitm", base: "/tmp/blitz-market/m", remote: true},
+			src:    "plugins/kit",
+			want:   filepath.Join("/tmp/blitz-market/m", "plugins", "kit"),
+		},
+		{
+			name:   "local marketplace allows local http and relative traversal",
+			market: Marketplace{Name: "local", base: "/tmp/market", remote: false},
+			src:    "http://127.0.0.1:9000/kit.zip",
+			want:   "http://127.0.0.1:9000/kit.zip",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := resolveMarketplaceSource(&tc.market, tc.src)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestRemoteDownloadDialIPPinning verifies dial-time DNS resolution and IP
+// pinning on remoteDownloadClient, blocking loopback, private, link-local, and
+// unspecified IPs while allowing public IPs and keeping explicit loopback URLs
+// routed through downloadClient (Implements: PLG-31).
+func TestRemoteDownloadDialIPPinning(t *testing.T) {
+	t.Parallel()
+
+	// Client selection routes remote HTTPS to remoteDownloadClient and explicit loopback to downloadClient.
+	for _, tc := range []struct {
+		raw  string
+		want *http.Client
+	}{
+		{"https://example.com/p.zip", remoteDownloadClient},
+		{"https://169.254.169.254/p.zip", remoteDownloadClient},
+		{"http://127.0.0.1:8080/p.zip", downloadClient},
+		{"http://localhost:8080/p.zip", downloadClient},
+		{"https://127.0.0.1:8443/p.zip", downloadClient},
+		{"https://localhost:8443/p.zip", downloadClient},
+	} {
+		u, err := url.Parse(tc.raw)
+		require.NoError(t, err)
+		assert.Same(t, tc.want, downloadClientForURL(u), tc.raw)
+	}
+
+	cases := []struct {
+		name       string
+		addr       string
+		resolved   []netip.Addr
+		lookupErr  error
+		wantDialed string
+		wantErr    string
+	}{
+		{
+			name:       "public IP allowed and pinned",
+			addr:       "cdn.example.com:443",
+			resolved:   []netip.Addr{netip.MustParseAddr("93.184.216.34")},
+			wantDialed: "93.184.216.34:443",
+		},
+		{
+			name:       "public literal IP allowed",
+			addr:       "93.184.216.34:443",
+			wantDialed: "93.184.216.34:443",
+		},
+		{
+			name:     "hostname resolving to IPv4 loopback rejected",
+			addr:     "rebind.example.com:443",
+			resolved: []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+			wantErr:  "disallowed IP 127.0.0.1",
+		},
+		{
+			name:     "hostname resolving to IPv6 loopback rejected",
+			addr:     "rebind.example.com:443",
+			resolved: []netip.Addr{netip.MustParseAddr("::1")},
+			wantErr:  "disallowed IP ::1",
+		},
+		{
+			name:     "hostname resolving to RFC1918 private IP rejected",
+			addr:     "internal.example.com:443",
+			resolved: []netip.Addr{netip.MustParseAddr("10.0.0.5")},
+			wantErr:  "disallowed IP 10.0.0.5",
+		},
+		{
+			name:     "hostname resolving to metadata link-local IP rejected",
+			addr:     "meta.example.com:443",
+			resolved: []netip.Addr{netip.MustParseAddr("169.254.169.254")},
+			wantErr:  "disallowed IP 169.254.169.254",
+		},
+		{
+			name:     "hostname resolving to IPv4-mapped IPv6 loopback rejected",
+			addr:     "mapped.example.com:443",
+			resolved: []netip.Addr{netip.MustParseAddr("::ffff:127.0.0.1")},
+			wantErr:  "disallowed IP 127.0.0.1",
+		},
+		{
+			name:     "hostname resolving to unspecified IP rejected",
+			addr:     "zero.example.com:443",
+			resolved: []netip.Addr{netip.MustParseAddr("0.0.0.0")},
+			wantErr:  "disallowed IP 0.0.0.0",
+		},
+		{
+			name:     "dual-record DNS with public plus loopback rejected",
+			addr:     "dual.example.com:443",
+			resolved: []netip.Addr{netip.MustParseAddr("93.184.216.34"), netip.MustParseAddr("127.0.0.1")},
+			wantErr:  "disallowed IP 127.0.0.1",
+		},
+		{
+			name:    "literal localhost rejected",
+			addr:    "localhost:443",
+			wantErr: "local/private host",
+		},
+		{
+			name:    "empty DNS answer rejected",
+			addr:    "empty.example.com:443",
+			wantErr: "no IP addresses resolved",
+		},
+		{
+			name:      "DNS lookup error propagated",
+			addr:      "err.example.com:443",
+			lookupErr: errors.New("dns failure"),
+			wantErr:   "dns failure",
+		},
+		{
+			name:    "malformed dial address rejected",
+			addr:    "missing-port",
+			wantErr: "invalid dial address",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var dialed []string
+			lookup := func(_ context.Context, _, _ string) ([]netip.Addr, error) {
+				if tc.lookupErr != nil {
+					return nil, tc.lookupErr
+				}
+				return tc.resolved, nil
+			}
+			dial := func(_ context.Context, _, addr string) (net.Conn, error) {
+				dialed = append(dialed, addr)
+				c1, c2 := net.Pipe()
+				_ = c2.Close()
+				return c1, nil
+			}
+
+			dialCtx := newPinnedRemoteDialContext(lookup, dial)
+			conn, err := dialCtx(context.Background(), "tcp", tc.addr)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.Empty(t, dialed, "must not dial when IP validation fails")
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, conn)
+			_ = conn.Close()
+			assert.Equal(t, []string{tc.wantDialed}, dialed)
+		})
+	}
 }

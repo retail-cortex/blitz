@@ -81,18 +81,23 @@ export function PluginOAuthRequirements({ requirements }: { requirements: readon
   );
 }
 
-/** Collects deduplicated index access scopes ("read", "write") declared across CLI commands (Implements: PIDX-14). */
-export function collectPluginIndexScopes(cli?: PluginCLI): string[] {
-  if (!cli) return [];
+/** Collects deduplicated index access scopes ("read", "write") from aggregated manifest scopes or CLI commands fallback (Implements: PIDX-11, PIDX-14). */
+export function collectPluginIndexScopes(cli?: PluginCLI, indexScopes?: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const cmd of cli.commands) {
-    for (const scope of cmd.index) {
-      if (scope && !seen.has(scope)) {
-        seen.add(scope);
-        out.push(scope);
-      }
+  const add = (scope: string) => {
+    if (scope && !seen.has(scope)) {
+      seen.add(scope);
+      out.push(scope);
     }
+  };
+  if (indexScopes && indexScopes.length > 0) {
+    for (const scope of indexScopes) add(scope);
+    return out;
+  }
+  if (!cli) return out;
+  for (const cmd of cli.commands) {
+    for (const scope of cmd.index) add(scope);
   }
   return out;
 }
@@ -154,7 +159,7 @@ export function PluginAuditDetails({ review }: { review?: PluginReview }) {
         <AuditRow label={t("desktop.plugin.audit_hash")} value={review.hash} />
       </div>
       <PluginOAuthRequirements requirements={review.oauth} />
-      <PluginIndexCapabilities capability={review.index} scopes={collectPluginIndexScopes(review.cli)} />
+      <PluginIndexCapabilities capability={review.index} scopes={collectPluginIndexScopes(review.cli, review.indexScopes)} />
       {review.cli && <PluginCliPreview cli={review.cli} />}
       {hasComponents && (
         <div className="card stack" style={{ gap: 6 }}>

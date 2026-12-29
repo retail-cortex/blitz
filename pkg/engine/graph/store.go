@@ -193,6 +193,7 @@ func canonicalWorkspaceDir(dir string) string {
 type Index struct {
 	db           *sql.DB
 	allowed      AllowedFunc
+	sourceScope  string
 	namespace    string
 	workspaceDir string
 	extRoots     []string
@@ -556,7 +557,7 @@ func (x *Index) Sync(ctx context.Context, docs []DocInput) error {
 					capReached = true
 					break
 				}
-				if err := insertDocTxWithStmts(ctx, stmts, d, nodes, edges, now); err != nil {
+				if err := insertDocTxWithStmts(ctx, stmts, d, nodes, edges, now, false); err != nil {
 					syncErr = err
 					break
 				}
@@ -914,7 +915,7 @@ func prepareDocTxStmts(ctx context.Context, tx *sql.Tx) (*docTxStmts, error) {
 		s.Close()
 		return nil, err
 	}
-	if s.selNodeRowID, err = tx.PrepareContext(ctx, `SELECT rowid FROM nodes WHERE id = ?`); err != nil {
+	if s.selNodeRowID, err = tx.PrepareContext(ctx, `SELECT rowid, source, ref FROM nodes WHERE id = ?`); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -955,18 +956,25 @@ func insertDocTx(ctx context.Context, tx *sql.Tx, d DocInput, nodes []Node, edge
 		return err
 	}
 	defer stmts.Close()
-	return insertDocTxWithStmts(ctx, stmts, d, nodes, edges, now)
+	return insertDocTxWithStmts(ctx, stmts, d, nodes, edges, now, false)
 }
 
-func insertDocTxWithStmts(ctx context.Context, stmts *docTxStmts, d DocInput, nodes []Node, edges []Edge, now int64) error {
+func insertDocTxWithStmts(ctx context.Context, stmts *docTxStmts, d DocInput, nodes []Node, edges []Edge, now int64, strictSource bool) error {
 	if _, err := stmts.putDoc.ExecContext(ctx, d.Source, d.Ref, docStoredHash(d), now); err != nil {
 		return err
 	}
 	for _, n := range nodes {
 		var rowID int64
-		err := stmts.selNodeRowID.QueryRowContext(ctx, n.ID).Scan(&rowID)
+		var existingSource, existingRef string
+		err := stmts.selNodeRowID.QueryRowContext(ctx, n.ID).Scan(&rowID, &existingSource, &existingRef)
 		switch {
 		case err == nil:
+			// Prevent cross-partition node hijacking in plugin subgraphs
+			// (Implements: PIDX-08, PIDX-09).
+			if strictSource && existingSource != n.Source {
+				return fmt.Errorf("%w: node %q is owned by source %q (ref %q), cannot overwrite from source %q",
+					ErrInvalidNode, n.ID, existingSource, existingRef, n.Source)
+			}
 			if _, err := stmts.delFTSRowID.ExecContext(ctx, rowID); err != nil {
 				return err
 			}
@@ -1011,16 +1019,28 @@ func (x *Index) SearchNodes(ctx context.Context, query string, limit int) ([]Nod
 	seen := make(map[string]bool)
 	var out []Node
 
-	// 1. FTS5 search joined by integer rowid (Implements: PIDX-05).
+	// 1. FTS5 search joined by integer rowid (Implements: PIDX-05, PIDX-08).
 	ftsQuery := buildFTSQuery(q)
 	if ftsQuery != "" {
-		rows, err := x.db.QueryContext(ctx,
-			`SELECT n.id, n.label, n.kind, n.source, n.ref, n.line, n.end_line, n.community, n.degree
-			 FROM nodes_fts f
-			 JOIN nodes n ON n.rowid = f.rowid
-			 WHERE nodes_fts MATCH ?
-			 ORDER BY bm25(nodes_fts)
-			 LIMIT ?`, ftsQuery, limit*2)
+		var rows *sql.Rows
+		var err error
+		if x.sourceScope != "" {
+			rows, err = x.db.QueryContext(ctx,
+				`SELECT n.id, n.label, n.kind, n.source, n.ref, n.line, n.end_line, n.community, n.degree
+				 FROM nodes_fts f
+				 JOIN nodes n ON n.rowid = f.rowid
+				 WHERE nodes_fts MATCH ? AND n.source = ?
+				 ORDER BY bm25(nodes_fts)
+				 LIMIT ?`, ftsQuery, x.sourceScope, limit*2)
+		} else {
+			rows, err = x.db.QueryContext(ctx,
+				`SELECT n.id, n.label, n.kind, n.source, n.ref, n.line, n.end_line, n.community, n.degree
+				 FROM nodes_fts f
+				 JOIN nodes n ON n.rowid = f.rowid
+				 WHERE nodes_fts MATCH ?
+				 ORDER BY bm25(nodes_fts)
+				 LIMIT ?`, ftsQuery, limit*2)
+		}
 		if err == nil {
 			for rows.Next() {
 				var n Node
@@ -1045,12 +1065,23 @@ func (x *Index) SearchNodes(ctx context.Context, query string, limit int) ([]Nod
 	// 2. Substring fallback for code identifiers.
 	if len(out) < limit {
 		like := "%" + strings.ToLower(q) + "%"
-		rows, err := x.db.QueryContext(ctx,
-			`SELECT id, label, kind, source, ref, line, end_line, community, degree
-			 FROM nodes
-			 WHERE lower(label) LIKE ? OR lower(ref) LIKE ?
-			 ORDER BY degree DESC, label ASC
-			 LIMIT ?`, like, like, limit*2)
+		var rows *sql.Rows
+		var err error
+		if x.sourceScope != "" {
+			rows, err = x.db.QueryContext(ctx,
+				`SELECT id, label, kind, source, ref, line, end_line, community, degree
+				 FROM nodes
+				 WHERE source = ? AND (lower(label) LIKE ? OR lower(ref) LIKE ?)
+				 ORDER BY degree DESC, label ASC
+				 LIMIT ?`, x.sourceScope, like, like, limit*2)
+		} else {
+			rows, err = x.db.QueryContext(ctx,
+				`SELECT id, label, kind, source, ref, line, end_line, community, degree
+				 FROM nodes
+				 WHERE lower(label) LIKE ? OR lower(ref) LIKE ?
+				 ORDER BY degree DESC, label ASC
+				 LIMIT ?`, like, like, limit*2)
+		}
 		if err != nil {
 			return nil, err
 		}

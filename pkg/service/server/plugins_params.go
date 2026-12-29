@@ -26,6 +26,9 @@ func (h configService) GetPluginConfig(_ context.Context, r req[pb.GetPluginConf
 	if err != nil {
 		return nil, err
 	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
+	}
 	name := strings.TrimSpace(msg.Name)
 	if name == "" {
 		return nil, invalid(errors.New("name is required"))
@@ -54,6 +57,9 @@ func (h configService) SetPluginConfig(ctx context.Context, r req[pb.SetPluginCo
 	msg, err := reqMsg(r)
 	if err != nil {
 		return nil, err
+	}
+	if h.s.pluginsOrgOff() { // Implements: PLG-48, EN-35
+		return nil, pluginError(config.ErrOrgPlugins)
 	}
 	name := strings.TrimSpace(msg.Name)
 	if name == "" {

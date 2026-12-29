@@ -68,6 +68,37 @@ func (s *Server) pluginIndexManager() *pluginindex.Manager {
 	return s.pluginIdxMgr
 }
 
+// revokePluginLeases immediately invalidates every active PluginIndexBroker
+// and OAuth TokenBroker lease issued for plugin name (Implements: PLG-52, OAUTH-11, PIDX-12, PIDX-14).
+func (s *Server) revokePluginLeases(name string) {
+	if s == nil || name == "" {
+		return
+	}
+	s.pluginIdxMu.Lock()
+	idxBrk := s.pluginIdxBrk
+	s.pluginIdxMu.Unlock()
+	if idxBrk != nil {
+		idxBrk.RevokePlugin(name)
+	}
+	s.oauthMu.Lock()
+	oauthBrk := s.oauthBrk
+	s.oauthMu.Unlock()
+	if oauthBrk != nil {
+		oauthBrk.RevokePlugin(name)
+	}
+}
+
+// applyPluginIndexQuota applies a plugin manifest's [index] max_docs quota
+// (clamped to pluginindex.DefaultMaxDocs) on the server's plugin index manager
+// when p.Index != nil && p.Index.MaxDocs > 0 (Implements: PIDX-09, PIDX-11, PIDX-14).
+func (s *Server) applyPluginIndexQuota(p *plugins.Plugin) {
+	if s == nil || p == nil || p.Index == nil || p.Index.MaxDocs <= 0 {
+		return
+	}
+	effective := pluginindex.EffectiveMaxDocs(p.Index.MaxDocs)
+	_ = s.pluginIndexManager().SetQuotas(p.Name, pluginindex.Quotas{MaxDocs: effective})
+}
+
 // pluginTrust returns the global hash-pinned plugin trust store rooted in the
 // server's settings directory (PLG-52).
 func (s *Server) pluginTrust() *config.HashTrust {
@@ -266,6 +297,7 @@ func workspacePluginToProto(p api.PluginStatus) *pb.WorkspacePlugin {
 		Cli:             pluginCLIToProto(p.CLI),
 		Oauth:           pluginOAuthReqsToProto(p.OAuth),
 		Index:           pluginIndexCapToProto(p.Index),
+		IndexScopes:     p.IndexScopes,
 	}
 }
 
@@ -297,6 +329,7 @@ func pluginReviewToProto(r *api.PluginReview) *pb.PluginReview {
 		McpServers:      r.MCPServers,
 		Oauth:           pluginOAuthReqsToProto(r.OAuth),
 		Index:           pluginIndexCapToProto(r.Index),
+		IndexScopes:     r.IndexScopes,
 	}
 }
 

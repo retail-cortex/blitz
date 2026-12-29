@@ -387,3 +387,84 @@ func TestPluginIndexPromptInjection(t *testing.T) {
 	w.cfgMu.Unlock()
 	assert.Empty(t, w.pluginInstructions())
 }
+
+// TestPluginGraphPartitionIsolation verifies that Workspace.QueryGraph scoped
+// to a plugin partition URN (urn:blitz:plugins:<p>:<partition>) confines
+// overview, query, neighbors, and path results strictly to that partition
+// (Implements: PIDX-10).
+func TestPluginGraphPartitionIsolation(t *testing.T) {
+	ctx := context.Background()
+
+	w, _ := openTestWith(t, func(c *config.Config) {
+		c.Search.Enabled = true
+		c.Search.Graph = true
+		store := plugins.Default()
+		installTestIndexPlugin(t, store, "gmail")
+	})
+	require.NoError(t, w.TrustPlugin("gmail", ""))
+
+	mgr := w.PluginIndexManager()
+	require.NoError(t, mgr.UpsertSubgraph(ctx, "gmail", []graph.EntityDoc{
+		{
+			Source: "inbox",
+			Ref:    "doc-inbox",
+			Nodes: []graph.Node{
+				{ID: "inbox:alice", Label: "Alice Aurora", Kind: graph.KindPerson},
+				{ID: "inbox:msg", Label: "Inbox Aurora Thread", Kind: graph.KindThread},
+			},
+			Edges: []graph.Edge{
+				{SourceID: "inbox:alice", TargetID: "inbox:msg", Relation: "authored"},
+			},
+		},
+		{
+			Source: "sent",
+			Ref:    "doc-sent",
+			Nodes: []graph.Node{
+				{ID: "sent:bob", Label: "Bob Aurora", Kind: graph.KindPerson},
+				{ID: "sent:msg", Label: "Sent Aurora Thread", Kind: graph.KindThread},
+			},
+			Edges: []graph.Edge{
+				{SourceID: "sent:bob", TargetID: "sent:msg", Relation: "authored"},
+			},
+		},
+	}))
+
+	// Overview scoped to "inbox" only reports inbox counts, hubs, and text.
+	ov, err := w.QueryGraph(ctx, api.GraphQuery{
+		Operation: "overview",
+		Namespace: "urn:blitz:plugins:gmail:inbox",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, ov.Stats)
+	assert.Equal(t, 1, ov.Stats.Docs)
+	assert.Equal(t, 2, ov.Stats.Nodes)
+	assert.Equal(t, 1, ov.Stats.Edges)
+	assert.NotContains(t, ov.Text, "Bob Aurora")
+	for _, h := range ov.Hubs {
+		assert.Contains(t, h.ID, "inbox:")
+	}
+
+	// Query scoped to "inbox" returns only inbox nodes and edges.
+	qr, err := w.QueryGraph(ctx, api.GraphQuery{
+		Operation: "query",
+		Query:     "Aurora",
+		Namespace: "urn:blitz:plugins:gmail:inbox",
+	})
+	require.NoError(t, err)
+	require.Len(t, qr.Nodes, 2)
+	for _, n := range qr.Nodes {
+		assert.Equal(t, "inbox", n.Source)
+	}
+	assert.NotContains(t, qr.Text, "Bob Aurora")
+
+	// Path from inbox node to sent node inside inbox scope finds no path.
+	pr, err := w.QueryGraph(ctx, api.GraphQuery{
+		Operation: "path",
+		Query:     "inbox:alice",
+		Target:    "sent:bob",
+		Namespace: "urn:blitz:plugins:gmail:inbox",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "no path found", pr.Summary)
+	assert.Empty(t, pr.Nodes)
+}

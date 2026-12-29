@@ -61,6 +61,9 @@ type HookConfig struct {
 	// required in the owning plugin's [[oauth]] manifest (never read from a
 	// file; Implements: OAUTH-09, OAUTH-11).
 	OAuthRequired map[string]bool `toml:"-" json:"-"`
+	// OAuthPlugin names the owning plugin for OAuth token delivery and live
+	// trust checks (never read from a file; Implements: OAUTH-09, OAUTH-11, SEC-01).
+	OAuthPlugin string `toml:"-" json:"-"`
 	// IndexPlugin names the owning plugin for PluginIndexBroker leases (never
 	// read from a file; Implements: PIDX-11, PIDX-13).
 	IndexPlugin string `toml:"-" json:"-"`
@@ -89,8 +92,11 @@ func (h HookConfig) Kind() string {
 
 // Describe is what the hook runs, for people. An http hook's says the
 // headers it sends and the environment variables they may carry, so
-// trusting a project's hook shows what leaves the computer (PRJ-24).
+// trusting a project's hook shows what leaves the computer (PRJ-24). Plugin
+// OAuth and index grants are also disclosed when declared
+// (Implements: PRJ-24, PLG-52, OAUTH-09, PIDX-11).
 func (h HookConfig) Describe() string {
+	var base string
 	switch h.Kind() {
 	case HookHTTP:
 		var with []string
@@ -100,17 +106,30 @@ func (h HookConfig) Describe() string {
 		if len(h.AllowedEnvVars) > 0 {
 			with = append(with, "environment variables "+strings.Join(h.AllowedEnvVars, ", "))
 		}
+		base = "POST " + h.URL
 		if len(with) > 0 {
-			return "POST " + h.URL + " (" + strings.Join(with, "; ") + ")"
+			base += " (" + strings.Join(with, "; ") + ")"
 		}
-		return "POST " + h.URL
 	case HookPrompt:
-		return "prompt: " + h.Prompt
+		base = "prompt: " + h.Prompt
+	default:
+		if len(h.Args) > 0 {
+			base = strings.Join(h.Args, " ")
+		} else {
+			base = h.Command
+		}
 	}
-	if len(h.Args) > 0 {
-		return strings.Join(h.Args, " ")
+	var grants []string
+	if len(h.OAuth) > 0 {
+		grants = append(grants, "oauth: "+strings.Join(h.OAuth, ", "))
 	}
-	return h.Command
+	if len(h.Index) > 0 {
+		grants = append(grants, "index: "+strings.Join(h.Index, ", "))
+	}
+	if len(grants) > 0 {
+		return base + " [" + strings.Join(grants, ", ") + "]"
+	}
+	return base
 }
 
 // HooksConfig lists hooks per event.

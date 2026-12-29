@@ -8,6 +8,7 @@ go_library(
     srcs = [
         "files.go",
         "frontmatter.go",
+        "frontmatter_decode.go",
         "manager.go",
     ],
     importpath = "github.com/retail-cortex/blitz/pkg/engine/agents",
@@ -46,6 +47,7 @@ go_test(
     ],
     embed = [":agents"],
     deps = [
+        "//pkg/agentpkg",
         "//pkg/api",
         "//pkg/engine/agents/builtin",
         "//pkg/engine/skills/builtin",

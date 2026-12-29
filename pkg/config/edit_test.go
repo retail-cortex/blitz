@@ -189,3 +189,48 @@ func TestFeatureAccessors(t *testing.T) {
 	t.Setenv("HOME", "")
 	assert.Equal(t, ".blitz", Dir())
 }
+
+// TestHookDescribeDisclosesOAuthAndIndex verifies HookConfig.Describe surfaces
+// oauth and index grants across command, args, HTTP, and prompt hooks
+// (Implements: PRJ-24, PLG-52, OAUTH-09, PIDX-11).
+func TestHookDescribeDisclosesOAuthAndIndex(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		hook HookConfig
+		want string
+	}{
+		{
+			name: "command with oauth only",
+			hook: HookConfig{Command: "hook.sh", OAuth: []string{"google"}},
+			want: "hook.sh [oauth: google]",
+		},
+		{
+			name: "args with index only",
+			hook: HookConfig{Args: []string{"/bin/sh", "a.sh"}, Index: []string{"read", "write"}},
+			want: "/bin/sh a.sh [index: read, write]",
+		},
+		{
+			name: "http with headers oauth and index",
+			hook: HookConfig{
+				Type:    HookHTTP,
+				URL:     "https://hooks.example.com",
+				Headers: map[string]string{"Authorization": "Bearer {oauth:slack}"},
+				OAuth:   []string{"slack"},
+				Index:   []string{"read"},
+			},
+			want: "POST https://hooks.example.com (headers Authorization) [oauth: slack, index: read]",
+		},
+		{
+			name: "prompt with oauth",
+			hook: HookConfig{Type: HookPrompt, Prompt: "check", OAuth: []string{"github"}},
+			want: "prompt: check [oauth: github]",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, tc.hook.Describe())
+		})
+	}
+}

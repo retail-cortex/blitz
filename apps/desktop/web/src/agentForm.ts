@@ -29,6 +29,8 @@ export interface AgentForm {
   /** "" is the model's own. */
   effort: string;
   thinkingBudget: string;
+  /** Model complexity tier ("lightweight", "mid", "frontier", or ""; Implements: TIER-02). */
+  tier: string;
   prompt: string;
 }
 
@@ -57,6 +59,7 @@ export const emptyAgentForm: AgentForm = {
   maxTokens: "",
   effort: "",
   thinkingBudget: "",
+  tier: "",
   prompt: "",
 };
 
@@ -89,6 +92,7 @@ export function formFromAgent(a: AgentDefinition): AgentForm {
     maxTokens: text(a.maxTokens),
     effort: a.effort,
     thinkingBudget: text(a.thinkingBudget),
+    tier: a.tier,
     prompt: a.prompt,
   };
 }
@@ -136,6 +140,7 @@ export function agentFromForm(f: AgentForm): AgentDefinition {
     maxTokens: opt(f.maxTokens),
     effort: f.effort,
     thinkingBudget: opt(f.thinkingBudget),
+    tier: f.tier.trim(),
     prompt: f.prompt.trim(),
   });
 }

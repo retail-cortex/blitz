@@ -165,13 +165,27 @@ func validateLeaseNamespace(lease *activeLease, raw string) (string, error) {
 	return "", nil
 }
 
+func validatePartitionNamespace(lease *activeLease, partition, raw string) error {
+	part, err := validateLeaseNamespace(lease, raw)
+	if err != nil {
+		return err
+	}
+	if partition != "" && part != "" && part != partition {
+		return fmt.Errorf("%w: %q targets partition %q, outside %q", errNamespaceForbidden, raw, part, partition)
+	}
+	return nil
+}
+
 func validateRefConfinement(lease *activeLease, ref string) error {
+	return validatePartitionRef(lease, "", ref)
+}
+
+func validatePartitionRef(lease *activeLease, partition, ref string) error {
 	s := strings.TrimSpace(ref)
 	if !strings.HasPrefix(strings.ToLower(s), "urn:") {
 		return nil
 	}
-	_, err := validateLeaseNamespace(lease, s)
-	return err
+	return validatePartitionNamespace(lease, partition, s)
 }
 
 func (b *Broker) handleSearchUpsert(w http.ResponseWriter, r *http.Request, lease *activeLease) {
@@ -200,17 +214,22 @@ func (b *Broker) handleSearchUpsert(w http.ResponseWriter, r *http.Request, leas
 func confineSearchDocs(lease *activeLease, partition string, raw []BrokerSearchDoc) ([]search.PushDoc, error) {
 	docs := make([]search.PushDoc, 0, len(raw))
 	for _, d := range raw {
-		if _, err := validateLeaseNamespace(lease, d.Namespace); err != nil {
+		if err := validatePartitionNamespace(lease, partition, d.Namespace); err != nil {
 			return nil, err
 		}
-		if _, err := validateLeaseNamespace(lease, d.URN); err != nil {
+		if err := validatePartitionNamespace(lease, partition, d.URN); err != nil {
 			return nil, err
 		}
-		if err := validateRefConfinement(lease, d.Ref); err != nil {
+		if err := validatePartitionRef(lease, partition, d.Ref); err != nil {
 			return nil, err
 		}
 		pd := d.PushDoc
-		if pd.Source == "" && partition != "" {
+		if partition != "" {
+			// Reject attempts to override a partition-scoped namespace with a
+			// different document source (Implements: PIDX-12).
+			if src := strings.TrimSpace(pd.Source); src != "" && src != partition {
+				return nil, fmt.Errorf("%w: document source %q conflicts with namespace partition %q", errNamespaceForbidden, pd.Source, partition)
+			}
 			pd.Source = partition
 		}
 		docs = append(docs, pd)
@@ -228,8 +247,14 @@ func (b *Broker) handleSearchDelete(w http.ResponseWriter, r *http.Request, leas
 		writeJSONError(w, http.StatusForbidden, "namespace_forbidden", err.Error())
 		return
 	}
+	if partition != "" {
+		if src := strings.TrimSpace(req.Source); src != "" && src != partition {
+			writeJSONError(w, http.StatusForbidden, "namespace_forbidden", fmt.Sprintf("delete source %q conflicts with namespace partition %q", req.Source, partition))
+			return
+		}
+	}
 	for _, ref := range req.Refs {
-		if err := validateRefConfinement(lease, ref); err != nil {
+		if err := validatePartitionRef(lease, partition, ref); err != nil {
 			writeJSONError(w, http.StatusForbidden, "namespace_forbidden", err.Error())
 			return
 		}
@@ -253,7 +278,13 @@ func (b *Broker) handleSearchQuery(w http.ResponseWriter, r *http.Request, lease
 		return
 	}
 	sources := req.Sources
-	if len(sources) == 0 && partition != "" {
+	if partition != "" {
+		for _, s := range sources {
+			if st := strings.TrimSpace(s); st != "" && st != partition {
+				writeJSONError(w, http.StatusForbidden, "namespace_forbidden", fmt.Sprintf("query source %q conflicts with namespace partition %q", s, partition))
+				return
+			}
+		}
 		sources = []string{partition}
 	}
 	text := cmp.Or(strings.TrimSpace(req.Query), strings.TrimSpace(req.Text))

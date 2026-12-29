@@ -6,6 +6,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -243,6 +244,34 @@ func TestPluginConfigRPCValidationErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Error(t, tc.err)
 			assert.Equal(t, tc.code, connect.CodeOf(tc.err))
+		})
+	}
+}
+
+// TestPluginConfigOrgDisabled verifies that GetPluginConfig and SetPluginConfig
+// fail with PermissionDenied / PLUGIN_ORG_DISABLED when organization policy
+// disables personal plugins (Implements: PLG-48, EN-35, PLG-55).
+func TestPluginConfigOrgDisabled(t *testing.T) {
+	cfgDir := t.TempDir()
+	_, err := config.SetEnterpriseURL(cfgDir, "https://blitz.acme.com")
+	require.NoError(t, err)
+	entDir := config.EnterpriseDir(cfgDir, "https://blitz.acme.com")
+	require.NoError(t, os.MkdirAll(entDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(entDir, "policy.json"), []byte(`{"policy":{"plugins":{"own":false}}}`), 0o600))
+
+	cfgClient, _, _ := servePlugins(t, cfgDir, nil)
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"GetPluginConfig", unary(cfgClient.GetPluginConfig, &pb.GetPluginConfigRequest{Name: "acme.kit"})},
+		{"SetPluginConfig", unary(cfgClient.SetPluginConfig, &pb.SetPluginConfigRequest{Name: "acme.kit", ValuesJson: map[string]string{"timeout": "10"}})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Error(t, tc.err)
+			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(tc.err))
+			assert.Equal(t, "PLUGIN_ORG_DISABLED", reasonOf(tc.err))
 		})
 	}
 }

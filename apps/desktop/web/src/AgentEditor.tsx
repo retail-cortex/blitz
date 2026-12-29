@@ -6,7 +6,7 @@
 import { GradeBadge } from "./studio/GradeBadge";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { mdiAlertCircleOutline, mdiArrowLeft, mdiAutoFix, mdiChevronDown, mdiChevronRight, mdiClose, mdiContentSaveOutline, mdiDeleteOutline, mdiFlaskOutline, mdiPlus, mdiRefresh, mdiRobotOutline, mdiUndoVariant } from "@mdi/js";
+import { mdiAlertCircleOutline, mdiArrowLeft, mdiAutoFix, mdiChevronDown, mdiChevronRight, mdiClose, mdiContentSaveOutline, mdiDeleteOutline, mdiFlaskOutline, mdiInformationOutline, mdiPlus, mdiRefresh, mdiRobotOutline, mdiUndoVariant } from "@mdi/js";
 import { workspaces } from "./api";
 import { message } from "./errors";
 import { t, tn } from "./i18n";
@@ -387,6 +387,13 @@ export function AgentEditor({
             {file?.problem && (
               <div className="card error row small-card">
                 <Icon path={mdiAlertCircleOutline} size="sm" /> {file.problem}
+              </div>
+            )}
+            {file && file.ignoredFrontmatter.length > 0 && (
+              /* Non-blocking notice for unsupported frontmatter keys ignored on load (Implements: STU-15). */
+              <div className="card row small-card" role="note">
+                <Icon path={mdiInformationOutline} size="sm" />
+                <span className="t-body-sm">{t("desktop.agents.ignored_frontmatter", { keys: file.ignoredFrontmatter.join(", ") })}</span>
               </div>
             )}
             <DraftButton

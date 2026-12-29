@@ -4,7 +4,6 @@
 package tools
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,10 +55,11 @@ type MCPManager struct {
 	// Ask puts a server's elicitation to whoever the tool call's run asks.
 	Ask func(ctx context.Context, question string, options []string) (string, error)
 
-	oauthMu     sync.RWMutex
-	oauth       OAuthTokenResolver
-	oauthBroker OAuthBroker
-	indexBroker PluginIndexBroker
+	oauthMu       sync.RWMutex
+	oauth         OAuthTokenResolver
+	oauthBroker   OAuthBroker
+	indexBroker   PluginIndexBroker
+	pluginTrusted func(string) bool
 }
 
 // SetOAuth configures the OAuthTokenResolver and OAuthBroker used by plugin
@@ -83,6 +83,31 @@ func (m *MCPManager) SetPluginIndexBroker(broker PluginIndexBroker) {
 	m.oauthMu.Lock()
 	m.indexBroker = broker
 	m.oauthMu.Unlock()
+}
+
+// SetPluginTrustCheck configures the live trust predicate checked before
+// delivering OAuth credentials or PluginIndexBroker leases to plugin MCP
+// servers (Implements: PLG-52, OAUTH-11, PIDX-13, SEC-01).
+func (m *MCPManager) SetPluginTrustCheck(fn func(plugin string) bool) {
+	if m == nil {
+		return
+	}
+	m.oauthMu.Lock()
+	m.pluginTrusted = fn
+	m.oauthMu.Unlock()
+}
+
+func (m *MCPManager) isPluginTrusted(plugin string) bool {
+	if m == nil {
+		return false
+	}
+	m.oauthMu.RLock()
+	fn := m.pluginTrusted
+	m.oauthMu.RUnlock()
+	if fn == nil {
+		return true
+	}
+	return fn(plugin)
 }
 
 func (m *MCPManager) pluginIndexBroker() PluginIndexBroker {
@@ -1193,14 +1218,18 @@ func (r *Registry) ApproveMCP(ctx context.Context, toolName string, args map[str
 
 // stdioPluginEnv prepares per-connection OAuth and PluginIndexBroker
 // environment variables and revocable leases for a plugin stdio MCP server
-// (Implements: OAUTH-11, OAUTH-12, PIDX-12, PIDX-13).
+// (Implements: OAUTH-11, OAUTH-12, PIDX-12, PIDX-13, PLG-52, SEC-01).
 func (m *MCPManager) stdioPluginEnv(c config.MCPServerConfig) func(ctx context.Context) ([]string, func(), error) {
 	oauthPrep := m.stdioOAuthEnv(c)
 	idxReq, hasIdx := mcpIndexLeaseRequest(c)
+	if c.IndexPlugin == "" {
+		hasIdx = false
+	}
 	if oauthPrep == nil && !hasIdx {
 		return nil
 	}
 	serverName := c.Name
+	indexPlugin := c.IndexPlugin
 	return func(ctx context.Context) ([]string, func(), error) {
 		var extra []string
 		var revokers []func()
@@ -1220,6 +1249,10 @@ func (m *MCPManager) stdioPluginEnv(c config.MCPServerConfig) func(ctx context.C
 			}
 		}
 		if hasIdx {
+			if !m.isPluginTrusted(indexPlugin) {
+				revokeAll()
+				return nil, nil, fmt.Errorf("mcp server %q: plugin %q is not trusted", serverName, indexPlugin)
+			}
 			if broker := m.pluginIndexBroker(); broker != nil {
 				lease, err := broker.IssueLease(idxReq)
 				if err != nil {
@@ -1240,17 +1273,21 @@ func (m *MCPManager) stdioPluginEnv(c config.MCPServerConfig) func(ctx context.C
 
 // stdioOAuthEnv prepares per-connection OAuth environment variables and a
 // revocable loopback TokenBroker lease for a plugin stdio MCP server declaring
-// oauth providers (Implements: OAUTH-11, OAUTH-12).
+// oauth providers. Non-plugin MCP servers (OAuthPlugin == "") never receive
+// OAuth tokens (Implements: OAUTH-11, OAUTH-12, PLG-52, SEC-01).
 func (m *MCPManager) stdioOAuthEnv(c config.MCPServerConfig) func(ctx context.Context) ([]string, func(), error) {
-	if len(c.OAuth) == 0 {
+	if len(c.OAuth) == 0 || c.OAuthPlugin == "" {
 		return nil
 	}
 	providers := slices.Clone(c.OAuth)
 	scopes := cloneScopesMap(c.OAuthScopes)
 	required := requiredMapForProviders(providers, c.OAuthRequired)
-	pluginName := cmp.Or(c.OAuthPlugin, c.Name)
+	pluginName := c.OAuthPlugin
 	serverName := c.Name
 	return func(ctx context.Context) ([]string, func(), error) {
+		if !m.isPluginTrusted(pluginName) {
+			return nil, nil, fmt.Errorf("mcp server %q: plugin %q is not trusted", serverName, pluginName)
+		}
 		resolver, broker := m.oauthDeps()
 		tokensJSON, leaseProviders, err := resolveOAuthTokensJSON(
 			ctx, resolver, fmt.Sprintf("mcp server %q", serverName), providers, scopes, required,
@@ -1280,44 +1317,65 @@ func (m *MCPManager) stdioOAuthEnv(c config.MCPServerConfig) func(ctx context.Co
 }
 
 // httpClientFor returns the HTTP client for an MCP server, dynamically
-// resolving {oauth:<provider>} headers per request when oauth is declared
-// (Implements: OAUTH-11, OAUTH-12).
+// resolving {oauth:<provider>} headers per request when a trusted plugin
+// declares oauth (Implements: OAUTH-11, OAUTH-12, PLG-52, SEC-01, SEC-02).
 func (m *MCPManager) httpClientFor(c config.MCPServerConfig) *http.Client {
-	if len(c.OAuth) > 0 && hasOAuthHeaderPlaceholders(c.Headers) {
+	if len(c.OAuth) > 0 && c.OAuthPlugin != "" && hasOAuthHeaderPlaceholders(c.Headers) {
+		targetScheme, targetHost := parseOrigin(c.URL)
 		return &http.Client{
+			CheckRedirect: strictOriginRedirect,
 			Transport: &oauthHeaderTransport{
-				headers:  maps.Clone(c.Headers),
-				allowed:  slices.Clone(c.OAuth),
-				scopes:   cloneScopesMap(c.OAuthScopes),
-				server:   c.Name,
-				resolver: m.oauthResolver,
-				base:     netutil.CloneDefaultTransport(),
+				headers:       maps.Clone(c.Headers),
+				allowed:       slices.Clone(c.OAuth),
+				scopes:        cloneScopesMap(c.OAuthScopes),
+				server:        c.Name,
+				plugin:        c.OAuthPlugin,
+				targetScheme:  targetScheme,
+				targetHost:    targetHost,
+				resolver:      m.oauthResolver,
+				pluginTrusted: m.isPluginTrusted,
+				base:          netutil.CloneDefaultTransport(),
 			},
 		}
 	}
-	return withHeaders(c.Headers)
+	return withHeaders(c.URL, c.Headers)
 }
 
 // withHeaders is an HTTP client that clones Go's default transport (picking
-// up [network] ca_file) and sends headers with every request when non-empty.
-func withHeaders(headers map[string]string) *http.Client {
+// up [network] ca_file) and sends headers with every request to targetURL's
+// origin when non-empty (Implements: SEC-02).
+func withHeaders(targetURL string, headers map[string]string) *http.Client {
 	tr := netutil.CloneDefaultTransport()
 	if len(headers) == 0 {
 		return &http.Client{Transport: tr}
 	}
-	return &http.Client{Transport: headerTransport{headers: headers, base: tr}}
+	targetScheme, targetHost := parseOrigin(targetURL)
+	return &http.Client{
+		CheckRedirect: strictOriginRedirect,
+		Transport: headerTransport{
+			headers:      maps.Clone(headers),
+			targetScheme: targetScheme,
+			targetHost:   targetHost,
+			base:         tr,
+		},
+	}
 }
 
-// headerTransport adds a server's configured headers to its requests.
+// headerTransport adds a server's configured headers strictly to requests
+// targeting its configured origin (Implements: SEC-02).
 type headerTransport struct {
-	headers map[string]string
-	base    http.RoundTripper
+	headers      map[string]string
+	targetScheme string
+	targetHost   string
+	base         http.RoundTripper
 }
 
 func (t headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
-	for k, v := range t.headers {
-		req.Header.Set(k, v)
+	if sameOrigin(req.URL, t.targetScheme, t.targetHost) {
+		for k, v := range t.headers {
+			req.Header.Set(k, v)
+		}
 	}
 	return t.base.RoundTrip(req)
 }

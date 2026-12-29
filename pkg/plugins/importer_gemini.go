@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/retail-cortex/blitz/pkg/config"
 )
 
 type geminiMCPServer struct {
@@ -59,7 +58,7 @@ func ImportGemini(src, out string) (*Report, error) {
 }
 
 func (r *Report) importGeminiMCP(mcpServers map[string]geminiMCPServer) error {
-	var servers []config.MCPServerConfig
+	var servers []pluginMCPServer
 	for _, name := range sortedKeysOf(mcpServers) {
 		s := mcpServers[name]
 		url := s.HTTPURL
@@ -70,7 +69,7 @@ func (r *Report) importGeminiMCP(mcpServers map[string]geminiMCPServer) error {
 		if s.Cwd != "" {
 			r.Skipped = append(r.Skipped, "MCP server "+name+": cwd (it runs in the workspace)")
 		}
-		servers = append(servers, config.MCPServerConfig{
+		servers = append(servers, pluginMCPServer{
 			Name: name, Command: geminiVars(s.Command), Args: geminiVarsAll(s.Args), Env: s.Env, URL: url, Headers: s.Headers,
 			TimeoutSeconds: s.Timeout / 1000,
 		})
@@ -79,7 +78,7 @@ func (r *Report) importGeminiMCP(mcpServers map[string]geminiMCPServer) error {
 	if len(servers) == 0 {
 		return nil
 	}
-	return writeTOML(filepath.Join(r.Out, MCPFile), config.MCPConfig{Servers: servers})
+	return writeTOML(filepath.Join(r.Out, MCPFile), pluginMCPFile{Servers: servers})
 }
 
 // importGeminiCommands converts commands/a/b.toml (/a:b in Gemini) to a-b.md.
