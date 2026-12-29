@@ -572,6 +572,9 @@ func checkSkills(cfg *config.Config, add func(name string, st checkStatus, forma
 	all := prov.List()
 	withScripts, blocked := 0, 0
 	for _, s := range all {
+		for _, prob := range s.Problems {
+			add("skills", statusWarn, "%s: %s", s.Name, prob)
+		}
 		if len(s.Scripts) == 0 {
 			continue
 		}
