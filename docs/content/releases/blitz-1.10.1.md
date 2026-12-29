@@ -29,6 +29,9 @@ Blitz 1.10.1 is a **security hardening and resilience release** that tightens **
   - Replaced strict frontmatter rejection with lenient decoding for both skills and agents so unsupported or third-party frontmatter keys and optional value shapes are ignored cleanly—recorded in additive `ignored_frontmatter` protobuf fields and preserved in place on save—without preventing core skills or agents from loading or opening in Studio.
   - Preserved fail-closed security validation on recognized security and boundary fields (`permission_mode`, `agency_level`, `isolation`, `tier`, and `max_turns` for agents; `execution_hints` and `compiled_reference` failing safe to `Tier3MandatoryApproval` for skill scripts).
   - Added `AgentDefinition.tier` to protobuf definitions and the Desktop `AgentEditor`, and rendered non-blocking ignored-frontmatter notices across `en-US`, `es`, and `fr-CA`.
+- **Dependency Security Updates (`TOOL-06`).**
+  - Upgraded the Electron desktop runtime (`44.5.1` → `44.13.3`) across all five platform archives (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-x64`) and updated npm/UI packages (`dompurify >= 3.5.2`, `parse5 >= 8.1.1`, `es-toolkit >= 1.54.0`, `katex 0.18.11`, `vite 8.3.8`, `vitest 5.0.5`, `happy-dom 21.0.4`, `ws >= 8.23.4`, `source-map-js >= 1.3.0`, `semver >= 7.8.6`), clearing all 24 OSV.dev npm advisories.
+  - Upgraded Go modules (`github.com/go-chi/chi/v5` `v5.3.0` → `v5.5.0`, `github.com/google/cel-go` `v0.26.1` → `v0.30.0`, `github.com/antlr4-go/antlr/v4` `v4.13.0` → `v4.13.1`) and refreshed `THIRD_PARTY_NOTICES`; `govulncheck` reports zero vulnerabilities across all six cross-platform release binaries.
 
 ### Good to know
 

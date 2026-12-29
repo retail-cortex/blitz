@@ -180,7 +180,7 @@ use_repo(hugo_deps, "hextra", "hugo")
 # the electron npm package's install script (pnpm runs none).
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-_ELECTRON_VERSION = "44.5.1"
+_ELECTRON_VERSION = "44.13.3"
 
 _ELECTRON_BUILD = """filegroup(
     name = "files",
@@ -211,11 +211,11 @@ exports_files(glob(["electron", "electron.exe", "chrome-sandbox", "Electron.app/
         ),
     )
     for platform, sha256 in {
-        "darwin-arm64": "1d75703019bb16461ae65f3081d7e6f5c0b11e901d0ccb5c343bcf7bcdd6435c",
-        "darwin-x64": "e567d13833d0e161d7749727355b98643461df3395b537cfa7bdddf8a8bfedff",
-        "linux-arm64": "ee1790d743af1abd6a7e3971589dcd8635b58dab51ca1359123ba5216ce3a453",
-        "linux-x64": "5bcd217611d6843ececd6c9e9c1fcd1da3ab066c43d8b1a9e4b44689a1fba6f5",
-        "win32-x64": "9b382492dcfee91f8f9e92c91f7972550a1b95d2299cac72279dab33a600d7db",
+        "darwin-arm64": "ec1389a42e478861756d7d5d3ff57c32ae91ba925d364d6e3df1719fdef56ca6",
+        "darwin-x64": "f53e4d1e6b347e2812e8c16e9f0773d8bef36395cd878e1477e7bba7825f5ce1",
+        "linux-arm64": "a9c55e445ee628367439ce7e958d8ad391207d4fa81f7ba631c0eedded9e147e",
+        "linux-x64": "a0d99f3d753967b721265ecdd6d53ce57877604add9e63e345559a22e5d28bf2",
+        "win32-x64": "0f3c0bc3c1b41eece303c88aa87755c7368b3394cba0d643079a45b4d5b23ced",
     }.items()
 ]
 
