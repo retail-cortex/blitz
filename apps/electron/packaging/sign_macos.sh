@@ -43,9 +43,16 @@ sign() { # [codesign options] <path>: hardened runtime, and a timestamp with a r
 # "a.out"), then the bundle; the entitlements on what runs Electron, and
 # on the programs that open SQLite (entitlements_go.plist).
 fw="$app/Contents/Frameworks"
-# ShipIt (Squirrel's updater) is under Resources, so signing its framework
-# would seal it as a file, not sign it as code; notarisation refuses that.
-find "$fw" -type f \( -name '*.dylib' -o -name '*.so' -o -name chrome_crashpad_handler -o -name ShipIt \) -print0 | while IFS= read -r -d '' f; do sign "$f"; done
+# Sign every Mach-O binary inside Frameworks (dylibs, Helpers/ such as
+# chrome_crashpad_handler and app_shim_loader, Squirrel's Resources/ShipIt,
+# and any future Electron helpers) before sealing the outer .framework and
+# *Helper*.app bundles. Signing only a framework seals nested helpers as plain
+# files rather than code, which Apple notarisation refuses.
+while IFS= read -r -d '' f; do
+	if file -b "$f" | grep -q 'Mach-O'; then
+		sign "$f"
+	fi
+done < <(find "$fw" -type f -print0)
 for f in "$fw"/*.framework; do sign "$f"; done
 for f in "$fw"/*Helper*.app; do sign --entitlements "$entitlements" "$f"; done
 bin="$app/Contents/Resources/app/bin"
@@ -54,6 +61,18 @@ sign --identifier dev.blitz.service --entitlements "$go_entitlements" "$bin/blit
 sign --identifier dev.blitz.tray "$bin/blitz-tray"
 sign --entitlements "$entitlements" "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
+# Verify every Mach-O binary inside the bundle is signed (and carries the
+# hardened runtime + secure timestamp with a real Developer ID) before
+# submitting to Apple notarisation.
+while IFS= read -r -d '' f; do
+	if file -b "$f" | grep -q 'Mach-O'; then
+		info="$(codesign -dvv "$f" 2>&1)"
+		if [ "$identity" != - ]; then
+			grep -q 'flags=.*runtime' <<<"$info" || { echo "missing hardened runtime on $f" >&2; exit 1; }
+			grep -q '^Timestamp=' <<<"$info" || { echo "missing secure timestamp on $f" >&2; exit 1; }
+		fi
+	fi
+done < <(find "$app" -type f -print0)
 
 # The disk image: the app and a link to /Applications.
 ln -s /Applications "$stage/Applications"
