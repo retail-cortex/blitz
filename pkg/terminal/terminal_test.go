@@ -5,6 +5,8 @@ package terminal
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
@@ -302,7 +304,7 @@ func TestTerminalCloseAfterExit(t *testing.T) {
 }
 
 // A shell's default arguments: a login shell's, but PowerShell has no
-// login mode and cmd takes none (TRM-50).
+// login mode and cmd/wsl take none (TRM-50, TRM-50a).
 func TestDefaultArgs(t *testing.T) {
 	assert.Equal(t, []string{"-l"}, defaultArgs("/bin/zsh"))
 	assert.Equal(t, []string{"-l"}, defaultArgs(`C:\Program Files\Git\bin\bash.exe`))
@@ -310,4 +312,178 @@ func TestDefaultArgs(t *testing.T) {
 	assert.Equal(t, []string{"-NoLogo"}, defaultArgs("/usr/local/bin/pwsh"))
 	assert.Equal(t, []string{"-NoLogo"}, defaultArgs(`C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.EXE`))
 	assert.Equal(t, []string{}, defaultArgs(`C:\Windows\System32\cmd.exe`))
+	assert.Equal(t, []string{}, defaultArgs(`C:\Windows\System32\wsl.exe`))
+	assert.Equal(t, []string{}, defaultArgs("wsl"))
+	assert.Equal(t, []string{}, defaultArgs(`C:\Windows\System32\WSL.EXE`))
+}
+
+func useFakeShellSeams(t *testing.T, goos string, found map[string]string, files map[string]bool) {
+	t.Helper()
+	oldGOOS, oldLook, oldExists := currentGOOS, termLookPath, termFileExists
+	currentGOOS = goos
+	termLookPath = func(name string) (string, error) {
+		if p, ok := found[name]; ok {
+			return p, nil
+		}
+		return "", exec.ErrNotFound
+	}
+	termFileExists = func(p string) bool { return files[p] }
+	t.Cleanup(func() {
+		currentGOOS, termLookPath, termFileExists = oldGOOS, oldLook, oldExists
+	})
+}
+
+const (
+	testWSLENV = "WSLENV=TERM/u:COLORTERM/u:TERM_PROGRAM/u:TERM_PROGRAM_VERSION/u:LANG/u"
+	testWSLUNC = `\\wsl.localhost\Ubuntu-24.04\home\u\repo`
+	testWSLExe = `C:\Windows\System32\wsl.exe`
+)
+
+type resolveShellCase struct {
+	name     string
+	goos     string
+	envShell string
+	progDir  string
+	setting  string
+	dir      string
+	found    map[string]string
+	files    map[string]bool
+	wantSh   string
+	wantArgs []string
+	wantEnv  []string
+}
+
+func runResolveShellCases(t *testing.T, cases []resolveShellCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SystemRoot", t.TempDir())
+			t.Setenv("WINDIR", "")
+			t.Setenv("SHELL", tc.envShell)
+			t.Setenv("ProgramFiles", tc.progDir)
+			useFakeShellSeams(t, tc.goos, tc.found, tc.files)
+
+			sh, args, env, err := ResolveShell(tc.setting, tc.dir)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantSh, sh)
+			assert.Equal(t, tc.wantArgs, args)
+			assert.Equal(t, tc.wantEnv, env)
+		})
+	}
+}
+
+// TestResolveShellWSL verifies WSL shell resolution with drive paths, UNC
+// distro paths, and explicit distro specs (Implements: TRM-50a).
+func TestResolveShellWSL(t *testing.T) {
+	wantEnv := []string{testWSLENV}
+	wslFound := map[string]string{"wsl.exe": testWSLExe}
+	runResolveShellCases(t, []resolveShellCase{
+		{name: "wsl with drive dir", goos: "windows", setting: "wsl", dir: `C:\Users\ryan\repo`, found: wslFound, wantSh: testWSLExe, wantArgs: []string{"--cd", `C:\Users\ryan\repo`}, wantEnv: wantEnv},
+		{name: "wsl with empty dir", goos: "windows", setting: "wsl", dir: "", found: wslFound, wantSh: testWSLExe, wantArgs: []string{}, wantEnv: wantEnv},
+		{name: "wsl extracts distro and linux path from UNC dir", goos: "windows", setting: "wsl", dir: testWSLUNC, found: wslFound, wantSh: testWSLExe, wantArgs: []string{"-d", "Ubuntu-24.04", "--cd", "/home/u/repo"}, wantEnv: wantEnv},
+		{name: "wsl explicit distro with drive dir", goos: "windows", setting: "wsl:Ubuntu-24.04", dir: `C:\Users\ryan\repo`, found: wslFound, wantSh: testWSLExe, wantArgs: []string{"-d", "Ubuntu-24.04", "--cd", `C:\Users\ryan\repo`}, wantEnv: wantEnv},
+		{name: "wsl explicit distro with matching UNC dir uses linux path", goos: "windows", setting: "wsl:Ubuntu-24.04", dir: testWSLUNC, found: wslFound, wantSh: testWSLExe, wantArgs: []string{"-d", "Ubuntu-24.04", "--cd", "/home/u/repo"}, wantEnv: wantEnv},
+		{name: "wsl explicit distro with different UNC dir preserves host dir", goos: "windows", setting: "wsl:Debian", dir: testWSLUNC, found: wslFound, wantSh: testWSLExe, wantArgs: []string{"-d", "Debian", "--cd", testWSLUNC}, wantEnv: wantEnv},
+	})
+}
+
+// TestResolveShellExplicit verifies defaults, Windows Git Bash preference,
+// explicit bare names, and explicit executable paths (Implements: TRM-50a).
+func TestResolveShellExplicit(t *testing.T) {
+	sysBash := map[string]string{"bash": `C:\Windows\System32\bash.exe`}
+	runResolveShellCases(t, []resolveShellCase{
+		{name: "empty setting uses linux SHELL", goos: "linux", envShell: "/usr/bin/fish", setting: "", dir: "/work", wantSh: "/usr/bin/fish", wantArgs: []string{"-l"}},
+		{name: "empty setting defaults to zsh on darwin", goos: "darwin", setting: "   ", dir: "/work", wantSh: "/bin/zsh", wantArgs: []string{"-l"}},
+		{name: "windows bash prefers Git bin bash over System32", goos: "windows", progDir: `C:\Program Files`, setting: "bash", found: sysBash, files: map[string]bool{`C:\Program Files\Git\bin\bash.exe`: true}, wantSh: `C:\Program Files\Git\bin\bash.exe`, wantArgs: []string{"-l"}},
+		{name: "windows bash defaults ProgramFiles when env unset", goos: "windows", progDir: "", setting: "bash", found: sysBash, files: map[string]bool{`C:\Program Files\Git\bin\bash.exe`: true}, wantSh: `C:\Program Files\Git\bin\bash.exe`, wantArgs: []string{"-l"}},
+		{name: "windows bash checks Git usr bin bash next", goos: "windows", progDir: `C:\Program Files`, setting: "bash", found: sysBash, files: map[string]bool{`C:\Program Files\Git\usr\bin\bash.exe`: true}, wantSh: `C:\Program Files\Git\usr\bin\bash.exe`, wantArgs: []string{"-l"}},
+		{name: "windows bash falls back to LookPath when Git Bash absent", goos: "windows", progDir: `C:\Program Files`, setting: "bash", found: map[string]string{"bash": `C:\msys64\usr\bin\bash.exe`}, wantSh: `C:\msys64\usr\bin\bash.exe`, wantArgs: []string{"-l"}},
+		{name: "explicit bare shell pwsh uses NoLogo", goos: "linux", setting: "pwsh", found: map[string]string{"pwsh": "/usr/local/bin/pwsh"}, wantSh: "/usr/local/bin/pwsh", wantArgs: []string{"-NoLogo"}},
+		{name: "explicit path verified via fileExists", goos: "linux", setting: "/opt/shells/zsh", files: map[string]bool{"/opt/shells/zsh": true}, wantSh: "/opt/shells/zsh", wantArgs: []string{"-l"}},
+		{name: "explicit path falls back to LookPath", goos: "windows", setting: `C:\Windows\System32\cmd`, found: map[string]string{`C:\Windows\System32\cmd`: `C:\Windows\System32\cmd.exe`}, wantSh: `C:\Windows\System32\cmd.exe`, wantArgs: []string{}},
+	})
+}
+
+// TestResolveShellErrors verifies invalid WSL specs and missing shells fail
+// cleanly (Implements: TRM-50a).
+func TestResolveShellErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		goos    string
+		setting string
+		wantErr string
+	}{
+		{"invalid wsl distro with flags", "windows", "wsl:Ubuntu --user root", "invalid WSL shell"},
+		{"empty wsl distro", "windows", "wsl:", "invalid WSL shell"},
+		{"missing wsl executable", "windows", "wsl", "wsl.exe not found"},
+		{"missing explicit path", "linux", "/no/such/shell", "not found"},
+		{"missing bare shell", "linux", "nosuchshell", "not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SystemRoot", t.TempDir())
+			t.Setenv("WINDIR", "")
+			useFakeShellSeams(t, tc.goos, nil, nil)
+
+			_, _, _, err := ResolveShell(tc.setting, "/work")
+			require.Error(t, err)
+			assert.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+// TestManagerOpenWSLENV verifies that opening a wsl.exe terminal merges Blitz's
+// terminal environment keys into WSLENV without clobbering existing entries,
+// while non-WSL shells are left untouched (Implements: TRM-50a).
+func TestManagerOpenWSLENV(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		shell      string
+		env        []string
+		wantWSLENV string
+		hasWSLENV  bool
+	}{
+		{
+			name:       "wsl adds WSLENV entries",
+			shell:      testWSLExe,
+			env:        []string{"PATH=/bin"},
+			wantWSLENV: testWSLENV,
+			hasWSLENV:  true,
+		},
+		{
+			name:       "wsl merges with existing WSLENV without duplicating",
+			shell:      `C:\Windows\System32\WSL.EXE`,
+			env:        []string{"PATH=/bin", "WSLENV=CUSTOM/u:TERM/u"},
+			wantWSLENV: "WSLENV=CUSTOM/u:TERM/u:COLORTERM/u:TERM_PROGRAM/u:TERM_PROGRAM_VERSION/u:LANG/u",
+			hasWSLENV:  true,
+		},
+		{
+			name:      "non-wsl shell does not add WSLENV",
+			shell:     "/bin/sh",
+			env:       []string{"PATH=/bin"},
+			hasWSLENV: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(0, 0)
+			t.Cleanup(m.CloseAll)
+			_, got := openFakeTerm(t, m, Options{Dir: "/work", Shell: tc.shell, Env: tc.env, Version: "1.0"}, newFakeProcess())
+			var found string
+			for _, kv := range got.env {
+				if strings.HasPrefix(kv, "WSLENV=") {
+					found = kv
+				}
+			}
+			assert.Equal(t, tc.hasWSLENV, found != "")
+			assert.Equal(t, tc.wantWSLENV, found)
+		})
+	}
+}
+
+func TestRegularFileExists(t *testing.T) {
+	dir := t.TempDir()
+	file := dir + string(os.PathSeparator) + "sh"
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+	assert.True(t, regularFileExists(file))
+	assert.False(t, regularFileExists(dir))
+	assert.False(t, regularFileExists(file+".missing"))
 }

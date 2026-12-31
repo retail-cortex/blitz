@@ -72,7 +72,10 @@ func answering(t *testing.T, models ...string) *[]string {
 // noGoogle leaves Gemini with no way to sign in.
 func noGoogle(t *testing.T) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_API_KEY", "")
 	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")

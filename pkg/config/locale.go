@@ -54,6 +54,9 @@ func editTOMLFile(path string, edit func(doc string) string, verify func(map[str
 	if strings.TrimSpace(path) == "" {
 		return errors.New("no configuration file path")
 	}
+	if err := guardTestWrite(path); err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	// One edit at a time across processes (the service, the CLI, the
 	// tray): each reads what the last wrote, so none is lost (N26

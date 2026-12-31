@@ -835,13 +835,16 @@ func (s *ScriptHooks) command(ctx context.Context, h config.HookConfig, payload 
 	var err error
 	if len(h.Args) > 0 {
 		cmd, err = execEnv.command(ctx, h.Args)
+		if err != nil {
+			return "", nil, err
+		}
+		cmd.Dir = s.workspace
 	} else {
-		cmd, err = execEnv.shellCommand(ctx, h.Command)
+		cmd, err = execEnv.shellCommandInDir(ctx, s.workspace, h.Command)
+		if err != nil {
+			return "", nil, err
+		}
 	}
-	if err != nil {
-		return "", nil, err
-	}
-	cmd.Dir = s.workspace
 	var oauthTokensJSON string
 	if len(h.OAuth) > 0 && h.OAuthPlugin != "" {
 		if !s.isPluginTrusted(h.OAuthPlugin) {

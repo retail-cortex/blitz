@@ -19,6 +19,7 @@ import (
 func TestGlobalRulesAndMalformedRules(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	rules := filepath.Join(home, ".blitz", "rules")
 	write(t, filepath.Join(rules, "a-unclosed.md"), "---\npaths: x\nno closing line")
 	write(t, filepath.Join(rules, "b-badyaml.md"), "---\nfoo: [x\n---\nbad yaml body")
@@ -48,6 +49,7 @@ func TestGlobalRulesAndMalformedRules(t *testing.T) {
 func TestImportFromHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	write(t, filepath.Join(home, ".blitz", "shared.md"), "shared rules")
 	ws := t.TempDir()
 	write(t, filepath.Join(ws, "BLITZ.md"), "see @~/.blitz/shared.md")
@@ -120,7 +122,9 @@ func TestAppendEdgeCases(t *testing.T) {
 // TestNotesDirFollowsSymlinks checks that a workspace reached through a
 // symlink shares the notes of its real directory.
 func TestNotesDirFollowsSymlinks(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")
 	require.NoError(t, os.Symlink(real, link))

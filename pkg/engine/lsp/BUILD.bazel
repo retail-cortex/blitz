@@ -14,9 +14,11 @@ go_library(
         "root.go",
         "semantic.go",
         "snippet.go",
+        "uri.go",
     ],
     importpath = "github.com/retail-cortex/blitz/pkg/engine/lsp",
     visibility = ["//pkg/engine:__subpackages__"],
+    deps = ["//pkg/wsl"],
 )
 
 go_test(
@@ -34,6 +36,7 @@ go_test(
         "semantic_test.go",
         "server_test.go",
         "snippet_test.go",
+        "uri_test.go",
     ],
     embed = [":lsp"],
     deps = [

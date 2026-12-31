@@ -104,6 +104,7 @@ A developer keeps a terminal open beside their files: to run a build, check git,
 ## 6. Later
 
 - **TRM-50** Windows, through ConPTY (`golang.org/x/sys/windows` directly), with PowerShell as the default shell: PowerShell 7 (`pwsh`) when it's installed, else Windows PowerShell, else cmd; `$SHELL` isn't read there. PowerShell starts with `-NoLogo` (it has no login mode), cmd with no arguments. The shell runs in a job object of its own: closing the terminal closes the console (the shell gets `CTRL_CLOSE_EVENT`, as when a console window closes), then ends the job, and with it what the shell started. **Built** (2026-12-08).
+- **TRM-50a** **Configurable interactive terminal shell (`tools.terminal_shell`).** An interactive terminal can be configured via `tools.terminal_shell` (and optionally overridden per-open via `OpenTerminalRequest.shell`), supporting Windows shells (`pwsh`, `powershell`, `cmd`), Git Bash (`bash`), and native WSL 2 (`wsl`, `wsl:<distro>`). When targeting WSL, Blitz launches `wsl.exe` without `-l` (avoiding login-flag incompatibilities) and forwards `TERM`, `COLORTERM`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, and `LANG` via `WSLENV`.
 - **TRM-51** Sharing a terminal's output with the agent, by the person's choice, as a context item (TRM-02 stays the default).
 - **TRM-52** Split terminals, and renaming a terminal's tab.
 

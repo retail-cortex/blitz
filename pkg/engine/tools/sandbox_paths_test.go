@@ -17,6 +17,7 @@ import (
 func TestPathMatcher(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	root := t.TempDir()
 	m, err := NewPathMatcher([]string{".env", "*.pem", "~/.ssh", "config/prod/*.yaml", "/opt/secret/**/token"}, []string{root})
 	require.NoError(t, err)

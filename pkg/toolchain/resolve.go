@@ -5,6 +5,7 @@ package toolchain
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -196,7 +197,7 @@ func (m *Manager) resolveTool(spec ToolSpec, pinnedVersion, toolsDir, binDir str
 		return m.resolveRLanguageServer(toolsDir, pinnedVersion, preferSandbox)
 	}
 	sandboxPath, sandboxVer := m.resolveSandboxBinary(toolsDir, binDir, spec, pinnedVersion)
-	sysPath, sysErr := m.lookPath(m.binaryName(spec.BinaryName))
+	sysPath, sysErr := m.lookExecutable(spec.BinaryName)
 	hasSys := sysErr == nil && sysPath != ""
 
 	if preferSandbox {
@@ -218,19 +219,20 @@ func (m *Manager) resolveTool(spec ToolSpec, pinnedVersion, toolsDir, binDir str
 }
 
 func (m *Manager) resolveSandboxBinary(toolsDir, binDir string, spec ToolSpec, pinnedVersion string) (string, string) {
+	goos := m.goos()
 	if pinnedVersion != "" {
 		if p, ver := m.findPinnedSandboxBinary(toolsDir, spec, pinnedVersion); p != "" {
 			return p, ver
 		}
 	}
-	binName := m.binaryName(spec.BinaryName)
-	if candidate := filepath.Join(binDir, binName); isExecutableFile(candidate, m.goos()) {
+	if binName := findExecutableInDir(binDir, spec.BinaryName, goos); binName != "" {
+		candidate := filepath.Join(binDir, binName)
 		return candidate, extractVersionFromLink(candidate, toolsDir, spec.ID)
 	}
-	installed := findInstalledVersions(toolsDir, spec, m.goos())
+	installed := findInstalledVersions(toolsDir, spec, goos)
 	if len(installed) > 0 {
 		latest := installed[len(installed)-1]
-		if p := findBinaryInVersionDir(filepath.Join(toolsDir, string(spec.ID), latest), binName, m.goos()); p != "" {
+		if p := findBinaryInVersionDir(filepath.Join(toolsDir, string(spec.ID), latest), spec.BinaryName, goos); p != "" {
 			return p, latest
 		}
 	}
@@ -241,14 +243,14 @@ func (m *Manager) findPinnedSandboxBinary(toolsDir string, spec ToolSpec, pinned
 	if ValidateVersion(pinnedVersion) != nil {
 		return "", ""
 	}
-	binName := m.binaryName(spec.BinaryName)
-	if p := findBinaryInVersionDir(filepath.Join(toolsDir, string(spec.ID), pinnedVersion), binName, m.goos()); p != "" {
+	goos := m.goos()
+	if p := findBinaryInVersionDir(filepath.Join(toolsDir, string(spec.ID), pinnedVersion), spec.BinaryName, goos); p != "" {
 		return p, pinnedVersion
 	}
-	installed := findInstalledVersions(toolsDir, spec, m.goos())
+	installed := findInstalledVersions(toolsDir, spec, goos)
 	for i := len(installed) - 1; i >= 0; i-- {
 		if versionMatches(installed[i], pinnedVersion) {
-			if p := findBinaryInVersionDir(filepath.Join(toolsDir, string(spec.ID), installed[i]), binName, m.goos()); p != "" {
+			if p := findBinaryInVersionDir(filepath.Join(toolsDir, string(spec.ID), installed[i]), spec.BinaryName, goos); p != "" {
 				return p, installed[i]
 			}
 		}
@@ -257,7 +259,7 @@ func (m *Manager) findPinnedSandboxBinary(toolsDir string, spec ToolSpec, pinned
 }
 
 func (m *Manager) resolveRLanguageServer(toolsDir, pinnedVersion string, preferSandbox bool) (string, ToolSource, string) {
-	rPath, err := m.lookPath(m.binaryName("R"))
+	rPath, err := m.lookExecutable("R")
 	if err != nil || rPath == "" {
 		return "", SourceNone, ""
 	}
@@ -329,7 +331,7 @@ func readRDescriptionVersion(path string) string {
 }
 
 func (m *Manager) probeSystemRLangServer() string {
-	rscript, err := m.lookPath(m.binaryName("Rscript"))
+	rscript, err := m.lookExecutable("Rscript")
 	if err != nil || rscript == "" {
 		return ""
 	}
@@ -374,7 +376,7 @@ func (m *Manager) checkPrerequisite(spec ToolSpec, toolsDir, binDir string, pref
 		}
 		return spec.Prerequisite
 	}
-	if p, err := m.lookPath(m.binaryName(spec.Prerequisite)); err == nil && p != "" {
+	if p, err := m.lookExecutable(spec.Prerequisite); err == nil && p != "" {
 		return ""
 	}
 	return spec.Prerequisite
@@ -386,7 +388,6 @@ func findInstalledVersions(toolsDir string, spec ToolSpec, goos string) []string
 	if err != nil {
 		return nil
 	}
-	binName := binaryNameForOS(spec.BinaryName, goos)
 	var versions []string
 	for _, entry := range entries {
 		ver := entry.Name()
@@ -400,7 +401,7 @@ func findInstalledVersions(toolsDir string, spec ToolSpec, goos string) []string
 			}
 			continue
 		}
-		if findBinaryInVersionDir(verDir, binName, goos) != "" {
+		if findBinaryInVersionDir(verDir, spec.BinaryName, goos) != "" {
 			versions = append(versions, ver)
 		}
 	}
@@ -408,13 +409,10 @@ func findInstalledVersions(toolsDir string, spec ToolSpec, goos string) []string
 	return versions
 }
 
-func findBinaryInVersionDir(verDir, binName, goos string) string {
-	for _, candidate := range []string{
-		filepath.Join(verDir, "bin", binName),
-		filepath.Join(verDir, binName),
-	} {
-		if isExecutableFile(candidate, goos) {
-			return candidate
+func findBinaryInVersionDir(verDir, binBase, goos string) string {
+	for _, dir := range []string{filepath.Join(verDir, "bin"), verDir} {
+		if name := findExecutableInDir(dir, binBase, goos); name != "" {
+			return filepath.Join(dir, name)
 		}
 	}
 	return ""
@@ -514,4 +512,44 @@ func binaryNameForOS(base, goos string) string {
 		return base + ".exe"
 	}
 	return base
+}
+
+func executableCandidates(base, goos string) []string {
+	if base == "" {
+		return nil
+	}
+	if goos != "windows" {
+		return []string{base}
+	}
+	lower := strings.ToLower(base)
+	if strings.HasSuffix(lower, ".exe") || strings.HasSuffix(lower, ".cmd") || strings.HasSuffix(lower, ".bat") {
+		return []string{base}
+	}
+	return []string{base + ".cmd", base + ".exe", base + ".bat", base}
+}
+
+func findExecutableInDir(dir, base, goos string) string {
+	for _, name := range executableCandidates(base, goos) {
+		if isExecutableFile(filepath.Join(dir, name), goos) {
+			return name
+		}
+	}
+	return ""
+}
+
+func (m *Manager) lookExecutable(base string) (string, error) {
+	var lastErr error
+	for _, candidate := range executableCandidates(base, m.goos()) {
+		p, err := m.lookPath(candidate)
+		if err == nil && p != "" {
+			return p, nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+	}
+	if lastErr != nil {
+		return "", lastErr
+	}
+	return "", fmt.Errorf("%s not found", base)
 }

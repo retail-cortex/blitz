@@ -515,7 +515,9 @@ func TestParseDescription(t *testing.T) {
 // background (their secrets redacted first), and a search finds a file by
 // a tag its text doesn't hold.
 func TestSearchEnrichment(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	cfg := config.DefaultConfig()
@@ -730,7 +732,9 @@ func TestSearchHiddenAndIgnored(t *testing.T) {
 // A table is described from its columns' profile: what each holds is kept
 // (columns it doesn't have are dropped), and it's found by them.
 func TestDescribeTable(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	cfg := config.DefaultConfig()

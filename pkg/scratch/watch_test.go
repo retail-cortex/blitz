@@ -404,6 +404,9 @@ func TestScratchWatcherEdgeGuards(t *testing.T) {
 
 	// Unresolved global dir fails buildWatchTargets.
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	t.Setenv("MODENV_PREFIX", "")
+	t.Setenv("BLITZ_SCRATCH_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	_, err = NewManager("", "").buildWatchTargets("")
 	assert.ErrorIs(t, err, ErrInvalidScope)

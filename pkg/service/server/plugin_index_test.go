@@ -64,7 +64,9 @@ func postBrokerJSON(t *testing.T, lease pluginindex.IndexLease, path, body strin
 func TestPluginIndexRPCsAndCapabilityMapping(t *testing.T) {
 	cfgDir := t.TempDir()
 	wsDir := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 
 	idxMgr := pluginindex.NewManager(pluginindex.Config{
@@ -251,7 +253,9 @@ type brokerRevocationEnv struct {
 func newBrokerRevocationEnv(t *testing.T) brokerRevocationEnv {
 	t.Helper()
 	cfgDir := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 
 	idxMgr := pluginindex.NewManager(pluginindex.Config{BaseDir: filepath.Join(cfgDir, "plugins")})

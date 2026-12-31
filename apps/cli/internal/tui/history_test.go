@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/retail-cortex/blitz/pkg/api"
+	"github.com/retail-cortex/blitz/pkg/atomicfile"
 	"github.com/retail-cortex/blitz/pkg/engine/session"
 	"github.com/retail-cortex/blitz/pkg/i18n"
 	"github.com/stretchr/testify/assert"
@@ -92,6 +93,13 @@ func TestHistoryStoreErrors(t *testing.T) {
 	assert.Equal(t, defaultHistoryLimit, mem.limit)
 	require.NoError(t, mem.Load())
 	require.NoError(t, mem.Save())
+
+	if realBlitz := atomicfile.RealHomeBlitzDir(); realBlitz != "" {
+		guarded := filepath.Join(realBlitz, "never-created-history", "history")
+		_, err := newHistoryStore(guarded, 10)
+		require.ErrorContains(t, err, "refusing to write real user config")
+		assert.NoDirExists(t, filepath.Dir(guarded))
+	}
 }
 
 func TestHistoryStoreAddFiltersAndDuplicates(t *testing.T) {

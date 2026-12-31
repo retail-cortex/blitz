@@ -279,6 +279,8 @@ const parseHint = " (tip: use single quotes or a quoted heredoc <<'EOF' so the s
 var errCmdSyntax = errors.New("cmd's syntax isn't checked")
 
 // extract is the simple commands of script in the policy's shell.
+// ShellWSL runs Linux bash inside WSL, so it falls through to extractCommands
+// (POSIX bash AST parsing).
 func (p *CommandPolicy) extract(script string) ([]simpleCommand, error) {
 	switch {
 	case p == nil:

@@ -82,6 +82,17 @@ func (m *Manager) shown(dir string) string {
 // tsLookPath finds tsc on PATH (a variable, for tests).
 var tsLookPath = exec.LookPath
 
+// tsserverLibFor resolves tsserver.path for host-native TypeScript servers,
+// skipping Windows-host lookup when wslMode is true so a WSL-hosted
+// typescript-language-server resolves its own Linux TypeScript cleanly
+// (Implements: ENV-02, ENV-04).
+func (m *Manager) tsserverLibFor(root, command string, wslMode bool) string {
+	if wslMode {
+		return ""
+	}
+	return m.tsserverLib(root, command)
+}
+
 // tsserverLib is the TypeScript the typescript server is given for root
 // (its initializationOptions' tsserver.path): the project's own, in
 // node_modules at root or a folder above it in the workspace, or in
@@ -109,15 +120,44 @@ func (m *Manager) tsserverLib(root, command string) string {
 				return lib
 			}
 		}
+		if lib := tsLibBeside(tsc); lib != "" {
+			return lib
+		}
+	}
+	home, homeErr := os.UserHomeDir()
+	if homeErr == nil && home != "" {
+		binDir := filepath.Join(home, ".blitz", "bin")
+		for _, name := range []string{"tsc", "tsc.cmd", "tsc.exe"} {
+			if lib := tsLibBeside(filepath.Join(binDir, name)); lib != "" {
+				return lib
+			}
+		}
 	}
 	if bin, err := tsLookPath(command); err == nil {
-		if real, err := filepath.EvalSymlinks(bin); err == nil {
-			for d := filepath.Dir(real); filepath.Dir(d) != d; d = filepath.Dir(d) {
-				for _, lib := range []string{filepath.Join(d, "typescript", "lib"), filepath.Join(d, "node_modules", "typescript", "lib")} {
-					if isTSLib(lib) {
-						return lib
-					}
-				}
+		if lib := tsLibBeside(bin); lib != "" {
+			return lib
+		}
+	}
+	if homeErr == nil && home != "" {
+		binDir := filepath.Join(home, ".blitz", "bin")
+		for _, name := range []string{command, command + ".cmd", command + ".exe"} {
+			if lib := tsLibBeside(filepath.Join(binDir, name)); lib != "" {
+				return lib
+			}
+		}
+	}
+	return ""
+}
+
+func tsLibBeside(bin string) string {
+	real, err := filepath.EvalSymlinks(bin)
+	if err != nil {
+		return ""
+	}
+	for d := filepath.Dir(real); filepath.Dir(d) != d; d = filepath.Dir(d) {
+		for _, lib := range []string{filepath.Join(d, "typescript", "lib"), filepath.Join(d, "node_modules", "typescript", "lib")} {
+			if isTSLib(lib) {
+				return lib
 			}
 		}
 	}

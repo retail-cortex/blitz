@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/retail-cortex/blitz/pkg/atomicfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,8 +31,9 @@ func shortTemp(t *testing.T) string {
 func TestDefaultSocket(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("BLITZ_SOCKET", "")
-	assert.Equal(t, filepath.Join(home, ".blitz/run/blitz.sock"), DefaultSocket())
+	assert.Equal(t, filepath.Join(home, ".blitz", "run", "blitz.sock"), DefaultSocket())
 	t.Setenv("BLITZ_SOCKET", "~/x.sock")
 	assert.Equal(t, filepath.Join(home, "x.sock"), DefaultSocket(), "the variable is expanded")
 }
@@ -233,4 +235,17 @@ func TestWindowsRestrictAndIsSocket(t *testing.T) {
 			assert.Equal(t, tc.want, isSocket(tc.mode))
 		})
 	}
+}
+
+func TestRealSocketBlockedDuringTests(t *testing.T) {
+	realBlitz := atomicfile.RealHomeBlitzDir()
+	if realBlitz == "" {
+		t.Skip("no startup home directory")
+	}
+	realSock := filepath.Join(realBlitz, "run", "blitz.sock")
+	assert.False(t, Running(realSock))
+	_, err := Listen(realSock)
+	require.ErrorContains(t, err, "refusing to write real user config")
+	_, err = Client(realSock).Get(BaseURL + "/x")
+	require.ErrorContains(t, err, "refusing to write real user config")
 }

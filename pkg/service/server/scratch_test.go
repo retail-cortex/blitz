@@ -25,7 +25,12 @@ import (
 
 func serveScratch(t *testing.T, mutate func(*config.Config), opts ...Option) (pb.ScratchServiceClient, pb.WorkspaceServiceClient, *Server) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("BLITZ_SCRATCH_DIR", "")
 	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {

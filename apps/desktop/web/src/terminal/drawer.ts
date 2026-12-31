@@ -155,9 +155,9 @@ export async function restoreTerminals(ws: string): Promise<void> {
   }
 }
 
-/** A terminal's name in a list: its folder's, and its shell's (zsh). */
+/** A terminal's name in a list: its folder's, and its shell's (zsh, wsl.exe). */
 export function termDetail(t: TermEntry): string {
-  const shell = (t.shell ?? "").split("/").filter(Boolean).pop() ?? "";
+  const shell = (t.shell ?? "").split(/[/\\]/).filter(Boolean).pop() ?? "";
   return [t.dir || ".", shell].filter(Boolean).join(" · ");
 }
 

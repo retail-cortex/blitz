@@ -28,7 +28,9 @@ func shortLockWaits(t *testing.T, grace time.Duration) {
 
 // A workspace open and staying open is busy at once.
 func TestLockBusyAtOnce(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	shortLockWaits(t, 5*time.Second)
 	dir := t.TempDir()
 	first, err := lockWorkspace(dir)
@@ -43,7 +45,9 @@ func TestLockBusyAtOnce(t *testing.T) {
 // One opening a workspace its holder is closing waits for it, and gets it
 // once it's released: a restarted service and the one before it.
 func TestLockWaitsForAClosingHolder(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	shortLockWaits(t, 5*time.Second)
 	dir := t.TempDir()
 	first, err := lockWorkspace(dir)
@@ -60,7 +64,9 @@ func TestLockWaitsForAClosingHolder(t *testing.T) {
 
 // A holder that never lets go is busy once the wait is over.
 func TestLockGivesUpAfterTheWait(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	shortLockWaits(t, 50*time.Millisecond)
 	dir := t.TempDir()
 	first, err := lockWorkspace(dir)

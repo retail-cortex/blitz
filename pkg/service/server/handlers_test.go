@@ -39,7 +39,11 @@ type every struct {
 // service. mutate adjusts each workspace's configuration.
 func serveEvery(t *testing.T, mutate func(*config.Config), replies ...*genai.Content) (every, *Server) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	store, err := workers.OpenStore(filepath.Join(t.TempDir(), "workers.json"))

@@ -270,6 +270,9 @@ func editSettings(cmd *cobra.Command, path string) error {
 	if editor == "" {
 		return withCode(exitUsage, fmt.Errorf("set $EDITOR (or $VISUAL) to edit %s", path))
 	}
+	if err := config.GuardTestWrite(path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

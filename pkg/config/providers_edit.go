@@ -51,13 +51,17 @@ func SetAPIKey(prefixDir, workspace, provider, key string) (string, error) {
 	if key == "" {
 		return "", errors.New("the key is empty")
 	}
+	dir := scopeDir(prefixDir, workspace)
+	if err := guardTestWrite(dir); err != nil {
+		return "", err
+	}
 	name := secretName(prefixDir, workspace, provider)
 	undo, err := storeSecret(prefixDir, name, key)
 	if err != nil {
 		return "", err
 	}
 	ref := secrets.Ref(name)
-	path, err := editConfigFile(scopeDir(prefixDir, workspace),
+	path, err := editConfigFile(dir,
 		func(doc string) string { return setTOMLKey(doc, "llm."+provider, "api_key", strconv.Quote(ref)) },
 		func(check map[string]any) error {
 			if lookup(check, "llm", provider, "api_key") != ref {
@@ -294,6 +298,9 @@ func SetProvider(prefixDir, workspace string, c ProviderChoice) (string, error) 
 		return "", err
 	}
 	edits = append(edits, apiEdits...)
+	if err := guardTestWrite(scopeDir(prefixDir, workspace)); err != nil {
+		return "", err
+	}
 	undo := func() {}
 	if c.Key != "" {
 		name := secretName(prefixDir, workspace, c.Provider)

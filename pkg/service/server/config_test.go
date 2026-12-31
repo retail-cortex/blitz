@@ -338,7 +338,9 @@ func TestApiKeysOverTheAPI(t *testing.T) {
 
 // A server given a settings directory describes that one.
 func TestConfigDir(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.toml"), []byte("[ui]\nlocale = \"fr-CA\"\n"), 0o600))

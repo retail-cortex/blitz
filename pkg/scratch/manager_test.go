@@ -631,6 +631,9 @@ func TestManagerFilesystemPermissionErrors(t *testing.T) {
 
 func TestManagerEmptyHomeResolution(t *testing.T) {
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	t.Setenv("MODENV_PREFIX", "")
+	t.Setenv("BLITZ_SCRATCH_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 
 	ws := t.TempDir()

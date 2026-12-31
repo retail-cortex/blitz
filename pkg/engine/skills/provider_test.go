@@ -278,6 +278,7 @@ func TestExternalSkillCannotOverrideBuiltin(t *testing.T) {
 func TestDiscoverExternalExpandsHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	dir := filepath.Join(home, "myskills", "s1")
 	_ = os.MkdirAll(dir, 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: home-skill\ndescription: d\n---\nbody\n"), 0o644)

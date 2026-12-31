@@ -6,7 +6,9 @@
 package tools
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,4 +111,71 @@ func TestWindowsDefaultShellIsPowerShell(t *testing.T) {
 	sh, err := ResolveCommandShell("")
 	require.NoError(t, err)
 	assert.Equal(t, ShellPowerShell, sh.Kind)
+}
+
+// Implements: SEC-08 — ShellWSL delegates wsl.exe --exec invocations to
+// Bubblewrap inside WSL (skipping the Windows restricted token so WslService
+// COM/RPC calls succeed) while still confining non-WSL Windows subprocesses
+// (MCP stdio servers, Args-based plugin hooks) with the restricted token.
+func TestWindowsNativeSandboxWSLSkipsRestrictedToken(t *testing.T) {
+	withWSLProbe(t, func(_ context.Context, _ string, _ []string) ([]byte, error) {
+		return []byte("/home/ryan\n"), nil
+	})
+	prevApply := applyRestrictedToken
+	t.Cleanup(func() { applyRestrictedToken = prevApply })
+
+	var restrictedCmds []string
+	applyRestrictedToken = func(cmd *exec.Cmd, sid *windows.SID) (func(), error) {
+		require.NotNil(t, sid, "sandbox SID must be initialized")
+		restrictedCmds = append(restrictedCmds, strings.Join(cmd.Args, " "))
+		return func() {}, nil
+	}
+
+	spec := OSSandboxSpec{
+		Mode: SandboxRequired,
+		WritableDirs: []string{
+			t.TempDir(),
+			`\\wsl.localhost\Ubuntu-24.04\home\ryan\repo`,
+		},
+		ShellKind: ShellWSL,
+		WSLDistro: "Ubuntu-24.04",
+		WSLPath:   `C:\Windows\System32\wsl.exe`,
+	}
+	prep := nativePrepare(spec)
+	require.NotNil(t, prep, "nativePrepare must still confine non-WSL Windows children")
+
+	osb, err := NewOSSandbox(spec)
+	require.NoError(t, err)
+	assert.True(t, osb.Active())
+	require.NotNil(t, osb.prepare)
+	assert.Contains(t, osb.Status(), "network blocked")
+	assert.NotContains(t, osb.Status(), sandboxLimits)
+
+	// wsl.exe --exec ... skips the Windows restricted token.
+	wslCmd := exec.Command(`C:\Windows\System32\wsl.exe`, "-d", "Ubuntu-24.04", "--exec", "bwrap", "--", "bash", "-c", "echo hi")
+	done, err := osb.prepareCmd(wslCmd)
+	require.NoError(t, err)
+	assert.Nil(t, done, "wsl.exe --exec must not get a Windows restricted token")
+	assert.Empty(t, restrictedCmds, "wsl.exe --exec must not invoke applyRestrictedToken")
+
+	// Native Windows children (including non-WSL tools passing --exec and
+	// wsl.exe without --exec) must receive a restricted token.
+	for _, tc := range []struct {
+		name string
+		argv []string
+	}{
+		{"mcp stdio server", []string{"mcp-server.exe", "--stdio"}},
+		{"non-wsl tool with --exec", []string{"mytool.exe", "--exec", "foo"}},
+		{"wsl without --exec", []string{`C:\Windows\System32\wsl.exe`, "--", "bash", "-c", "id"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(restrictedCmds)
+			cmd := exec.Command(tc.argv[0], tc.argv[1:]...)
+			release, err := osb.prepareCmd(cmd)
+			require.NoError(t, err)
+			require.NotNil(t, release)
+			defer release()
+			assert.Len(t, restrictedCmds, before+1, "native Windows command must be confined with a restricted token")
+		})
+	}
 }

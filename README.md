@@ -97,7 +97,7 @@ The builds and tests are run with the full Xcode installed.
 Ubuntu 24.04 or Debian 13 and later:
 
 ```bash
-sudo apt-get install -y git build-essential bubblewrap
+sudo apt-get install -y git build-essential bubblewrap jq zstd
 sudo curl -fsSLo /usr/local/bin/bazel https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64
 sudo chmod +x /usr/local/bin/bazel       # bazelisk-linux-arm64 on ARM
 git clone https://github.com/retail-cortex/blitz.git && cd blitz
@@ -106,17 +106,17 @@ git clone https://github.com/retail-cortex/blitz.git && cd blitz
 Arch Linux:
 
 ```bash
-sudo pacman -S --needed git base-devel bubblewrap
+sudo pacman -S --needed git base-devel bubblewrap jq zstd
 sudo curl -fsSLo /usr/local/bin/bazel https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64
 sudo chmod +x /usr/local/bin/bazel       # bazelisk-linux-arm64 on ARM
 git clone https://github.com/retail-cortex/blitz.git && cd blitz
 ```
 
-A C compiler (`build-essential`, `base-devel`) is for the tray's cgo and bubblewrap is the shell sandbox; Bazel downloads everything else, the desktop app's Electron included.
+A C compiler (`build-essential`, `base-devel`) is for the tray's cgo, bubblewrap is the shell sandbox, and `jq` and `zstd` are required by test and package verification suites (preventing test failures on Linux and WSL 2 environments); Bazel downloads everything else, the desktop app's Electron included.
 
 ### Windows
 
-Building on Windows isn't supported: use WSL 2 and the Linux steps. The Windows archive cross-compiles on macOS or Linux (`bazel build //release:archives`).
+Building on Windows isn't supported: use WSL 2 and the Linux steps (ensure `bubblewrap`, `jq`, and `zstd` are installed in WSL so tests pass). The Windows archive cross-compiles on macOS or Linux (`bazel build //release:archives`).
 
 ### Build, test and run
 

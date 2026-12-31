@@ -6,7 +6,7 @@ weight: 10
 Blitz builds hermetically with [Bazel](https://bazel.build) 9.2.0. Bazel downloads Go (`go 1.27.5`), Node, pnpm, buf, Hugo, and every dependency at pinned versions.
 
 {{< callout type="info" emoji="📦" >}}
-**Prerequisites**: You only need **Bazelisk** (which picks the Bazel version in `.bazelversion`), **git**, and platform toolchains (Xcode on macOS; `build-essential` and `bubblewrap` on Linux).
+**Prerequisites**: You only need **Bazelisk** (which picks the Bazel version in `.bazelversion`), **git**, and platform toolchains (Xcode on macOS; `build-essential`, `bubblewrap`, `jq`, and `zstd` on Linux).
 {{< /callout >}}
 
 {{< tabs >}}
@@ -44,12 +44,12 @@ bazel run //:desktop
 
 Ubuntu / Debian:
 ```bash
-sudo apt-get install -y git build-essential bubblewrap
+sudo apt-get install -y git build-essential bubblewrap jq zstd
 ```
 
 Arch Linux:
 ```bash
-sudo pacman -S --needed git base-devel bubblewrap
+sudo pacman -S --needed git base-devel bubblewrap jq zstd
 ```
 
 Install Bazelisk:
@@ -80,6 +80,8 @@ blitz security fix-apparmor
 
 {{< tab name="Cross-Compiling & Windows" >}}
 Building natively on Windows is not supported. Use WSL 2 or cross-compile from macOS or Linux:
+
+When testing inside WSL 2 (or Linux), ensure `bubblewrap`, `jq`, and `zstd` are installed so that test suites and package verification checks pass without failure.
 
 ```bash
 # Build all release archives

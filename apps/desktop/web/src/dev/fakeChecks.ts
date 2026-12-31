@@ -296,6 +296,7 @@ const settable = [
   "ui.editor",
   "search.embedding_model",
   "search.enrich_model",
+  "tools.terminal_shell",
 ];
 
 /** The settings SetConfigValue reads as a type (config's typedValues), by kind. */

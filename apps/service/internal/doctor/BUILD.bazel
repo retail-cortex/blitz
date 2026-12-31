@@ -28,6 +28,7 @@ go_library(
         "//pkg/plugins",
         "//pkg/secrets",
         "//pkg/toolchain",
+        "//pkg/wsl",
         "@org_golang_google_adk_v2//model",
         "@org_golang_google_adk_v2//session",
         "@org_golang_google_genai//:genai",

@@ -122,7 +122,9 @@ func newFakeRuntimes(t *testing.T) *fakeRuntimes {
 	require.NoError(t, os.MkdirAll(filepath.Dir(cli), 0o755))
 	require.NoError(t, os.WriteFile(cli, []byte("// npm\n"), 0o644))
 	t.Setenv("PATH", f.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	return f
 }
 

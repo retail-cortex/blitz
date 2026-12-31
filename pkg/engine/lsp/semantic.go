@@ -95,7 +95,7 @@ func (m *Manager) DocumentSemanticTokens(ctx context.Context, id string, version
 	var r struct {
 		Data []int `json:"data"`
 	}
-	if err := m.call(ctx, s, "textDocument/semanticTokens/full", map[string]any{"textDocument": map[string]any{"uri": doc.uri}}, &r); err != nil {
+	if err := m.call(ctx, s, "textDocument/semanticTokens/full", map[string]any{"textDocument": map[string]any{"uri": s.mapper.ToURI(doc.Path)}}, &r); err != nil {
 		return nil, err
 	}
 	return decodeTokens(text, r.Data, *s.legend, w.prefix), nil

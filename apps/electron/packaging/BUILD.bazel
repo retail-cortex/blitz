@@ -11,6 +11,7 @@ load("@rules_pkg//pkg:deb.bzl", "pkg_deb")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files", "pkg_mklink", "strip_prefix")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_pkg//pkg:zip.bzl", "pkg_zip")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//apps/electron:defs.bzl", "electron_app")
 load(":mac.bzl", "mac_app")
@@ -119,6 +120,15 @@ genrule(
     cmd = "$(location //apps/electron/winsetup/pack) --exe $(location :uninstaller_exe) --zip $(location :windows_zip) --out $@",
     tools = ["//apps/electron/winsetup/pack"],
     visibility = ["//visibility:public"],
+)
+
+sh_binary(
+    name = "dev_windows",
+    srcs = ["dev_windows.sh"],
+    args = ["$(rootpath :windows_zip)"],
+    data = [":windows_zip"],
+    tags = ["manual"],
+    visibility = ["//:__pkg__"],
 )
 
 # The macOS app's icon, from the app's PNG.

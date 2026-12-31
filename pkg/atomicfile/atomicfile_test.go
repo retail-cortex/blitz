@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -271,4 +272,219 @@ func TestWriteTempFileErrors(t *testing.T) {
 			assert.True(t, ft.closed)
 		})
 	}
+}
+
+func TestGuardTestWriteAndPathResolution(t *testing.T) {
+	fakeHome := t.TempDir()
+	fakeBlitz := filepath.Join(fakeHome, ".blitz")
+	require.NoError(t, os.MkdirAll(fakeBlitz, 0o700))
+	resolvedBlitz := ResolveGuardPath(fakeBlitz)
+
+	assert.Equal(t, `C:\Users\dev\.blitz`, stripWindowsExtendedPrefix(`\\?\C:\Users\dev\.blitz`))
+	assert.Equal(t, `\\srv\share\.blitz`, stripWindowsExtendedPrefix(`\\?\UNC\srv\share\.blitz`))
+	assert.Equal(t, "", ResolveGuardPath("   "))
+
+	cases := []struct {
+		name            string
+		path            string
+		protected       string
+		caseInsensitive bool
+		wantErr         string
+	}{
+		{
+			name:      "exact blitz dir blocked",
+			path:      fakeBlitz,
+			protected: resolvedBlitz,
+			wantErr:   "refusing to write real user config",
+		},
+		{
+			name:      "env toml inside blitz dir blocked",
+			path:      filepath.Join(fakeBlitz, ".env.toml"),
+			protected: resolvedBlitz,
+			wantErr:   "refusing to write real user config",
+		},
+		{
+			name:      "nonexistent nested workspace overlay blocked",
+			path:      filepath.Join(fakeBlitz, "workspaces", "proj-1234", ".env.toml"),
+			protected: resolvedBlitz,
+			wantErr:   "refusing to write real user config",
+		},
+		{
+			name:            "windows style case mismatch blocked",
+			path:            filepath.Join(strings.ToUpper(fakeBlitz), ".ENV.TOML"),
+			protected:       strings.ToLower(resolvedBlitz),
+			caseInsensitive: true,
+			wantErr:         "refusing to write real user config",
+		},
+		{
+			name:      "sibling blitz-other allowed",
+			path:      filepath.Join(fakeHome, ".blitz-other", ".env.toml"),
+			protected: resolvedBlitz,
+		},
+		{
+			name:      "temp dir allowed",
+			path:      filepath.Join(t.TempDir(), ".env.toml"),
+			protected: resolvedBlitz,
+		},
+		{
+			name:      "empty protected dir allowed",
+			path:      filepath.Join(fakeBlitz, ".env.toml"),
+			protected: "",
+		},
+		{
+			name:      "empty target path allowed",
+			path:      "  ",
+			protected: resolvedBlitz,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkProtectedPath(tc.path, tc.protected, tc.caseInsensitive, defaultHomeGuardHint)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestGuardTestWriteSymlinksAndAtomicOps(t *testing.T) {
+	fakeHome := t.TempDir()
+	fakeBlitz := filepath.Join(fakeHome, ".blitz")
+	require.NoError(t, os.MkdirAll(fakeBlitz, 0o700))
+	resolvedBlitz := ResolveGuardPath(fakeBlitz)
+
+	t.Run("symlink and dangling symlink into protected dir blocked", func(t *testing.T) {
+		outer := t.TempDir()
+		link := filepath.Join(outer, "link-to-blitz")
+		if err := os.Symlink(fakeBlitz, link); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		require.ErrorContains(t, GuardTestWriteDir(filepath.Join(link, ".env.toml"), resolvedBlitz, defaultHomeGuardHint), "refusing to write real user config")
+
+		dangling := filepath.Join(outer, "dangling")
+		require.NoError(t, os.Symlink(filepath.Join(fakeBlitz, "future", "sub"), dangling))
+		require.ErrorContains(t, GuardTestWriteDir(filepath.Join(dangling, ".env.toml"), resolvedBlitz, defaultHomeGuardHint), "refusing to write real user config")
+	})
+
+	t.Run("atomicfile Write and MkdirWrite block real home blitz dir", func(t *testing.T) {
+		realBlitz := RealHomeBlitzDir()
+		if realBlitz == "" {
+			t.Skip("no startup home directory")
+		}
+		target := filepath.Join(realBlitz, "never-created-by-test", "probe.json")
+		require.ErrorContains(t, Write(target, []byte("x"), 0o600), "refusing to write real user config")
+		require.ErrorContains(t, MkdirWrite(target, []byte("x"), 0o700, 0o600), "refusing to write real user config")
+		assert.NoDirExists(t, filepath.Dir(target))
+
+		t.Setenv(AllowRealConfigWriteEnv, "1")
+		require.NoError(t, GuardTestWrite(target))
+	})
+
+	t.Run("ReadJSONOrQuarantine refuses to rename inside protected real blitz dir", func(t *testing.T) {
+		dir := t.TempDir()
+		savedPrimary, savedDirs := realHomeBlitzDir, realHomeBlitzDirs
+		resolved := ResolveGuardPath(dir)
+		realHomeBlitzDir = resolved
+		realHomeBlitzDirs = []string{resolved}
+		t.Cleanup(func() {
+			realHomeBlitzDir = savedPrimary
+			realHomeBlitzDirs = savedDirs
+		})
+
+		corrupt := filepath.Join(dir, "trust.json")
+		require.NoError(t, os.WriteFile(corrupt, []byte("{bad"), 0o600))
+		var dst readJSONPayload
+		ok, err := ReadJSONOrQuarantine(corrupt, &dst)
+		assert.False(t, ok)
+		require.ErrorContains(t, err, "refusing to write real user config")
+		assert.FileExists(t, corrupt)
+		assert.NoFileExists(t, corrupt+".damaged")
+	})
+
+	t.Run("relative dangling link seam, root fallback, and boundary checks", func(t *testing.T) {
+		assert.False(t, IsSameOrWithinDir("", resolvedBlitz, false))
+		assert.False(t, IsSameOrWithinDir(resolvedBlitz, ".", false))
+		root := filepath.VolumeName(resolvedBlitz) + string(filepath.Separator)
+		assert.True(t, IsSameOrWithinDir(resolvedBlitz, root, goruntime.GOOS == "windows"))
+
+		origEval, origReadlink := evalSymlinks, readlink
+		t.Cleanup(func() {
+			evalSymlinks = origEval
+			readlink = origReadlink
+		})
+
+		danglingLink := filepath.Join(fakeHome, "other", "rel-link")
+		readlink = func(p string) (string, error) {
+			if p == danglingLink {
+				return filepath.Join("..", ".blitz", "future"), nil
+			}
+			return "", os.ErrInvalid
+		}
+		got := ResolveGuardPath(filepath.Join(danglingLink, ".env.toml"))
+		assert.Equal(t, filepath.Join(resolvedBlitz, "future", ".env.toml"), got)
+
+		evalSymlinks = func(string) (string, error) { return "", os.ErrNotExist }
+		readlink = func(string) (string, error) { return "", os.ErrInvalid }
+		fallback := ResolveGuardPath(filepath.Join(fakeBlitz, "leaf.toml"))
+		assert.Equal(t, stripWindowsExtendedPrefix(filepath.Join(fakeBlitz, "leaf.toml")), fallback)
+	})
+}
+
+func TestGuardTestWriteStartupHomeCandidates(t *testing.T) {
+	primaryHome := t.TempDir()
+	msysHome := t.TempDir()
+	profileHome := t.TempDir()
+
+	primary, dirs := collectHomeBlitzDirs(primaryHome, func(k string) string {
+		switch k {
+		case "HOME":
+			return msysHome
+		case "USERPROFILE":
+			return primaryHome // duplicate of primaryHome
+		default:
+			return ""
+		}
+	})
+	assert.Equal(t, ResolveGuardPath(filepath.Join(primaryHome, ".blitz")), primary)
+	assert.Equal(t, []string{
+		ResolveGuardPath(filepath.Join(primaryHome, ".blitz")),
+		ResolveGuardPath(filepath.Join(msysHome, ".blitz")),
+	}, dirs)
+
+	// Windows case-insensitive deduplication vs distinct third home.
+	deduped := uniqueResolvedGuardDirs([]string{
+		"   ",
+		filepath.Join(primaryHome, ".blitz"),
+		strings.ToUpper(filepath.Join(primaryHome, ".blitz")),
+		filepath.Join(profileHome, ".blitz"),
+	}, true)
+	assert.Len(t, deduped, 2)
+
+	savedPrimary, savedDirs := realHomeBlitzDir, realHomeBlitzDirs
+	_, allThree := collectHomeBlitzDirs(primaryHome, func(k string) string {
+		switch k {
+		case "HOME":
+			return msysHome
+		case "USERPROFILE":
+			return profileHome
+		default:
+			return ""
+		}
+	})
+	realHomeBlitzDirs = allThree
+	t.Cleanup(func() {
+		realHomeBlitzDir = savedPrimary
+		realHomeBlitzDirs = savedDirs
+	})
+
+	assert.Equal(t, savedPrimary, RealHomeBlitzDir(), "RealHomeBlitzDir keeps primary UserHomeDir compatibility")
+	for _, h := range []string{primaryHome, msysHome, profileHome} {
+		require.ErrorContains(t, GuardTestWrite(filepath.Join(h, ".blitz", ".env.toml")), "refusing to write real user config")
+	}
+	require.NoError(t, GuardTestWrite(filepath.Join(t.TempDir(), ".blitz", ".env.toml")))
+	require.NoError(t, GuardTestWriteDirs("   ", allThree, defaultHomeGuardHint))
+	require.NoError(t, GuardTestWriteDirs(filepath.Join(primaryHome, ".blitz", ".env.toml"), nil, defaultHomeGuardHint))
 }

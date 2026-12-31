@@ -23,7 +23,9 @@ import (
 // Workspace.PluginReview(), and Options{OAuth, OAuthBroker} wiring end-to-end
 // (Implements: OAUTH-09, OAUTH-10, OAUTH-11).
 func TestWorkspacePluginsOAuthSurfacingAndWiring(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	wsDir := t.TempDir()

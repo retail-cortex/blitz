@@ -94,7 +94,7 @@ func detectRootManifests(dir string, detected map[string]bool) {
 		}
 		name := entry.Name()
 		if toolID, ok := rootManifestTools[name]; ok {
-			detected[string(toolID)] = true
+			markDetected(detected, toolID)
 		}
 		if name == "package.json" {
 			detected[string(ToolNode)] = true
@@ -112,13 +112,34 @@ func detectPackageJSON(path string, detected map[string]bool) {
 		return
 	}
 	var pkg struct {
-		PackageManager string `json:"packageManager"`
+		PackageManager   string            `json:"packageManager"`
+		Dependencies     map[string]string `json:"dependencies"`
+		DevDependencies  map[string]string `json:"devDependencies"`
+		PeerDependencies map[string]string `json:"peerDependencies"`
 	}
 	if err := json.Unmarshal(raw, &pkg); err != nil {
 		return
 	}
 	if strings.Contains(strings.ToLower(pkg.PackageManager), "pnpm") {
 		detected[string(ToolPnpm)] = true
+	}
+	if packageDeclaresDep(pkg.DevDependencies, "typescript") ||
+		packageDeclaresDep(pkg.Dependencies, "typescript") ||
+		packageDeclaresDep(pkg.PeerDependencies, "typescript") {
+		markDetected(detected, ToolTypeScript)
+	}
+}
+
+func packageDeclaresDep(deps map[string]string, name string) bool {
+	v, ok := deps[name]
+	return ok && strings.TrimSpace(v) != ""
+}
+
+func markDetected(detected map[string]bool, toolID ToolID) {
+	detected[string(toolID)] = true
+	if toolID == ToolTypeScriptLS || toolID == ToolTypeScript {
+		detected[string(ToolTypeScriptLS)] = true
+		detected[string(ToolTypeScript)] = true
 	}
 }
 
@@ -152,6 +173,9 @@ func detectByShallowWalk(root string, detected map[string]bool) {
 			return nil
 		}
 
+		if name == "package.json" && filepath.Dir(path) != cleanRoot {
+			detectPackageJSON(path, detected)
+		}
 		detectFileName(name, detected)
 		return nil
 	})
@@ -174,8 +198,12 @@ func detectFileName(name string, detected map[string]bool) {
 		detected[string(ToolStarpls)] = true
 		return
 	}
+	if name == "tsconfig.json" {
+		markDetected(detected, ToolTypeScriptLS)
+		return
+	}
 	ext := strings.ToLower(filepath.Ext(name))
 	if toolID, ok := extensionTools[ext]; ok {
-		detected[string(toolID)] = true
+		markDetected(detected, toolID)
 	}
 }

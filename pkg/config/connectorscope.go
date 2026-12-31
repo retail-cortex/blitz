@@ -162,5 +162,8 @@ func (s *ConnectorScope) readLocked() map[string]connectorScopeEntry {
 
 // writeLocked writes the choices in place of the file, atomically.
 func (s *ConnectorScope) writeLocked(all map[string]connectorScopeEntry) error {
+	if err := guardTestWrite(s.path); err != nil {
+		return err
+	}
 	return atomicfile.WriteJSON(s.path, map[string]any{"version": 1, "workspaces": all}, 0o600)
 }

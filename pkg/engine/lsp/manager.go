@@ -27,6 +27,9 @@ type Server struct {
 	Language   string
 	Command    []string
 	Extensions []string // with the dot (.go), or exact base filenames (BUILD, WORKSPACE)
+	// WSL runs the server inside Windows Subsystem for Linux ("", "true",
+	// "default", or a distro name; Implements: ENV-02, ENV-04).
+	WSL string
 }
 
 // ErrNoServer means no language server is configured for the file.
@@ -182,7 +185,7 @@ func (m *Manager) SetServers(servers []Server) {
 	changed := map[string]bool{}
 	for _, old := range m.configs() {
 		s, ok := now[old.Language]
-		if !ok || !slices.Equal(s.Command, old.Command) || !slices.Equal(s.Extensions, old.Extensions) {
+		if !ok || !slices.Equal(s.Command, old.Command) || !slices.Equal(s.Extensions, old.Extensions) || s.WSL != old.WSL {
 			changed[old.Language] = true
 		}
 	}
@@ -206,16 +209,18 @@ func (m *Manager) SetServers(servers []Server) {
 }
 
 type server struct {
-	lang string
-	root string // the project root it runs in
-	c    *conn
+	lang   string
+	root   string // the project root it runs in
+	mapper uriMapper
+	c      *conn
 
 	mu      sync.Mutex
-	text    map[string]string // what was sent, by URI: the open documents
+	text    map[string]string // what was sent, by host URI: the open documents
+	wire    map[string]string // host URI -> wire URI sent to the server (for didClose)
 	version map[string]int
-	opened  []string                  // the agent's open documents' URIs, least recently synced first
-	held    map[string]int            // the editor's documents, by URI: how many hold each
-	diags   map[string]publishedDiags // for open documents only
+	opened  []string                  // the agent's open documents' host URIs, least recently synced first
+	held    map[string]int            // the editor's documents, by host URI: how many hold each
+	diags   map[string]publishedDiags // for open documents only (keyed by host URI)
 	// changed is closed, and replaced, when a diagnostics notification
 	// comes, so every waiter wakes, whichever file it waits for.
 	changed chan struct{}
@@ -452,9 +457,22 @@ func (m *Manager) startServer(ctx context.Context, cfg Server, root string) (*se
 	if err != nil {
 		return nil, err
 	}
-	s := &server{lang: cfg.Language, root: root, text: map[string]string{}, version: map[string]int{}, held: map[string]int{}, diags: map[string]publishedDiags{}, changed: make(chan struct{}), onDiags: m.diagnosed}
+	s := &server{
+		lang:    cfg.Language,
+		root:    root,
+		mapper:  newURIMapper(cfg.WSL, root),
+		text:    map[string]string{},
+		wire:    map[string]string{},
+		version: map[string]int{},
+		held:    map[string]int{},
+		diags:   map[string]publishedDiags{},
+		changed: make(chan struct{}),
+		onDiags: m.diagnosed,
+	}
 	var settings map[string]any
-	if cfg.Language == "python" {
+	// Skip host Windows Python paths when pyright runs inside WSL so Windows
+	// drive paths are not handed to the Linux language server (Implements: ENV-02).
+	if cfg.Language == "python" && !s.mapper.wsl {
 		python := map[string]any{}
 		if py := m.pythonPath(root); py != "" && trusted {
 			python["pythonPath"] = py
@@ -469,7 +487,7 @@ func (m *Manager) startServer(ctx context.Context, cfg Server, root string) (*se
 	s.c = newConn(proc, s.notified, settings)
 	ictx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
-	uri := fileURI(root)
+	uri := s.mapper.ToURI(root)
 	params := map[string]any{
 		"processId":        os.Getpid(),
 		"rootUri":          uri,
@@ -518,7 +536,7 @@ func (m *Manager) startServer(ctx context.Context, cfg Server, root string) (*se
 		params["initializationOptions"] = map[string]any{"directoryFilters": filters}
 	}
 	if cfg.Language == "typescript" {
-		if lib := m.tsserverLib(root, cfg.Command[0]); lib != "" {
+		if lib := m.tsserverLibFor(root, cfg.Command[0], s.mapper.wsl); lib != "" {
 			params["initializationOptions"] = map[string]any{"tsserver": map[string]any{"path": lib}}
 		}
 	}
@@ -543,6 +561,27 @@ func (m *Manager) startServer(ctx context.Context, cfg Server, root string) (*se
 	return s, nil
 }
 
+func (s *server) hostURI(wireURI string) string {
+	if !s.mapper.wsl {
+		return normalURI(wireURI)
+	}
+	return fileURI(s.mapper.FromURI(wireURI))
+}
+
+func (s *server) setWireLocked(hostKey, wireURI string) {
+	if s.wire == nil {
+		s.wire = map[string]string{}
+	}
+	s.wire[hostKey] = wireURI
+}
+
+func (s *server) wireURIForLocked(hostKey string) string {
+	if w, ok := s.wire[hostKey]; ok && w != "" {
+		return w
+	}
+	return hostKey
+}
+
 func (s *server) notified(method string, params json.RawMessage) {
 	if method != "textDocument/publishDiagnostics" {
 		return
@@ -555,7 +594,7 @@ func (s *server) notified(method string, params json.RawMessage) {
 	if json.Unmarshal(params, &p) != nil {
 		return
 	}
-	uri := normalURI(p.URI)
+	uri := s.hostURI(p.URI)
 	s.mu.Lock()
 	// Servers report on files nobody opened (gopls, a whole package's):
 	// only open documents' are asked for, so only theirs are kept.
@@ -609,6 +648,7 @@ func (s *server) sync(path string) (string, error) {
 	}
 	text := string(data)
 	uri := fileURI(path)
+	wireURI := s.mapper.ToURI(path)
 	s.mu.Lock()
 	if s.held[uri] > 0 { // the editor's text, unsaved edits included (VE-41)
 		held := s.text[uri]
@@ -623,6 +663,7 @@ func (s *server) sync(path string) (string, error) {
 	s.version[uri]++
 	v := s.version[uri]
 	s.text[uri] = text
+	s.setWireLocked(uri, wireURI)
 	delete(s.diags, uri) // stale
 	s.opened = slices.DeleteFunc(s.opened, func(u string) bool { return u == uri })
 	s.opened = append(s.opened, uri)
@@ -632,10 +673,11 @@ func (s *server) sync(path string) (string, error) {
 	for len(s.opened) > maxOpen {
 		old := s.opened[0]
 		s.opened = s.opened[1:]
+		closing = append(closing, s.wireURIForLocked(old))
 		delete(s.text, old)
+		delete(s.wire, old)
 		delete(s.version, old)
 		delete(s.diags, old)
-		closing = append(closing, old)
 	}
 	s.mu.Unlock()
 	for _, old := range closing {
@@ -645,11 +687,11 @@ func (s *server) sync(path string) (string, error) {
 	}
 	if !open {
 		return text, s.c.send("textDocument/didOpen", map[string]any{"textDocument": map[string]any{
-			"uri": uri, "languageId": languageID(s.lang, path), "version": v, "text": text,
+			"uri": wireURI, "languageId": languageID(s.lang, path), "version": v, "text": text,
 		}})
 	}
 	return text, s.c.send("textDocument/didChange", map[string]any{
-		"textDocument":   map[string]any{"uri": uri, "version": v},
+		"textDocument":   map[string]any{"uri": wireURI, "version": v},
 		"contentChanges": []any{map[string]any{"text": text}},
 	})
 }
@@ -725,7 +767,11 @@ func position(text string, line, col int) (wirePosition, error) {
 
 // readable turns a wire location into one for people.
 func (m *Manager) readable(uri string, pos wirePosition) Location {
-	path := uriPath(uri)
+	return m.readableWith(uriMapper{}, uri, pos)
+}
+
+func (m *Manager) readableWith(mapper uriMapper, uri string, pos wirePosition) Location {
+	path := mapper.FromURI(uri)
 	loc := Location{Path: path, Line: pos.Line + 1, Column: pos.Character + 1}
 	if rel, err := filepath.Rel(m.root, path); err == nil && !strings.HasPrefix(rel, "..") {
 		loc.Path = filepath.ToSlash(rel)
@@ -761,7 +807,7 @@ func (m *Manager) at(ctx context.Context, path string, line, col int) (*server, 
 	if err != nil {
 		return nil, nil, err
 	}
-	return s, map[string]any{"textDocument": map[string]any{"uri": fileURI(path)}, "position": pos}, nil
+	return s, map[string]any{"textDocument": map[string]any{"uri": s.mapper.ToURI(path)}, "position": pos}, nil
 }
 
 // maxResults bounds the locations and symbols returned.
@@ -777,7 +823,7 @@ func (m *Manager) Definition(ctx context.Context, path string, line, col int) ([
 	if err := s.c.call(ctx, "textDocument/definition", params, &raw); err != nil {
 		return nil, err
 	}
-	return m.locations(raw), nil
+	return m.locationsFor(s.mapper, raw), nil
 }
 
 // References are where the symbol at (line, col) of path is used.
@@ -791,10 +837,10 @@ func (m *Manager) References(ctx context.Context, path string, line, col int) ([
 	if err := s.c.call(ctx, "textDocument/references", params, &raw); err != nil {
 		return nil, err
 	}
-	return m.locations(raw), nil
+	return m.locationsFor(s.mapper, raw), nil
 }
 
-func (m *Manager) locations(raw json.RawMessage) []Location {
+func (m *Manager) locationsFor(mapper uriMapper, raw json.RawMessage) []Location {
 	var many []wireLocation
 	if json.Unmarshal(raw, &many) != nil {
 		var one wireLocation
@@ -812,7 +858,7 @@ func (m *Manager) locations(raw json.RawMessage) []Location {
 				r = *l.TargetRange
 			}
 		}
-		out = append(out, m.readable(uri, r.Start))
+		out = append(out, m.readableWith(mapper, uri, r.Start))
 		if len(out) == maxResults {
 			break
 		}
@@ -886,7 +932,7 @@ func (m *Manager) Symbols(ctx context.Context, path, query string) ([]Symbol, er
 		if r.Kind > 0 && r.Kind < len(symbolKinds) {
 			kind = symbolKinds[r.Kind]
 		}
-		out = append(out, Symbol{Name: r.Name, Kind: kind, Container: r.Container, Location: m.readable(r.Location.URI, r.Location.Range.Start)})
+		out = append(out, Symbol{Name: r.Name, Kind: kind, Container: r.Container, Location: m.readableWith(s.mapper, r.Location.URI, r.Location.Range.Start)})
 		if len(out) == maxResults {
 			break
 		}
@@ -981,7 +1027,14 @@ func fileURI(path string) string {
 	if err != nil {
 		abs = path
 	}
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
+	slashed := filepath.ToSlash(abs)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	if len(slashed) >= 3 && slashed[0] == '/' && slashed[1] >= 'a' && slashed[1] <= 'z' && slashed[2] == ':' {
+		slashed = "/" + strings.ToUpper(slashed[1:2]) + slashed[2:]
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
 }
 
 func normalURI(uri string) string { return fileURI(uriPath(uri)) }
@@ -991,7 +1044,11 @@ func uriPath(uri string) string {
 	if err != nil || u.Scheme != "file" {
 		return uri
 	}
-	return filepath.FromSlash(u.Path)
+	p := u.Path
+	if len(p) >= 3 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p)
 }
 
 // languageID is LSP's name for a file's language.

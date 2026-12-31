@@ -198,7 +198,9 @@ func TestSummarizeToolResponse(t *testing.T) {
 // config.DefaultConfig, which resolves paths under HOME.
 func isolateHome(t *testing.T) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 }
 

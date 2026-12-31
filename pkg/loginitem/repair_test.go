@@ -41,7 +41,9 @@ func TestRepair(t *testing.T) {
 	if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
 		t.Skip("login items are files only on macOS and Linux")
 	}
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	ran := record(t)
 	dir := t.TempDir()

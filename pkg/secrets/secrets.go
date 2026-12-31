@@ -20,10 +20,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"testing"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
+	"github.com/retail-cortex/blitz/pkg/atomicfile"
 )
 
 // Service is the name secrets are stored under (the keychain item's
@@ -57,35 +59,50 @@ func ParseRef(v string) (string, bool) {
 }
 
 var (
-	defaultOnce  sync.Once
+	defaultMu    sync.Mutex
+	defaultInit  bool
 	defaultStore Store
 	currentGOOS  = goruntime.GOOS
 )
 
+func chooseDefaultStore(dir string) Store {
+	if testing.Testing() && os.Getenv("BLITZ_KEYCHAIN_TESTS") == "" {
+		return &Memory{}
+	}
+	switch {
+	case currentGOOS == "darwin":
+		return keychain{}
+	case currentGOOS == "windows":
+		return osStore(dir)
+	case currentGOOS == "linux" && secretServiceAvailable():
+		return secretService{}
+	default:
+		return &FileStore{Path: filepath.Join(dir, "secrets.toml")}
+	}
+}
+
 // Default is this machine's store: the Keychain on macOS, the Credential
 // Manager on Windows, the Secret Service on Linux when secret-tool can
-// reach one, else a file in dir (the settings directory).
+// reach one, else a file in dir (the settings directory). Under go test,
+// Default returns an isolated in-memory store unless BLITZ_KEYCHAIN_TESTS
+// is set.
 func Default(dir string) Store {
-	defaultOnce.Do(func() {
-		switch {
-		case currentGOOS == "darwin":
-			defaultStore = keychain{}
-		case currentGOOS == "windows":
-			defaultStore = osStore(dir)
-		case currentGOOS == "linux" && secretServiceAvailable():
-			defaultStore = secretService{}
-		default:
-			defaultStore = &FileStore{Path: filepath.Join(dir, "secrets.toml")}
-		}
-	})
+	defaultMu.Lock()
+	defer defaultMu.Unlock()
+	if !defaultInit {
+		defaultStore = chooseDefaultStore(dir)
+		defaultInit = true
+	}
 	return defaultStore
 }
 
 // SetDefault replaces the store Default returns (tests, and the service
 // once it knows its settings directory).
 func SetDefault(s Store) {
-	defaultOnce.Do(func() {})
+	defaultMu.Lock()
+	defer defaultMu.Unlock()
 	defaultStore = s
+	defaultInit = true
 }
 
 // ---- macOS: the Keychain, through /usr/bin/security.
@@ -255,6 +272,9 @@ func (f *FileStore) read() (map[string]string, error) {
 }
 
 func (f *FileStore) write(m map[string]string) error {
+	if err := atomicfile.GuardTestWrite(f.Path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
 		return err
 	}

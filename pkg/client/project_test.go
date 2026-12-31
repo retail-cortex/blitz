@@ -23,7 +23,9 @@ import (
 // Trusting a workspace's project settings through the service records the
 // decision and reopens the workspace with them in force.
 func TestRemoteProjectTrust(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg, err := config.LoadWorkspace("", dir) // as the service does

@@ -183,7 +183,9 @@ CREATE TABLE sessions (id INT PRIMARY KEY, user_id INT REFERENCES users(id));
 }
 
 func TestWorkspaceGraphEnrichmentConcepts(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	cfg := config.DefaultConfig()

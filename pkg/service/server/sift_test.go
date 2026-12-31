@@ -155,7 +155,9 @@ func initSiftGitRepo(t *testing.T, fileName, content string) string {
 
 func serveSiftWith(t *testing.T, storageDir string, mutate func(*config.Config), newModel func(context.Context, *config.Config, string) (model.LLM, error)) (every, *Server) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	store, err := workers.OpenStore(filepath.Join(t.TempDir(), "workers.json"))
 	require.NoError(t, err)

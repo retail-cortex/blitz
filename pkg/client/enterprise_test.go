@@ -22,7 +22,9 @@ import (
 // A front end connects, signs in with a code, checks and signs out.
 func TestOrganization(t *testing.T) {
 	t.Cleanup(http.DefaultClient.CloseIdleConnections)
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	secrets.SetDefault(&secrets.Memory{})
 	idp := enterprisetest.NewProvider(t)

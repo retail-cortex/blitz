@@ -109,6 +109,9 @@ func (s *HashTrust) Forget(path string) error {
 
 // writeLocked writes the decisions in place of the file, atomically.
 func (s *HashTrust) writeLocked(all map[string]hashTrustEntry) error {
+	if err := guardTestWrite(s.path); err != nil {
+		return err
+	}
 	return atomicfile.WriteJSON(s.path, map[string]any{"version": 1, s.key: all}, 0o600)
 }
 
@@ -124,6 +127,10 @@ func (s *HashTrust) readLocked() map[string]hashTrustEntry {
 	if ok && len(f[s.key]) > 0 {
 		if err := json.Unmarshal(f[s.key], &all); err != nil {
 			slog.Warn("quarantining damaged JSON state file", "path", s.path, "key", s.key, "error", err)
+			if gerr := guardTestWrite(s.path); gerr != nil {
+				slog.Warn("skipping quarantine inside protected real user config during test", "path", s.path, "error", gerr)
+				return map[string]hashTrustEntry{}
+			}
 			if rerr := os.Rename(s.path, s.path+".damaged"); rerr != nil {
 				slog.Warn("quarantining damaged hash trust store failed", "path", s.path, "error", rerr)
 			}

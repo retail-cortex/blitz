@@ -42,7 +42,9 @@ func (hangingLLM) GenerateContent(ctx context.Context, _ *model.LLMRequest, _ bo
 // judge (Near cases) never does.
 func serveHangingJudge(t *testing.T) (pb.WorkspaceServiceClient, *Server, string) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()

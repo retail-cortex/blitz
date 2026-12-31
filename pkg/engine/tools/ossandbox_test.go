@@ -201,6 +201,7 @@ func TestOSSandboxEnforcement(t *testing.T) {
 func TestOSSandboxIsolationExtras(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	writeFile(t, filepath.Join(home, ".ssh", "id_ed25519"), "PRIVATE-KEY-MATERIAL")
 	ws, dir := newTestWorkspace(t)
 	writeFile(t, filepath.Join(dir, ".env"), "API_KEY=leak")

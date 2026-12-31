@@ -61,6 +61,7 @@ func newClientFakeOAuthIdP(t *testing.T) *httptest.Server {
 func TestOAuthClientLifecycle(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	cfgDir := filepath.Join(home, ".blitz")
 	require.NoError(t, os.MkdirAll(cfgDir, 0o700))

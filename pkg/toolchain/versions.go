@@ -4,12 +4,15 @@
 package toolchain
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -120,11 +123,83 @@ func applyProjectVersionFiles(dir string, pins map[string]Pin) {
 	// Ordered from broadest multi-tool files to most specific single-tool files.
 	readToolVersionsFile(filepath.Join(dir, ".tool-versions"), pins)
 	readGoModVersion(filepath.Join(dir, "go.mod"), pins)
-	readPackageJSONVersions(filepath.Join(dir, "package.json"), pins)
+	readPackageJSONVersions(filepath.Join(dir, "package.json"), "package.json", pins)
+	if pin, ok := pins[string(ToolTypeScript)]; !ok || pin.Source == PinSourceGlobalSettings {
+		applyNestedPackageJSONTypeScript(dir, pins)
+	}
 	readRustToolchainTOML(filepath.Join(dir, "rust-toolchain.toml"), pins)
 	readSingleLineVersionFile(filepath.Join(dir, ".python-version"), "python", ".python-version", pins)
 	readSingleLineVersionFile(filepath.Join(dir, ".node-version"), "node", ".node-version", pins)
 	readSingleLineVersionFile(filepath.Join(dir, ".nvmrc"), "node", ".nvmrc", pins)
+}
+
+type nestedPackageJSON struct {
+	path   string
+	source string
+	depth  int
+}
+
+func applyNestedPackageJSONTypeScript(dir string, pins map[string]Pin) {
+	candidates := collectNestedPackageJSONs(dir)
+	for _, cand := range candidates {
+		nested := make(map[string]Pin)
+		readPackageJSONVersions(cand.path, cand.source, nested)
+		pin, ok := nested[string(ToolTypeScript)]
+		if !ok {
+			continue
+		}
+		pins[string(ToolTypeScript)] = pin
+		if tsls, hasTSLS := nested[string(ToolTypeScriptLS)]; hasTSLS {
+			if existing, exists := pins[string(ToolTypeScriptLS)]; !exists || existing.Source == PinSourceGlobalSettings {
+				pins[string(ToolTypeScriptLS)] = tsls
+			}
+		}
+		return
+	}
+}
+
+func collectNestedPackageJSONs(dir string) []nestedPackageJSON {
+	cleanRoot := filepath.Clean(dir)
+	visited := 0
+	var candidates []nestedPackageJSON
+
+	_ = filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if path == cleanRoot {
+			return nil
+		}
+		if d.IsDir() && (shouldSkipDetectDir(d.Name()) || relativeDepth(cleanRoot, path) >= detectMaxDepth) {
+			return filepath.SkipDir
+		}
+		visited++
+		if visited > detectMaxEntries {
+			return errDetectLimitReached
+		}
+		if d.IsDir() || d.Name() != "package.json" || filepath.Dir(path) == cleanRoot {
+			return nil
+		}
+		if rel, err := filepath.Rel(cleanRoot, path); err == nil {
+			candidates = append(candidates, nestedPackageJSON{
+				path:   path,
+				source: filepath.ToSlash(rel),
+				depth:  relativeDepth(cleanRoot, path),
+			})
+		}
+		return nil
+	})
+
+	slices.SortFunc(candidates, func(a, b nestedPackageJSON) int {
+		if c := cmp.Compare(a.depth, b.depth); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.source, b.source)
+	})
+	return candidates
 }
 
 func readSingleLineVersionFile(path, tool, source string, pins map[string]Pin) {
@@ -182,21 +257,24 @@ func readRustToolchainTOML(path string, pins map[string]Pin) {
 	}
 }
 
-func readPackageJSONVersions(path string, pins map[string]Pin) {
+func readPackageJSONVersions(path, source string, pins map[string]Pin) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
 	var pkg struct {
-		PackageManager string            `json:"packageManager"`
-		Engines        map[string]string `json:"engines"`
+		PackageManager   string            `json:"packageManager"`
+		Engines          map[string]string `json:"engines"`
+		Dependencies     map[string]string `json:"dependencies"`
+		DevDependencies  map[string]string `json:"devDependencies"`
+		PeerDependencies map[string]string `json:"peerDependencies"`
 	}
 	if err := json.Unmarshal(raw, &pkg); err != nil {
 		return
 	}
 
 	if nodeVer := normalizePinVersion(pkg.Engines["node"]); ValidateVersion(nodeVer) == nil {
-		pins["node"] = Pin{Version: nodeVer, Source: "package.json"}
+		pins["node"] = Pin{Version: nodeVer, Source: source}
 	}
 	if pm := strings.TrimSpace(pkg.PackageManager); pm != "" {
 		name, verPart, ok := strings.Cut(pm, "@")
@@ -206,10 +284,25 @@ func readPackageJSONVersions(path string, pins map[string]Pin) {
 			}
 			ver := normalizePinVersion(verPart)
 			if ValidateVersion(ver) == nil {
-				pins["pnpm"] = Pin{Version: ver, Source: "package.json"}
+				pins["pnpm"] = Pin{Version: ver, Source: source}
 			}
 		}
 	}
+	if tsVer := resolvePackageDepVersion("typescript", pkg.DevDependencies, pkg.Dependencies, pkg.PeerDependencies); tsVer != "" {
+		pins[string(ToolTypeScript)] = Pin{Version: tsVer, Source: source}
+	}
+	if tslsVer := resolvePackageDepVersion("typescript-language-server", pkg.DevDependencies, pkg.Dependencies, pkg.PeerDependencies); tslsVer != "" {
+		pins[string(ToolTypeScriptLS)] = Pin{Version: tslsVer, Source: source}
+	}
+}
+
+func resolvePackageDepVersion(pkgName string, depMaps ...map[string]string) string {
+	for _, deps := range depMaps {
+		if ver := normalizeNPMPinVersion(deps[pkgName]); ver != "" {
+			return ver
+		}
+	}
+	return ""
 }
 
 func readGoModVersion(path string, pins map[string]Pin) {
@@ -249,6 +342,8 @@ func normalizePinTool(raw string) string {
 		return "node"
 	case "golang":
 		return "go"
+	case "ts":
+		return "typescript"
 	default:
 		return tool
 	}
@@ -260,4 +355,48 @@ func normalizePinVersion(raw string) string {
 		return v[1:]
 	}
 	return v
+}
+
+func normalizeNPMPinVersion(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, ":/") {
+		return ""
+	}
+	if before, _, ok := strings.Cut(s, "||"); ok {
+		s = strings.TrimSpace(before)
+	}
+	fields := strings.Fields(stripNPMComparators(s))
+	if len(fields) == 0 {
+		return ""
+	}
+	s = stripNPMWildcardSuffix(normalizePinVersion(fields[0]))
+	if s == "" || s[0] < '0' || s[0] > '9' || ValidateVersion(s) != nil {
+		return ""
+	}
+	return s
+}
+
+func stripNPMComparators(s string) string {
+	for {
+		prev := s
+		for _, prefix := range []string{">=", "<=", "^", "~", ">", "<", "="} {
+			s = strings.TrimPrefix(s, prefix)
+		}
+		s = strings.TrimSpace(s)
+		if s == prev {
+			return s
+		}
+	}
+}
+
+func stripNPMWildcardSuffix(s string) string {
+	for {
+		trimmed := strings.TrimSuffix(s, ".x")
+		trimmed = strings.TrimSuffix(trimmed, ".X")
+		trimmed = strings.TrimSuffix(trimmed, ".*")
+		if trimmed == s {
+			return s
+		}
+		s = trimmed
+	}
 }

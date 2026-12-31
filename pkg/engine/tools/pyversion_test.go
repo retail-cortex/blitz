@@ -96,7 +96,9 @@ func TestRequiresPython(t *testing.T) {
 
 	python, _ := SystemPython()
 	t.Setenv("PATH", filepath.Dir(python)+":/usr/bin:/bin") // no uv
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	if _, err := findUV(); err == nil {
 		t.Skip("uv is beside python3")
 	}

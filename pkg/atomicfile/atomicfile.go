@@ -30,6 +30,9 @@ var createTemp = func(dir, pattern string) (tempFile, error) {
 // Write replaces the file at path with data, made with perm: written to
 // a temporary file beside it, flushed to disk, then renamed over it.
 func Write(path string, data []byte, perm fs.FileMode) error {
+	if err := GuardTestWrite(path); err != nil {
+		return err
+	}
 	tmp, err := createTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
@@ -54,6 +57,9 @@ func Write(path string, data []byte, perm fs.FileMode) error {
 // MkdirWrite ensures path's parent directory exists with dirPerm, then
 // atomically writes data to path with filePerm via Write.
 func MkdirWrite(path string, data []byte, dirPerm, filePerm fs.FileMode) error {
+	if err := GuardTestWrite(path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), dirPerm); err != nil {
 		return err
 	}
@@ -85,6 +91,9 @@ func ReadJSONOrQuarantine(path string, dst any) (bool, error) {
 	if err := json.Unmarshal(data, dst); err != nil {
 		slog.Warn("quarantining damaged JSON state file", "path", path, "error", err)
 		out := fmt.Errorf("damaged JSON in %s (set aside): %w", filepath.Base(path), err)
+		if gerr := GuardTestWrite(path); gerr != nil {
+			return false, errors.Join(out, gerr)
+		}
 		if rerr := os.Rename(path, path+".damaged"); rerr != nil {
 			return false, errors.Join(out, rerr)
 		}

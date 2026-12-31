@@ -158,7 +158,9 @@ func TestRewriteWorkerModelError(t *testing.T) {
 }
 
 func TestListAllWorkersProblemAndForgetErrors(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	storeDir := t.TempDir()
 	store, err := workers.OpenStore(filepath.Join(storeDir, "workers.json"))

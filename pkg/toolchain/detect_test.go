@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,18 +21,19 @@ func writeWorkspaceFile(t *testing.T, root, rel, content string) {
 	require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
 }
 
-// TestCatalogAndLookup verifies all 8 supported tools are registered in the
+// TestCatalogAndLookup verifies all 9 supported tools are registered in the
 // catalog, returned defensively, and retrievable via LookupTool (Implements: ENV-01, ENV-03).
 func TestCatalogAndLookup(t *testing.T) {
 	t.Parallel()
 	cat := Catalog()
-	require.Len(t, cat, 8)
+	require.Len(t, cat, 9)
 
 	wantIDs := []ToolID{
 		ToolGopls,
 		ToolNode,
 		ToolPnpm,
 		ToolTypeScriptLS,
+		ToolTypeScript,
 		ToolPyright,
 		ToolRustAnalyzer,
 		ToolRLanguageServer,
@@ -61,8 +63,114 @@ func TestCatalogAndLookup(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// TestToolSpecInstallHint verifies platform-specific install hints on Windows
+// (double-quoted Rscript, blitz env install, winget) and Unix defaults
+// (Implements: ENV-01, ENV-03).
+func TestToolSpecInstallHint(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		id       ToolID
+		goos     string
+		wantSub  string
+		wantNot  string
+		wantSame bool
+	}{
+		{
+			name:    "windows r-languageserver uses double quotes",
+			id:      ToolRLanguageServer,
+			goos:    "windows",
+			wantSub: `Rscript -e "install.packages(\"languageserver\", repos=\"https://cloud.r-project.org\")"`,
+			wantNot: "'",
+		},
+		{
+			name:    "windows node suggests sandbox or winget",
+			id:      ToolNode,
+			goos:    "windows",
+			wantSub: "winget install OpenJS.NodeJS",
+		},
+		{
+			name:    "windows pyright suggests sandbox npm or winget",
+			id:      ToolPyright,
+			goos:    "windows",
+			wantSub: "winget install Microsoft.Pyright",
+		},
+		{
+			name:    "windows typescript-language-server suggests sandbox or npm",
+			id:      ToolTypeScriptLS,
+			goos:    "windows",
+			wantSub: "blitz env install typescript-language-server",
+		},
+		{
+			name:    "windows typescript suggests sandbox or npm",
+			id:      ToolTypeScript,
+			goos:    "windows",
+			wantSub: "blitz env install typescript (or npm install -g typescript)",
+		},
+		{
+			name:     "linux typescript keeps default hint",
+			id:       ToolTypeScript,
+			goos:     "linux",
+			wantSame: true,
+		},
+		{
+			name:    "windows pnpm suggests sandbox npm or winget",
+			id:      ToolPnpm,
+			goos:    "windows",
+			wantSub: "winget install pnpm.pnpm",
+		},
+		{
+			name:    "windows starpls suggests blitz env install",
+			id:      ToolStarpls,
+			goos:    "windows",
+			wantSub: "blitz env install starpls",
+		},
+		{
+			name:     "windows gopls keeps default go install",
+			id:       ToolGopls,
+			goos:     "windows",
+			wantSame: true,
+		},
+		{
+			name:     "linux r-languageserver keeps default hint",
+			id:       ToolRLanguageServer,
+			goos:     "linux",
+			wantSame: true,
+		},
+		{
+			name:     "darwin node keeps default hint",
+			id:       ToolNode,
+			goos:     "darwin",
+			wantSame: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			spec, ok := LookupTool(string(tc.id))
+			require.True(t, ok)
+			got := spec.InstallHint(tc.goos)
+			assert.NotEmpty(t, got)
+			if tc.wantSame {
+				assert.Equal(t, spec.DefaultInstallHint, got)
+				return
+			}
+			assert.Contains(t, got, tc.wantSub)
+			if tc.wantNot != "" {
+				assert.NotContains(t, got, tc.wantNot)
+			}
+		})
+	}
+
+	rSpec, ok := LookupTool(string(ToolRLanguageServer))
+	require.True(t, ok)
+	assert.Equal(t, rSpec.InstallHint(runtime.GOOS), rSpec.InstallHint(""))
+}
+
 // TestDetectWorkspaceManifestsAndExtensions verifies manifest-based and shallow
-// walk language detection across all 8 tools (Implements: ENV-01, ENV-03).
+// walk language detection across all 9 tools (Implements: ENV-01, ENV-03).
 func TestDetectWorkspaceManifestsAndExtensions(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -90,7 +198,28 @@ func TestDetectWorkspaceManifestsAndExtensions(t *testing.T) {
 			want:  map[string]bool{"node": true},
 		},
 		{
-			name: "package.json with pnpm packageManager and tsconfig detects node, pnpm, typescript-language-server",
+			name: "package.json with typescript devDependency detects node, typescript, and typescript-language-server",
+			files: map[string]string{
+				"package.json": `{"name":"app","devDependencies":{"typescript":"^5.8.3"}}`,
+			},
+			want: map[string]bool{
+				"node":                       true,
+				"typescript":                 true,
+				"typescript-language-server": true,
+			},
+		},
+		{
+			name: "nested package.json with typescript peerDependency detects typescript and typescript-language-server",
+			files: map[string]string{
+				"apps/desktop/web/package.json": `{"name":"web","peerDependencies":{"typescript":">=5.8.0"}}`,
+			},
+			want: map[string]bool{
+				"typescript":                 true,
+				"typescript-language-server": true,
+			},
+		},
+		{
+			name: "package.json with pnpm packageManager and tsconfig detects node, pnpm, typescript, typescript-language-server",
 			files: map[string]string{
 				"package.json":  `{"name":"app","packageManager":"pnpm@9.15.0"}`,
 				"tsconfig.json": `{}`,
@@ -98,6 +227,7 @@ func TestDetectWorkspaceManifestsAndExtensions(t *testing.T) {
 			want: map[string]bool{
 				"node":                       true,
 				"pnpm":                       true,
+				"typescript":                 true,
 				"typescript-language-server": true,
 			},
 		},
@@ -111,6 +241,7 @@ func TestDetectWorkspaceManifestsAndExtensions(t *testing.T) {
 			want: map[string]bool{
 				"node":                       true,
 				"pnpm":                       true,
+				"typescript":                 true,
 				"typescript-language-server": true,
 			},
 		},
@@ -173,6 +304,7 @@ func TestDetectWorkspaceManifestsAndExtensions(t *testing.T) {
 			},
 			want: map[string]bool{
 				"gopls":                      true,
+				"typescript":                 true,
 				"typescript-language-server": true,
 				"pyright":                    true,
 				"rust-analyzer":              true,

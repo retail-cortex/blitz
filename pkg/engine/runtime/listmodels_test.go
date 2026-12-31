@@ -222,7 +222,10 @@ func TestActiveProviders(t *testing.T) {
 func TestGeminiADCAndVertexListModels(t *testing.T) {
 	t.Run("detects gemini via loaded env keys and ADC file", func(t *testing.T) {
 		noGoogle(t)
-		t.Setenv("HOME", t.TempDir())
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("MODENV_PREFIX", "")
 		cfg := config.DefaultConfig()
 		cfg.LLM.Gemini.APIKey = ""
 		assert.NotContains(t, ConfiguredProviders(cfg), "gemini")

@@ -291,6 +291,7 @@ func TestUntrustedRepoNeverRunsWorktreeHooks(t *testing.T) {
 	repo := initTestGitRepo(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	storageDir := t.TempDir()

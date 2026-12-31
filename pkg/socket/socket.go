@@ -55,6 +55,9 @@ const defaultSocket = "~/.blitz/run/blitz.sock"
 // control list the user's profile gives it: ~/.blitz/run is only the
 // user's (and the system's, and administrators').
 func Listen(path string) (net.Listener, error) {
+	if err := config.GuardTestWrite(path); err != nil {
+		return nil, err
+	}
 	dir := filepath.Dir(path)
 	_, err := os.Stat(dir)
 	created := errors.Is(err, fs.ErrNotExist)
@@ -111,6 +114,9 @@ func defaultRestrict(path string, mode os.FileMode) error {
 
 // Running reports whether a service answers on the socket.
 func Running(path string) bool {
+	if config.GuardTestWrite(path) != nil {
+		return false
+	}
 	c, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
 		return false
@@ -125,6 +131,9 @@ func Client(path string) *http.Client {
 	var d net.Dialer
 	return &http.Client{Transport: named{&http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if err := config.GuardTestWrite(path); err != nil {
+				return nil, err
+			}
 			return d.DialContext(ctx, "unix", path)
 		},
 	}}}

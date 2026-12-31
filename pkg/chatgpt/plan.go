@@ -38,10 +38,29 @@ const (
 )
 
 var (
-	mu          sync.Mutex
-	interactive sync.Mutex
-	client      = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	mu           sync.Mutex
+	interactive  sync.Mutex
+	client       = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	realPlanDirs []string
 )
+
+func init() {
+	var userCfg string
+	if dir, err := os.UserConfigDir(); err == nil {
+		userCfg = dir
+	}
+	realPlanDirs = collectPlanDirs(userCfg, os.Getenv("LOCALAPPDATA"))
+}
+
+func collectPlanDirs(userConfigDir, localAppData string) []string {
+	var candidates []string
+	for _, base := range []string{localAppData, userConfigDir} {
+		if strings.TrimSpace(base) != "" {
+			candidates = append(candidates, filepath.Join(base, "BlitzPlan"))
+		}
+	}
+	return atomicfile.UniqueResolvedGuardDirs(candidates)
+}
 
 type account struct {
 	Host    string  `json:"host"`
@@ -88,6 +107,9 @@ func save(a account) error {
 	p, e := path()
 	if e != nil {
 		return e
+	}
+	if err := atomicfile.GuardTestWriteDirs(p, realPlanDirs, "isolate LOCALAPPDATA, APPDATA, HOME, and XDG_CONFIG_HOME"); err != nil {
+		return err
 	}
 	b, e := json.Marshal(a)
 	if e != nil {

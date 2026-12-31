@@ -390,7 +390,7 @@ func TestNoConfigDirectory(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		t.Skip("platform config directory lookup differs")
 	}
-	for _, name := range []string{"LOCALAPPDATA", "APPDATA", "HOME", "XDG_CONFIG_HOME"} {
+	for _, name := range []string{"LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE", "XDG_CONFIG_HOME"} {
 		t.Setenv(name, "")
 	}
 	if _, err := load(); err == nil {
@@ -399,6 +399,65 @@ func TestNoConfigDirectory(t *testing.T) {
 	if err := save(account{}); err == nil {
 		t.Fatal("saved a session without a config directory")
 	}
+}
+
+func assertSaveGuardRefused(t *testing.T, contextLabel string) {
+	t.Helper()
+	err := save(account{Access: "never-written"})
+	if err == nil || !strings.Contains(err.Error(), "refusing to write real user config") {
+		t.Fatalf("expected test write guard error (%s), got %v", contextLabel, err)
+	}
+}
+
+func TestSaveRefusesRealPlanDirInTests(t *testing.T) {
+	t.Run("startup candidate dirs and empty LOCALAPPDATA fallback", func(t *testing.T) {
+		if len(realPlanDirs) == 0 {
+			t.Skip("no startup plan directory")
+		}
+		for _, dir := range realPlanDirs {
+			t.Setenv("LOCALAPPDATA", filepath.Dir(dir))
+			assertSaveGuardRefused(t, dir)
+		}
+		if _, err := os.UserConfigDir(); err == nil {
+			t.Setenv("LOCALAPPDATA", "")
+			assertSaveGuardRefused(t, "UserConfigDir fallback")
+		}
+	})
+
+	t.Run("distinct LOCALAPPDATA and UserConfigDir both guarded on fallback", func(t *testing.T) {
+		fakeHome := t.TempDir()
+		fakeLocal := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		t.Setenv("USERPROFILE", fakeHome)
+		t.Setenv("APPDATA", filepath.Join(fakeHome, "AppData", "Roaming"))
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(fakeHome, ".config"))
+
+		userCfg, err := os.UserConfigDir()
+		if err != nil {
+			t.Fatalf("os.UserConfigDir: %v", err)
+		}
+		if dedup := collectPlanDirs(fakeLocal, fakeLocal); len(dedup) != 1 {
+			t.Fatalf("expected duplicate candidates to collapse to 1, got %v", dedup)
+		}
+		dirs := collectPlanDirs(userCfg, fakeLocal)
+		if len(dirs) != 2 {
+			t.Fatalf("expected 2 distinct plan dirs, got %v", dirs)
+		}
+
+		saved := realPlanDirs
+		realPlanDirs = dirs
+		t.Cleanup(func() { realPlanDirs = saved })
+
+		t.Setenv("LOCALAPPDATA", fakeLocal)
+		assertSaveGuardRefused(t, "LOCALAPPDATA")
+
+		// Clearing LOCALAPPDATA falls back to os.UserConfigDir() (APPDATA on Windows).
+		t.Setenv("LOCALAPPDATA", "")
+		assertSaveGuardRefused(t, "UserConfigDir fallback")
+		if _, statErr := os.Stat(filepath.Join(userCfg, "BlitzPlan", "session.bin")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("fallback session file must not be created, stat err=%v", statErr)
+		}
+	})
 }
 
 // CFG-45c: a redirect must not forward a refresh token, including to a

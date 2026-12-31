@@ -293,6 +293,7 @@ func TestIsBlockedScanSkip(t *testing.T) {
 func TestBlockedScanSkipsWalkForAbsoluteOnlyPatterns(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	writeFile(t, filepath.Join(home, ".ssh", "id_ed25519"), "x")
 	writeFile(t, filepath.Join(home, ".blitz", ".env.toml"), "x")
 	writeFile(t, filepath.Join(home, ".config", "gcloud", "creds.json"), "x")

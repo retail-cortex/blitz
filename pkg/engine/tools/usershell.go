@@ -27,7 +27,7 @@ func UserCommandIn(ctx context.Context, sh CommandShell, dir, command string) *e
 	var cmd *exec.Cmd
 	switch {
 	case sh.Kind != "" && sh != bashShell: // chosen: bash by name keeps the fallback to sh
-		argv := sh.argv(command)
+		argv := sh.argvInDir(dir, command)
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
 		if sh.Kind == ShellCmd {
 			setCmdLine(cmd, sh.cmdLine(command))
@@ -39,7 +39,9 @@ func UserCommandIn(ctx context.Context, sh CommandShell, dir, command string) *e
 		}
 		cmd = exec.CommandContext(ctx, sh, "-c", command)
 	}
-	cmd.Dir = dir
+	if sh.Kind != ShellWSL || !isUNCPath(dir) {
+		cmd.Dir = dir
+	}
 	configureProcessGroup(cmd)
 	return cmd
 }

@@ -95,7 +95,9 @@ func writePluginFixture(t *testing.T, dir string, files map[string]string) strin
 
 func servePlugins(t *testing.T, cfgDir string, mutate func(*config.Config)) (pb.ConfigServiceClient, pb.WorkspaceServiceClient, *Server) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()

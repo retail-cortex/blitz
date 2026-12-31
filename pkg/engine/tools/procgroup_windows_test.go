@@ -6,6 +6,8 @@ package tools
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -38,4 +40,57 @@ func TestReleaseClosesTheJob(t *testing.T) {
 	require.NoError(t, cmd.Run())
 	_, held := jobs.Load(cmd.Cmd)
 	assert.False(t, held, "released with the command")
+}
+
+// TestGuardArgvWindowsBatch verifies .cmd/.bat launchers are wrapped with
+// ComSpec /d /c while regular executables and empty argvs pass through
+// unchanged (Implements: ENV-02, ENV-04).
+func TestGuardArgvWindowsBatch(t *testing.T) {
+	t.Setenv("ComSpec", `C:\Windows\System32\cmd.exe`)
+
+	cases := []struct {
+		name string
+		argv []string
+		want []string
+	}{
+		{
+			name: "empty argv unchanged",
+			argv: nil,
+			want: nil,
+		},
+		{
+			name: "exe runs directly",
+			argv: []string{`C:\tools\gopls.exe`, "serve"},
+			want: []string{`C:\tools\gopls.exe`, "serve"},
+		},
+		{
+			name: "cmd script wrapped with ComSpec /d /c",
+			argv: []string{`C:\tools\pyright-langserver.cmd`, "--stdio"},
+			want: []string{`C:\Windows\System32\cmd.exe`, "/d", "/c", `C:\tools\pyright-langserver.cmd`, "--stdio"},
+		},
+		{
+			name: "uppercase BAT script wrapped case-insensitively",
+			argv: []string{`C:\tools\SERVER.BAT`, "--stdio"},
+			want: []string{`C:\Windows\System32\cmd.exe`, "/d", "/c", `C:\tools\SERVER.BAT`, "--stdio"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, childEnd, release, err := guardArgv(tc.argv)
+			require.NoError(t, err)
+			defer release()
+			assert.Nil(t, childEnd)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	// Regular existing .cmd file keeps its path verbatim.
+	dir := t.TempDir()
+	script := filepath.Join(dir, "tool.cmd")
+	require.NoError(t, os.WriteFile(script, []byte("@echo off\r\n"), 0o755))
+	got, _, release, err := guardArgv([]string{script, "--stdio"})
+	require.NoError(t, err)
+	defer release()
+	assert.Equal(t, []string{`C:\Windows\System32\cmd.exe`, "/d", "/c", script, "--stdio"}, got)
 }

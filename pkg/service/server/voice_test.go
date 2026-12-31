@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -37,7 +38,9 @@ const voiceWait = 5 * time.Second
 // API, and returns its voice and config clients.
 func serveVoice(t *testing.T) (pb.VoiceServiceClient, pb.ConfigServiceClient, *wirefake.Live) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_API_KEY", "")
@@ -275,7 +278,9 @@ func TestVoiceDescribeAndReasons(t *testing.T) {
 
 func serveCloudVoice(t *testing.T) (pb.VoiceServiceClient, pb.ConfigServiceClient, *[]config.VoiceTuning) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_API_KEY", "")
@@ -385,7 +390,10 @@ func TestVoiceCloudEngine(t *testing.T) {
 // readiness checks (ListModels == false), while preserving the live failure
 // reason in NotSetUp when listing models for Settings (ListModels == true).
 func TestVoiceDescribeAutoCloudPreservesLiveStatus(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_API_KEY", "")

@@ -599,7 +599,7 @@ func statusFromStates(dir string, cfg *config.Config, states []toolchain.ToolSta
 			PinSource:           st.PinSource,
 			InstalledVersions:   slices.Clone(st.InstalledVersions),
 			MissingPrerequisite: st.PrerequisiteMissing,
-			InstallCommand:      st.Spec.DefaultInstallHint,
+			InstallCommand:      st.Spec.InstallHint(""),
 		})
 	}
 	return out

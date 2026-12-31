@@ -24,6 +24,7 @@ Executing LLM-generated commands and applying automated file edits requires robu
 - `SEC-05`: Every turn that modifies files must create a reversible checkpoint allowing restoration via `/undo`.
 - `SEC-06`: Provider API keys must be retrieved from and written to the native OS keychain via `blitz config set-key`.
 - `SEC-07`: Pre-commit secret scanning hooks (`blitz security scan-secrets`) must prevent accidental commits containing credentials.
+- `SEC-08`: On Windows, when `tools.command_shell` targets WSL (`wsl` or `wsl:<distro>`), Blitz must bypass the incompatible Windows restricted token and execute commands inside Bubblewrap (`bwrap`) within the target WSL 2 distro, translating writable/read-only/blocked paths, masking WSL-internal secret stores, enforcing `--unshare-net` when network access is disabled, scrubbing `WSLENV`, and honoring `sandbox.shell` (`required`, `auto`, `off`).
 
 ## Done when
 Shell execution inside test sandboxes conforms to isolation profiles, file modifications outside workspace boundaries fail with permission errors, and `/undo` reverts file modifications reliably.

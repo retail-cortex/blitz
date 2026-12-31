@@ -6,6 +6,7 @@ package tools
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -450,4 +451,390 @@ func TestResolveLSPCommandAndResolver(t *testing.T) {
 	// Empty command returns NotInstalledError.
 	_, _, err = resolver("go", nil)
 	assert.Error(t, err)
+}
+
+// TestFindSandboxBinForOSAndLSPToolID verifies Windows candidate extension
+// discovery (.exe, .cmd, .bat, base) in findSandboxBinForOS and extension
+// stripping in lspToolID (Implements: ENV-02, ENV-04).
+func TestFindSandboxBinForOSAndLSPToolID(t *testing.T) {
+	t.Parallel()
+
+	binDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "pyright-langserver.cmd"), []byte("@echo off\r\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "bat-only.bat"), []byte("@echo off\r\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "both.exe"), []byte("MZ"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "both.cmd"), []byte("@echo off\r\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "bare-bin"), []byte("raw"), 0o644))
+
+	cases := []struct {
+		name string
+		bin  string
+		goos string
+		want string
+	}{
+		{name: "windows finds .cmd", bin: "pyright-langserver", goos: "windows", want: filepath.Join(binDir, "pyright-langserver.cmd")},
+		{name: "windows finds .bat", bin: "bat-only", goos: "windows", want: filepath.Join(binDir, "bat-only.bat")},
+		{name: "windows prefers .exe over .cmd", bin: "both", goos: "windows", want: filepath.Join(binDir, "both.exe")},
+		{name: "windows falls back to bare name", bin: "bare-bin", goos: "windows", want: filepath.Join(binDir, "bare-bin")},
+		{name: "windows preserves explicit .cmd", bin: "both.cmd", goos: "windows", want: filepath.Join(binDir, "both.cmd")},
+		{name: "windows missing returns empty", bin: "nope", goos: "windows", want: ""},
+		{name: "empty inputs return empty", bin: "", goos: "windows", want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, findSandboxBinForOS(binDir, tc.bin, tc.goos))
+		})
+	}
+
+	toolCases := []struct {
+		cmd    string
+		wantID toolchain.ToolID
+		wantOK bool
+	}{
+		{cmd: "pyright-langserver.cmd", wantID: toolchain.ToolPyright, wantOK: true},
+		{cmd: "PYRIGHT-LANGSERVER.CMD", wantID: toolchain.ToolPyright, wantOK: true},
+		{cmd: "typescript-language-server.bat", wantID: toolchain.ToolTypeScriptLS, wantOK: true},
+		{cmd: "gopls.exe", wantID: toolchain.ToolGopls, wantOK: true},
+		{cmd: `C:\bin\pyright-langserver.cmd`, wantID: "", wantOK: false},
+	}
+	for _, tc := range toolCases {
+		id, ok := lspToolID(tc.cmd)
+		assert.Equal(t, tc.wantOK, ok, tc.cmd)
+		assert.Equal(t, tc.wantID, id, tc.cmd)
+	}
+}
+
+// TestLSPLauncherWindowsCmdScript verifies lspLauncher and guardArgv execute a
+// Windows .cmd launcher with --stdio over stdin/stdout pipes and terminate
+// cleanly via the Windows Job Object (Implements: ENV-02, ENV-04).
+func TestLSPLauncherWindowsCmdScript(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows .cmd launcher test")
+	}
+
+	dir := t.TempDir()
+	script := filepath.Join(dir, "mock-lsp.cmd")
+	body := "@echo off\r\nset /p line=\r\necho %1:%line%\r\n"
+	require.NoError(t, os.WriteFile(script, []byte(body), 0o755))
+
+	p, err := lspLauncher(&ExecEnv{Dir: dir})(context.Background(), dir, []string{script, "--stdio"}, nil)
+	require.NoError(t, err)
+	defer p.Stop()
+
+	_, err = p.Stdin().Write([]byte("hello\r\n"))
+	require.NoError(t, err)
+
+	line, err := bufio.NewReader(p.Stdout()).ReadString('\n')
+	require.NoError(t, err)
+	assert.Equal(t, "--stdio:hello", strings.TrimRight(line, "\r\n"))
+}
+
+// TestLSPServersCopiesWSL verifies lspServers propagates LSPServerConfig.WSL
+// onto lsp.Server entries (Implements: ENV-02, ENV-04).
+func TestLSPServersCopiesWSL(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	cfg.LSP = map[string]config.LSPServerConfig{
+		"go":     {WSL: "Ubuntu-24.04"},
+		"python": {WSL: "default"},
+	}
+	byLang := map[string]lsp.Server{}
+	for _, s := range lspServers(cfg) {
+		byLang[s.Language] = s
+	}
+	assert.Equal(t, "Ubuntu-24.04", byLang["go"].WSL)
+	assert.Equal(t, "default", byLang["python"].WSL)
+	assert.Empty(t, byLang["rust"].WSL)
+}
+
+const testLSPWSLRepoUNC = `\\wsl.localhost\Ubuntu-24.04\home\u\repo`
+
+// TestEffectiveLSPWSL verifies WSL mode and distro resolution from workspace
+// path and server WSL settings (Implements: ENV-02, ENV-04).
+func TestEffectiveLSPWSL(t *testing.T) {
+	t.Parallel()
+
+	const winRepo = `C:\Users\ryan\repo`
+	cases := []struct {
+		name       string
+		wsDir      string
+		serverWSL  string
+		wantDistro string
+		wantUseWSL bool
+	}{
+		{"native drive path without wsl setting", winRepo, "", "", false},
+		{"drive path with true uses default distro", winRepo, "true", "", true},
+		{"drive path with default uses default distro", winRepo, "default", "", true},
+		{"drive path with explicit distro", winRepo, "Ubuntu-24.04", "Ubuntu-24.04", true},
+		{"unc wsl.localhost auto-enables wsl", testLSPWSLRepoUNC, "", "Ubuntu-24.04", true},
+		{"unc wsl$ auto-enables wsl", `\\wsl$\Debian\srv\app`, "", "Debian", true},
+		{"unc workspace keeps dir distro when serverWSL is true", testLSPWSLRepoUNC, "true", "Ubuntu-24.04", true},
+		{"explicit valid distro overrides unc dir distro", testLSPWSLRepoUNC, "Debian", "Debian", true},
+		{"invalid distro name rejected on drive path", winRepo, "Ubuntu --user root", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			distro, useWSL := effectiveLSPWSL(tc.wsDir, tc.serverWSL)
+			assert.Equal(t, tc.wantDistro, distro)
+			assert.Equal(t, tc.wantUseWSL, useWSL)
+		})
+	}
+}
+
+// TestBuildWSLLSPArgv verifies wsl.exe argv construction and cmd.Dir handling
+// for Windows drive paths and \\wsl.localhost UNC workspaces
+// (Implements: ENV-02, ENV-04).
+func TestBuildWSLLSPArgv(t *testing.T) {
+	t.Parallel()
+
+	const wslExe = `C:\Windows\System32\wsl.exe`
+	const winRepo = `C:\Users\ryan\repo`
+	cases := []struct {
+		name          string
+		distro        string
+		dir           string
+		argv          []string
+		wantArgv      []string
+		wantSetCmdDir bool
+	}{
+		{"drive workspace with default distro", "", winRepo, []string{"gopls"}, []string{wslExe, "--cd", winRepo, "--exec", "gopls"}, true},
+		{"drive workspace with explicit distro", "Ubuntu-24.04", winRepo, []string{"typescript-language-server", "--stdio"}, []string{wslExe, "-d", "Ubuntu-24.04", "--cd", winRepo, "--exec", "typescript-language-server", "--stdio"}, true},
+		{"unc workspace translates --cd and skips cmd.Dir", "", testLSPWSLRepoUNC, []string{"pyright-langserver", "--stdio"}, []string{wslExe, "-d", "Ubuntu-24.04", "--cd", "/home/u/repo", "--exec", "pyright-langserver", "--stdio"}, false},
+		{"unc workspace with explicit distro", "Debian", testLSPWSLRepoUNC, []string{"rust-analyzer"}, []string{wslExe, "-d", "Debian", "--cd", "/home/u/repo", "--exec", "rust-analyzer"}, false},
+		{"empty dir omits --cd", "Ubuntu-24.04", "", []string{"gopls"}, []string{wslExe, "-d", "Ubuntu-24.04", "--exec", "gopls"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotArgv, gotSetDir := buildWSLLSPArgv(wslExe, tc.distro, tc.dir, tc.argv)
+			assert.Equal(t, tc.wantArgv, gotArgv)
+			assert.Equal(t, tc.wantSetCmdDir, gotSetDir)
+		})
+	}
+}
+
+func stubWSLSeams(t *testing.T) {
+	t.Helper()
+	origGOOS, origFind, origProbe := lspGOOS, lspFindWSLExe, lspWSLProbe
+	t.Cleanup(func() {
+		lspGOOS, lspFindWSLExe, lspWSLProbe = origGOOS, origFind, origProbe
+	})
+	lspGOOS = func() string { return "windows" }
+}
+
+func makeMockWSLExe(t *testing.T, dir string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		p := filepath.Join(dir, "mock-wsl.cmd")
+		require.NoError(t, os.WriteFile(p, []byte("@echo off\r\necho %*\r\n"), 0o755))
+		return p
+	}
+	p := filepath.Join(dir, "mock-wsl.sh")
+	makeExecutableScript(t, p, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n")
+	return p
+}
+
+// TestLSPLauncherWSLProbeErrors verifies WSL binary probing returns
+// *lsp.NotInstalledError when wsl.exe or the Linux server binary is absent
+// (Implements: ENV-02, ENV-04).
+func TestLSPLauncherWSLProbeErrors(t *testing.T) {
+	stubWSLSeams(t)
+	cfg := config.DefaultConfig()
+	cfg.LSP = map[string]config.LSPServerConfig{"go": {WSL: "Ubuntu-24.04"}}
+
+	t.Run("missing binary in WSL returns NotInstalledError", func(t *testing.T) {
+		var probedDistro, probedBin string
+		lspFindWSLExe = func(func(string) (string, error)) (string, error) { return `C:\Windows\System32\wsl.exe`, nil }
+		lspWSLProbe = func(_ context.Context, _, distro, bin string) (string, error) {
+			probedDistro, probedBin = distro, bin
+			return "", errors.New("not found")
+		}
+		launcher := lspLauncherWithConfig(&ExecEnv{}, `C:\Users\ryan\repo`, func() *config.Config { return cfg })
+		_, err := launcher(context.Background(), `C:\Users\ryan\repo`, []string{"gopls"}, nil)
+		var missing *lsp.NotInstalledError
+		require.ErrorAs(t, err, &missing)
+		assert.Equal(t, "gopls", missing.Command)
+		assert.Equal(t, "Ubuntu-24.04", probedDistro)
+		assert.Equal(t, "gopls", probedBin)
+	})
+
+	t.Run("missing wsl.exe returns NotInstalledError", func(t *testing.T) {
+		lspFindWSLExe = func(func(string) (string, error)) (string, error) { return "", errors.New("wsl.exe missing") }
+		launcher := lspLauncherWithConfig(&ExecEnv{}, testLSPWSLRepoUNC, func() *config.Config { return cfg })
+		_, err := launcher(context.Background(), testLSPWSLRepoUNC, []string{"gopls"}, nil)
+		var missing *lsp.NotInstalledError
+		require.ErrorAs(t, err, &missing)
+		assert.Equal(t, "wsl.exe", missing.Command)
+	})
+}
+
+// TestLSPLauncherAndResolverWSLLaunch verifies lspResolver returns Linux paths
+// in WSL mode and lspLauncherWithConfig spawns wsl.exe with --cd and --exec
+// (Implements: ENV-02, ENV-04).
+func TestLSPLauncherAndResolverWSLLaunch(t *testing.T) {
+	stubWSLSeams(t)
+	cfg := config.DefaultConfig()
+	cfg.LSP = map[string]config.LSPServerConfig{"go": {WSL: "Ubuntu-24.04"}}
+
+	t.Run("resolver reports Linux binary path in WSL mode", func(t *testing.T) {
+		lspFindWSLExe = func(func(string) (string, error)) (string, error) { return `C:\Windows\System32\wsl.exe`, nil }
+		lspWSLProbe = func(_ context.Context, _, distro, bin string) (string, error) {
+			assert.Equal(t, "Ubuntu-24.04", distro)
+			assert.Equal(t, "gopls", bin)
+			return "/home/u/go/bin/gopls", nil
+		}
+		p, src, err := lspResolver(`C:\Users\ryan\repo`, func() *config.Config { return cfg })("go", []string{"gopls"})
+		require.NoError(t, err)
+		assert.Equal(t, "/home/u/go/bin/gopls", p)
+		assert.Equal(t, string(toolchain.SourceSystemPath), src)
+	})
+
+	t.Run("launch invokes wsl.exe with --cd and --exec argv", func(t *testing.T) {
+		dir := t.TempDir()
+		mockWSL := makeMockWSLExe(t, dir)
+		lspFindWSLExe = func(func(string) (string, error)) (string, error) { return mockWSL, nil }
+		lspWSLProbe = func(_ context.Context, _, _, _ string) (string, error) { return "/usr/bin/gopls", nil }
+
+		launcher := lspLauncherWithConfig(&ExecEnv{Dir: dir}, dir, func() *config.Config { return cfg })
+		proc, err := launcher(context.Background(), dir, []string{"gopls", "-mode=stdio"}, nil)
+		require.NoError(t, err)
+		defer proc.Stop()
+
+		line, err := bufio.NewReader(proc.Stdout()).ReadString('\n')
+		require.NoError(t, err)
+		got := strings.TrimRight(line, "\r\n")
+		assert.Contains(t, got, "-d Ubuntu-24.04")
+		assert.Contains(t, got, "--cd")
+		assert.Contains(t, got, "--exec gopls -mode=stdio")
+	})
+}
+
+// TestRegistryPreservesLSPConfigForWSL verifies Registry.setToolchainConfig
+// (used by NewRegistryWithOptions and ReloadLSP) preserves cfg.LSP so
+// lspResolver and lspLauncherWithConfig observe per-server WSL settings
+// (Implements: ENV-02, ENV-04).
+func TestRegistryPreservesLSPConfigForWSL(t *testing.T) {
+	stubWSLSeams(t)
+	wsDir := t.TempDir()
+	mockWSL := makeMockWSLExe(t, wsDir)
+	lspFindWSLExe = func(func(string) (string, error)) (string, error) { return mockWSL, nil }
+
+	var probedDistros []string
+	lspWSLProbe = func(_ context.Context, _, distro, bin string) (string, error) {
+		probedDistros = append(probedDistros, distro+":"+bin)
+		return "/usr/local/bin/" + bin, nil
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Tools.WorkspaceDir = wsDir
+	cfg.Tools.ApprovalsFile = ""
+	cfg.Sandbox.Shell = "off"
+	cfg.Images.Enabled = false
+	cfg.LSP = map[string]config.LSPServerConfig{
+		"go": {WSL: "Ubuntu-24.04"},
+	}
+
+	r, err := NewRegistryWithOptions(cfg, nil, nil)
+	require.NoError(t, err)
+	defer r.Close()
+
+	// Mutate caller's cfg after construction to verify deep cloning.
+	cfg.LSP["go"] = config.LSPServerConfig{WSL: "mutated"}
+
+	snap := r.toolchainConfig()
+	require.NotNil(t, snap)
+	assert.Equal(t, "Ubuntu-24.04", snap.LSPServers()["go"].WSL)
+
+	// Resolver wired to r.toolchainConfig sees Ubuntu-24.04.
+	gotPath, gotSrc, err := lspResolver(wsDir, r.toolchainConfig)("go", []string{"gopls"})
+	require.NoError(t, err)
+	assert.Equal(t, "/usr/local/bin/gopls", gotPath)
+	assert.Equal(t, string(toolchain.SourceSystemPath), gotSrc)
+	assert.Contains(t, probedDistros, "Ubuntu-24.04:gopls")
+
+	// Launcher wired to r.toolchainConfig launches inside Ubuntu-24.04.
+	launcher := lspLauncherWithConfig(&ExecEnv{Dir: wsDir}, wsDir, r.toolchainConfig)
+	proc, err := launcher(context.Background(), wsDir, []string{"gopls", "-mode=stdio"}, nil)
+	require.NoError(t, err)
+	defer proc.Stop()
+	line, err := bufio.NewReader(proc.Stdout()).ReadString('\n')
+	require.NoError(t, err)
+	assert.Contains(t, line, "-d Ubuntu-24.04")
+
+	// ReloadLSP updates r.toolchainConfig with the new WSL distro.
+	cfg2 := config.DefaultConfig()
+	cfg2.LSP = map[string]config.LSPServerConfig{
+		"go": {WSL: "Debian"},
+	}
+	require.NoError(t, r.ReloadLSP(cfg2))
+	assert.Equal(t, "Debian", r.toolchainConfig().LSPServers()["go"].WSL)
+
+	_, _, err = lspResolver(wsDir, r.toolchainConfig)("go", []string{"gopls"})
+	require.NoError(t, err)
+	assert.Contains(t, probedDistros, "Debian:gopls")
+}
+
+// TestWithSandboxNodePathPrependsStandaloneTypeScript verifies that when a
+// standalone sandbox-installed ToolTypeScript is resolved, its node_modules
+// directory is prepended ahead of typescript-language-server's co-located
+// node_modules and any existing NODE_PATH (Implements: ENV-02, ENV-04).
+func TestWithSandboxNodePathPrependsStandaloneTypeScript(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	ws := t.TempDir()
+	toolsDir := filepath.Join(root, "tools")
+	binDir := filepath.Join(root, "bin")
+
+	tsBinName := "tsc"
+	tslsBinName := "typescript-language-server"
+	if runtime.GOOS == "windows" {
+		tsBinName = "tsc.cmd"
+		tslsBinName = "typescript-language-server.cmd"
+	}
+
+	tsDir := filepath.Join(toolsDir, "typescript", "5.8.3")
+	tsBin := filepath.Join(tsDir, "bin", tsBinName)
+	tsNM := filepath.Join(tsDir, "node_modules")
+	require.NoError(t, os.MkdirAll(filepath.Join(tsNM, "typescript", "lib"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(tsBin), 0o755))
+	require.NoError(t, os.WriteFile(tsBin, []byte("tsc"), 0o755))
+
+	tslsDir := filepath.Join(toolsDir, "typescript-language-server", "4.3.3")
+	tslsBin := filepath.Join(tslsDir, "bin", tslsBinName)
+	tslsNM := filepath.Join(tslsDir, "node_modules")
+	require.NoError(t, os.MkdirAll(filepath.Join(tslsNM, "typescript", "lib"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(tslsBin), 0o755))
+	require.NoError(t, os.WriteFile(tslsBin, []byte("tsls"), 0o755))
+
+	prefer := true
+	cfg := &config.Config{
+		Toolchain: config.ToolchainConfig{
+			PreferSandbox: &prefer,
+			ToolsDir:      toolsDir,
+			BinDir:        binDir,
+			Versions:      map[string]string{"typescript": "5.8.3"},
+		},
+	}
+
+	env := withSandboxNodePath([]string{"NODE_PATH=/existing/node_modules"}, ws, cfg, tslsBin)
+	var gotNodePath string
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "NODE_PATH") {
+			gotNodePath = v
+			break
+		}
+	}
+	wantTSNM, _ := filepath.EvalSymlinks(tsNM)
+	wantTSLSNM, _ := filepath.EvalSymlinks(tslsNM)
+	parts := strings.Split(gotNodePath, string(os.PathListSeparator))
+	require.Len(t, parts, 3)
+	gotFirst, _ := filepath.EvalSymlinks(parts[0])
+	gotSecond, _ := filepath.EvalSymlinks(parts[1])
+	assert.Equal(t, wantTSNM, gotFirst)
+	assert.Equal(t, wantTSLSNM, gotSecond)
+	assert.Equal(t, "/existing/node_modules", parts[2])
 }

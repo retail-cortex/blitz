@@ -23,6 +23,7 @@ import (
 func TestResolvePath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, tc := range []struct {
 		name, in, want string
 		file           bool
@@ -50,6 +51,8 @@ func TestResolvePath(t *testing.T) {
 func TestBaseAndKeys(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	assert.Equal(t, "/w/shop", baseOf("/w/shop/.agents/connectors/databases/kitchen.yaml"))
 	assert.Equal(t, home, baseOf(filepath.Join(home, ".blitz", "connectors", "databases", "kitchen.yaml")))
 	assert.Equal(t, home, baseOf("/tmp/blitz-connector-1/kitchen.yaml"))

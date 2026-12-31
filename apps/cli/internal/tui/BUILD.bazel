@@ -187,6 +187,7 @@ go_test(
     deps = [
         "//pkg/activity",
         "//pkg/api",
+        "//pkg/atomicfile",
         "//pkg/client",
         "//pkg/config",
         "//pkg/config/configtest",

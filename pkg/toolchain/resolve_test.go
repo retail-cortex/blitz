@@ -106,7 +106,7 @@ func TestCheckWorkspaceSandboxVsSystem(t *testing.T) {
 
 	states, err := mgr.CheckWorkspace(ws, cfg)
 	require.NoError(t, err)
-	require.Len(t, states, 8)
+	require.Len(t, states, 9)
 
 	// node: pinned to 22.14.0 via .nvmrc -> resolves pinned sandbox binary directly.
 	nodeState := stateByID(t, states, ToolNode)
@@ -212,7 +212,7 @@ func TestResolvePathAndTopLevelHelpers(t *testing.T) {
 	// Top-level CheckWorkspace runs cleanly.
 	states, err := CheckWorkspace(ws, cfg)
 	require.NoError(t, err)
-	assert.Len(t, states, 8)
+	assert.Len(t, states, 9)
 	nodeState := stateByID(t, states, ToolNode)
 	assert.Equal(t, StatusReady, nodeState.Status)
 	assert.Equal(t, "22.14.0", nodeState.ActiveVersion)
@@ -370,6 +370,7 @@ func TestResolveEdgeCasesAndProbes(t *testing.T) {
 		assert.Equal(t, StatusReady, stateByID(t, states, ToolStarpls).Status)
 		assert.Equal(t, StatusVersionMismatch, stateByID(t, states, ToolPnpm).Status)
 		assert.Equal(t, "node", stateByID(t, states, ToolTypeScriptLS).PrerequisiteMissing)
+		assert.Equal(t, "node", stateByID(t, states, ToolTypeScript).PrerequisiteMissing)
 
 		// Non-semver fallback output parsing and invalid version helpers.
 		assert.Equal(t, "nightly", parseVersionOutput("nightly\ncommit abc"))
@@ -379,6 +380,105 @@ func TestResolveEdgeCasesAndProbes(t *testing.T) {
 		p, _ := mgr.findPinnedSandboxBinary(toolsDir, ToolSpec{ID: ToolNode, BinaryName: "node"}, "../bad")
 		assert.Empty(t, p)
 		assert.Equal(t, -1, findEnvIndex([]string{"NOEQUALS"}, "PATH", false))
+	})
+}
+
+// TestExecutableCandidatesAndWindowsCmdResolution verifies Windows candidate
+// extension discovery (.cmd, .exe, .bat, base) across sandbox binDir, pinned
+// sandbox versions, and simulated Windows system PATH (Implements: ENV-01, ENV-02, ENV-04).
+func TestExecutableCandidatesAndWindowsCmdResolution(t *testing.T) {
+	t.Parallel()
+
+	candCases := []struct {
+		name string
+		base string
+		goos string
+		want []string
+	}{
+		{name: "empty base", base: "", goos: "windows", want: nil},
+		{name: "linux bare name", base: "pyright-langserver", goos: "linux", want: []string{"pyright-langserver"}},
+		{name: "darwin bare name", base: "npm", goos: "darwin", want: []string{"npm"}},
+		{name: "windows bare name", base: "pyright-langserver", goos: "windows", want: []string{"pyright-langserver.cmd", "pyright-langserver.exe", "pyright-langserver.bat", "pyright-langserver"}},
+		{name: "windows already exe", base: "node.exe", goos: "windows", want: []string{"node.exe"}},
+		{name: "windows already cmd uppercase", base: "NPM.CMD", goos: "windows", want: []string{"NPM.CMD"}},
+		{name: "windows already bat", base: "tool.bat", goos: "windows", want: []string{"tool.bat"}},
+	}
+	for _, tc := range candCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, executableCandidates(tc.base, tc.goos))
+		})
+	}
+
+	t.Run("sandbox pyright-langserver.cmd and system PATH precedence", func(t *testing.T) {
+		t.Parallel()
+		ws := t.TempDir()
+		writeWorkspaceFile(t, ws, "pyproject.toml", "[project]\nname='demo'\n")
+
+		cfg, toolsDir, binDir := testSandboxConfig(t, boolPtr(true), nil)
+
+		// Install pyright 1.1.390 with Windows .cmd launcher in sandbox.
+		pyrightCmd := filepath.Join(toolsDir, "pyright", "1.1.390", "bin", "pyright-langserver.cmd")
+		makeFakeBinary(t, pyrightCmd)
+		require.NoError(t, atomicSymlink(pyrightCmd, filepath.Join(binDir, "pyright-langserver.cmd")))
+
+		// Install node.exe in sandbox to satisfy node prerequisite.
+		nodeExe := filepath.Join(toolsDir, "node", "22.14.0", "bin", "node.exe")
+		makeFakeBinary(t, nodeExe)
+		require.NoError(t, atomicSymlink(nodeExe, filepath.Join(binDir, "node.exe")))
+
+		sysBins := map[string]string{
+			"pyright-langserver.cmd":         `C:\Users\dev\AppData\Roaming\npm\pyright-langserver.cmd`,
+			"typescript-language-server.cmd": `C:\Users\dev\AppData\Roaming\npm\typescript-language-server.cmd`,
+			"go.exe":                         `C:\Program Files\Go\bin\go.exe`,
+		}
+		mgr := &Manager{
+			OS: "windows",
+			LookPath: func(file string) (string, error) {
+				if p, ok := sysBins[file]; ok {
+					return p, nil
+				}
+				return "", errors.New("not found")
+			},
+		}
+
+		// Sandbox binDir pyright-langserver.cmd wins when PreferSandbox is true.
+		states, err := mgr.CheckWorkspace(ws, cfg)
+		require.NoError(t, err)
+
+		pyState := stateByID(t, states, ToolPyright)
+		assert.True(t, pyState.Detected)
+		assert.Equal(t, StatusReady, pyState.Status)
+		assert.Equal(t, SourceBlitzSandbox, pyState.Source)
+		assert.Equal(t, filepath.Join(binDir, "pyright-langserver.cmd"), pyState.BinaryPath)
+		assert.Equal(t, "1.1.390", pyState.ActiveVersion)
+		assert.Equal(t, []string{"1.1.390"}, pyState.InstalledVersions)
+		assert.Empty(t, pyState.PrerequisiteMissing)
+
+		// System PATH typescript-language-server.cmd resolves when absent from sandbox.
+		tsState := stateByID(t, states, ToolTypeScriptLS)
+		assert.Equal(t, StatusReady, tsState.Status)
+		assert.Equal(t, SourceSystemPath, tsState.Source)
+		assert.Equal(t, sysBins["typescript-language-server.cmd"], tsState.BinaryPath)
+
+		// Prerequisite go.exe found via lookExecutable.
+		goplsState := stateByID(t, states, ToolGopls)
+		assert.Empty(t, goplsState.PrerequisiteMissing)
+
+		// Pinned version resolves version directory's .cmd launcher directly.
+		pyright391 := filepath.Join(toolsDir, "pyright", "1.1.391", "bin", "pyright-langserver.cmd")
+		makeFakeBinary(t, pyright391)
+		cfg.Toolchain.Versions = map[string]string{"pyright": "1.1.391"}
+		pinnedPath, pinnedSrc := mgr.ResolvePath("pyright", ws, cfg)
+		assert.Equal(t, pyright391, pinnedPath)
+		assert.Equal(t, SourceBlitzSandbox, pinnedSrc)
+
+		// PreferSandbox=false resolves system PATH pyright-langserver.cmd.
+		cfg.Toolchain.PreferSandbox = boolPtr(false)
+		cfg.Toolchain.Versions = nil
+		sysPath, sysSrc := mgr.ResolvePath("pyright", ws, cfg)
+		assert.Equal(t, sysBins["pyright-langserver.cmd"], sysPath)
+		assert.Equal(t, SourceSystemPath, sysSrc)
 	})
 }
 

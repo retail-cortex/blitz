@@ -305,9 +305,10 @@ func (w *Workspace) ReloadProviders(ctx context.Context, cfg *config.Config) err
 		c.Blitz.DefaultModel = cfg.Blitz.DefaultModel
 		c.Audio = cfg.Audio
 		c.Images.Model = cfg.Images.Model
-		c.Health = cfg.Health         // the dashboard's judge and schedule, set from it
-		c.Harness = cfg.Harness       // and the reflector's
-		c.Enterprise = cfg.Enterprise // the organization whose models these are
+		c.Health = cfg.Health                           // the dashboard's judge and schedule, set from it
+		c.Harness = cfg.Harness                         // and the reflector's
+		c.Enterprise = cfg.Enterprise                   // the organization whose models these are
+		c.Tools.TerminalShell = cfg.Tools.TerminalShell // interactive terminal shell override (TRM-50a)
 	})
 	w.setupSpeaker(ctx, func(string) {}) // before the rebuild, which lists generate_audio once there's a speaker
 	w.setupPainter(ctx, func(string) {}) // and generate_image once there's a painter

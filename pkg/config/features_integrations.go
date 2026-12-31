@@ -351,6 +351,11 @@ type LSPServerConfig struct {
 	Extensions []string `toml:"extensions"`
 	// Disabled turns a built-in server off.
 	Disabled bool `toml:"disabled"`
+	// WSL runs the language server inside Windows Subsystem for Linux:
+	// empty uses the host (or auto-detects WSL for \\wsl.localhost
+	// workspaces), "true" or "default" uses the default WSL distro, and
+	// any other value names a specific WSL distro.
+	WSL string `toml:"wsl"`
 }
 
 // DefaultLSPServers are the language servers used when installed.
@@ -377,6 +382,9 @@ func (c *Config) LSPServers() map[string]LSPServerConfig {
 		}
 		if len(s.Extensions) > 0 {
 			d.Extensions = s.Extensions
+		}
+		if s.WSL != "" {
+			d.WSL = s.WSL
 		}
 		d.Disabled = s.Disabled
 		if d.Disabled || len(d.Command) == 0 || len(d.Extensions) == 0 {

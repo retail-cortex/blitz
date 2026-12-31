@@ -269,6 +269,9 @@ func TestTsserverLib(t *testing.T) {
 		{"none", nil, nil, "web", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			ws := t.TempDir()
 			tree(t, ws, tc.files...)
 			tsLookPath = func(name string) (string, error) {
@@ -292,6 +295,81 @@ func TestTsserverLib(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("standalone sandbox tsc beats bundled typescript-language-server", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		ws := t.TempDir()
+
+		// Install both a standalone sandbox typescript (tsc) and a sandbox typescript-language-server.
+		tree(t, home,
+			".blitz/tools/typescript/5.8.3/node_modules/typescript/lib/tsserver.js",
+			".blitz/tools/typescript/5.8.3/node_modules/.bin/tsc",
+			".blitz/tools/typescript/5.8.3/bin/",
+			".blitz/tools/typescript-language-server/4.3.3/node_modules/typescript/lib/tsserver.js",
+			".blitz/tools/typescript-language-server/4.3.3/node_modules/.bin/typescript-language-server",
+			".blitz/tools/typescript-language-server/4.3.3/bin/",
+			".blitz/bin/",
+		)
+		require.NoError(t, os.Symlink(
+			filepath.Join(home, ".blitz", "tools", "typescript", "5.8.3", "node_modules", ".bin", "tsc"),
+			filepath.Join(home, ".blitz", "bin", "tsc"),
+		))
+		require.NoError(t, os.Symlink(
+			filepath.Join(home, ".blitz", "tools", "typescript-language-server", "4.3.3", "node_modules", ".bin", "typescript-language-server"),
+			filepath.Join(home, ".blitz", "bin", "typescript-language-server"),
+		))
+
+		tsLookPath = func(string) (string, error) { return "", errors.New("not found") }
+		m := NewManager(ws, nil, nil)
+		t.Cleanup(m.Close)
+
+		got := m.tsserverLib(ws, "typescript-language-server")
+		want, _ := filepath.EvalSymlinks(filepath.Join(home, ".blitz", "tools", "typescript", "5.8.3", "node_modules", "typescript", "lib"))
+		got, _ = filepath.EvalSymlinks(got)
+		assert.Equal(t, want, got)
+	})
+}
+
+// TestTsserverLibSandboxTSC verifies tsserverLib discovers standalone sandbox
+// ~/.blitz/bin/tsc (including tsc.cmd on Windows) before falling back to
+// typescript-language-server's bundled copy (Implements: ENV-02, ENV-04).
+func TestTsserverLibSandboxTSC(t *testing.T) {
+	prev := tsLookPath
+	t.Cleanup(func() { tsLookPath = prev })
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	ws := t.TempDir()
+	bundled := t.TempDir()
+
+	// Standalone sandbox tsc.cmd beside ~/.blitz/node_modules/typescript/lib.
+	tree(t, home,
+		".blitz/bin/tsc.cmd",
+		".blitz/node_modules/typescript/lib/tsserver.js",
+	)
+	// Bundled typescript-language-server on PATH with its own typescript copy.
+	tree(t, bundled,
+		"bin/typescript-language-server",
+		"node_modules/typescript/lib/tsserver.js",
+	)
+
+	tsLookPath = func(name string) (string, error) {
+		if name == "typescript-language-server" {
+			return filepath.Join(bundled, "bin", "typescript-language-server"), nil
+		}
+		return "", errors.New("not found")
+	}
+
+	m := NewManager(ws, nil, nil)
+	t.Cleanup(m.Close)
+
+	got := m.tsserverLib(ws, "typescript-language-server")
+	want, _ := filepath.EvalSymlinks(filepath.Join(home, ".blitz", "node_modules", "typescript", "lib"))
+	got, _ = filepath.EvalSymlinks(got)
+	assert.Equal(t, want, got)
 }
 
 // R project root detection covers *.Rproj globs, DESCRIPTION, renv.lock,

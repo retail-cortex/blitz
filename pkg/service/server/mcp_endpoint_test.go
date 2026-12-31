@@ -38,7 +38,9 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func serveMCP(t *testing.T, token string, replies ...*genai.Content) (*httptest.Server, *Server) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	var opts []Option

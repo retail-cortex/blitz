@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/loginitem"
 	"github.com/retail-cortex/blitz/pkg/socket"
 )
@@ -82,6 +83,9 @@ func (o serviceOptions) args(dir string) ([]string, error) {
 // answering.
 func ensureService(ctx context.Context) (string, error) {
 	sock := socket.DefaultSocket()
+	if err := config.GuardTestWrite(sock); err != nil {
+		return "", fmt.Errorf("starting the Blitz service: %w", err)
+	}
 	if socket.Running(sock) {
 		return sock, nil
 	}
@@ -109,6 +113,9 @@ var staleLock = 2 * startWait
 // lock older than staleLock (its holder died, or is stuck): so it waits at
 // most that long.
 func startLock(ctx context.Context, sock string) (func(), error) {
+	if err := config.GuardTestWrite(sock); err != nil {
+		return nil, err
+	}
 	path := sock + ".start"
 	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
 		return nil, err
@@ -172,6 +179,9 @@ func serviceDir() string {
 // it has one, else blitzd (beside this blitz, else on PATH) on its own,
 // stopping after sharedIdle without clients. Tests replace it.
 var startShared = func(ctx context.Context, sock string) error {
+	if err := config.GuardTestWrite(sock); err != nil {
+		return err
+	}
 	if loginitem.Installed() && sock == socket.DefaultSocket() {
 		if err := loginitem.Start(); err != nil {
 			return err

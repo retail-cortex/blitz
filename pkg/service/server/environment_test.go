@@ -34,6 +34,7 @@ func serveEnvironment(t *testing.T, tcMgr *toolchain.Manager, mutate func(*confi
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 
 	cfgDir := filepath.Join(home, ".blitz")
@@ -198,6 +199,13 @@ func TestEnvironmentCheck(t *testing.T) {
 	assert.Equal(t, "22.14.0", node.GetPinnedVersion())
 	assert.Equal(t, ".nvmrc", node.GetPinSource())
 	assert.Contains(t, node.GetInstalledVersions(), "22.14.0")
+
+	for _, id := range []toolchain.ToolID{toolchain.ToolNode, toolchain.ToolPyright, toolchain.ToolRLanguageServer} {
+		spec, ok := toolchain.LookupTool(string(id))
+		require.True(t, ok)
+		protoTool := findProtoTool(t, res.Msg.GetTools(), string(id))
+		assert.Equal(t, spec.InstallHint(runtime.GOOS), protoTool.GetInstallCommand())
+	}
 }
 
 // TestEnvironmentValidation verifies all four EnvironmentService RPCs reject

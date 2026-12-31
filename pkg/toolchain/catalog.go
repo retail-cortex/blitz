@@ -7,7 +7,10 @@
 // and runtimes (Implements: ENV-01, ENV-02, ENV-03, ENV-04).
 package toolchain
 
-import "slices"
+import (
+	"runtime"
+	"slices"
+)
 
 // ToolID uniquely identifies a Blitz-managed language server or runtime
 // (Implements: ENV-01, ENV-03).
@@ -20,6 +23,7 @@ const (
 	ToolNode            ToolID = "node"
 	ToolPnpm            ToolID = "pnpm"
 	ToolTypeScriptLS    ToolID = "typescript-language-server"
+	ToolTypeScript      ToolID = "typescript"
 	ToolPyright         ToolID = "pyright"
 	ToolRustAnalyzer    ToolID = "rust-analyzer"
 	ToolRLanguageServer ToolID = "r-languageserver"
@@ -92,6 +96,16 @@ var catalogSpecs = []ToolSpec{
 		SandboxInstallable: true,
 	},
 	{
+		ID:                 ToolTypeScript,
+		DisplayName:        "TypeScript",
+		Kind:               KindRuntime,
+		Language:           "typescript",
+		BinaryName:         "tsc",
+		DefaultInstallHint: "npm install -g typescript",
+		Prerequisite:       "node",
+		SandboxInstallable: true,
+	},
+	{
 		ID:                 ToolPyright,
 		DisplayName:        "Pyright (Python)",
 		Kind:               KindLSP,
@@ -137,6 +151,33 @@ var catalogSpecs = []ToolSpec{
 // in canonical display order (Implements: ENV-01, ENV-03).
 func Catalog() []ToolSpec {
 	return slices.Clone(catalogSpecs)
+}
+
+// InstallHint returns a platform-appropriate installation command for s on
+// goos, defaulting to runtime.GOOS when goos is empty (Implements: ENV-01, ENV-03).
+func (s ToolSpec) InstallHint(goos string) string {
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goos == "windows" {
+		switch s.ID {
+		case ToolRLanguageServer:
+			return `Rscript -e "install.packages(\"languageserver\", repos=\"https://cloud.r-project.org\")"`
+		case ToolNode:
+			return "blitz env install node (or winget install OpenJS.NodeJS)"
+		case ToolPyright:
+			return "blitz env install pyright (or npm install -g pyright / winget install Microsoft.Pyright)"
+		case ToolTypeScriptLS:
+			return "blitz env install typescript-language-server (or npm install -g typescript-language-server typescript)"
+		case ToolTypeScript:
+			return "blitz env install typescript (or npm install -g typescript)"
+		case ToolPnpm:
+			return "blitz env install pnpm (or npm install -g pnpm / winget install pnpm.pnpm)"
+		case ToolStarpls:
+			return "blitz env install starpls"
+		}
+	}
+	return s.DefaultInstallHint
 }
 
 // LookupTool returns the ToolSpec for id and whether it exists in the catalog

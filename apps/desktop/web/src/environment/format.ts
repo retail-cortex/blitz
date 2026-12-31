@@ -21,7 +21,7 @@ import type { InstallProgress } from "./useEnvironment";
 
 const DISMISSED_STORAGE_KEY = "blitz.desktop.env-card-dismissed";
 
-/** Canonical metadata for the 8 Blitz-supported toolchains (Implements: ENV-03, ENV-07). */
+/** Canonical metadata for the 9 Blitz-supported toolchains (Implements: ENV-03, ENV-07). */
 export interface SupportedToolSpec {
   readonly id: string;
   readonly displayName: string;
@@ -29,12 +29,13 @@ export interface SupportedToolSpec {
   readonly language: string;
 }
 
-/** All 8 Blitz-supported toolchains in canonical display order (Implements: ENV-03, ENV-07). */
+/** All 9 Blitz-supported toolchains in canonical display order (Implements: ENV-03, ENV-07). */
 export const SUPPORTED_TOOL_SPECS: readonly SupportedToolSpec[] = [
   { id: "gopls", displayName: "gopls (Go)", kind: ToolKind.LSP, language: "go" },
   { id: "node", displayName: "Node.js", kind: ToolKind.RUNTIME, language: "node" },
   { id: "pnpm", displayName: "pnpm", kind: ToolKind.RUNTIME, language: "node" },
   { id: "typescript-language-server", displayName: "TypeScript Language Server", kind: ToolKind.LSP, language: "typescript" },
+  { id: "typescript", displayName: "TypeScript", kind: ToolKind.RUNTIME, language: "typescript" },
   { id: "pyright", displayName: "Pyright (Python)", kind: ToolKind.LSP, language: "python" },
   { id: "rust-analyzer", displayName: "rust-analyzer (Rust)", kind: ToolKind.LSP, language: "rust" },
   { id: "r-languageserver", displayName: "R languageserver", kind: ToolKind.LSP, language: "r" },
@@ -97,7 +98,7 @@ export function canSandboxInstall(tool: EnvironmentTool): boolean {
   return tool.sandboxInstallable && !tool.missingPrerequisite;
 }
 
-/** Merges daemon-reported tools with the canonical 8 supported toolchains (Implements: ENV-07). */
+/** Merges daemon-reported tools with the canonical 9 supported toolchains (Implements: ENV-07). */
 export function mergeSupportedTools(tools: readonly EnvironmentTool[]): EnvironmentTool[] {
   const byId = new Map<string, EnvironmentTool>();
   for (const tool of tools) byId.set(tool.id, tool);

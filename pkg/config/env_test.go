@@ -103,6 +103,7 @@ func TestOAuthProfile(t *testing.T) {
 // defaults and the environment, and "~" stays as it is.
 func TestNoHome(t *testing.T) {
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("BLITZ_AGENT", "qa")
 	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")

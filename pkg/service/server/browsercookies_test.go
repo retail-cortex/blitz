@@ -333,6 +333,7 @@ func TestImportBrowserCookiesProfileResolution(t *testing.T) {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	safariDir := filepath.Join(home, "Library", "Containers", "com.apple.Safari", "Data", "Library", "Cookies")
 	require.NoError(t, os.MkdirAll(safariDir, 0o700))
 	safariData := buildTestBinaryCookies([]localCookie{
@@ -411,6 +412,7 @@ func TestResolveChromeCookieDB(t *testing.T) {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	macDB := filepath.Join(home, "Library", "Application Support", "Google", "Chrome", "Default", "Cookies")
 	writeTestCookieFile(t, macDB, []byte("db"))
 	got, err = resolveChromeCookieDB("", "darwin")
@@ -427,6 +429,7 @@ func TestResolveChromeCookieDB(t *testing.T) {
 	assert.Error(t, err)
 
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	_, err = resolveChromeCookieDB("", "darwin")
 	assert.Error(t, err)
 }
@@ -441,6 +444,7 @@ func TestResolveFirefoxCookieDB(t *testing.T) {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	mozRoot := filepath.Join(home, ".mozilla", "firefox")
 	defDB := filepath.Join(mozRoot, "abc.default", "cookies.sqlite")
 	relDB := filepath.Join(mozRoot, "xyz.default-release", "cookies.sqlite")
@@ -459,6 +463,7 @@ func TestResolveFirefoxCookieDB(t *testing.T) {
 	assert.Error(t, err)
 
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	_, err = resolveFirefoxCookieDB("")
 	assert.Error(t, err)
 }
@@ -473,6 +478,7 @@ func TestResolveSafariCookieFile(t *testing.T) {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	_, err = resolveSafariCookieFile("")
 	assert.Error(t, err)
 
@@ -483,6 +489,7 @@ func TestResolveSafariCookieFile(t *testing.T) {
 	assert.Equal(t, libSF, got)
 
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	_, err = resolveSafariCookieFile("")
 	assert.Error(t, err)
 }
@@ -684,7 +691,9 @@ func TestCopySQLiteSnapshotAndUnsupportedBrowser(t *testing.T) {
 func TestReadChromeCookiesEdgeCases(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	_, _, err := readChromeCookies(ctx, "NoSuchProfile", []string{"example.com"}, now, "linux")
 	assert.Error(t, err)
@@ -726,6 +735,7 @@ func TestReadFirefoxAndSafariCookiesEdgeCases(t *testing.T) {
 	now := time.Now().UTC()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	_, _, err := readFirefoxCookies(ctx, "", []string{"example.com"}, now)
 	assert.Error(t, err)

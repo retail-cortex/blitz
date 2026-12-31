@@ -46,6 +46,7 @@ func TestLoadExternalAgents(t *testing.T) {
 func TestLoadExternalAgentsExpandsHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	writeAgent(t, filepath.Join(home, ".blitz", "agents"), "mine.md", "home-agent", "Home")
 
 	reg, err := NewRegistry()

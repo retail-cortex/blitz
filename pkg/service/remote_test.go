@@ -309,7 +309,9 @@ func TestBuildRelayTLS(t *testing.T) {
 
 // TestConfigureRemote covers disabled, mTLS, Slack, Relay, and error branches (REM-01..REM-03).
 func TestConfigureRemote(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	srvCert, _, _, _ := makeMTLSFixture(t)
 	dir := t.TempDir()
 	srvCertFile, srvKeyFile := writeCertPEMFiles(t, dir, "srv", srvCert)
@@ -366,7 +368,9 @@ func TestConfigureRemote(t *testing.T) {
 
 // TestConfigureRemoteBridges covers Slack and Relay bridge configuration and error branches (REM-02, REM-03).
 func TestConfigureRemoteBridges(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	srvCert, _, _, _ := makeMTLSFixture(t)
 	dir := t.TempDir()
 	srvCertFile, srvKeyFile := writeCertPEMFiles(t, dir, "srv", srvCert)

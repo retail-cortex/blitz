@@ -142,6 +142,17 @@ func Run(ctx context.Context, o Options) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
+	if !o.Private && o.Socket != "" {
+		releaseLock, err := acquireDaemonLock(ctx, o.Socket, daemonLockWait)
+		if err != nil {
+			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+				return nil
+			}
+			return err
+		}
+		defer releaseLock()
+	}
+
 	// The front ends' use, counted once a day (spec_054_active_installs).
 	use := &activity.Recorder{Dir: config.ExpandHome("~/.blitz"), Version: o.Version, On: config.CountsUsage, CAFile: config.NetworkCAFile}
 	s := newServiceServer(o, cfg, store, runs, use, stop, remoteTracker)
@@ -309,6 +320,10 @@ func startNetworkServer(ctx context.Context, stop context.CancelFunc, n *Network
 	}()
 	return netDone
 }
+
+// daemonLockWait is how long a starting shared service waits for a shutting-down
+// instance to release its daemon lock and workspace locks.
+var daemonLockWait = grace + 2*time.Second
 
 // pingRetry is how often the service sends the day's pings that failed
 // (spec_054_active_installs AI-12).

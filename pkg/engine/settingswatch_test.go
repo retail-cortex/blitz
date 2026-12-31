@@ -93,7 +93,9 @@ func (c *callbackLLM) GenerateContent(ctx context.Context, req *model.LLMRequest
 // action.
 func TestRunningTurnObeysANewRule(t *testing.T) {
 	fastSettings(t)
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	create := func(p string) *genai.Content {
 		return &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{Name: "create_file", Args: map[string]any{"path": p, "content": "x"}}}}}

@@ -99,7 +99,9 @@ type jobTestFixture struct {
 
 func newJobTestFixture(t *testing.T, workers map[string]string) *jobTestFixture {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	p := enterprisetest.NewProvider(t)
 	s := enterprisetest.NewService(t, p.URL)

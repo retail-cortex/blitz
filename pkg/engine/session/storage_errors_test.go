@@ -40,6 +40,7 @@ func savedSession(t *testing.T, s *Storage) *SessionRecord {
 func TestNewStorageResolvesHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	s, err := NewStorage("")
 	require.NoError(t, err)
 	assert.DirExists(t, filepath.Join(home, ".blitz", "sessions"))
@@ -54,6 +55,7 @@ func TestNewStorageResolvesHome(t *testing.T) {
 	assert.Error(t, err, "a directory under a file")
 
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	_, err = NewStorage("~")
 	assert.ErrorContains(t, err, "home directory")
 }

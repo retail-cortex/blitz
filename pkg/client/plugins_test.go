@@ -33,7 +33,7 @@ func (directClientScriptBox) Name() string { return "direct-test" }
 func (directClientScriptBox) Run(ctx context.Context, req tools.ScriptRequest) (tools.ScriptResult, error) {
 	cmd := exec.CommandContext(ctx, req.Argv[0], req.Argv[1:]...)
 	cmd.Dir = req.Dir
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}, req.Env...)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "USERPROFILE=" + os.Getenv("USERPROFILE")}, req.Env...)
 	cmd.Stdin = req.Stdin
 	cmd.Stdout = req.Stdout
 	cmd.Stderr = req.Stderr
@@ -111,7 +111,9 @@ func setupClientPluginEnv(t *testing.T) *clientPluginEnv {
 	if _, err := tools.SystemPython(); err != nil {
 		t.Skip(err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 
 	s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {

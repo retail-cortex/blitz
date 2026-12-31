@@ -326,7 +326,9 @@ func TestPluginIndexGmailOfflineE2E(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 

@@ -140,11 +140,15 @@ func TestDirFlagDoesNotChangeTheWorkingDirectory(t *testing.T) {
 	assert.Equal(t, exitUsage, exitCodeFor(err), "a file as --dir: %v", err)
 }
 
-// isolate points HOME and config at temp dirs, and hides API keys.
+// isolate points HOME/USERPROFILE and config at temp dirs, and hides API keys.
 func isolate(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("MODENV_PREFIX", "")
 	// No real model: a key in the developer's environment would make tests
 	// call the provider (slowly, and billed). Tests that need a key set one.

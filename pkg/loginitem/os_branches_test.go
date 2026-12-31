@@ -57,7 +57,9 @@ func TestServiceLifecycleByOS(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			withOS(t, tc.goos)
-			t.Setenv("HOME", t.TempDir())
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			ran := record(t)
 
 			assert.False(t, Installed())
@@ -94,7 +96,9 @@ func TestServiceLifecycleByOS(t *testing.T) {
 
 func TestInstallDarwinSameBootstrapFallback(t *testing.T) {
 	withOS(t, "darwin")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	old := RunSystem
 	var ran []string
@@ -121,7 +125,9 @@ func TestInstallLinuxFailures(t *testing.T) {
 	for _, failing := range []string{"daemon-reload", "enable", "restart"} {
 		t.Run(failing, func(t *testing.T) {
 			withOS(t, "linux")
-			t.Setenv("HOME", t.TempDir())
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			old := RunSystem
 			RunSystem = func(_ string, args ...string) error {
 				if strings.Contains(strings.Join(args, " "), failing) {
@@ -137,7 +143,9 @@ func TestInstallLinuxFailures(t *testing.T) {
 
 func TestUnsupportedOSBranches(t *testing.T) {
 	withOS(t, "plan9")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	_, err := Path()
 	assert.ErrorIs(t, err, ErrUnsupported)
@@ -177,6 +185,7 @@ func TestTrayByOS(t *testing.T) {
 			withOS(t, tc.goos)
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			xdg := tc.xdg
 			if xdg == "/custom/xdg" {
 				xdg = filepath.Join(home, "custom-xdg")
@@ -213,6 +222,7 @@ func TestInstallAndUninstallFileErrorsByOS(t *testing.T) {
 			withOS(t, tc.goos)
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("XDG_CONFIG_HOME", "")
 			record(t)
 
@@ -233,6 +243,7 @@ func TestInstallAndUninstallFileErrorsByOS(t *testing.T) {
 			withOS(t, tc.goos)
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("XDG_CONFIG_HOME", "")
 			record(t)
 
@@ -255,6 +266,7 @@ func TestInstallDarwinLogDirError(t *testing.T) {
 	withOS(t, "darwin")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	record(t)
 
 	// Block creation of ~/.blitz/logs by placing a file at ~/.blitz.
@@ -305,7 +317,9 @@ func TestRepairEdgeCases(t *testing.T) {
 
 	t.Run("service installed and present needs no repair", func(t *testing.T) {
 		withOS(t, "linux")
-		t.Setenv("HOME", t.TempDir())
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		record(t)
 		bin := filepath.Join(t.TempDir(), "blitzd")
 		require.NoError(t, os.WriteFile(bin, nil, 0o755))
@@ -320,6 +334,7 @@ func TestRepairEdgeCases(t *testing.T) {
 		withOS(t, "darwin")
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		record(t)
 
 		gone := filepath.Join(t.TempDir(), "gone-bin")

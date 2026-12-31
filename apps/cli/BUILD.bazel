@@ -205,6 +205,7 @@ go_test(
         "//pkg/activity",
         "//pkg/agentpkg",
         "//pkg/api",
+        "//pkg/atomicfile",
         "//pkg/client",
         "//pkg/config",
         "//pkg/config/configtest",

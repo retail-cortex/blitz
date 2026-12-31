@@ -30,7 +30,9 @@ import (
 // The page's API calls, streamed turns and approvals included, reach the
 // service through the proxy.
 func TestProxyReachesTheService(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	dir, err := os.MkdirTemp("/tmp", "cpd") // socket paths must be short
 	require.NoError(t, err)

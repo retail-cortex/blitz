@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -98,26 +99,68 @@ func sandboxSID() (*windows.SID, error) {
 	return sandboxSIDOnce.sid, sandboxSIDOnce.err
 }
 
-// nativeSandbox makes the sandbox's ACL entries for spec and checks that a
-// command runs with its token. Commands keep their argv: the token is the
-// sandbox (nativePrepare).
-func nativeSandbox(spec OSSandboxSpec) (sandboxWrapper, error) {
+// applyRestrictedToken attaches the Windows write-restricted token to cmd;
+// replaced in tests that run inside an already-restricted sandbox token.
+var applyRestrictedToken = withRestrictedToken
+
+func isLocalWindowsPath(d string) bool {
+	return !isUNCPath(d) && filepath.IsAbs(d)
+}
+
+func applyDirACEs(dirs []string, sid *windows.SID, mode windows.ACCESS_MODE, skipNonLocal, requireExisting bool, errVerb string) error {
+	for _, d := range dirs {
+		if skipNonLocal && !isLocalWindowsPath(d) {
+			continue
+		}
+		if requireExisting {
+			if _, err := os.Stat(d); err != nil {
+				continue
+			}
+		}
+		if err := ensureACE(d, sid, mode); err != nil {
+			return fmt.Errorf("%s %s: %w", errVerb, d, err)
+		}
+	}
+	return nil
+}
+
+// ensureWindowsACLs configures GRANT/DENY ACEs for the Windows sandbox SID on
+// spec's writable, read-only, and literal blocked directories. When
+// skipNonLocal is true (ShellWSL), UNC and non-Windows-absolute paths are
+// skipped because 9P WSL paths do not support NTFS DACLs and are confined
+// inside WSL via Bubblewrap.
+func ensureWindowsACLs(spec OSSandboxSpec, skipNonLocal bool) (*windows.SID, error) {
 	sid, err := sandboxSID()
 	if err != nil {
 		return nil, fmt.Errorf("the sandbox's SID: %w", err)
 	}
-	for _, d := range spec.WritableDirs {
-		if err := ensureACE(d, sid, windows.GRANT_ACCESS); err != nil {
-			return nil, fmt.Errorf("letting the sandbox write in %s: %w", d, err)
-		}
+	if err := applyDirACEs(spec.WritableDirs, sid, windows.GRANT_ACCESS, skipNonLocal, false, "letting the sandbox write in"); err != nil {
+		return nil, err
 	}
-	for _, d := range append(append([]string(nil), spec.ReadOnlyDirs...), blockedLiterals(spec.Blocked)...) {
-		if _, err := os.Stat(d); err != nil {
-			continue
+	denyDirs := append(append([]string(nil), spec.ReadOnlyDirs...), blockedLiterals(spec.Blocked)...)
+	if err := applyDirACEs(denyDirs, sid, windows.DENY_ACCESS, skipNonLocal, true, "keeping the sandbox from writing in"); err != nil {
+		return nil, err
+	}
+	return sid, nil
+}
+
+// nativeSandbox makes the sandbox's ACL entries for spec and checks that a
+// command runs with its token. Commands keep their argv: the token is the
+// sandbox (nativePrepare). When ShellKind is ShellWSL, wsl.exe --exec commands
+// run under Bubblewrap inside WSL while local Windows ACLs are still
+// configured so native Windows subprocesses sharing this sandbox (MCP stdio
+// servers, Args-based plugin hooks) remain confined by nativePrepare
+// (Implements: SEC-08).
+func nativeSandbox(spec OSSandboxSpec) (sandboxWrapper, error) {
+	if spec.ShellKind == ShellWSL {
+		if _, err := ensureWindowsACLs(spec, true); err != nil {
+			return nil, err
 		}
-		if err := ensureACE(d, sid, windows.DENY_ACCESS); err != nil {
-			return nil, fmt.Errorf("keeping the sandbox from writing in %s: %w", d, err)
-		}
+		return wslSandbox(spec)
+	}
+	sid, err := ensureWindowsACLs(spec, false)
+	if err != nil {
+		return nil, err
 	}
 	if spec.shared == nil || !spec.shared.probed.Load() {
 		if err := probeRestricted(sid); err != nil {
@@ -149,14 +192,40 @@ func probeRestricted(sid *windows.SID) error {
 	return nil
 }
 
-// nativePrepare gives each command the sandbox's token.
-func nativePrepare(OSSandboxSpec) func(*exec.Cmd) (func(), error) {
+// isWSLPreparedCmd reports whether cmd is a wsl.exe --exec command already
+// wrapped by wslSandbox, which must skip the Windows restricted token so
+// WslService COM/RPC calls succeed.
+func isWSLPreparedCmd(cmd *exec.Cmd, wslPath string) bool {
+	if cmd == nil {
+		return false
+	}
+	if _, ok := isWSLExecArgv(cmd.Args, wslPath); ok {
+		return true
+	}
+	if len(cmd.Args) > 1 && isWSLExePath(cmd.Path, wslPath) {
+		if idx := slices.Index(cmd.Args[1:], "--exec"); idx >= 0 && idx+2 < len(cmd.Args) {
+			return true
+		}
+	}
+	return false
+}
+
+// nativePrepare gives each Windows command the sandbox's restricted token.
+// When ShellKind is ShellWSL, wsl.exe --exec invocations skip the restricted
+// token because Bubblewrap inside WSL confines them and a restricted Windows
+// token blocks COM/RPC calls to WslService (E_ACCESSDENIED); non-WSL native
+// Windows subprocesses (MCP stdio servers, Args-based plugin hooks) still
+// receive the restricted token so they never run unconfined (Implements: SEC-08).
+func nativePrepare(spec OSSandboxSpec) func(*exec.Cmd) (func(), error) {
 	return func(cmd *exec.Cmd) (func(), error) {
+		if spec.ShellKind == ShellWSL && isWSLPreparedCmd(cmd, spec.WSLPath) {
+			return nil, nil
+		}
 		sid, err := sandboxSID()
 		if err != nil {
 			return nil, err
 		}
-		return withRestrictedToken(cmd, sid)
+		return applyRestrictedToken(cmd, sid)
 	}
 }
 

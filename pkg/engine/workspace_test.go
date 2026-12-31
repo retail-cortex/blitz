@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,7 +50,11 @@ func openTestWith(t *testing.T, mutate func(*config.Config), replies ...*genai.C
 // text, in pieces of chunk bytes (none when 0).
 func openTestStreaming(t *testing.T, chunk int, mutate func(*config.Config), replies ...*genai.Content) (*Workspace, *runtime.MockLLM) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	cfg := config.DefaultConfig()
@@ -99,7 +104,11 @@ func (s *signInModels) build(_ context.Context, _ *config.Config, ref string) (m
 // isolatedConfig is a configuration kept away from the real home directory.
 func isolatedConfig(t *testing.T) *config.Config {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	cfg := config.DefaultConfig()
@@ -405,7 +414,9 @@ func TestSetupLocaleWarnsAndFallsBack(t *testing.T) {
 // --resume), /cost and /context go on from where they were, and new calls
 // add to it.
 func TestUsageSurvivesARestart(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	cfg := config.DefaultConfig()
 	cfg.Tools.WorkspaceDir = t.TempDir()
@@ -453,7 +464,9 @@ func TestUsageSurvivesARestart(t *testing.T) {
 // is active. Seen 2026-09-28: a conversation continued after a restart was
 // saved to the model's history but not its transcript.
 func TestTranscriptFollowsTheTurnsSession(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	cfg := config.DefaultConfig()
 	cfg.Tools.WorkspaceDir = t.TempDir()
@@ -769,4 +782,57 @@ func TestTerminalsFolderAndClose(t *testing.T) {
 	fresh.closeTerminals() // closed before any terminal opened
 	_, err = fresh.Terminals().Open(terminal.Options{Dir: fresh.Dir()})
 	assert.ErrorIs(t, err, terminal.ErrClosed)
+}
+
+// TestOpenTerminalWithShell verifies tools.terminal_shell configuration and
+// per-request shell overrides (Implements: TRM-50a).
+func TestOpenTerminalWithShell(t *testing.T) {
+	validShell := "/bin/sh"
+	if goruntime.GOOS == "windows" {
+		root := os.Getenv("SystemRoot")
+		if root == "" {
+			root = `C:\Windows`
+		}
+		validShell = filepath.Join(root, "System32", "cmd.exe")
+	}
+
+	t.Run("configured tools.terminal_shell is used", func(t *testing.T) {
+		w, _ := openTestWith(t, func(c *config.Config) {
+			c.Tools.TerminalShell = validShell
+		})
+		term, err := w.OpenTerminal("", 80, 24, "test")
+		require.NoError(t, err)
+		assert.Equal(t, validShell, term.Info().Shell)
+	})
+
+	t.Run("explicit shell override beats tools.terminal_shell", func(t *testing.T) {
+		w, _ := openTestWith(t, func(c *config.Config) {
+			c.Tools.TerminalShell = "wsl:invalid distro"
+		})
+		term, err := w.OpenTerminalWithShell("", validShell, 80, 24, "test")
+		require.NoError(t, err)
+		assert.Equal(t, validShell, term.Info().Shell)
+	})
+
+	t.Run("invalid shell fails before opening PTY", func(t *testing.T) {
+		w := openTest(t)
+		_, err := w.OpenTerminalWithShell("", "wsl:Ubuntu --user root", 80, 24, "test")
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "invalid WSL shell")
+
+		wBad, _ := openTestWith(t, func(c *config.Config) {
+			c.Tools.TerminalShell = "/no/such/shell/binary"
+		})
+		_, err = wBad.OpenTerminal("", 80, 24, "test")
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "not found")
+	})
+
+	t.Run("ReloadProviders propagates tools.terminal_shell", func(t *testing.T) {
+		w := openTest(t)
+		updated := w.settings()
+		updated.Tools.TerminalShell = "wsl:Ubuntu-24.04"
+		_ = w.ReloadProviders(context.Background(), updated)
+		assert.Equal(t, "wsl:Ubuntu-24.04", w.settings().Tools.TerminalShell)
+	})
 }

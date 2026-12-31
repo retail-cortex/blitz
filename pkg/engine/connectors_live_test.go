@@ -49,7 +49,9 @@ func TestConnectorsLive(t *testing.T) {
 		t.Skip("BLITZ_LIVE=1 and GEMINI_API_KEY run it")
 	}
 	key := os.Getenv("GEMINI_API_KEY")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("GEMINI_API_KEY", key)
 	secrets.SetDefault(&secrets.Memory{})

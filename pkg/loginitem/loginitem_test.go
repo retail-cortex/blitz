@@ -40,7 +40,9 @@ func requireUnixLoginItems(t *testing.T) {
 
 func TestInstallStopUninstall(t *testing.T) {
 	requireUnixLoginItems(t)
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	ran := record(t)
 	bin := "/opt/blitz & co/blitzd" // escaped in the plist, quoted in the unit
 	require.NoError(t, Install(bin))
@@ -111,7 +113,9 @@ func TestFindService(t *testing.T) {
 // restart it.
 func TestStartRestart(t *testing.T) {
 	requireUnixLoginItems(t)
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	ran := record(t)
 	assert.ErrorIs(t, Start(), ErrNotInstalled)
 	assert.ErrorIs(t, Restart(), ErrNotInstalled)
@@ -138,7 +142,9 @@ func TestStartRestart(t *testing.T) {
 // given, quoted as the format needs.
 func TestInstallTray(t *testing.T) {
 	requireUnixLoginItems(t)
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	record(t)
 	bin := `/opt/blitz "x" & $co/blitz-tray`
@@ -203,6 +209,7 @@ func TestPlists(t *testing.T) {
 func TestLogFileAndDomain(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	assert.Equal(t, filepath.Join(home, ".blitz", "logs", "service.log"), LogFile())
 	assert.Equal(t, "gui/"+strconv.Itoa(os.Getuid()), domain())
 }
@@ -229,7 +236,9 @@ func TestInstallFailures(t *testing.T) {
 		t.Run(failing, func(t *testing.T) {
 			// A home of its own: an earlier case's unit file would make this
 			// one the same item again, which only starts the service.
-			t.Setenv("HOME", t.TempDir())
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			var ran []string
 			old := RunSystem
 			RunSystem = func(name string, args ...string) error {
@@ -252,7 +261,9 @@ func TestInstallSameItemStarts(t *testing.T) {
 	if goruntime.GOOS != "linux" {
 		t.Skip("the systemd steps")
 	}
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	var ran []string
 	old := RunSystem
 	RunSystem = func(_ string, args ...string) error {
@@ -276,6 +287,7 @@ func TestInstallFileErrors(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	// Files where the entries' directories should be.
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".config", "systemd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "systemd", "user"), nil, 0o644))
@@ -285,6 +297,7 @@ func TestInstallFileErrors(t *testing.T) {
 
 	home = t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	path, err := Path()
 	require.NoError(t, err)
 	// A directory, not empty, where the unit should be.

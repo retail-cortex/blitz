@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Ryan McGuinness
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "wsl",
+    srcs = ["wsl.go"],
+    importpath = "github.com/retail-cortex/blitz/pkg/wsl",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "wsl_test",
+    size = "small",
+    srcs = ["wsl_test.go"],
+    embed = [":wsl"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

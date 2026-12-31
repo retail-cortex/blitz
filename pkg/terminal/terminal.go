@@ -16,12 +16,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/retail-cortex/blitz/pkg/wsl"
 )
 
 // Limits (TRM-05).
@@ -315,6 +318,28 @@ func (t *Terminal) close() {
 // currentGOOS is the target operating system; a variable for tests.
 var currentGOOS = runtime.GOOS
 
+// Testability seams for shell resolution.
+var (
+	termLookPath   = exec.LookPath
+	termFileExists = regularFileExists
+)
+
+func regularFileExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir()
+}
+
+// wslTerminalEnv are the WSLENV entries forwarded into WSL interactive
+// terminals so terminal type, truecolor, program metadata, and UTF-8 reach the
+// Linux shell (TRM-50a).
+var wslTerminalEnv = []string{
+	"TERM/u",
+	"COLORTERM/u",
+	"TERM_PROGRAM/u",
+	"TERM_PROGRAM_VERSION/u",
+	"LANG/u",
+}
+
 // LoginShell is the person's shell: $SHELL, else zsh on macOS and bash
 // elsewhere (TRM-01). On Windows, where $SHELL is at most Git Bash's own,
 // it's PowerShell 7 (pwsh), else Windows PowerShell, else cmd (TRM-50).
@@ -331,14 +356,104 @@ func LoginShell() string {
 	return "/bin/bash"
 }
 
-// defaultArgs are shell's arguments when none are given: a login shell's
-// "-l", PowerShell's "-NoLogo" (it has no login mode), none for cmd.
-func defaultArgs(shell string) []string {
+// ResolveShell resolves a configured terminal shell (tools.terminal_shell or a
+// per-request override) into the executable path, launch arguments, and any
+// extra environment entries to merge into the PTY process (Implements: TRM-50a).
+func ResolveShell(setting, dir string) (shell string, args []string, extraEnv []string, err error) {
+	s := strings.TrimSpace(setting)
+	if s == "" {
+		sh := LoginShell()
+		return sh, defaultArgs(sh), nil, nil
+	}
+	if distro, ok := wsl.ParseSpec(s); ok {
+		return resolveWSLShell(distro, dir)
+	}
+	if len(s) >= 4 && strings.EqualFold(s[:4], "wsl:") {
+		return "", nil, nil, fmt.Errorf("invalid WSL shell specification %q: distro name must match [A-Za-z0-9._-]+", setting)
+	}
+	resolved, err := resolveExplicitShell(s)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return resolved, defaultArgs(resolved), nil, nil
+}
+
+func resolveWSLShell(distro, dir string) (string, []string, []string, error) {
+	exe, err := wsl.FindExe(termLookPath)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	args := []string{}
+	cdDir := dir
+	if dir != "" {
+		wslDir, dirDistro, ok := wsl.ToWSLPath(dir)
+		if distro == "" && ok && dirDistro != "" {
+			distro = dirDistro
+			cdDir = wslDir
+		} else if distro != "" && ok && dirDistro != "" && strings.EqualFold(dirDistro, distro) {
+			cdDir = wslDir
+		}
+	}
+	if distro != "" {
+		args = append(args, "-d", distro)
+	}
+	if cdDir != "" {
+		args = append(args, "--cd", cdDir)
+	}
+	extraEnv := []string{"WSLENV=" + strings.Join(wslTerminalEnv, ":")}
+	return exe, args, extraEnv, nil
+}
+
+func resolveExplicitShell(s string) (string, error) {
+	if strings.ContainsAny(s, `/\`) {
+		if termFileExists(s) {
+			return s, nil
+		}
+		if resolved, err := termLookPath(s); err == nil && resolved != "" {
+			return resolved, nil
+		}
+		return "", fmt.Errorf("terminal shell %q not found: %w", s, os.ErrNotExist)
+	}
+	if currentGOOS == "windows" && strings.EqualFold(s, "bash") {
+		if gitBash := findGitBash(); gitBash != "" {
+			return gitBash, nil
+		}
+	}
+	resolved, err := termLookPath(s)
+	if err != nil {
+		return "", fmt.Errorf("terminal shell %q not found: %w", s, err)
+	}
+	return resolved, nil
+}
+
+func findGitBash() string {
+	pf := os.Getenv("ProgramFiles")
+	if pf == "" {
+		pf = `C:\Program Files`
+	}
+	pf = strings.TrimRight(pf, `\/`)
+	for _, rel := range []string{`\Git\bin\bash.exe`, `\Git\usr\bin\bash.exe`} {
+		candidate := pf + rel
+		if termFileExists(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func shellBaseName(shell string) string {
 	base := filepath.Base(strings.ReplaceAll(shell, `\`, "/"))
-	switch strings.ToLower(strings.TrimSuffix(base, filepath.Ext(base))) {
+	return strings.ToLower(strings.TrimSuffix(base, filepath.Ext(base)))
+}
+
+// defaultArgs are shell's arguments when none are given: a login shell's
+// "-l", PowerShell's "-NoLogo" (it has no login mode), none for cmd or wsl
+// (passing -l to wsl.exe invokes --list and exits, TRM-50a).
+func defaultArgs(shell string) []string {
+	switch shellBaseName(shell) {
 	case "pwsh", "powershell":
 		return []string{"-NoLogo"}
-	case "cmd":
+	case "cmd", "wsl":
 		return []string{}
 	}
 	return []string{"-l"}

@@ -98,6 +98,12 @@ func (s *BrowserProfiles) Create(name string, now time.Time) (BrowserProfile, er
 	if slices.ContainsFunc(f.Profiles, func(p BrowserProfile) bool { return p.Name == name }) {
 		return BrowserProfile{}, fmt.Errorf("a browser profile named %q exists", name)
 	}
+	if err := guardTestWrite(s.path); err != nil {
+		return BrowserProfile{}, err
+	}
+	if err := guardTestWrite(s.Dir(name)); err != nil {
+		return BrowserProfile{}, err
+	}
 	if err := os.MkdirAll(s.Dir(name), 0o700); err != nil {
 		return BrowserProfile{}, err
 	}
@@ -121,6 +127,9 @@ func (s *BrowserProfiles) Delete(name string) error {
 			delete(f.Workspaces, ws)
 		}
 	}
+	if err := guardTestWrite(s.Dir(name)); err != nil {
+		return err
+	}
 	if err := s.writeLocked(f); err != nil {
 		return err
 	}
@@ -132,6 +141,9 @@ func (s *BrowserProfiles) Delete(name string) error {
 func (s *BrowserProfiles) Clear(name string) error {
 	if _, ok := s.Get(name); !ok {
 		return fmt.Errorf("%w: %q", ErrNoBrowserProfile, name)
+	}
+	if err := guardTestWrite(s.Dir(name)); err != nil {
+		return err
 	}
 	if err := os.RemoveAll(s.Dir(name)); err != nil {
 		return err
@@ -204,6 +216,9 @@ func (s *BrowserProfiles) readLocked() browserProfilesFile {
 }
 
 func (s *BrowserProfiles) writeLocked(f browserProfilesFile) error {
+	if err := guardTestWrite(s.path); err != nil {
+		return err
+	}
 	f.Version = 1
 	return atomicfile.WriteJSON(s.path, f, 0o600)
 }

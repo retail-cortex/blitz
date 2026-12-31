@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/retail-cortex/blitz/pkg/activity"
 	"github.com/retail-cortex/blitz/pkg/config"
+	"github.com/retail-cortex/blitz/pkg/wsl"
 )
 
 // ExecEnv builds every process Blitz runs on the model's behalf: shell
@@ -107,8 +109,10 @@ func privateDir(dir string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("%s isn't a directory (%v): not copying credentials into it", dir, info.Mode().Type())
 	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return fmt.Errorf("%s is open to others (%v): not copying credentials into it", dir, perm)
+	if goruntime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+			return fmt.Errorf("%s is open to others (%v): not copying credentials into it", dir, perm)
+		}
 	}
 	return nil
 }
@@ -118,8 +122,9 @@ func privateDir(dir string) error {
 const staleCredentials = 24 * time.Hour
 
 // copyCredentials copies each credential into a new directory and returns
-// the variables naming the copies, and a function that removes them.
-func (e *ExecEnv) copyCredentials() ([]string, func(), error) {
+// the variables naming the copies, the directory holding them, and a function
+// that removes them.
+func (e *ExecEnv) copyCredentials() ([]string, string, func(), error) {
 	var env []string
 	var dir string
 	remove := func() {
@@ -139,23 +144,23 @@ func (e *ExecEnv) copyCredentials() ([]string, func(), error) {
 		if dir == "" {
 			root, err := credentialsDir()
 			if err != nil {
-				return nil, remove, err
+				return nil, "", remove, err
 			}
 			if err := privateDir(root); err != nil {
-				return nil, remove, err
+				return nil, "", remove, err
 			}
 			if dir, err = os.MkdirTemp(root, "run-"); err != nil {
-				return nil, remove, err
+				return nil, "", remove, err
 			}
 		}
 		dst := filepath.Join(dir, strings.ToLower(c.Env)+filepath.Ext(src))
 		if err := os.WriteFile(dst, data, 0o600); err != nil {
 			remove()
-			return nil, func() {}, err
+			return nil, "", func() {}, err
 		}
 		env = append(env, c.Env+"="+dst)
 	}
-	return env, remove, nil
+	return env, dir, remove, nil
 }
 
 // sweepCredentials removes copies older than staleCredentials: only its
@@ -190,17 +195,44 @@ type guardedCmd struct {
 
 // command prepares argv to run under ctx. A nil ExecEnv runs unsandboxed.
 func (e *ExecEnv) command(ctx context.Context, argv []string) (*guardedCmd, error) {
+	var credEnv []string
+	var removeCreds func()
+	if e != nil && len(e.Credentials) > 0 {
+		var credDir string
+		var err error
+		credEnv, credDir, removeCreds, err = e.copyCredentials()
+		if err != nil {
+			return nil, fmt.Errorf("copying the sign-in's credentials: %w", err)
+		}
+		if credDir != "" && e.Shell.Kind == ShellWSL {
+			ctx = withWSLExtraRO(ctx, credDir)
+		}
+	}
+	cleanupCreds := func() {
+		if removeCreds != nil {
+			removeCreds()
+		}
+	}
 	var sb *OSSandbox
 	if e != nil {
 		sb = e.currentSandbox()
 		var err error
 		if argv, err = sb.wrapCtx(ctx, argv); err != nil {
+			cleanupCreds()
 			return nil, err // ended while the sandbox got ready: nothing started
 		}
 	}
 	wrapped, childEnd, release, err := guardArgv(argv)
 	if err != nil {
+		cleanupCreds()
 		return nil, err
+	}
+	if removeCreds != nil {
+		guard := release
+		release = func() {
+			guard()
+			removeCreds()
+		}
 	}
 	cmd := exec.CommandContext(ctx, wrapped[0], wrapped[1:]...)
 	if e != nil {
@@ -213,29 +245,32 @@ func (e *ExecEnv) command(ctx context.Context, argv []string) (*guardedCmd, erro
 		cmd.Env = os.Environ()
 		if len(e.ScrubEnv) > 0 {
 			cmd.Env = scrubEnv(cmd.Env, e.ScrubEnv)
+			// Implements: SEC-08 — remove scrubbed variables from WSLENV so
+			// Windows secrets cannot cross into WSL.
+			cmd.Env = wsl.ScrubWSLENV(cmd.Env, e.ScrubEnv)
 		}
 		// A blitz command the agent runs isn't the person's use (AI-03a).
 		cmd.Env = append(cmd.Env, activity.AgentEnv+"=1")
 	}
-	if e != nil && len(e.Credentials) > 0 {
-		env, remove, err := e.copyCredentials()
-		if err != nil {
-			release()
-			if childEnd != nil {
-				childEnd.Close()
-			}
-			return nil, fmt.Errorf("copying the sign-in's credentials: %w", err)
+	if len(credEnv) > 0 {
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
 		}
-		if len(env) > 0 {
-			if cmd.Env == nil {
-				cmd.Env = os.Environ()
+		cmd.Env = append(cmd.Env, credEnv...)
+		if e != nil && e.Shell.Kind == ShellWSL {
+			var credNames, wslCreds []string
+			for _, kv := range credEnv {
+				if k, _, ok := strings.Cut(kv, "="); ok && k != "" {
+					credNames = append(credNames, k)
+					wslCreds = append(wslCreds, k+"/p")
+				}
 			}
-			cmd.Env = append(cmd.Env, env...)
-		}
-		guard := release
-		release = func() {
-			guard()
-			remove()
+			if len(wslCreds) > 0 {
+				// Scrub any pre-existing host WSLENV entry for credential vars
+				// (for example, without /p) before adding the /p entry.
+				cmd.Env = wsl.ScrubWSLENV(cmd.Env, credNames)
+				cmd.Env = wsl.MergeWSLENV(cmd.Env, wslCreds...)
+			}
 		}
 	}
 	configureProcessGroup(cmd)
@@ -321,12 +356,9 @@ func (e *ExecEnv) RunSandboxed(ctx context.Context, dir, command string, timeout
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd, err := e.shellCommand(cmdCtx, command)
+	cmd, err := e.shellCommandInDir(cmdCtx, dir, command)
 	if err != nil {
 		return "", -1, err
-	}
-	if dir != "" {
-		cmd.Dir = dir
 	}
 	out := newCappedBuffer(shellOutputLimit)
 	cmd.Stdout = out

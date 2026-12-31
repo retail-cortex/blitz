@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { findSetting, keyAt, searchSettings, settingsCompletions, splitKey, tableAt, type SettingRef } from "./toml";
+import { findSetting, keyAt, readTomlString, searchSettings, settingsCompletions, splitKey, tableAt, type SettingRef } from "./toml";
 
 const file = `# settings
 [llm]
@@ -131,5 +131,19 @@ describe("settingsCompletions", () => {
     expect(c.options[0].apply).toBe("stream = ");
     expect(c.options[0].setting?.doc).toBe("Streams.");
     expect(settingsCompletions(doc, 3, 'provider = "g', more)!.from).toBe(11);
+  });
+});
+
+describe("readTomlString", () => {
+  it.each([
+    { name: "table entry", text: '[tools]\nterminal_shell = "wsl:Ubuntu-24.04"\n', path: ["tools", "terminal_shell"], want: "wsl:Ubuntu-24.04" },
+    { name: "escaped Windows path", text: '[tools]\nterminal_shell = "C:\\\\Program Files\\\\Git\\\\bin\\\\bash.exe" # comment\n', path: ["tools", "terminal_shell"], want: "C:\\Program Files\\Git\\bin\\bash.exe" },
+    { name: "single-quoted literal", text: "[tools]\nterminal_shell = 'C:\\Windows\\System32\\wsl.exe'\n", path: ["tools", "terminal_shell"], want: "C:\\Windows\\System32\\wsl.exe" },
+    { name: "top-level dotted key", text: 'tools.terminal_shell = "wsl"\n', path: ["tools", "terminal_shell"], want: "wsl" },
+    { name: "different table ignored", text: '[other]\nterminal_shell = "sh"\n', path: ["tools", "terminal_shell"], want: "" },
+    { name: "commented out", text: '[tools]\n# terminal_shell = "wsl"\n', path: ["tools", "terminal_shell"], want: "" },
+    { name: "absent", text: "", path: ["tools", "terminal_shell"], want: "" },
+  ])("$name", ({ text, path, want }) => {
+    expect(readTomlString(text, path)).toBe(want);
   });
 });
