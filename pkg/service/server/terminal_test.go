@@ -208,8 +208,15 @@ func TestTerminalHeartbeat(t *testing.T) {
 	open, err := c.OpenTerminal(context.Background(), connect.NewRequest(&pb.OpenTerminalRequest{Workspace: dir, Cols: 80, Rows: 24}))
 	require.NoError(t, err)
 	id := open.Msg.Terminal.Id
-	// Past the prompt: from where the output is now, the shell is quiet.
-	out, last := readTerminal(t, c, dir, id, 0, "$")
+	// Past startup: wait for an evaluated marker rather than a "$ " prompt
+	// (root shells print "# "), and clear PS1 so the shell stays quiet (TRM-12a).
+	_, err = c.WriteTerminal(context.Background(), connect.NewRequest(&pb.WriteTerminalRequest{
+		Workspace: dir,
+		Id:        id,
+		Data:      []byte("PS1=''; echo ready-$((1+1))\n"),
+	}))
+	require.NoError(t, err)
+	out, last := readTerminal(t, c, dir, id, 0, "ready-2")
 	require.NotEmpty(t, out)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -231,7 +238,7 @@ func TestTerminalHeartbeat(t *testing.T) {
 	_, err = c.WriteTerminal(context.Background(), connect.NewRequest(&pb.WriteTerminalRequest{Workspace: dir, Id: id, Data: []byte("echo beat-$((1+1))\n")}))
 	require.NoError(t, err)
 	var got strings.Builder
-	for stream.Receive() && !strings.Contains(got.String(), "beat-2") {
+	for !strings.Contains(got.String(), "beat-2") && stream.Receive() {
 		got.Write(stream.Msg().Data)
 	}
 	assert.Contains(t, got.String(), "beat-2")
