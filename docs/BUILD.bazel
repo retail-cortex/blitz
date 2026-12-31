@@ -294,6 +294,7 @@ go_library(
         "content/releases/blitz-1.10.0.md",
         "content/releases/blitz-1.10.1.md",
         "content/releases/chatgpt-plan.md",
+        "content/releases/windows-npm.md",
     ],
     importpath = "github.com/retail-cortex/blitz/docs",
     visibility = ["//visibility:public"],

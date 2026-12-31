@@ -5,6 +5,7 @@ package toolchain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -345,6 +346,22 @@ func (m *Manager) probeSystemRLangServer() string {
 }
 
 func (m *Manager) probeBinaryVersion(spec ToolSpec, binPath string) string {
+	// A global Windows npm install has a package.json version, whereas the .cmd
+	// shim may not be directly executable or (for Pyright) doesn't accept --version.
+	if m.goos() == "windows" && (spec.ID == ToolPyright || spec.ID == ToolTypeScriptLS || spec.ID == ToolTypeScript) &&
+		strings.EqualFold(filepath.Ext(binPath), ".cmd") {
+		dir := filepath.Dir(binPath)
+		modules := filepath.Join(dir, "node_modules")
+		if filepath.Base(dir) == ".bin" {
+			modules = filepath.Dir(dir)
+		}
+		if data, err := os.ReadFile(filepath.Join(modules, string(spec.ID), "package.json")); err == nil {
+			var pkg struct{ Version string }
+			if json.Unmarshal(data, &pkg) == nil && pkg.Version != "" {
+				return pkg.Version
+			}
+		}
+	}
 	args := []string{"--version"}
 	if spec.ID == ToolGopls {
 		args = []string{"version"}
