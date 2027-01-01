@@ -95,6 +95,7 @@ export function useVoice(dir: string, sessionId: string, mic: string, handlers: 
     setConversation(null);
     setEnder(null);
     if (why === "idle") h.current.error(t("desktop.voice.ended_idle"));
+    if (why === "personality_changed") h.current.error(t("desktop.voice.ended_personality_changed"));
   }, [dir]);
 
   const flushAudio = (l: NonNullable<typeof live.current>) => {

@@ -80,6 +80,21 @@ func openRealtime(t *testing.T, opts VoiceOptions, listen string) (*Voice, *real
 	return v, f, ev
 }
 
+// PER-30: Try uses the draft, not the workspace prompt or tool set.
+func TestRealtimePersonalityPreview(t *testing.T) {
+	text := "Be brisk."
+	v, f, ev := openRealtime(t, VoiceOptions{PreviewPersonalityText: &text}, "tap")
+	assert.Contains(t, f.opts.Instructions, "Be brisk.")
+	assert.NotContains(t, f.opts.Instructions, "Where you are")
+	assert.Empty(t, f.opts.Tools)
+	assert.Error(t, v.Audio([]byte{0, 0}))
+	assert.Equal(t, TryQuestion, f.next(t, "tell").Text)
+	f.next(t, "respond")
+	f.response("created", "preview")
+	f.response("done", "preview")
+	assert.Equal(t, "summary", ev.next(t, "end").Text)
+}
+
 // VOX-83, ENG-01/06, SEC-04: only complete calls from the restricted set.
 func TestVoiceOpenAITools(t *testing.T) {
 	v, f, ev := openRealtime(t, VoiceOptions{SessionID: "task"}, "tap")

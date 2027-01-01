@@ -21,6 +21,9 @@ import (
 // VOX-80, VOX-82: no Google model, runner, credentials or personality tuning.
 func (v *Voice) startOpenAI(ctx context.Context, global *config.Config) (*Voice, error) {
 	v.engine = config.VoiceEngineOpenAI
+	if v.opts.PreviewPersonalityText == nil {
+		v.openAIStyle = framedPersonality(v.w.Personality())
+	}
 	v.model = &runtime.VoiceModel{ID: cmp.Or(v.cfg.OpenAIModel, config.DefaultRealtimeModel)}
 	opts := runtime.RealtimeOptions{Instructions: v.instructions(global), Voice: v.voiceName()}
 	l := &openAILink{v: v, commands: make(chan runtime.RealtimeCommand, 32), feedback: make(chan playback, 64), seen: make(map[string]bool), heard: make(map[string]bool), committed: make(map[string]bool), tools: make(map[string]voiceFunction)}

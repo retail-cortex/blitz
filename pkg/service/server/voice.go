@@ -213,7 +213,7 @@ func (h voiceService) Converse(ctx context.Context, r req[pb.ConverseRequest], s
 	if err != nil {
 		return invalid(err)
 	}
-	v, err := w.StartVoice(ctx, engine.VoiceOptions{SessionID: r.Msg.SessionId, SummaryOnly: r.Msg.SummaryOnly, SampleVoice: r.Msg.SampleVoice, SampleTuning: tuned, OnEvent: func(e engine.VoiceEvent) {
+	v, err := w.StartVoice(ctx, engine.VoiceOptions{SessionID: r.Msg.SessionId, SummaryOnly: r.Msg.SummaryOnly, SampleVoice: r.Msg.SampleVoice, SampleTuning: tuned, PreviewPersonalityText: r.Msg.PreviewPersonalityText, OnEvent: func(e engine.VoiceEvent) {
 		if m := voiceEventProto(e); m != nil {
 			push(m)
 		}
@@ -225,10 +225,28 @@ func (h voiceService) Converse(ctx context.Context, r req[pb.ConverseRequest], s
 	if h.s.voice.attach(conv, v) {
 		return nil
 	}
+	// A reload can finish during the provider handshake, before attach.
+	v.EndIfPersonalityChanged()
 	if err := stream.Send(&pb.ConverseResponse{Started: &pb.VoiceStarted{Id: conv.id, Model: v.ModelID(), Voice: v.VoiceName(), Listen: v.ListenMode(), Engine: v.Engine()}}); err != nil {
 		return nil
 	}
 	return streamVoiceEvents(ctx, stream, events)
+}
+
+// personalityChanged checks the live conversation after a workspace reload.
+func (vs *voices) personalityChanged(dir string) {
+	vs.mu.Lock()
+	var v *engine.Voice
+	for _, c := range vs.byID {
+		if c.dir == dir {
+			v = c.v
+			break
+		}
+	}
+	vs.mu.Unlock()
+	if v != nil {
+		v.EndIfPersonalityChanged()
+	}
 }
 
 func (vs *voices) acquire(dir string) (*voiceConv, error) {

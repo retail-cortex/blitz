@@ -99,10 +99,12 @@ export function fakeVoice(personality: (workspace: string) => { voice: string; l
       }),
     }),
     async *converse(
-      { workspace, sampleVoice, summaryOnly, sampleTuned, sampleLocale, sampleSpeed, samplePitch }: { workspace: string; sessionId: string; summaryOnly: boolean; sampleVoice: string; sampleTuned?: boolean; sampleLocale?: string; sampleSpeed?: number; samplePitch?: number },
+      { workspace, sampleVoice, summaryOnly, sampleTuned, sampleLocale, sampleSpeed, samplePitch, previewPersonalityText }: { workspace: string; sessionId: string; summaryOnly: boolean; sampleVoice: string; sampleTuned?: boolean; sampleLocale?: string; sampleSpeed?: number; samplePitch?: number; previewPersonalityText?: string },
       ctx: { signal: AbortSignal },
     ) {
       const realtime = fakeVoiceSettings.engine === "openai";
+      const preview = previewPersonalityText !== undefined;
+      if (preview && !realtime) throw new ConnectError("Personality preview requires OpenAI Realtime", Code.InvalidArgument);
       if (realtime && sampleVoice && (sampleTuned || !realtimeVoices.includes(sampleVoice))) throw new ConnectError("Invalid Realtime voice", Code.InvalidArgument);
       if (!realtime && sampleVoice && !(geminiVoices as readonly string[]).includes(sampleVoice)) throw new ConnectError(`${JSON.stringify(sampleVoice)} isn't one of Gemini's voices`, Code.InvalidArgument);
       if (sampleVoice && sampleTuned) {
@@ -131,12 +133,12 @@ export function fakeVoice(personality: (workspace: string) => { voice: string; l
           c.push({ ended: why });
         },
       };
-      if (!sampleVoice && !summaryOnly) open.set(c.id, c);
+      if (!sampleVoice && !summaryOnly && !preview) open.set(c.id, c);
       const cloud = engineFor(sampleVoice && sampleTuned ? { locale: sampleLocale ?? "", speed: sampleSpeed ?? 0, pitch: samplePitch ?? 0 } : personality(workspace)) === "cloud";
       yield { started: { id: c.id, model: realtime ? realtimeModel() : cloud ? textModel().replace(/^[^/]+\//, "") : "gemini-2.5-flash-native-audio-preview-09-2025", voice, listen: fakeVoiceSettings.listen, engine: realtime ? "openai" : cloud ? "cloud" : "live" } };
-      if (sampleVoice || summaryOnly) {
+      if (sampleVoice || summaryOnly || preview) {
         c.push({ state: "speaking" });
-        c.push({ said: { text: "Hi, I'm Blitz. Tell me what you'd like done.", final: false } });
+        c.push({ said: { text: preview ? "I'd check whether the package is installed and whether the import path points to it." : "Hi, I'm Blitz. Tell me what you'd like done.", final: false } });
         c.push({ audio: pcm(400) });
         c.push({ said: { text: "", final: true } });
         c.end("summary");

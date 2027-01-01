@@ -86,6 +86,8 @@ type VoiceOptions struct {
 	// engine (the personality editor's Play, PER-41); nil: as the
 	// workspace's personality tunes it.
 	SampleTuning *config.VoiceTuning
+	// PreviewPersonalityText speaks a single Try answer (PER-30); nil is not a preview.
+	PreviewPersonalityText *string
 }
 
 // voiceLink is what carries a conversation to its model and back: a
@@ -123,15 +125,16 @@ func (l liveLink) close() { _ = l.s.Close() }
 
 // Voice is a live conversation (one at a time per window, VOX-15).
 type Voice struct {
-	w       *Workspace
-	opts    VoiceOptions
-	cfg     config.VoiceConfig
-	model   *runtime.VoiceModel
-	link    voiceLink
-	engine  string // resolved engine; never Automatic
-	cancel  context.CancelFunc
-	done    chan struct{}
-	idleFor time.Duration // under mu
+	w           *Workspace
+	opts        VoiceOptions
+	cfg         config.VoiceConfig
+	model       *runtime.VoiceModel
+	link        voiceLink
+	engine      string // resolved engine; never Automatic
+	openAIStyle string // framed personality used at session setup
+	cancel      context.CancelFunc
+	done        chan struct{}
+	idleFor     time.Duration // under mu
 
 	mu        sync.Mutex
 	waiting   VoiceWaiting
@@ -186,6 +189,17 @@ func (w *Workspace) StartVoice(ctx context.Context, opts VoiceOptions) (*Voice, 
 	// engine with the configured/enterprise text model when no live model
 	// is available).
 	mode := cfg.Voice.EngineMode()
+	if text := opts.PreviewPersonalityText; text != nil {
+		if mode != config.VoiceEngineOpenAI || opts.SampleVoice != "" || opts.SessionID != "" || opts.SampleTuning != nil {
+			return nil, &api.InvalidSettingError{Err: errors.New("personality preview requires an output-only OpenAI Realtime session")}
+		}
+		if strings.TrimSpace(*text) != "" {
+			if err := CheckPersonality(api.Personality{Name: "try", Text: *text}); err != nil {
+				return nil, &api.InvalidSettingError{Err: err}
+			}
+		}
+		v.opts.SummaryOnly = true
+	}
 	if mode == config.VoiceEngineOpenAI {
 		return v.startOpenAI(ctx, cfg)
 	}
@@ -280,14 +294,28 @@ func (w *Workspace) StartVoice(ctx context.Context, opts VoiceOptions) (*Voice, 
 
 func (v *Voice) instructions(cfg *config.Config) string {
 	prompt := voicePrompt
+	style := ""
 	if v.engine == config.VoiceEngineOpenAI {
+		if text := v.opts.PreviewPersonalityText; text != nil {
+			return tryPersonalityPrompt + framedPersonality(api.Personality{Name: "try", Text: *text})
+		}
+		style = v.openAIStyle
 		permission := "Permissions require a click in the window. Use answer only for questions."
 		if v.cfg.ListenMode() == config.VoiceListenHold {
 			permission = spokenPermission + " Ask them to begin a new hold after the card appears, or click. If answer says to click, leave the card for a click."
 		}
 		prompt = strings.Replace(prompt, spokenPermission, permission, 1)
+	} else {
+		style = framedPersonality(v.w.Personality())
 	}
-	return prompt + v.written() + v.context() + framedPersonality(v.w.Personality()) + aboutPerson(cfg.Profile)
+	return prompt + v.written() + v.context() + style + aboutPerson(cfg.Profile)
+}
+
+// EndIfPersonalityChanged retires an OpenAI conversation with stale instructions (PER-30).
+func (v *Voice) EndIfPersonalityChanged() {
+	if v.engine == config.VoiceEngineOpenAI && !v.opts.SummaryOnly && v.openAIStyle != framedPersonality(v.w.Personality()) {
+		v.End("personality_changed")
+	}
 }
 
 func (v *Voice) begin(runCtx context.Context, listen func()) (*Voice, error) {
@@ -336,6 +364,9 @@ const sampleLine = "[Blitz] Say exactly this, warmly: Hi, I'm Blitz. Tell me wha
 // firstWords is what a one-thing conversation says: a sample, or the last
 // turn's summary.
 func (v *Voice) firstWords() string {
+	if v.opts.PreviewPersonalityText != nil {
+		return TryQuestion
+	}
 	if v.opts.SampleVoice != "" {
 		return sampleLine
 	}

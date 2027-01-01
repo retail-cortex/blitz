@@ -56,6 +56,7 @@ func TestOpenAIVoiceSocket(t *testing.T) {
 	require.NoError(t, err)
 	defer s.Close()
 	setup := f.Next("session.update")["session"].(map[string]any)
+	assert.Equal(t, "hello", setup["instructions"])
 	assert.Nil(t, setup["audio"].(map[string]any)["input"].(map[string]any)["turn_detection"])
 	for range 2 {
 		require.NoError(t, s.Send(RealtimeCommand{Kind: "audio", Audio: make([]byte, 3200)}))

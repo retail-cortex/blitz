@@ -616,6 +616,9 @@ func TestRealtimeConnect(t *testing.T) {
 	assert.True(t, interrupted.Interrupted)
 	send(&pb.SendVoiceRequest{PlaybackId: interrupted.PlaybackId, PlayedMs: 31})
 	assert.Equal(t, 31, fake.next(t, "truncate").PlayedMS)
-	send(&pb.SendVoiceRequest{End: true})
-	assert.Equal(t, "closed", nextVoiceEvent(t, stream).Ended)
+	// PER-30: changing the effective personality closes the old stream.
+	settings := pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+	_, err = settings.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: "ui.personality", Value: "direct"}))
+	require.NoError(t, err)
+	assert.Equal(t, "personality_changed", nextVoiceEvent(t, stream).Ended)
 }

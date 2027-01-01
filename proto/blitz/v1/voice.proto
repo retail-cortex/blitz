@@ -119,6 +119,8 @@ message ConverseRequest {
   string sample_locale = 6;
   double sample_speed = 7;
   double sample_pitch = 8;
+  // OpenAI Realtime personality Try (PER-30): present even for Default.
+  optional string preview_personality_text = 9;
 }
 
 // Response message for VoiceService.Converse: one of its fields.

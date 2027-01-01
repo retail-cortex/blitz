@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { mdiEmoticonOutline, mdiPlayOutline, mdiRestore, mdiTestTube } from "@mdi/js";
-import { voices, workspaces } from "../api";
+import { voices } from "../api";
 import { message } from "../errors";
 import type { DescribeVoiceResponse } from "../gen/blitz/v1/voice_pb";
 import { language, t } from "../i18n";
@@ -14,6 +14,7 @@ import { voiceErrorText } from "../voice/useVoice";
 import { MarkdownField } from "../studio/MarkdownField";
 import { Button, Dialog } from "@blitz/webui";
 import { personalityProblem } from "./personality";
+import { tryPersonality } from "./preview";
 import { isPlain, localeName, pitchLabel, pitchRange, speedLabel, speedOf, speedRange, voiceLocales } from "./tuning";
 import { geminiVoices } from "./voices";
 
@@ -98,7 +99,7 @@ export function PersonalityEditor({
     setBusy(true);
     setSampleError("");
     try {
-      setSample((await workspaces.tryPersonality({ workspace, text: d.text })).answer);
+      setSample((await tryPersonality(workspace, d.text)).answer);
     } catch (e) {
       setSampleError(message(e));
     } finally {
