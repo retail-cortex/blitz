@@ -3454,7 +3454,7 @@
     "desktop.personality.voice": "Voice",
     "desktop.personality.voice_setting": "Your voice setting",
     "desktop.personality.voice_hint": "The voice it speaks with when you talk to Blitz.",
-    "desktop.personality.locale": "Locale",
+    "desktop.personality.locale": "Spoken language & accent",
     "desktop.personality.locale_own": "The language you speak",
     "desktop.personality.locale_hint": "The language and accent it speaks in: English (United Kingdom), French (Canada)…",
     "desktop.personality.speed": "Speed",

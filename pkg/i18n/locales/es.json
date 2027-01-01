@@ -3454,7 +3454,7 @@
     "desktop.personality.voice": "Voz",
     "desktop.personality.voice_setting": "Tu ajuste de voz",
     "desktop.personality.voice_hint": "La voz con la que habla cuando hablas con Blitz.",
-    "desktop.personality.locale": "Configuración regional",
+    "desktop.personality.locale": "Idioma hablado y acento",
     "desktop.personality.locale_own": "El idioma que hablas",
     "desktop.personality.locale_hint": "El idioma y el acento con que habla: inglés (Reino Unido), francés (Canadá)…",
     "desktop.personality.speed": "Velocidad",
