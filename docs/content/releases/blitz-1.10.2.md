@@ -19,7 +19,7 @@ Blitz 1.10.2 is a **Windows, WSL 2, and macOS packaging release** that brings **
   - Added optional WSL LSP mode and `blitz doctor` WSL checks to validate distribution availability, sandbox readiness, and path translation.
 - **Windows `.cmd`/`.bat` Launchers & Configurable TypeScript Pin (#195).**
   - Recognized standard Windows `.cmd` and `.bat` shims (`npm.cmd`, `pyright-langserver.cmd`, `typescript-language-server.cmd`) alongside co-located sandboxed Node.js in `~/.blitz`.
-  - Added a configurable `typescript` version pin with `package.json` auto-suggestion so `typescript-language-server` resolves the matching `tsserver.js` without hardcoding a major version (see also [Install Python and TypeScript language servers on Windows](../windows-npm/)).
+  - Added a configurable `typescript` version pin with `package.json` auto-suggestion so `typescript-language-server` resolves the matching `tsserver.js` without hardcoding a major version.
 - **Windows Daemon Lock (`blitzd.exe`).**
   - Added an OS-level daemon lock on Windows to prevent duplicate `blitzd.exe` processes from spawning during restarts.
 - **Developer Tooling & Build Prerequisites.**
@@ -30,5 +30,4 @@ Blitz 1.10.2 is a **Windows, WSL 2, and macOS packaging release** that brings **
 
 ### Good to know
 
-- `docs/content/releases/windows-npm.md` remains in place; this release complements it with the full `v1.10.2` changelog.
 - On Windows, if `npm.exe not found` previously blocked Pyright or TypeScript language server installation, retry the installation in **Workspace Settings → Settings → Environment & Toolchains**.
