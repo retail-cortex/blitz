@@ -34,7 +34,8 @@ type voiceConv struct {
 	dir string
 	v   *engine.Voice
 	// ended is set by endVoices on one still starting (no v yet).
-	ended bool
+	ended       bool
+	cancelStart context.CancelFunc
 }
 
 // ErrUnknownVoice is a conversation that has ended or never was.
@@ -43,6 +44,8 @@ var errUnknownVoice = errors.New("no such voice conversation: it has ended")
 // voiceError is err with its reason (VOX-31).
 func voiceError(err error) error {
 	switch {
+	case errors.Is(err, runtime.ErrRealtimeKey), errors.Is(err, runtime.ErrRealtimeEndpoint), errors.Is(err, runtime.ErrRealtimeModel), errors.Is(err, runtime.ErrRealtimeQuota), errors.Is(err, runtime.ErrRealtimeStopped):
+		return apiError(connect.CodeFailedPrecondition, "VOICE_OPENAI", runtime.RealtimeProblem(err))
 	case errors.Is(err, engine.ErrVoiceOff):
 		return apiError(connect.CodeFailedPrecondition, "VOICE_OFF", err)
 	case errors.Is(err, runtime.ErrVoiceNotSetUp):
@@ -65,11 +68,26 @@ func (h voiceService) DescribeVoice(ctx context.Context, r req[pb.DescribeVoiceR
 		return nil, invalid(err)
 	}
 	v := global.Voice
+	// VOX-80/81: static catalog and global credentials, no paid probes.
+	if v.EngineMode() == config.VoiceEngineOpenAI {
+		out := &pb.DescribeVoiceResponse{
+			Enabled: v.Enabled, Engine: v.EngineMode(), EngineInUse: v.EngineMode(), Backend: "openai",
+			Listen: v.ListenMode(), Summaries: v.SummaryMode(), IdleMinutes: int32(v.Idle().Minutes()), BufferMs: int32(v.Buffer()),
+			Model: cmp.Or(v.OpenAIModel, config.DefaultRealtimeModel), Voice: cmp.Or(v.OpenAIVoice, config.DefaultRealtimeVoice),
+			Voices: config.RealtimeVoices, Models: config.RealtimeModels,
+		}
+		out.ModelInUse = out.Model
+		if err := runtime.CheckOpenAIVoice(global); err != nil {
+			out.NotSetUp = err.Error()
+			out.OrgOff = errors.Is(err, runtime.ErrOwnProviderOff)
+		}
+		return ok(out)
+	}
 	out := describeVoiceBase(v)
 	h.fillPersonalityVoice(dir, out)
 	// The cloud engine's own needs (VOX-74), its sign-in tried only when
 	// Settings asks for the models: that asks Google.
-	if project, err := runtime.CloudVoiceProject(ctx, cfg, r.Msg.ListModels && v.EngineMode() != config.VoiceEngineLive); err != nil {
+	if project, err := runtime.CloudVoiceProject(ctx, cfg, v.Enabled && r.Msg.ListModels && v.EngineMode() != config.VoiceEngineLive); err != nil {
 		out.CloudNotSetUp = err.Error()
 	} else {
 		out.CloudProject = project
@@ -83,7 +101,7 @@ func (h voiceService) DescribeVoice(ctx context.Context, r req[pb.DescribeVoiceR
 		out.ModelInUse = out.TextModelInUse
 		return ok(out)
 	}
-	populateLiveVoice(ctx, cfg, v, r.Msg.ListModels, out)
+	populateLiveVoice(ctx, cfg, v, v.Enabled && r.Msg.ListModels, out)
 	return ok(out)
 }
 
@@ -93,7 +111,7 @@ func (h voiceService) voiceConfig(dir string) (global, effective *config.Config,
 		return nil, nil, err
 	}
 	effective = global
-	if dir != "" {
+	if dir != "" && global.Voice.EngineMode() != config.VoiceEngineOpenAI {
 		if wcfg, err := config.LoadWorkspace(h.s.configDir, dir); err == nil {
 			effective = wcfg // the workspace's providers; [voice] stays the person's
 			effective.Voice = global.Voice
@@ -182,7 +200,16 @@ func (h voiceService) Converse(ctx context.Context, r req[pb.ConverseRequest], s
 	events, push, closePush := newVoiceEventQueue()
 	defer closePush()
 
-	tuned, err := sampleVoiceTuning(r.Msg)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	h.s.voice.mu.Lock()
+	conv.cancelStart = cancel
+	ended := conv.ended
+	h.s.voice.mu.Unlock()
+	if ended {
+		return nil
+	}
+	tuned, err := sampleVoiceTuning(r.Msg, w.VoiceSettings().EngineMode())
 	if err != nil {
 		return invalid(err)
 	}
@@ -198,8 +225,7 @@ func (h voiceService) Converse(ctx context.Context, r req[pb.ConverseRequest], s
 	if h.s.voice.attach(conv, v) {
 		return nil
 	}
-	cfg := w.VoiceSettings()
-	if err := stream.Send(&pb.ConverseResponse{Started: &pb.VoiceStarted{Id: conv.id, Model: v.ModelID(), Voice: v.VoiceName(), Listen: cfg.ListenMode(), Engine: v.Engine()}}); err != nil {
+	if err := stream.Send(&pb.ConverseResponse{Started: &pb.VoiceStarted{Id: conv.id, Model: v.ModelID(), Voice: v.VoiceName(), Listen: v.ListenMode(), Engine: v.Engine()}}); err != nil {
 		return nil
 	}
 	return streamVoiceEvents(ctx, stream, events)
@@ -251,7 +277,17 @@ func newVoiceEventQueue() (<-chan *pb.ConverseResponse, func(*pb.ConverseRespons
 		}
 		select {
 		case events <- m:
-		default: // a window that stopped reading loses audio, not the service
+		default:
+			// Never silently lose a tool handoff, interruption or terminal
+			// event. End a stalled stream instead of replaying queued work.
+			closed = true
+			for len(events) > 0 {
+				select {
+				case <-events:
+				default:
+				}
+			}
+			events <- &pb.ConverseResponse{Ended: "error"}
 		}
 	}
 	closePush := func() {
@@ -262,8 +298,14 @@ func newVoiceEventQueue() (<-chan *pb.ConverseResponse, func(*pb.ConverseRespons
 	return events, push, closePush
 }
 
-func sampleVoiceTuning(msg *pb.ConverseRequest) (*config.VoiceTuning, error) {
+func sampleVoiceTuning(msg *pb.ConverseRequest, engineName string) (*config.VoiceTuning, error) {
 	if msg.SampleVoice == "" {
+		return nil, nil
+	}
+	if engineName == config.VoiceEngineOpenAI {
+		if !slices.Contains(config.RealtimeVoices, msg.SampleVoice) || msg.SampleTuned {
+			return nil, runtime.ErrRealtimeModel
+		}
 		return nil, nil
 	}
 	if !slices.Contains(config.GeminiVoices, msg.SampleVoice) {
@@ -299,7 +341,9 @@ func streamVoiceEvents(ctx context.Context, stream *connect.ServerStream[pb.Conv
 func voiceEventProto(e engine.VoiceEvent) *pb.ConverseResponse {
 	switch e.Kind {
 	case "audio":
-		return &pb.ConverseResponse{Audio: e.Audio}
+		return &pb.ConverseResponse{Audio: e.Audio, PlaybackId: e.PlaybackID}
+	case "playback_sealed":
+		return &pb.ConverseResponse{PlaybackId: e.PlaybackID, PlaybackSealed: true}
 	case "heard":
 		return &pb.ConverseResponse{Heard: &pb.VoiceText{Text: e.Text, Final: e.Final}}
 	case "said":
@@ -307,7 +351,7 @@ func voiceEventProto(e engine.VoiceEvent) *pb.ConverseResponse {
 	case "state":
 		return &pb.ConverseResponse{State: e.State}
 	case "interrupted":
-		return &pb.ConverseResponse{Interrupted: true}
+		return &pb.ConverseResponse{Interrupted: true, PlaybackId: e.PlaybackID}
 	}
 	return voiceActionEventProto(e)
 }
@@ -323,7 +367,7 @@ func voiceActionEventProto(e engine.VoiceEvent) *pb.ConverseResponse {
 	case "answer":
 		return &pb.ConverseResponse{Answer: e.Text}
 	case "approve":
-		return &pb.ConverseResponse{Approve: &pb.VoiceApproval{Id: e.ID, Decision: e.Decision}}
+		return &pb.ConverseResponse{Approve: &pb.VoiceApproval{Id: e.ID, Decision: e.Decision, CardGeneration: e.CardGeneration}}
 	case "error":
 		return &pb.ConverseResponse{Error: e.Text}
 	case "end":
@@ -351,11 +395,17 @@ func (h voiceService) SendVoice(_ context.Context, r req[pb.SendVoiceRequest]) (
 	switch {
 	case r.Msg.End:
 		v.Close()
+	case r.Msg.PlaybackId != "":
+		if r.Msg.PlaybackComplete {
+			err = v.PlaybackComplete(r.Msg.PlaybackId, r.Msg.PlayedMs)
+		} else {
+			v.Played(r.Msg.PlaybackId, r.Msg.PlayedMs)
+		}
 	case r.Msg.Speaking != nil:
-		err = v.Activity(*r.Msg.Speaking)
+		err = v.ActivityForCard(*r.Msg.Speaking, r.Msg.CardGeneration)
 	case r.Msg.Waiting != nil:
 		wt := r.Msg.Waiting
-		v.Waiting(engine.VoiceWaiting{ApprovalID: wt.ApprovalId, Approval: wt.Approval, Question: wt.Question, Options: wt.Options})
+		v.Waiting(engine.VoiceWaiting{ApprovalID: wt.ApprovalId, Approval: wt.Approval, CardGeneration: wt.CardGeneration, Question: wt.Question, Options: wt.Options})
 	case len(r.Msg.Audio) > 0:
 		err = v.Audio(r.Msg.Audio)
 	}
@@ -374,6 +424,9 @@ func (s *Server) endVoices() {
 			open = append(open, c.v)
 		} else {
 			c.ended = true // still starting: it ends as it starts
+			if c.cancelStart != nil {
+				c.cancelStart()
+			}
 		}
 	}
 	s.voice.mu.Unlock()

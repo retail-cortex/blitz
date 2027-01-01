@@ -11,6 +11,7 @@ go_library(
         "gemini.go",
         "live.go",
         "openai.go",
+        "realtime.go",
         "wirefake.go",
     ],
     importpath = "github.com/retail-cortex/blitz/pkg/engine/runtime/wirefake",

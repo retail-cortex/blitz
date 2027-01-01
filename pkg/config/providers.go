@@ -117,6 +117,7 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 	globalPluginSettings := cfg.Plugins.Settings
 	globalToolchain := cfg.Toolchain
 	globalOAuth := cfg.OAuth
+	globalVoice := cfg.Voice
 	cfg.Permissions, cfg.MCP = PermissionsConfig{}, MCPConfig{}
 	cfg.Sandbox.AllowedPaths, cfg.Sandbox.ReadOnlyPaths = nil, nil
 	cfg.Plugins.Settings = nil
@@ -126,6 +127,7 @@ func overlay(cfg *Config, prefixDir, workspace string) error {
 		cfg.Enterprise = enterprise
 		cfg.Scratches.GlobalDir = globalScratchDir
 		cfg.OAuth = globalOAuth
+		cfg.Voice = globalVoice // VOX-04: even hand-written overlays cannot enable voice.
 	}()
 	md, err := decodeSettings(path, cfg)
 	switch {
@@ -212,6 +214,24 @@ func resolveSecretValue(v string, store secrets.Store) string {
 		}
 	}
 	return v
+}
+
+// RealtimeKey resolves only the global API key slot or environment (VOX-81,
+// CFG-45c/d). No command, arbitrary keychain reference or plan credential.
+func RealtimeKey(prefixDir string) string {
+	dir := ConfigDir(prefixDir)
+	raw, err := readTOML(filepath.Join(dir, ".env.toml"))
+	if err != nil {
+		return ""
+	}
+	saved := str(lookup(raw, "llm", "openai", "api_key"))
+	name := secretName(prefixDir, "", "openai")
+	if saved == secrets.Ref(name) {
+		if key, err := secrets.Default(dir).Get(name); err == nil && strings.TrimSpace(key) != "" {
+			return strings.TrimSpace(key)
+		}
+	}
+	return strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
 }
 
 // KeySource says where a provider's key comes from.

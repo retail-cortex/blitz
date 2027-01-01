@@ -8,7 +8,7 @@ import { talkEvent } from "../events";
 import { Decision } from "../gen/blitz/v1/turn_pb";
 import type { Entry } from "../turns";
 import { speakSummary, useVoice, useVoiceSetup } from "../voice/useVoice";
-import { buttonState, useConversation, waitingOf, type ButtonState } from "../voice/voice";
+import { buttonState, nothingWaiting, useConversation, waitingOf, type ButtonState } from "../voice/voice";
 import type { Pending } from "../waits";
 import type { TaskRequest } from "./useBackgroundTasks";
 
@@ -67,6 +67,7 @@ export function useConversationVoice({
         if (r) void answerTask(r, { text });
       },
       approve: (id, decision) => {
+        if (!visible || document.hidden) return;
         const d = decision === "once" ? Decision.ONCE : Decision.DENY;
         if (pending?.kind === "approval" && pending.req.requestId === id) return void decide(d);
         const r = taskRequests.find((x) => x.id === id && x.approval);
@@ -75,7 +76,7 @@ export function useConversationVoice({
       spoken: (who, text) => setEntries((e) => [...e, { kind: "spoken", who, text }]),
       error: (text) => snack(text, { error: true }),
     },
-    waitingOf(pending, taskRequests[0]),
+    visible ? waitingOf(pending, taskRequests[0]) : nothingWaiting,
     voiceSetup.bufferMs,
   );
   const voiceState: ButtonState = conversationNow && !myVoice ? "hidden" : buttonState(voiceSetup, myVoice);

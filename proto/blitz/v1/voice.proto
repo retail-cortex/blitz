@@ -147,6 +147,10 @@ message ConverseResponse {
   // The conversation ended: closed, idle, goodbye, off, summary or
   // error.
   string ended = 13;
+  // Output item to measure on the desktop, also on interruption (VOX-84).
+  string playback_id = 14;
+  // The provider finished sending this playback item (not proof of playback).
+  bool playback_sealed = 15;
 }
 
 // VoiceStarted is a conversation's start.
@@ -171,6 +175,8 @@ message VoiceApproval {
   string id = 1;
   // "once" or "deny".
   string decision = 2;
+  // The desktop's display generation for a correlated Realtime approval.
+  uint32 card_generation = 3;
 }
 
 // Request message for VoiceService.SendVoice: one of its fields.
@@ -187,6 +193,14 @@ message SendVoiceRequest {
   VoiceWaiting waiting = 5;
   // Ends the conversation.
   bool end = 6;
+  // Playback measured before flushing, excluding buffered audio (VOX-84).
+  string playback_id = 7;
+  uint32 played_ms = 8;
+  // Regular feedback for a sealed item that reached the output device.
+  // Unset means a measurement taken during interruption.
+  bool playback_complete = 9;
+  // Display generation at the start of a new hold (VOX-83).
+  uint32 card_generation = 10;
 }
 
 // VoiceWaiting is what the window shows waiting on the person.
@@ -197,6 +211,8 @@ message VoiceWaiting {
   // A question the agent asked, with its options.
   string question = 3;
   repeated string options = 4;
+  // Changes whenever the displayed card changes, including removal.
+  uint32 card_generation = 5;
 }
 
 // Response message for VoiceService.SendVoice.

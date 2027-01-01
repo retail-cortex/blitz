@@ -876,6 +876,7 @@ export function ProviderSettings({ workspace, compact }: { workspace: string; co
           {!workspace && (
             <section className="field single">
               <span className="t-title-sm">{t("desktop.keys.plan.title")}</span>
+              <span className="muted">{t("desktop.voice.settings.openai_key")}</span>
               <span className="muted">
                 {planLogin ? t("desktop.keys.plan.waiting") :
                   usingPlan && plan?.signedIn ? t("desktop.keys.plan.connected", { account: plan.detail || "" }) :

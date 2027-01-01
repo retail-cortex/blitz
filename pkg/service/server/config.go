@@ -245,6 +245,9 @@ func (h configService) SetConfigValue(ctx context.Context, r req[pb.SetConfigVal
 	if err != nil {
 		return nil, invalid(err)
 	}
+	if r.Msg.Key == "voice.engine" {
+		h.s.endVoices()
+	} // VOX-80: never keep sending to the previous provider.
 	return ok(&pb.SetConfigValueResponse{Change: h.changed(ctx, dir, path)})
 }
 

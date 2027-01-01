@@ -22,6 +22,7 @@ class FakeSource {
 class FakeContext {
   static made: FakeContext[] = [];
   currentTime = 0;
+  getOutputTimestamp?: () => { contextTime: number };
   closed = false;
   destination = {};
   sources: FakeSource[] = [];
@@ -63,6 +64,50 @@ describe("the voice's player", () => {
     p.play(second);
     expect(p.remainingMs).toBeCloseTo(2020, -1);
     expect(p.busy).toBe(true);
+  });
+
+  it("VOX-84: measures each item before flushing, excluding lead, gaps and queued chunks", () => {
+    const p = new Player(250);
+    p.play(second, "first");
+    const ctx = FakeContext.made[0];
+    ctx.currentTime = 1.5;
+    ctx.sources[0].onended?.();
+    p.play(second, "first");
+    p.play(second, "next");
+    ctx.currentTime = 2;
+    ctx.getOutputTimestamp = () => ({ contextTime: 2 });
+    expect(p.flush()).toEqual(new Map([["first", 1250], ["next", 0]]));
+    expect(p.busy).toBe(false);
+    expect(p.flush().size).toBe(0);
+  });
+
+  it.each([undefined, NaN, Infinity, -1, 6])("VOX-84: reports no playback without a usable output clock (%s)", (time) => {
+    const p = new Player();
+    p.play(second, "out");
+    const ctx = FakeContext.made[0];
+    ctx.currentTime = 5;
+    ctx.sources[0].onended?.();
+    ctx.getOutputTimestamp = time === undefined ? undefined : () => ({ contextTime: time });
+    expect(p.flush()).toEqual(new Map([["out", 0]]));
+  });
+
+  it("VOX-84: retires a sealed item only after the output clock passes its end", async () => {
+    const p = new Player(250);
+    const report = vi.fn(async () => {});
+    p.play(second, "out");
+    p.play(new Uint8Array(2), "out");
+    const ctx = FakeContext.made[0];
+    ctx.currentTime = 3;
+    let outputTime = 1;
+    ctx.getOutputTimestamp = () => ({ contextTime: outputTime });
+    ctx.sources.forEach((s) => s.onended?.());
+    p.seal("out", report);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(report).not.toHaveBeenCalled();
+    outputTime = 2;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(report).toHaveBeenCalledExactlyOnceWith("out", 1000);
+    expect(p.flush().size).toBe(0);
   });
 
   it("plays a goodbye out before closing", async () => {

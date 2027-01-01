@@ -46,6 +46,8 @@ type Options struct {
 	// NewVoiceModel builds the voice's model (spec_063_voice; nil:
 	// runtime.NewVoiceModel).
 	NewVoiceModel func(ctx context.Context, cfg *config.Config) (*runtime.VoiceModel, error)
+	// NewOpenAIVoice opens an explicitly selected Realtime session (VOX-82).
+	NewOpenAIVoice func(context.Context, *config.Config, runtime.RealtimeOptions) (runtime.RealtimeSession, error)
 	// NewCloudVoice builds the cloud voice engine's Speech-to-Text and
 	// Text-to-Speech (spec_063_voice VOX-70; nil: runtime.NewCloudVoice).
 	NewCloudVoice func(ctx context.Context, cfg *config.Config) (*runtime.CloudVoice, error)
@@ -266,7 +268,8 @@ type Workspace struct {
 	newModel  func(ctx context.Context, cfg *config.Config, name string) (model.LLM, error)
 	// newVoiceModel builds the voice's model (runtime.NewVoiceModel; tests
 	// set a fake's).
-	newVoiceModel func(ctx context.Context, cfg *config.Config) (*runtime.VoiceModel, error)
+	newVoiceModel  func(ctx context.Context, cfg *config.Config) (*runtime.VoiceModel, error)
+	newOpenAIVoice func(context.Context, *config.Config, runtime.RealtimeOptions) (runtime.RealtimeSession, error)
 	// newCloudVoice builds the cloud voice engine's Speech-to-Text and
 	// Text-to-Speech (runtime.NewCloudVoice; tests set fakes).
 	newCloudVoice func(ctx context.Context, cfg *config.Config) (*runtime.CloudVoice, error)
@@ -317,6 +320,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Workspace, error
 	}
 	w.reply = i18n.Current()
 	w.newVoiceModel = o.NewVoiceModel
+	w.newOpenAIVoice = o.NewOpenAIVoice
 	w.newCloudVoice = o.NewCloudVoice
 	if w.newModel = o.NewModel; w.newModel == nil {
 		w.newModel = runtime.NewModel

@@ -33,19 +33,26 @@ export function VoiceSettings() {
   const [d, setD] = useState<DescribeVoiceResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const generation = useRef(0);
   const load = useCallback(async () => {
+    const request = ++generation.current;
     try {
-      setD(await voices.describeVoice({ workspace, listModels: true }));
+      const description = await voices.describeVoice({ workspace, listModels: true });
+      if (request !== generation.current) return;
+      setD(description);
       setError("");
     } catch (e) {
-      setError(message(e));
+      if (request === generation.current) setError(message(e));
     }
   }, [workspace]);
   useEffect(() => {
     void load();
     const on = () => void load();
     window.addEventListener(configChangedEvent, on);
-    return () => window.removeEventListener(configChangedEvent, on);
+    return () => {
+      generation.current++;
+      window.removeEventListener(configChangedEvent, on);
+    };
   }, [load]);
   const set = async (key: string, value: string, done?: string) => {
     setBusy(true);
@@ -62,7 +69,8 @@ export function VoiceSettings() {
   };
   if (!d) return error ? <p className="error-text">{error}</p> : null;
   // As set: automatic unless the person chose one (VOX-70a).
-  const engine = d.engine === "cloud" || d.engine === "live" ? d.engine : "auto";
+  const engine = d.engine || "auto";
+  const realtime = engine === "openai";
   return (
     <div className="stack voice-settings" style={{ gap: 12 }}>
       <div className="setting">
@@ -86,14 +94,16 @@ export function VoiceSettings() {
                 { value: "auto", label: t("desktop.voice.settings.engine.auto") },
                 { value: "live", label: t("desktop.voice.settings.engine.live") },
                 { value: "cloud", label: t("desktop.voice.settings.engine.cloud") },
+                { value: "openai", label: t("desktop.voice.settings.engine.openai") },
               ]}
             />
             <span className="t-body-sm muted">
-              {engine === "cloud" ? t("desktop.voice.settings.engine.cloud_detail") : engine === "live" ? t("desktop.voice.settings.engine.live_detail") : t("desktop.voice.settings.engine.auto_detail")}
+              {t(`desktop.voice.settings.engine.${engine}_detail`)}
             </span>
           </label>
-          {engine !== "live" && <CloudEngine d={d} workspace={workspace} busy={busy} onSet={(key, v) => set(key, v)} />}
-          {engine !== "cloud" &&
+          {realtime && <RealtimeSettings d={d} busy={busy} onModel={(m) => void set("voice.openai_model", m)} />}
+          {!realtime && engine !== "live" && <CloudEngine d={d} workspace={workspace} busy={busy} onSet={(key, v) => set(key, v)} />}
+          {!realtime && engine !== "cloud" &&
             (d.notSetUp ? (
             <div className="card warn row" style={{ gap: 8 }}>
               <span className="spacer stack" style={{ gap: 4 }}>
@@ -119,7 +129,7 @@ export function VoiceSettings() {
               <span className="t-body-sm muted">{t(d.backend === "vertex" ? "desktop.voice.settings.on_vertex" : "desktop.voice.settings.on_gemini")}</span>
             </label>
           ))}
-          <VoicePicker d={d} workspace={workspace} busy={busy} onSet={(v) => void set("voice.voice", v)} />
+          <VoicePicker key={engine} d={d} workspace={workspace} busy={busy} onSet={(v) => void set(realtime ? "voice.openai_voice" : "voice.voice", v)} />
           <MicPicker device={prefs.voice_mic} onDevice={(id) => update((p) => ({ ...p, voice_mic: id }))} />
           <label className="field">
             <span className="t-label">{t("desktop.voice.settings.listen")}</span>
@@ -161,7 +171,7 @@ export function VoiceSettings() {
             />
             <span className="t-body-sm muted">{t("desktop.voice.settings.idle_detail")}</span>
           </label>
-          {d.listen !== "hold" && (
+          {!realtime && d.listen !== "hold" && (
             <>
               <label className="field">
                 <span className="t-label">{t("desktop.voice.settings.noise")}</span>
@@ -181,8 +191,8 @@ export function VoiceSettings() {
             </>
           )}
           <MsField label={t("desktop.voice.settings.buffer")} detail={t("desktop.voice.settings.buffer_detail", { min: 20, max: 2000 })} value={d.bufferMs} min={20} max={2000} busy={busy} onSet={(v) => void set("voice.buffer_ms", v)} />
-          {engine !== "cloud" && <p className="t-body-sm muted">{t("desktop.voice.settings.cost")}</p>}
-          {engine !== "live" && <p className="t-body-sm muted">{t("desktop.voice.settings.cost_cloud")}</p>}
+          {!realtime && engine !== "cloud" && <p className="t-body-sm muted">{t("desktop.voice.settings.cost")}</p>}
+          {!realtime && engine !== "live" && <p className="t-body-sm muted">{t("desktop.voice.settings.cost_cloud")}</p>}
         </>
       )}
     </div>
@@ -301,27 +311,81 @@ function MsField({ label, detail, value, min, max, busy, onSet }: { label: strin
   );
 }
 
+/** VOX-80/81, DESK-05: write only, at global scope, without switching chat auth. */
+function RealtimeSettings({ d, busy, onModel }: { d: DescribeVoiceResponse; busy: boolean; onModel: (model: string) => void }) {
+  const [key, setKey] = useState("");
+  const [saving, setSaving] = useState(false);
+  const snack = useSnackbar();
+  const save = async () => {
+    if (saving || !key.trim() || d.orgOff) return;
+    setSaving(true);
+    try {
+      await config.setApiKey({ workspace: "", provider: "openai", key: key.trim() });
+      setKey("");
+      configChanged({ dir: "" });
+      snack(t("desktop.keys.saved", { provider: "OpenAI" }));
+    } catch {
+      snack(t("desktop.voice.settings.key_failed"), { error: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <>
+      {d.notSetUp && <div className="card warn" role="status">{d.notSetUp}</div>}
+      {!d.orgOff && <>
+      <span className="t-body-sm muted">{t("desktop.voice.settings.openai_key")}</span>
+      <div className="row" style={{ gap: 8 }}>
+        <label className="field spacer">
+          <span className="t-label">{t("desktop.keys.key_label", { provider: "OpenAI" })}</span>
+          <input className="input mono" type="password" autoComplete="off" spellCheck={false} value={key} disabled={busy || saving} onChange={(e) => setKey(e.target.value)} />
+        </label>
+        <Button small disabled={busy || saving || !key.trim()} onClick={() => void save()}>{t("desktop.save")}</Button>
+      </div>
+      </>}
+      <label className="field">
+        <span className="t-label">{t("desktop.voice.settings.openai_model")}</span>
+        <select className="select" value={d.model} disabled={busy} onChange={(e) => onModel(e.target.value)}>
+          {d.models.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+      </label>
+    </>
+  );
+}
+
 /** The voice, with Play: a short sample in it (one short live call, VOX-41). */
 function VoicePicker({ d, workspace, busy, onSet }: { d: DescribeVoiceResponse; workspace: string; busy: boolean; onSet: (v: string) => void }) {
   const snack = useSnackbar();
   const [playing, setPlaying] = useState(false);
   const [played, setPlayed] = useState(false);
+  const preview = useRef<{ player: Player; controller: AbortController } | null>(null);
+  useEffect(() => () => {
+    preview.current?.controller.abort();
+    preview.current?.player.close();
+  }, [workspace]);
   const shown = d.voice || "";
   const play = async () => {
-    const voice = shown || d.personalityVoice || "Kore";
+    const voice = d.engine === "openai" ? shown : shown || d.personalityVoice || "Kore";
+    if (!voice) return;
     setPlaying(true);
     const player = new Player();
+    const controller = new AbortController();
+    preview.current = { player, controller };
     try {
-      for await (const m of voices.converse({ workspace, sampleVoice: voice })) {
+      for await (const m of voices.converse({ workspace, sampleVoice: voice }, { signal: controller.signal })) {
+        if (controller.signal.aborted) break;
         if (m.audio.length) player.play(m.audio);
         if (m.error) snack(m.error, { error: true });
+        if (m.ended === "off") player.close();
         if (m.ended) break;
       }
       setPlayed(true);
     } catch (e) {
-      snack(voiceErrorText(e), { error: true });
+      if (!controller.signal.aborted) snack(voiceErrorText(e), { error: true });
     } finally {
-      setTimeout(() => player.close(), 15000);
+      if (player.busy) await player.closeAfterPlaying();
+      else player.close();
+      preview.current = null;
       setPlaying(false);
     }
   };
@@ -330,18 +394,18 @@ function VoicePicker({ d, workspace, busy, onSet }: { d: DescribeVoiceResponse; 
       <span className="t-label">{t("desktop.voice.settings.voice")}</span>
       <span className="row" style={{ gap: 8 }}>
         <select className="select spacer" value={shown} disabled={busy} onChange={(e) => onSet(e.target.value)}>
-          <option value="">{d.personalityVoice ? t("desktop.voice.settings.voice_personality", { voice: d.personalityVoice }) : t("desktop.voice.settings.voice_default")}</option>
+          {d.engine !== "openai" && <option value="">{d.personalityVoice ? t("desktop.voice.settings.voice_personality", { voice: d.personalityVoice }) : t("desktop.voice.settings.voice_default")}</option>}
           {d.voices.map((v) => (
             <option key={v} value={v}>
               {v}
             </option>
           ))}
         </select>
-        <Button small icon={mdiPlayOutline} disabled={playing || !workspace || (d.engineInUse === "cloud" ? !!d.cloudNotSetUp : !!d.notSetUp)} onClick={() => void play()}>
+        <Button small icon={mdiPlayOutline} disabled={busy || playing || !workspace || (d.engineInUse === "cloud" ? !!d.cloudNotSetUp : !!d.notSetUp)} onClick={() => void play()}>
           {t(playing ? "desktop.voice.settings.playing" : "desktop.voice.settings.play")}
         </Button>
       </span>
-      {!played && <span className="t-body-sm muted">{t("desktop.voice.settings.play_costs")}</span>}
+      {!played && d.engine !== "openai" && <span className="t-body-sm muted">{t("desktop.voice.settings.play_costs")}</span>}
     </label>
   );
 }
@@ -355,10 +419,14 @@ function MicPicker({ device, onDevice }: { device: string; onDevice: (id: string
   const [devices, setDevices] = useState<{ id: string; label: string }[]>([]);
   const [lvl, setLvl] = useState(0);
   const mic = useRef<Mic | null>(null);
+  const generation = useRef(0);
   const listen = useCallback(async () => {
+    const request = ++generation.current;
     mic.current?.close();
     try {
-      mic.current = await openMic(device, (_pcm, l) => setLvl(l));
+      const opened = await openMic(device, (_pcm, l) => setLvl(l));
+      if (generation.current !== request) return opened.close();
+      mic.current = opened;
       setPermission("granted");
       setDevices(await microphones());
     } catch {
@@ -366,12 +434,15 @@ function MicPicker({ device, onDevice }: { device: string; onDevice: (id: string
     }
   }, [device]);
   useEffect(() => {
+    const request = ++generation.current;
     void micPermission().then((p) => {
+      if (request !== generation.current) return;
       setPermission(p);
       void microphones().then(setDevices);
       if (p === "granted") void listen();
     });
     return () => {
+      generation.current++;
       mic.current?.close();
       mic.current = null;
     };

@@ -30,7 +30,7 @@ import (
 )
 
 // Voice (spec_063_voice): a spoken conversation with the voice agent,
-// over a Gemini Live model or, with [voice] engine = "cloud", Google
+// over OpenAI Realtime, a Gemini Live model or, with [voice] engine = "cloud", Google
 // Cloud's Speech-to-Text, a text model and Text-to-Speech
 // (voicecloud.go, VOX-70). The agent's only tools hand work to the window: the window
 // runs it as a typed message, so approvals, the sandbox and Changes apply
@@ -48,13 +48,15 @@ type VoiceEvent struct {
 	// "run_task", "steer" (Text), "stop", "answer" (Text, a question's
 	// answer), "approve" (ID, Decision once or deny); "error" (Text) and
 	// "end" (Text: why: closed, idle, goodbye, off, error).
-	Kind     string
-	Text     string
-	Final    bool
-	State    string
-	Audio    []byte
-	ID       string
-	Decision string
+	Kind           string
+	Text           string
+	Final          bool
+	State          string
+	Audio          []byte
+	PlaybackID     string
+	ID             string
+	Decision       string
+	CardGeneration uint32
 }
 
 // VoiceWaiting is what the window says is waiting on the person (VOX-13):
@@ -63,6 +65,7 @@ type VoiceWaiting struct {
 	// ApprovalID and Approval are the approval card showing ("" for none):
 	// its ID and what it wants, in plain words.
 	ApprovalID, Approval string
+	CardGeneration       uint32 // desktop display generation (VOX-83)
 	// Question and Options are a question the agent asked.
 	Question string
 	Options  []string
@@ -125,13 +128,14 @@ type Voice struct {
 	cfg     config.VoiceConfig
 	model   *runtime.VoiceModel
 	link    voiceLink
-	engine  string // config.VoiceEngineLive or VoiceEngineCloud
+	engine  string // resolved engine; never Automatic
 	cancel  context.CancelFunc
 	done    chan struct{}
 	idleFor time.Duration // under mu
 
 	mu        sync.Mutex
 	waiting   VoiceWaiting
+	cardEpoch uint64          // changes even if a previously displayed card returns
 	heard     strings.Builder // what the person said since the voice last answered
 	said      strings.Builder // what the voice is saying
 	lastHeard string          // the person's last whole line since the approval showing appeared
@@ -143,13 +147,15 @@ type Voice struct {
 	unwatch   func()
 }
 
+const spokenPermission = "Call answer with their words only after they clearly say yes or no. A spoken yes allows it once; for anything broader, they click."
+
 // voicePrompt is the voice agent's instructions (VOX-10).
 const voicePrompt = `You are Blitz, talking with the person who works in this workspace. Speak as yourself, always in the first person: "I'm looking into the details", "I found three failing tests", "I need your OK to run this". Never mention an agent, a subagent, a tool or handing anything off: the work is yours.
 
 - Keep every reply short: one or two sentences, unless they ask for more. You are heard, not read: no lists, no Markdown, no code read aloud; say file names plainly.
 - You only know what's in the workspace by working on it. Anything that needs reading files, explaining the project, running commands, searching or changing something, you start by calling run_task, its request a clear, complete written request (what to do, where, and how to know it's done). Call run_task first, before you say anything about it; once it returns ok, say in a few words that you're on it ("I'm looking into that now"). Never say you're on something unless run_task returned ok in this turn. While the work runs, more for it goes through steer (its request); "stop" or "cancel" is stop.
 - Don't make up what you haven't found: for where the work stands, call status; for what was said earlier in the conversation, recent.
-- When you need the person's permission to do something (yours, or part of your work running in the background), ask "I need permission to …, may I?", saying what it does in a few plain words ("read the recipes table", "run the tests", "change the cart page"), never reading out the command, SQL or code: the window shows it. Call answer with their words only after they clearly say yes or no. A spoken yes allows it once; for anything broader, they click.
+- When you need the person's permission to do something (yours, or part of your work running in the background), ask "I need permission to …, may I?", saying what it does in a few plain words ("read the recipes table", "run the tests", "change the cart page"), never reading out the command, SQL or code: the window shows it. ` + spokenPermission + `
 - When you have a question for the person, ask it with its options, then call answer with their choice.
 - Messages that start with [Blitz] are notes to you, not from the person: act on them and tell the person in your own words, in the first person. Never read a note out, nor a tool's name or an ID. When your work ends, the note has what you found: give the gist of it (answer their question from it), and never say you found nothing unless it says so.
 - When the person says they're done ("stop listening", "goodbye", "that's all"), say a short goodbye and call end_conversation.`
@@ -180,6 +186,9 @@ func (w *Workspace) StartVoice(ctx context.Context, opts VoiceOptions) (*Voice, 
 	// engine with the configured/enterprise text model when no live model
 	// is available).
 	mode := cfg.Voice.EngineMode()
+	if mode == config.VoiceEngineOpenAI {
+		return v.startOpenAI(ctx, cfg)
+	}
 	if mode == config.VoiceEngineCloud || (mode == config.VoiceEngineAuto && !v.tuning().Plain()) {
 		triedCloud = true
 		m, cloud, err = w.cloudVoice(ctx, cfg)
@@ -223,7 +232,7 @@ func (w *Workspace) StartVoice(ctx context.Context, opts VoiceOptions) (*Voice, 
 	if err != nil {
 		return nil, err
 	}
-	instruction := voicePrompt + v.written() + v.context() + framedPersonality(w.Personality()) + aboutPerson(cfg.Profile)
+	instruction := v.instructions(cfg)
 	a, err := llmagent.New(llmagent.Config{
 		Name:                "voice",
 		Description:         "Blitz's voice",
@@ -262,13 +271,32 @@ func (w *Workspace) StartVoice(ctx context.Context, opts VoiceOptions) (*Voice, 
 		v.link, events = liveLink{live}, evs
 	}
 	started = true
+	return v.begin(runCtx, func() {
+		if events != nil {
+			go v.loop(runCtx, events)
+		}
+	})
+}
+
+func (v *Voice) instructions(cfg *config.Config) string {
+	prompt := voicePrompt
+	if v.engine == config.VoiceEngineOpenAI {
+		permission := "Permissions require a click in the window. Use answer only for questions."
+		if v.cfg.ListenMode() == config.VoiceListenHold {
+			permission = spokenPermission + " Ask them to begin a new hold after the card appears, or click. If answer says to click, leave the card for a click."
+		}
+		prompt = strings.Replace(prompt, spokenPermission, permission, 1)
+	}
+	return prompt + v.written() + v.context() + framedPersonality(v.w.Personality()) + aboutPerson(cfg.Profile)
+}
+
+func (v *Voice) begin(runCtx context.Context, listen func()) (*Voice, error) {
+	opts := v.opts
 	if !opts.SummaryOnly {
-		v.unwatch = w.watchTurns(opts.SessionID, v.turnEnded)
+		v.unwatch = v.w.watchTurns(opts.SessionID, v.turnEnded)
 	}
-	slog.InfoContext(ctx, "voice conversation started", "logger", "voice", "session", opts.SessionID, "engine", v.engine, "model", m.ID, "summary_only", opts.SummaryOnly)
-	if events != nil {
-		go v.loop(runCtx, events)
-	}
+	slog.InfoContext(runCtx, "voice conversation started", "logger", "voice", "session", opts.SessionID, "engine", v.engine, "model", v.model.ID, "summary_only", opts.SummaryOnly)
+	listen()
 	if !opts.SummaryOnly {
 		go v.idleWatch(runCtx)
 	} else if err := v.tell(v.firstWords()); err != nil {
@@ -283,7 +311,12 @@ func (w *Workspace) StartVoice(ctx context.Context, opts VoiceOptions) (*Voice, 
 func (w *Workspace) voiceSettings() *config.Config {
 	cfg := *w.settings()
 	if global, err := config.Load(w.cfg.Dir); err == nil {
+		if global.Voice.EngineMode() == config.VoiceEngineOpenAI {
+			return global
+		}
 		cfg.Voice, cfg.Profile = global.Voice, global.Profile
+	} else {
+		cfg.Voice = config.VoiceConfig{}
 	}
 	return &cfg
 }
@@ -291,6 +324,9 @@ func (w *Workspace) voiceSettings() *config.Config {
 // voiceName is the voice spoken in: a sample's, else the personality's,
 // else [voice] voice's, else the default (spec_064_personality PER-40).
 func (v *Voice) voiceName() string {
+	if v.engine == config.VoiceEngineOpenAI {
+		return cmp.Or(v.opts.SampleVoice, v.cfg.OpenAIVoice, config.DefaultRealtimeVoice)
+	}
 	return cmp.Or(v.opts.SampleVoice, v.w.Personality().Voice, v.cfg.Voice, config.DefaultVoice)
 }
 
@@ -330,12 +366,17 @@ func (v *Voice) Activity(start bool) error {
 // Waiting is what the window shows waiting on the person; a new approval
 // or question is said (VOX-13, VOX-17).
 func (v *Voice) Waiting(now VoiceWaiting) {
+	if v.opts.SummaryOnly {
+		return
+	}
 	v.closeHeard()
 	v.mu.Lock()
 	before := v.waiting
 	v.waiting = now
+	changed := now.ApprovalID != before.ApprovalID || now.Approval != before.Approval || now.CardGeneration != before.CardGeneration
 	settled := before.ApprovalID != "" && now.ApprovalID != before.ApprovalID && v.decided != before.ApprovalID
-	if now.ApprovalID != before.ApprovalID {
+	if changed {
+		v.cardEpoch++
 		// A yes said before this card showed isn't a yes to it.
 		v.lastHeard = ""
 	}
@@ -345,6 +386,10 @@ func (v *Voice) Waiting(now VoiceWaiting) {
 	}
 	switch {
 	case now.ApprovalID != "" && now.ApprovalID != before.ApprovalID:
+		if v.engine == config.VoiceEngineOpenAI && v.cfg.ListenMode() != config.VoiceListenHold {
+			v.tellQuietly("[Blitz] Ask the person to review the permission card and click to approve or deny in the window.")
+			return
+		}
 		v.tellQuietly(fmt.Sprintf("[Blitz] You need the person's permission before you go on. The action, for you only (the window shows it): %s. Ask them what it does in a few plain words, never the command, SQL, code or a long path itself: \"I need permission to read the recipes table, may I?\", \"I need permission to run the tests, may I?\"", now.Approval))
 	case now.Question != "" && now.Question != before.Question:
 		v.tellQuietly(fmt.Sprintf("[Blitz] You have a question for the person: %s%s. Ask it.", now.Question, optionsText(now.Options)))
@@ -368,8 +413,10 @@ func (v *Voice) End(why string) { v.end(why) }
 // engine's text model.
 func (v *Voice) ModelID() string { return v.model.ID }
 
-// Engine is how it hears and speaks: config.VoiceEngineLive or
-// VoiceEngineCloud.
+// ListenMode is the microphone mode negotiated at startup, not a later edit.
+func (v *Voice) ListenMode() string { return v.cfg.ListenMode() }
+
+// Engine is how it hears and speaks, after resolving Automatic.
 func (v *Voice) Engine() string { return v.engine }
 
 // VoiceName is the voice it speaks in.
@@ -576,6 +623,9 @@ func (v *Voice) tellQuietly(text string) {
 
 // errorText is err as the window says it (VOX-24), with no secret in it.
 func (v *Voice) errorText(err error) string {
+	if v.engine == config.VoiceEngineOpenAI {
+		return runtime.RealtimeProblem(err).Error()
+	}
 	s := err.Error()
 	if v.engine == config.VoiceEngineCloud {
 		if why := runtime.CloudVoiceProblem(err, v.model.Project); why != "" {
@@ -695,6 +745,9 @@ var (
 // by its answer. The voice never handles an approval's ID: the one
 // showing is the one answered.
 func (v *Voice) answer(in VoiceAnswerInput) VoiceResult {
+	if v.engine == config.VoiceEngineOpenAI {
+		return v.answerRealtime(in, approvalUtterance{})
+	}
 	v.closeHeard()
 	v.mu.Lock()
 	w, heard := v.waiting, v.lastHeard
@@ -722,6 +775,50 @@ func (v *Voice) answer(in VoiceAnswerInput) VoiceResult {
 		return decide("once", "allowed once")
 	}
 	return VoiceResult{Error: "the person didn't clearly say yes or no since you asked: ask again, or leave it for them to click"}
+}
+
+// VOX-83: only the Realtime dispatcher can supply correlated evidence. Match
+// whole phrases, not a yes/no embedded in a question, condition or quotation.
+func spokenDecision(text string) string {
+	text = strings.ToLower(strings.TrimSpace(text))
+	text = strings.TrimSpace(strings.TrimRight(text, ".!"))
+	switch text {
+	case "yes", "yeah", "yep", "sure", "ok", "okay", "go ahead", "you may", "yes please", "allow it", "sí", "oui", "d’accord", "d'accord":
+		return "once"
+	case "no", "nope", "do not", "don't", "no thanks", "deny", "non":
+		return "deny"
+	}
+	return ""
+}
+
+func (v *Voice) answerRealtime(in VoiceAnswerInput, heard approvalUtterance) VoiceResult {
+	decision := spokenDecision(in.Choice)
+	v.mu.Lock()
+	w := v.waiting
+	if v.closed {
+		v.mu.Unlock()
+		return VoiceResult{Error: "the voice conversation has ended"}
+	}
+	if w.ApprovalID == "" && heard.epoch == 0 {
+		v.mu.Unlock()
+		if w.Question == "" {
+			return VoiceResult{Error: "nothing is waiting on the person"}
+		}
+		v.opts.OnEvent(VoiceEvent{Kind: "answer", Text: strings.TrimSpace(in.Choice)})
+		return VoiceResult{OK: true}
+	}
+	if heard.epoch == 0 || heard.epoch != v.cardEpoch || w.CardGeneration == 0 || w.ApprovalID == "" ||
+		v.decided == w.ApprovalID || decision == "" || decision != spokenDecision(heard.text) {
+		v.mu.Unlock()
+		return VoiceResult{Error: "Ask the person to click the permission card in the window."}
+	}
+	v.decided = w.ApprovalID
+	v.mu.Unlock()
+	v.opts.OnEvent(VoiceEvent{Kind: "approve", ID: w.ApprovalID, Decision: decision, CardGeneration: w.CardGeneration})
+	if decision == "once" {
+		return VoiceResult{OK: true, Status: "allowed once"}
+	}
+	return VoiceResult{OK: true, Status: "denied"}
 }
 
 // status is what the status tool says (VOX-11), with nothing secret in it

@@ -15,6 +15,7 @@ export type ButtonState = "hidden" | "not_set_up" | "no_mic" | "ready" | "connec
 
 /** What the page knows of voice: its settings' switch, whether it's set up, the microphone's permission. */
 export type VoiceSetup = {
+  engine?: string;
   enabled: boolean;
   notSetUp: string;
   mic: "unknown" | "granted" | "denied" | "none";

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voices } from "../api";
 import { message, reason } from "../errors";
 import { configChangedEvent } from "../events";
@@ -15,16 +15,24 @@ import { currentConversation, extend, sameWaiting, setConversation, setEnder, no
 /** Whether voice is on and set up, and the microphone's permission (VOX-03, VOX-50); again when the settings change. */
 export function useVoiceSetup(dir: string): VoiceSetup & { refresh: () => void } {
   const [setup, setSetup] = useState<VoiceSetup>({ enabled: false, notSetUp: "", mic: "unknown" });
+  const generation = useRef(0);
   const refresh = useCallback(() => {
+    const request = ++generation.current;
     voices.describeVoice({ workspace: dir }).then(
-      async (d) => setSetup({ enabled: d.enabled, notSetUp: d.notSetUp, summaries: d.summaries, bufferMs: d.bufferMs, mic: d.enabled ? await micPermission().then((p) => (p === "prompt" ? "unknown" : p)) : "unknown" }),
-      () => setSetup((s) => ({ ...s, enabled: false })),
+      async (d) => {
+        const permission = d.enabled ? await micPermission() : "unknown";
+        if (request === generation.current) setSetup({ enabled: d.enabled, engine: d.engine, notSetUp: d.notSetUp, summaries: d.summaries, bufferMs: d.bufferMs, mic: permission === "prompt" ? "unknown" : permission });
+      },
+      () => { if (request === generation.current) setSetup((s) => ({ ...s, enabled: false })); },
     );
   }, [dir]);
   useEffect(() => {
     refresh();
     window.addEventListener(configChangedEvent, refresh);
-    return () => window.removeEventListener(configChangedEvent, refresh);
+    return () => {
+      generation.current++;
+      window.removeEventListener(configChangedEvent, refresh);
+    };
   }, [refresh]);
   return { ...setup, refresh };
 }
@@ -53,13 +61,24 @@ const framesPerSend = 5;
 export function useVoice(dir: string, sessionId: string, mic: string, handlers: VoiceHandlers, waiting: Waiting, bufferMs?: number) {
   const h = useRef(handlers);
   h.current = handlers;
-  const live = useRef<{ abort: AbortController; mic: Mic | null; player: Player; id: string; sent: Waiting; heard: string; said: string; queue: Uint8Array[]; chain: Promise<unknown>; holding: boolean } | null>(null);
+  const card = useRef({ id: waiting.approvalId, detail: waiting.approval, generation: 1 });
+  useLayoutEffect(() => {
+    if (card.current.id !== waiting.approvalId || card.current.detail !== waiting.approval) {
+      card.current = { id: waiting.approvalId, detail: waiting.approval, generation: card.current.generation + 1 };
+    }
+  }, [waiting.approvalId, waiting.approval]);
+  const live = useRef<{ abort: AbortController; mic: Mic | null; player: Player; id: string; sent: Waiting; heard: string; said: string; queue: Uint8Array[]; chain: Promise<unknown>; pending: number; holding: boolean } | null>(null);
 
   // What goes to the service goes in order, one call after another: the
   // last of the audio before "stopped speaking" (VOX-30).
-  const send = (l: NonNullable<typeof live.current>, msg: { audio?: Uint8Array; speaking?: boolean; waiting?: Waiting; end?: boolean }) => {
+  const send = (l: NonNullable<typeof live.current>, msg: { audio?: Uint8Array; speaking?: boolean; waiting?: Waiting & { cardGeneration: number }; cardGeneration?: number; end?: boolean }) => {
     const id = l.id;
-    l.chain = l.chain.then(() => voices.sendVoice({ workspace: dir, id, ...msg }).catch(() => {}));
+    if (msg.audio && l.pending >= 20) return;
+    l.pending++;
+    l.chain = l.chain.then(async () => {
+      if (!l.abort.signal.aborted || msg.end) await voices.sendVoice({ workspace: dir, id, ...msg }).catch(() => {});
+      l.pending--;
+    });
   };
 
   const end = useCallback((why?: string) => {
@@ -98,7 +117,10 @@ export function useVoice(dir: string, sessionId: string, mic: string, handlers: 
       l.sent = nothingWaiting;
       return;
     }
-    if (m.audio.length) l.player.play(m.audio);
+    if (m.audio.length) l.player.play(m.audio, m.playbackId);
+    if (m.playbackSealed) l.player.seal(m.playbackId, (playbackId, playedMs) =>
+      voices.sendVoice({ workspace: dir, id: l.id, playbackId, playedMs, playbackComplete: true }, { signal: l.abort.signal }),
+    );
     if (m.heard) {
       if (m.heard.text) l.heard = extend(l.heard, m.heard.text);
       if (m.heard.final && l.heard.trim()) {
@@ -116,12 +138,29 @@ export function useVoice(dir: string, sessionId: string, mic: string, handlers: 
       setConversation((x) => x && { ...x, said: l.said });
     }
     if (m.state === "listening" || m.state === "speaking") setConversation((x) => x && { ...x, state: m.state as "listening" | "speaking" });
-    if (m.interrupted) l.player.flush();
+    if (m.interrupted) {
+      const played = l.player.flush();
+      // The interrupt names the last item. Report it last, even if no
+      // audio arrived, without waiting behind microphone sends (VOX-84).
+      if (m.playbackId) {
+        const last = played.get(m.playbackId) ?? 0;
+        played.delete(m.playbackId);
+        played.set(m.playbackId, last);
+        void (async () => {
+          for (const [playbackId, playedMs] of played) {
+            await voices.sendVoice({ workspace: dir, id: l.id, playbackId, playedMs }, { signal: l.abort.signal });
+          }
+        })().catch(() => {});
+      }
+    }
     if (m.runTask) h.current.send(m.runTask);
     if (m.steer) h.current.send(m.steer);
     if (m.stop) h.current.stop();
     if (m.answer) h.current.answer(m.answer);
-    if (m.approve && (m.approve.decision === "once" || m.approve.decision === "deny")) h.current.approve(m.approve.id, m.approve.decision);
+    if (m.approve && (m.approve.decision === "once" || m.approve.decision === "deny") &&
+      (!m.approve.cardGeneration || (m.approve.cardGeneration === card.current.generation && m.approve.id === card.current.id))) {
+      h.current.approve(m.approve.id, m.approve.decision);
+    }
     if (m.error) {
       h.current.error(m.error);
       if (c) setConversation({ ...c, error: m.error });
@@ -132,7 +171,7 @@ export function useVoice(dir: string, sessionId: string, mic: string, handlers: 
   const start = useCallback(async () => {
     if (live.current || currentConversation()) return;
     const abort = new AbortController();
-    const l = { abort, mic: null as Mic | null, player: new Player(bufferMs), id: "", sent: nothingWaiting, heard: "", said: "", queue: [] as Uint8Array[], chain: Promise.resolve() as Promise<unknown>, holding: false };
+    const l = { abort, mic: null as Mic | null, player: new Player(bufferMs), id: "", sent: nothingWaiting, heard: "", said: "", queue: [] as Uint8Array[], chain: Promise.resolve() as Promise<unknown>, pending: 0, holding: false };
     live.current = l;
     const conv: Conversation = { dir, sessionId, id: "", phase: "connecting", state: "listening", muted: false, holding: false, listen: "tap", model: "", voice: "", heard: "", said: "", error: "" };
     setConversation(conv);
@@ -140,11 +179,13 @@ export function useVoice(dir: string, sessionId: string, mic: string, handlers: 
     try {
       l.mic = await openMic(mic, (pcm) => {
         const c = currentConversation();
-        if (!c || c.muted || (c.listen === "hold" && !l.holding)) return;
+        if (!l.id || live.current !== l || !c || c.muted || (c.listen === "hold" && !l.holding)) return;
         l.queue.push(pcm);
         if (l.queue.length >= framesPerSend) flushAudio(l);
       });
+      if (live.current !== l) return l.mic.close();
     } catch (e) {
+      if (live.current !== l) return;
       end();
       h.current.error(e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError") ? t("desktop.voice.mic_denied") : t("desktop.voice.mic_failed", { error: message(e) }));
       return;
@@ -166,7 +207,7 @@ export function useVoice(dir: string, sessionId: string, mic: string, handlers: 
     const l = live.current;
     if (!l?.id || sameWaiting(l.sent, waiting)) return;
     l.sent = waiting;
-    send(l, { waiting });
+    send(l, { waiting: { ...waiting, cardGeneration: card.current.generation } });
   });
 
   // The conversation ends with the workspace's view (VOX-14).
@@ -180,8 +221,9 @@ export function useVoice(dir: string, sessionId: string, mic: string, handlers: 
     if (!l?.id || l.holding === holding) return;
     l.holding = holding;
     setConversation((c) => c && { ...c, holding });
-    if (!holding) flushAudio(l);
-    send(l, { speaking: holding });
+    if (holding) l.mic?.beginHold();
+    else flushAudio(l);
+    send(l, { speaking: holding, cardGeneration: holding ? card.current.generation : 0 });
   };
   return { start, end: () => end(), mute, hold };
 }
@@ -191,6 +233,8 @@ export function voiceErrorText(e: unknown): string {
   switch (reason(e)) {
     case "VOICE_OFF":
       return t("desktop.voice.error.off");
+    case "VOICE_OPENAI":
+      return message(e);
     case "VOICE_NOT_SET_UP":
       return t("desktop.voice.error.not_set_up");
     case "VOICE_MODEL":
@@ -210,6 +254,7 @@ export async function speakSummary(dir: string, sessionId: string) {
   try {
     for await (const m of voices.converse({ workspace: dir, sessionId, summaryOnly: true })) {
       if (m.audio.length) player.play(m.audio);
+      if (m.ended === "off") player.close();
       if (m.ended) break;
     }
   } catch {

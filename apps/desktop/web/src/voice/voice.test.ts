@@ -202,3 +202,24 @@ describe("refreshModelCatalog", () => {
     }
   });
 });
+
+// VOX-80/81: opt in, never inherit personality tuning or change Google settings.
+it("uses only the global key and OpenAI voices for Realtime previews", async () => {
+  let key = false;
+  const svc = fakeVoice(() => ({ voice: "Kore", locale: "es", speed: 1, pitch: 2 }), () => key);
+  const req = { workspace: "/w", sessionId: "", sampleVoice: "cedar", summaryOnly: false };
+  const ctx = { signal: new AbortController().signal };
+  setFakeVoice("", "voice.enabled", "true");
+  setFakeVoice("", "voice.engine", "openai");
+  setFakeVoice("", "voice.openai_voice", "cedar");
+  setFakeVoice("", "voice.openai_model", "gpt-realtime-mini");
+  expect(svc.describeVoice({ workspace: "/w", listModels: true }).notSetUp).toContain("API key");
+  await expect(svc.converse(req, ctx).next()).rejects.toThrow("API key");
+  key = true;
+  expect(svc.describeVoice({ workspace: "/w", listModels: true })).toMatchObject({ engineInUse: "openai", voice: "cedar", model: "gpt-realtime-mini", personalityVoice: "", notSetUp: "" });
+  const preview = svc.converse(req, ctx);
+  expect((await preview.next()).value).toMatchObject({ started: { engine: "openai", voice: "cedar" } });
+  await expect(svc.converse({ ...req, sampleVoice: "Kore" }, ctx).next()).rejects.toThrow("Invalid Realtime voice");
+  for (const k of ["engine", "openai_voice", "openai_model", "enabled"]) setFakeVoice("", `voice.${k}`, "");
+  expect(svc.describeVoice({ workspace: "/w", listModels: true })).toMatchObject({ engineInUse: "cloud", personalityVoice: "Kore" });
+});
