@@ -109,6 +109,16 @@ describe("the status bar's list of terminals (TRM-30a)", () => {
   it("writes the workspace's own folder as .", () => {
     expect(termDetail(term("a", "", { shell: "" }))).toBe(".");
   });
+
+  // TRM-50a: Windows backslash shell paths show only the executable basename.
+  it.each([
+    { name: "Windows wsl.exe", dir: "", shell: "C:\\Windows\\System32\\wsl.exe", want: ". · wsl.exe" },
+    { name: "Windows pwsh.exe in subfolder", dir: "src", shell: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", want: "src · pwsh.exe" },
+    { name: "Windows Git Bash", dir: "app", shell: "C:\\Program Files\\Git\\bin\\bash.exe", want: "app · bash.exe" },
+    { name: "Unix shell path", dir: "src", shell: "/usr/local/bin/fish", want: "src · fish" },
+  ])("formats $name basename cleanly", ({ dir, shell, want }) => {
+    expect(termDetail(term("t", dir, { shell }))).toBe(want);
+  });
 });
 
 describe("⌃` (TRM-30b)", () => {

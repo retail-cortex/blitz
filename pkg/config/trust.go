@@ -117,6 +117,9 @@ func (s *TrustStore) readLocked() map[string]trustEntry {
 }
 
 func (s *TrustStore) writeLocked(all map[string]trustEntry) error {
+	if err := guardTestWrite(s.path); err != nil {
+		return err
+	}
 	err := atomicfile.WriteJSON(s.path, struct {
 		Version    int                   `json:"version"`
 		Workspaces map[string]trustEntry `json:"workspaces"`

@@ -24,7 +24,9 @@ import (
 // person's; a person's file of a built-in's name is theirs; every built-in
 // has a description, a Gemini voice and text (PER-10, PER-11, PER-12).
 func TestListPersonalities(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	org := t.TempDir()
 	writePersonality(t, filepath.Join(org, "personalities", "house.md"), "---\ndescription: The house style\n---\nSound like us.\n")
 	writePersonality(t, filepath.Join(PersonalitiesDir(), "pirate.md"), "---\ndescription: Arr\nvoice: Fenrir\n---\nTalk like a pirate.\n")
@@ -96,7 +98,9 @@ func TestCheckPersonality(t *testing.T) {
 // The person's own are saved, read back and deleted; a built-in or the
 // organization's can't be deleted.
 func TestSaveAndDeletePersonality(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	p := api.Personality{Name: "coach", Description: " Upbeat coach ", Voice: "Puck", Text: " Cheer them on. "}
 	require.NoError(t, SavePersonality(p))
 	got, err := GetPersonality(config.OrgLayer{}, "coach")
@@ -174,7 +178,9 @@ func TestWorkspacePersonality(t *testing.T) {
 // A personality that has gone when the workspace opens is a warning, not
 // an error.
 func TestPersonalityAtOpen(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	cfg := config.DefaultConfig()
 	cfg.Tools.WorkspaceDir = t.TempDir()
 	cfg.Session.StorageDir = t.TempDir()
@@ -267,7 +273,9 @@ func TestAboutPerson(t *testing.T) {
 // 0), read back, and refused when the voices can't speak them; a file
 // whose tuning they can't speak still loads, without it.
 func TestPersonalityTuning(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	p := api.Personality{Name: "nagatha", Voice: "Aoede", Locale: "en-GB", Speed: 0.9, Pitch: -1.5, Text: "Poised."}
 	require.NoError(t, SavePersonality(p))
 	got, err := GetPersonality(config.OrgLayer{}, "nagatha")

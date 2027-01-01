@@ -615,3 +615,8 @@ func TestWaitDiagnostics(t *testing.T) {
 		assert.Equal(t, []bool{true, true}, got)
 	})
 }
+
+func TestWindowsURIPath(t *testing.T) {
+	assert.Equal(t, filepath.FromSlash("C:/Users/ryan/Projects/blitz"), uriPath("file:///C:/Users/ryan/Projects/blitz"))
+	assert.Equal(t, filepath.FromSlash("/home/user/blitz"), uriPath("file:///home/user/blitz"))
+}

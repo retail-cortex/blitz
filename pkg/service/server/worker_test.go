@@ -44,7 +44,9 @@ func serveScheduler(t *testing.T, rescan time.Duration, start bool, replies ...*
 // serveSchedulerWith is serveScheduler with llm as every workspace's model.
 func serveSchedulerWith(t *testing.T, rescan time.Duration, start bool, llm model.LLM) (pb.WorkerServiceClient, *Server) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	store, err := workers.OpenStore(filepath.Join(t.TempDir(), "workers.json"))
 	require.NoError(t, err)

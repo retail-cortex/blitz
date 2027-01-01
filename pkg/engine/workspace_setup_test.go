@@ -78,7 +78,9 @@ func TestWorkspaceSetupHelpers(t *testing.T) {
 	})
 
 	t.Run("Open fails for nonexistent workspace directory", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		cfg := config.DefaultConfig()
 		cfg.Tools.WorkspaceDir = filepath.Join(t.TempDir(), "does-not-exist")
 		cfg.Session.StorageDir = t.TempDir()
@@ -88,7 +90,9 @@ func TestWorkspaceSetupHelpers(t *testing.T) {
 	})
 
 	t.Run("Open warns on bad CAFile, bypass without sandbox, and missing plugin", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("MODENV_PREFIX", "")
 		t.Chdir(t.TempDir())
 		cfg := config.DefaultConfig()
@@ -119,7 +123,9 @@ func TestWorkspaceSetupHelpers(t *testing.T) {
 	})
 
 	t.Run("Open fails when tools.NewRegistry rejects permission mode", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("MODENV_PREFIX", "")
 		t.Chdir(t.TempDir())
 		cfg := config.DefaultConfig()

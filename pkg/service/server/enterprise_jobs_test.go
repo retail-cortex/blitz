@@ -72,11 +72,14 @@ func assertServiceRunFilesAndDownloads(t *testing.T, c pb.ConfigServiceClient, h
 	assert.NoFileExists(t, filepath.Join(home, "Downloads", "sales by week (3).csv"), "nothing left half-saved")
 
 	// Nowhere to save it: Downloads is a file.
-	t.Setenv("HOME", t.TempDir())
+	tempHome := t.TempDir()
+	t.Setenv("HOME", tempHome)
+	t.Setenv("USERPROFILE", tempHome)
 	newHome, _ := os.UserHomeDir()
 	require.NoError(t, os.WriteFile(filepath.Join(newHome, "Downloads"), nil, 0o600))
 	assert.Equal(t, connect.CodeInternal, connect.CodeOf(unary(c.SaveServiceRunFile, &pb.SaveServiceRunFileRequest{Urn: fileURN})))
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	for name, call := range map[string]func() error{
 		"a file's name for its run's files": func() error { return unary(c.ListServiceRunFiles, &pb.ListServiceRunFilesRequest{Artifacts: fileURN}) },

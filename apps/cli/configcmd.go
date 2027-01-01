@@ -75,6 +75,9 @@ func maskConfig(cfg *config.Config) config.Config {
 }
 
 func writeTemplate(path string, force bool) error {
+	if err := config.GuardTestWrite(path); err != nil {
+		return err
+	}
 	if _, err := os.Stat(path); err == nil && !force {
 		return withCode(exitUsage, fmt.Errorf("%s already exists (use --force to overwrite)", path))
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -37,7 +37,11 @@ type clients struct {
 // configuration.
 func serve(t *testing.T, mutate func(*config.Config), replies ...*genai.Content) (clients, *Server) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
@@ -214,7 +218,9 @@ func TestWorkspacesAreKeptAndClosed(t *testing.T) {
 // A slow open holds up only its own workspace; callers for it share one
 // open; and nothing opens once the server is closed.
 func TestWorkspacesOpenIndependently(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	slow, fast := t.TempDir(), t.TempDir()
 	slow, _ = filepath.EvalSymlinks(slow)
@@ -261,7 +267,9 @@ func TestWorkspacesOpenIndependently(t *testing.T) {
 // Close waits for a workspace still being opened, which closes itself:
 // nothing of it runs on after Close (the caller that asked gave up).
 func TestCloseWaitsForAnOpen(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	started, release := make(chan struct{}), make(chan struct{})

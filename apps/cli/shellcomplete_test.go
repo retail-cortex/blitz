@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/retail-cortex/blitz/pkg/atomicfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,6 +43,8 @@ func shellComplete(t *testing.T, args ...string) []string {
 func TestShellCompletion(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	cfg := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(cfg, ".env.toml"), []byte("[[mcp.servers]]\nname = \"github\"\nurl = \"https://example.com/mcp\"\n"), 0o600))
 	plugDir := filepath.Join(home, ".blitz", "plugins")
@@ -143,11 +146,24 @@ func TestCompletionInstall(t *testing.T) {
 		_, _, err = installCompletion(root, "zsh", h4)
 		require.Error(t, err)
 	})
+
+	t.Run("refuses real home blitz dir in tests", func(t *testing.T) {
+		realBlitz := atomicfile.RealHomeBlitzDir()
+		if realBlitz == "" {
+			t.Skip("no startup home directory")
+		}
+		realHome := filepath.Dir(realBlitz)
+		for _, shell := range []string{"zsh", "bash", "fish"} {
+			_, _, err := installCompletion(root, shell, realHome)
+			require.ErrorContains(t, err, "refusing to write real user config")
+		}
+	})
 }
 
 func TestCompletionInstalled(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("SHELL", "/bin/zsh")
 	assert.False(t, completionInstalled())
 	t.Setenv("SHELL", "/bin/bash")
@@ -164,6 +180,7 @@ func TestCompletionInstalled(t *testing.T) {
 func TestCompletionInstallCommand(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("SHELL", "/usr/bin/fish")
 	root := newRootCommand()
 	var out bytes.Buffer

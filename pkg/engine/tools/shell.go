@@ -178,7 +178,7 @@ func runShellCommand(ctx context.Context, cfg ShellConfig, input RunShellCommand
 	if run != nil && cfg.Hooks != nil && cfg.Hooks.ModeOf(ctx) == api.ModeUnsafe {
 		run = run.withoutSandbox()
 	}
-	cmd, err := run.shellCommand(cmdCtx, input.Command)
+	cmd, err := run.shellCommandInDir(cmdCtx, cwd, input.Command)
 	switch {
 	case err == nil:
 	// The time limit or a cancellation while the sandbox got ready: as if
@@ -190,7 +190,6 @@ func runShellCommand(ctx context.Context, cfg ShellConfig, input RunShellCommand
 	default:
 		return RunShellCommandOutput{Error: fmt.Sprintf("failed to prepare command: %v", err)}
 	}
-	cmd.Dir = cwd
 
 	// A single writer for both streams keeps stdout/stderr interleaving and
 	// enforces the cap while the command runs rather than after the fact.

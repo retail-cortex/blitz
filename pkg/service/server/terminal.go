@@ -73,7 +73,7 @@ func (h terminalService) OpenTerminal(ctx context.Context, r req[pb.OpenTerminal
 	if err != nil {
 		return nil, err
 	}
-	t, err := w.OpenTerminal(r.Msg.Dir, size(r.Msg.Cols), size(r.Msg.Rows), h.s.version)
+	t, err := w.OpenTerminalWithShell(r.Msg.Dir, r.Msg.Shell, size(r.Msg.Cols), size(r.Msg.Rows), h.s.version)
 	if err != nil {
 		return nil, terminalError(err)
 	}

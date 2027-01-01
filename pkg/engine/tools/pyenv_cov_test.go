@@ -41,7 +41,9 @@ func (b *recordingBox) Run(_ context.Context, req ScriptRequest) (ScriptResult, 
 func noUV(t *testing.T) {
 	t.Helper()
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 }
 
 // Ensure builds an environment in the box with pip (or uv), marks it
@@ -98,6 +100,7 @@ func TestPyEnvEnsureWithUV(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	uv := filepath.Join(home, ".blitz", "bin", "uv")
 	require.NoError(t, os.MkdirAll(filepath.Dir(uv), 0o755))
 	require.NoError(t, os.WriteFile(uv, []byte("#!/bin/sh\n"), 0o755))
@@ -165,6 +168,7 @@ func TestPyEnvEnsureUnwritable(t *testing.T) {
 func TestNewPyEnvsDefaults(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	m := NewPyEnvs("", config.PackagePolicy{})
 	assert.Equal(t, filepath.Join(home, ".blitz", "envs"), m.dir)
 	assert.Equal(t, "https://pypi.org/simple", m.index)

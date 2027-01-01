@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/retail-cortex/blitz/pkg/atomicfile"
 	"github.com/retail-cortex/blitz/pkg/i18n"
 )
 
@@ -217,4 +218,12 @@ func TestBannerAndHintsInTheREPL(t *testing.T) {
 	app.Banner = BannerOff
 	quiet := captureStdout(t, func() { require.NoError(t, RunREPL(t.Context(), app)) })
 	assert.NotContains(t, quiet, "powered by Retail Cortex", "ui.banner = off")
+
+	if realBlitz := atomicfile.RealHomeBlitzDir(); realBlitz != "" {
+		app.Banner = BannerFull
+		app.StateDir = filepath.Join(realBlitz, "never-created-hints")
+		app.Input = &steerScript{scriptInput: &scriptInput{}}
+		_ = captureStdout(t, func() { printFirstHints(app) })
+		assert.NoFileExists(t, filepath.Join(app.StateDir, hintsFile))
+	}
 }

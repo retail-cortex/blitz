@@ -59,6 +59,15 @@ type OSSandboxSpec struct {
 	// PluginIndexBroker socket). Paths under ~/.blitz/run or matching guarded
 	// service sockets are always rejected (Implements: PIDX-13).
 	AllowUnixSockets []string
+	// ShellKind is the command shell kind (e.g. ShellWSL routes Windows
+	// sandboxing through Bubblewrap inside WSL instead of a restricted token;
+	// Implements: SEC-08).
+	ShellKind string
+	// WSLDistro is the WSL distribution name when ShellKind == ShellWSL (empty
+	// for the default WSL distribution).
+	WSLDistro string
+	// WSLPath is the optional resolved wsl.exe path when ShellKind == ShellWSL.
+	WSLPath string
 
 	// shared, when set, is kept by the caller across sandboxes it builds
 	// one after another (a skill script box, one per run): the platform
@@ -153,11 +162,18 @@ func (s OSSandboxSpec) scanRoots() []string {
 	return append(slices.Clone(s.WritableDirs), s.ReadOnlyDirs...)
 }
 
+// wslProbeCache stores cached Bubblewrap probe results for one WSL distro.
+type wslProbeCache struct {
+	secretDirs  []string
+	secretFiles []string
+}
+
 // sharedSandbox is what sandboxes built for the same caller share.
 type sharedSandbox struct {
-	probed atomic.Bool
-	scan   *blockedScan // built on first use, for the caller's blocked paths
-	mu     sync.Mutex
+	probed    atomic.Bool
+	scan      *blockedScan // built on first use, for the caller's blocked paths
+	mu        sync.Mutex
+	wslProbes map[string]wslProbeCache
 }
 
 // blockedScan returns the shared scan, made for spec's blocked paths the
@@ -259,7 +275,7 @@ func (s *OSSandbox) Status() string {
 		if s.spec.AllowNetwork {
 			net = "network allowed"
 		}
-		if sandboxLimits != "" {
+		if sandboxLimits != "" && s.spec.ShellKind != ShellWSL {
 			net = sandboxLimits
 		}
 		return fmt.Sprintf("on (writes limited to %d dirs, %s)", len(s.spec.WritableDirs), net)

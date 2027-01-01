@@ -124,7 +124,8 @@ func (m *Manager) runCommand(ctx context.Context, name string, args []string, en
 	if m != nil && m.CommandRunner != nil {
 		return m.CommandRunner(ctx, name, args, env, dir)
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
+	execName, execArgs := resolveCommandInvocation(name, args, m.goos())
+	cmd := exec.CommandContext(ctx, execName, execArgs...)
 	if len(env) > 0 {
 		cmd.Env = env
 	}
@@ -132,6 +133,37 @@ func (m *Manager) runCommand(ctx context.Context, name string, args []string, en
 		cmd.Dir = dir
 	}
 	return cmd.CombinedOutput()
+}
+
+func isWindowsBatchFile(path string) bool {
+	lower := strings.ToLower(path)
+	return strings.HasSuffix(lower, ".cmd") || strings.HasSuffix(lower, ".bat")
+}
+
+func windowsComSpec() string {
+	if comspec := os.Getenv("ComSpec"); comspec != "" {
+		return comspec
+	}
+	if comspec := os.Getenv("COMSPEC"); comspec != "" {
+		return comspec
+	}
+	return "cmd.exe"
+}
+
+func resolveCommandInvocation(name string, args []string, goos string) (string, []string) {
+	if goos != "windows" || !isWindowsBatchFile(name) {
+		return name, args
+	}
+	target := name
+	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if resolved, err := filepath.EvalSymlinks(target); err == nil && resolved != "" {
+			target = resolved
+		}
+	}
+	wrapped := make([]string, 0, len(args)+3)
+	wrapped = append(wrapped, "/d", "/c", target)
+	wrapped = append(wrapped, args...)
+	return windowsComSpec(), wrapped
 }
 
 func (m *Manager) lockTool(id ToolID) func() {
@@ -311,7 +343,10 @@ func (m *Manager) installIntoStage(
 		return "", m.installGopls(ctx, spec, ver, stageDir, emit)
 	case ToolTypeScriptLS:
 		return "", m.installNPMPackage(ctx, cfg, spec, ver, stageDir, toolsDir, binDir,
-			[]string{"typescript-language-server@" + ver, "typescript"}, emit)
+			[]string{"typescript-language-server@" + ver, companionTypeScriptPackage(cfg, toolsDir)}, emit)
+	case ToolTypeScript:
+		return "", m.installNPMPackage(ctx, cfg, spec, ver, stageDir, toolsDir, binDir,
+			[]string{"typescript@" + ver}, emit)
 	case ToolPyright:
 		return "", m.installNPMPackage(ctx, cfg, spec, ver, stageDir, toolsDir, binDir,
 			[]string{"pyright@" + ver}, emit)
@@ -322,8 +357,33 @@ func (m *Manager) installIntoStage(
 	}
 }
 
+func companionTypeScriptPackage(cfg *config.Config, toolsDir string) string {
+	if cfg != nil && len(cfg.Toolchain.Versions) > 0 {
+		for _, key := range []string{string(ToolTypeScript), "ts"} {
+			if raw, ok := cfg.Toolchain.Versions[key]; ok {
+				if v := normalizePinVersion(raw); ValidateVersion(v) == nil {
+					return "typescript@" + v
+				}
+			}
+		}
+		for rawKey, rawVer := range cfg.Toolchain.Versions {
+			if normalizePinTool(rawKey) == string(ToolTypeScript) {
+				if v := normalizePinVersion(rawVer); ValidateVersion(v) == nil {
+					return "typescript@" + v
+				}
+			}
+		}
+	}
+	if toolsDir != "" {
+		if active := normalizePinVersion(readManifest(toolsDir).Tools[string(ToolTypeScript)].ActiveVersion); ValidateVersion(active) == nil {
+			return "typescript@" + active
+		}
+	}
+	return "typescript"
+}
+
 func (m *Manager) installGopls(ctx context.Context, spec ToolSpec, ver, stageDir string, emit func(InstallEvent)) error {
-	goBin, err := m.lookPath(m.binaryName("go"))
+	goBin, err := m.lookExecutable("go")
 	if err != nil {
 		return fmt.Errorf("go prerequisite not found on PATH: %w", err)
 	}
@@ -348,7 +408,7 @@ func (m *Manager) installGopls(ctx context.Context, spec ToolSpec, ver, stageDir
 	if err != nil {
 		return fmt.Errorf("go install gopls@%s failed: %w (%s)", modVer, err, strings.TrimSpace(string(out)))
 	}
-	if !isExecutableFile(filepath.Join(gobinDir, m.binaryName(spec.BinaryName)), m.goos()) {
+	if findExecutableInDir(gobinDir, spec.BinaryName, m.goos()) == "" {
 		return fmt.Errorf("go install completed without producing %s", spec.BinaryName)
 	}
 	return nil
@@ -380,16 +440,18 @@ func (m *Manager) installNPMPackage(
 		return fmt.Errorf("npm install %s failed: %w (%s)", spec.ID, err, strings.TrimSpace(string(out)))
 	}
 
-	binName := m.binaryName(spec.BinaryName)
-	npmBinPath := filepath.Join(stageDir, "node_modules", ".bin", binName)
-	if !isExecutableFile(npmBinPath, m.goos()) {
-		return fmt.Errorf("npm install completed without producing %s", binName)
+	npmBinDir := filepath.Join(stageDir, "node_modules", ".bin")
+	actualLauncher := findExecutableInDir(npmBinDir, spec.BinaryName, m.goos())
+	if actualLauncher == "" {
+		return fmt.Errorf("npm install completed without producing %s", spec.BinaryName)
 	}
-	return atomicSymlink(filepath.Join("..", "node_modules", ".bin", binName), filepath.Join(stageDir, "bin", binName))
+	return atomicSymlink(
+		filepath.Join("..", "node_modules", ".bin", actualLauncher),
+		filepath.Join(stageDir, "bin", actualLauncher),
+	)
 }
 
 func (m *Manager) findNPM(toolsDir, binDir string, preferSandbox bool) (string, error) {
-	npmName := m.binaryName("npm")
 	nodeSpec, _ := LookupTool(string(ToolNode))
 	nodeSpec.BinaryName = "npm"
 
@@ -398,7 +460,7 @@ func (m *Manager) findNPM(toolsDir, binDir string, preferSandbox bool) (string, 
 			return p, nil
 		}
 	}
-	if p, err := m.lookPath(npmName); err == nil && p != "" {
+	if p, err := m.lookExecutable("npm"); err == nil && p != "" {
 		return p, nil
 	}
 	if !preferSandbox {
@@ -406,11 +468,11 @@ func (m *Manager) findNPM(toolsDir, binDir string, preferSandbox bool) (string, 
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("%s not found", npmName)
+	return "", fmt.Errorf("npm not found")
 }
 
 func (m *Manager) installRLanguageServer(ctx context.Context, spec ToolSpec, ver, stageDir string, emit func(InstallEvent)) error {
-	rscript, err := m.lookPath(m.binaryName("Rscript"))
+	rscript, err := m.lookExecutable("Rscript")
 	if err != nil {
 		return fmt.Errorf("missing Rscript prerequisite on PATH: %w", err)
 	}
@@ -438,17 +500,18 @@ func (m *Manager) linkInstalledTool(spec ToolSpec, destDir, toolsDir, binDir str
 		return linkRLibs(destDir, filepath.Join(toolsDir, "r-libs"))
 	}
 
+	destBinDir := filepath.Join(destDir, "bin")
 	binNames := toolBinNames(spec)
 	for i, base := range binNames {
-		name := m.binaryName(base)
-		target := filepath.Join(destDir, "bin", name)
-		if !isExecutableFile(target, m.goos()) {
+		actualName := findExecutableInDir(destBinDir, base, m.goos())
+		if actualName == "" {
 			if i == 0 {
-				return fmt.Errorf("installed binary missing at %s", target)
+				return fmt.Errorf("installed binary missing in %s for %s", destBinDir, base)
 			}
 			continue
 		}
-		if err := atomicSymlink(target, filepath.Join(binDir, name)); err != nil {
+		target := filepath.Join(destBinDir, actualName)
+		if err := atomicSymlink(target, filepath.Join(binDir, actualName)); err != nil {
 			return err
 		}
 	}
@@ -498,8 +561,10 @@ func (m *Manager) removeToolLinks(spec ToolSpec, toolsDir, binDir string) {
 	}
 
 	for _, base := range toolBinNames(spec) {
-		if linkPath := filepath.Join(binDir, m.binaryName(base)); pointsInside(linkPath, toolRoot) {
-			_ = os.Remove(linkPath)
+		for _, name := range executableCandidates(base, m.goos()) {
+			if linkPath := filepath.Join(binDir, name); pointsInside(linkPath, toolRoot) {
+				_ = os.Remove(linkPath)
+			}
 		}
 	}
 }

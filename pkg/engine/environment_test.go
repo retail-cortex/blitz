@@ -28,6 +28,7 @@ func openEnvironmentWorkspace(t *testing.T, tcMgr *toolchain.Manager, mutate fun
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 
 	cfgDir := filepath.Join(home, ".blitz")
@@ -339,11 +340,175 @@ func TestWorkspaceEnvironmentErrorsAndHelpers(t *testing.T) {
 	}{
 		{"catalog lsp", map[string]string{"gopls": "0.16.2", "starpls": "0.1.22"}, []string{"go", "starlark"}},
 		{"runtime node affects ts and python", map[string]string{"node": "22.14.0"}, []string{"python", "typescript"}},
+		{"runtime typescript affects ts", map[string]string{"typescript": "5.8.3"}, []string{"typescript"}},
 		{"language aliases", map[string]string{"golang": "1.23", "nodejs": "22", "ts": "5", "py": "3.12", "rust": "1.80", "r": "4.4", "starlark": "0.1"}, []string{"go", "python", "r", "rust", "starlark", "typescript"}},
 		{"unknown key", map[string]string{"unknown": "1.0"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, affectedLSPLanguages(tc.versions))
+		})
+	}
+
+	tsSpec, ok := toolchain.LookupTool(string(toolchain.ToolTypeScript))
+	require.True(t, ok)
+	assert.Equal(t, []string{"typescript"}, lspLanguagesForTool(tsSpec))
+}
+
+// TestEffectiveInstallConfigTypeScriptPin verifies effectiveInstallConfig
+// injects the workspace package.json TypeScript version pin when installing
+// typescript-language-server without an explicit [toolchain.versions] pin
+// (Implements: ENV-02, ENV-04).
+func TestEffectiveInstallConfigTypeScriptPin(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name        string
+		toolID      string
+		pkgRel      string
+		pkgBody     string
+		explicitPin map[string]string
+		wantPin     string
+	}{
+		{
+			name:    "root package.json suggests typescript pin",
+			toolID:  string(toolchain.ToolTypeScriptLS),
+			pkgRel:  "package.json",
+			pkgBody: `{"devDependencies":{"typescript":"^5.8.3"}}`,
+			wantPin: "5.8.3",
+		},
+		{
+			name:    "nested monorepo package.json suggests typescript pin",
+			toolID:  string(toolchain.ToolTypeScriptLS),
+			pkgRel:  "apps/desktop/web/package.json",
+			pkgBody: `{"devDependencies":{"typescript":"~5.9.1"}}`,
+			wantPin: "5.9.1",
+		},
+		{
+			name:        "explicit typescript pin preserved",
+			toolID:      string(toolchain.ToolTypeScriptLS),
+			pkgRel:      "package.json",
+			pkgBody:     `{"devDependencies":{"typescript":"^5.8.3"}}`,
+			explicitPin: map[string]string{"typescript": "5.7.2"},
+			wantPin:     "5.7.2",
+		},
+		{
+			name:        "explicit ts alias pin prevents override",
+			toolID:      string(toolchain.ToolTypeScriptLS),
+			pkgRel:      "package.json",
+			pkgBody:     `{"devDependencies":{"typescript":"^5.8.3"}}`,
+			explicitPin: map[string]string{"ts": "5.7.2"},
+			wantPin:     "",
+		},
+		{
+			name:    "other tools do not inject typescript pin",
+			toolID:  string(toolchain.ToolPyright),
+			pkgRel:  "package.json",
+			pkgBody: `{"devDependencies":{"typescript":"^5.8.3"}}`,
+			wantPin: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ws := t.TempDir()
+			if tc.pkgRel != "" {
+				p := filepath.Join(ws, filepath.FromSlash(tc.pkgRel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+				require.NoError(t, os.WriteFile(p, []byte(tc.pkgBody), 0o644))
+			}
+			cfg := &config.Config{
+				Toolchain: config.ToolchainConfig{Versions: tc.explicitPin},
+			}
+			got := effectiveInstallConfig(ws, tc.toolID, cfg)
+			assert.Equal(t, tc.wantPin, got.Toolchain.Versions["typescript"])
+			// Original cfg must not be mutated.
+			if _, had := tc.explicitPin["typescript"]; !had {
+				assert.Empty(t, cfg.Toolchain.Versions["typescript"])
+			}
+		})
+	}
+}
+
+// TestWorkspaceInstallTypeScriptLSUsesPackageJSONPin verifies that InstallTool
+// for typescript-language-server resolves the companion typescript version from
+// workspace package.json when unpinned, while preserving an explicit
+// [toolchain.versions] typescript pin (Implements: ENV-02, ENV-04).
+func TestWorkspaceInstallTypeScriptLSUsesPackageJSONPin(t *testing.T) {
+	cases := []struct {
+		name            string
+		pkgJSONRel      string
+		pkgJSONBody     string
+		explicitPin     map[string]string
+		wantTSCompanion string
+	}{
+		{
+			name:            "root package.json suggests typescript pin",
+			pkgJSONRel:      "package.json",
+			pkgJSONBody:     `{"devDependencies":{"typescript":"^5.8.3"}}`,
+			wantTSCompanion: "typescript@5.8.3",
+		},
+		{
+			name:            "nested monorepo package.json suggests typescript pin",
+			pkgJSONRel:      "apps/web/package.json",
+			pkgJSONBody:     `{"devDependencies":{"typescript":"~5.9.1"}}`,
+			wantTSCompanion: "typescript@5.9.1",
+		},
+		{
+			name:            "explicit toolchain.versions typescript pin overrides package.json",
+			pkgJSONRel:      "package.json",
+			pkgJSONBody:     `{"devDependencies":{"typescript":"^5.8.3"}}`,
+			explicitPin:     map[string]string{"typescript": "5.7.2"},
+			wantTSCompanion: "typescript@5.7.2",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var npmArgs []string
+			tcMgr := &toolchain.Manager{
+				OS:       "linux",
+				LookPath: func(string) (string, error) { return "", errors.New("not found") },
+				CommandRunner: func(_ context.Context, _ string, args []string, _ []string, _ string) ([]byte, error) {
+					npmArgs = append([]string(nil), args...)
+					for i, a := range args {
+						if a == "--prefix" && i+1 < len(args) {
+							bin := filepath.Join(args[i+1], "node_modules", ".bin", "typescript-language-server")
+							if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+								return nil, err
+							}
+							if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+								return nil, err
+							}
+							break
+						}
+					}
+					return []byte("added 2 packages"), nil
+				},
+			}
+
+			w, toolsDir, binDir := openEnvironmentWorkspace(t, tcMgr, func(cfg *config.Config) {
+				if len(tc.explicitPin) > 0 {
+					cfg.Toolchain.Versions = tc.explicitPin
+				}
+			})
+
+			// Install fake sandbox npm.
+			npmBin := filepath.Join(toolsDir, "node", "22.14.0", "bin", "npm")
+			require.NoError(t, os.MkdirAll(filepath.Dir(npmBin), 0o755))
+			require.NoError(t, os.WriteFile(npmBin, []byte("#!/bin/sh\nexit 0\n"), 0o755))
+			require.NoError(t, os.MkdirAll(binDir, 0o755))
+			require.NoError(t, os.Symlink(npmBin, filepath.Join(binDir, "npm")))
+
+			pkgPath := filepath.Join(w.Dir(), filepath.FromSlash(tc.pkgJSONRel))
+			require.NoError(t, os.MkdirAll(filepath.Dir(pkgPath), 0o755))
+			require.NoError(t, os.WriteFile(pkgPath, []byte(tc.pkgJSONBody), 0o644))
+
+			state, err := w.InstallTool(context.Background(), string(toolchain.ToolTypeScriptLS), "4.3.3", nil)
+			require.NoError(t, err)
+			assert.Equal(t, toolchain.StatusReady, state.Status)
+			assert.Contains(t, npmArgs, "typescript-language-server@4.3.3")
+			assert.Contains(t, npmArgs, tc.wantTSCompanion)
+			assert.NotContains(t, npmArgs, "typescript@5")
 		})
 	}
 }

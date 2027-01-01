@@ -19,6 +19,9 @@ func HomeWorkspace(prefixDir string) string {
 // returns it, symlinks resolved (as workspaces are keyed).
 func EnsureHomeWorkspace(prefixDir string) (string, error) {
 	dir := HomeWorkspace(prefixDir)
+	if err := guardTestWrite(dir); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -53,6 +56,9 @@ func ScratchWorkspace(prefixDir string) string {
 // and returns its symlink-resolved path (Implements: DESK-10, DSK-124).
 func EnsureScratchWorkspace(prefixDir string) (string, error) {
 	dir := ScratchWorkspace(prefixDir)
+	if err := guardTestWrite(dir); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}

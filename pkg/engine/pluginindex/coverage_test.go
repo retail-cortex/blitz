@@ -42,6 +42,8 @@ func TestManagerDefaultsAndErrors(t *testing.T) {
 	t.Run("default BaseDir and negative IdleTTL disables idle eviction", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("MODENV_PREFIX", "")
 		mgr := NewManager(Config{IdleTTL: -1 * time.Second})
 		defer mgr.Close()
 
@@ -208,6 +210,8 @@ func TestBrokerEdgeCasesAndErrorPaths(t *testing.T) {
 	t.Run("socket temp dir validation rejects missing, ~/.blitz/run, and overlong paths", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("MODENV_PREFIX", "")
 		runDir := filepath.Join(home, ".blitz", "run")
 		require.NoError(t, os.MkdirAll(runDir, 0o700))
 

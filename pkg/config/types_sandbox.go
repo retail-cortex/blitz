@@ -15,8 +15,13 @@ type ToolsConfig struct {
 	ShellTimeoutSeconds int `toml:"shell_timeout_seconds"`
 	// CommandShell is the shell commands run in: unset, bash (on Windows,
 	// PowerShell 7 if installed, else Windows PowerShell); else bash, sh,
-	// pwsh, powershell, cmd, or the path of one.
+	// zsh, pwsh, powershell, cmd, wsl, wsl:<distro>, or the path of one.
 	CommandShell string `toml:"command_shell"`
+	// TerminalShell is the shell interactive terminals open in: unset, the
+	// platform default (on Windows, PowerShell 7 if installed, else Windows
+	// PowerShell; on Unix, the user's login shell); else bash, sh, zsh,
+	// pwsh, powershell, cmd, wsl, wsl:<distro>, or an executable path.
+	TerminalShell string `toml:"terminal_shell"`
 	// MaxFileSizeBytes is the largest file the file tools read or write.
 	MaxFileSizeBytes int64 `toml:"max_file_size_bytes"`
 	// WorkspaceDir is the workspace: the directory the tools work in (the

@@ -291,6 +291,7 @@ func TestSettingsWithoutHomeAndObfuscated(t *testing.T) {
 	assert.Equal(t, "sk-xor", cfg.LLM.OpenAI.APIKey)
 
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	t.Setenv("MODENV_PREFIX", "") // Load set it
 	assert.Empty(t, WorkspaceSettingsDir("", t.TempDir()))
 	_, err = Describe("", "")

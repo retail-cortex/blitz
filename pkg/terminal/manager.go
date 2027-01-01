@@ -11,6 +11,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/retail-cortex/blitz/pkg/wsl"
 )
 
 // Options are how a terminal starts.
@@ -89,7 +91,11 @@ func (m *Manager) Open(o Options) (*Terminal, error) {
 	if cols == 0 || rows == 0 {
 		cols, rows = 80, 24
 	}
-	p, err := start(shell, args, o.Dir, Environment(o.Env, o.Version), cols, rows)
+	env := Environment(o.Env, o.Version)
+	if shellBaseName(shell) == "wsl" {
+		env = wsl.MergeWSLENV(env, wslTerminalEnv...)
+	}
+	p, err := start(shell, args, o.Dir, env, cols, rows)
 	if err != nil {
 		return nil, err
 	}

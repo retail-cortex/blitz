@@ -37,6 +37,7 @@ func signedIn(t *testing.T, env string) Credential {
 func TestCredentialsDirDefault(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	dir, err := credentialsDir()
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(home, ".blitz", "run", "credentials"), dir, "beside the socket, not in the cache sandboxed commands write")

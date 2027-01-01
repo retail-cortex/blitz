@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +35,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/plugins"
 	"github.com/retail-cortex/blitz/pkg/secrets"
 	"github.com/retail-cortex/blitz/pkg/toolchain"
+	"github.com/retail-cortex/blitz/pkg/wsl"
 	"google.golang.org/adk/v2/model"
 	adksession "google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
@@ -246,6 +249,7 @@ func Run(ctx context.Context, o Options) []Check {
 			add(bin, statusOK, "%s", p)
 		}
 	}
+	checkWSL(ctx, cfg, add)
 	checkToolchain(cfg, add)
 
 	reg, err := tools.NewRegistry(cfg, nil, nil)
@@ -797,4 +801,146 @@ func headerList(headers map[string]string) string {
 	}
 	sort.Strings(names)
 	return "headers " + strings.Join(names, ", ")
+}
+
+// Testability seams for Windows Subsystem for Linux doctor checks
+// (Implements: ENV-02, SEC-08).
+var (
+	doctorGOOS     = func() string { return goruntime.GOOS }
+	wslFindExe     = func() (string, error) { return wsl.FindExe(exec.LookPath) }
+	wslListDistros = wsl.ListDistros
+	wslBwrapProbe  = probeWSLBwrap
+)
+
+func probeWSLBwrap(ctx context.Context, wslExe, distro string) error {
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	args := make([]string, 0, 12)
+	if distro != "" {
+		args = append(args, "-d", distro)
+	}
+	args = append(args, "--exec", "bwrap", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--", "/bin/true")
+	out, err := exec.CommandContext(pctx, wslExe, args...).CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("%v: %s", err, msg)
+		}
+		return err
+	}
+	return nil
+}
+
+// checkWSL reports Windows Subsystem for Linux availability, installed
+// distributions, configured distro validity, and Bubblewrap readiness inside
+// WSL when tools.command_shell uses WSL (Implements: ENV-02, SEC-08).
+func checkWSL(ctx context.Context, cfg *config.Config, add func(name string, st checkStatus, format string, a ...any)) {
+	if doctorGOOS() != "windows" {
+		return
+	}
+	cmdDistro, cmdWSL := wsl.ParseSpec(cfg.Tools.CommandShell)
+	termDistro, termWSL := wsl.ParseSpec(cfg.Tools.TerminalShell)
+	usesWSL := cmdWSL || termWSL
+
+	wslExe, err := wslFindExe()
+	if err != nil {
+		if usesWSL {
+			add("wsl", statusFail, "wsl.exe not found (%v); install WSL 2 or change tools.command_shell / tools.terminal_shell", err)
+		}
+		return
+	}
+
+	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	distros, err := wslListDistros(lctx)
+	cancel()
+	if err != nil {
+		st := statusWarn
+		if usesWSL {
+			st = statusFail
+		}
+		add("wsl", st, "failed to list distros: %v", err)
+		return
+	}
+
+	missingCmdDistro := reportWSLDistros(wslExe, distros, cmdDistro, cmdWSL, termDistro, termWSL, add)
+	if len(distros) == 0 || !cmdWSL || missingCmdDistro {
+		return
+	}
+	checkWSLBwrap(ctx, cfg, wslExe, cmdDistro, add)
+}
+
+func reportWSLDistros(
+	wslExe string,
+	distros []string,
+	cmdDistro string,
+	cmdWSL bool,
+	termDistro string,
+	termWSL bool,
+	add func(name string, st checkStatus, format string, a ...any),
+) (missingCmdDistro bool) {
+	if len(distros) == 0 {
+		add("wsl", statusWarn, "installed (%s), no distributions installed (run 'wsl --install')", wslExe)
+		for _, d := range configuredWSLDistros(cmdDistro, cmdWSL, termDistro, termWSL) {
+			if strings.EqualFold(d, cmdDistro) && cmdWSL {
+				missingCmdDistro = true
+			}
+			add("wsl", statusFail, "configured distro %q not found (installed: none)", d)
+		}
+		return missingCmdDistro
+	}
+
+	var missing []string
+	for _, d := range configuredWSLDistros(cmdDistro, cmdWSL, termDistro, termWSL) {
+		if !slices.ContainsFunc(distros, func(x string) bool { return strings.EqualFold(x, d) }) {
+			missing = append(missing, d)
+			if strings.EqualFold(d, cmdDistro) && cmdWSL {
+				missingCmdDistro = true
+			}
+		}
+	}
+	if len(missing) > 0 {
+		for _, d := range missing {
+			add("wsl", statusFail, "configured distro %q not found (installed: %s)", d, strings.Join(distros, ", "))
+		}
+		return missingCmdDistro
+	}
+	add("wsl", statusOK, "%s (distros: %s)", wslExe, strings.Join(distros, ", "))
+	return false
+}
+
+func configuredWSLDistros(cmdDistro string, cmdWSL bool, termDistro string, termWSL bool) []string {
+	var out []string
+	if cmdWSL && cmdDistro != "" {
+		out = append(out, cmdDistro)
+	}
+	if termWSL && termDistro != "" && !slices.ContainsFunc(out, func(x string) bool { return strings.EqualFold(x, termDistro) }) {
+		out = append(out, termDistro)
+	}
+	return out
+}
+
+func checkWSLBwrap(
+	ctx context.Context,
+	cfg *config.Config,
+	wslExe, distro string,
+	add func(name string, st checkStatus, format string, a ...any),
+) {
+	mode := strings.ToLower(strings.TrimSpace(cfg.Sandbox.Shell))
+	if mode == "off" {
+		return
+	}
+	target := "default distro"
+	installCmd := "wsl -- sudo apt-get install -y bubblewrap"
+	if distro != "" {
+		target = distro
+		installCmd = fmt.Sprintf("wsl -d %s -- sudo apt-get install -y bubblewrap", distro)
+	}
+	if err := wslBwrapProbe(ctx, wslExe, distro); err != nil {
+		st := statusWarn
+		if mode == "required" {
+			st = statusFail
+		}
+		add("wsl sandbox", st, "bubblewrap (bwrap) unavailable in %s (%v); install with: %s", target, err, installCmd)
+		return
+	}
+	add("wsl sandbox", statusOK, "bubblewrap (bwrap) working in %s", target)
 }

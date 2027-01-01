@@ -16,7 +16,9 @@ import (
 )
 
 func TestNotesDir(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	a, b := NotesDir("/work/shop app"), NotesDir("/other/shop app")
 	assert.Regexp(t, `^shop-app-[0-9a-f]{8}$`, filepath.Base(a), "named for the workspace")
 	assert.NotEqual(t, a, b, "same name, other workspace")

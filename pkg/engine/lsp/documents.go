@@ -353,6 +353,7 @@ func (m *Manager) attach(ctx context.Context, doc *Document) error {
 // put sends the editor's text for uri: held from now on (hold: one more
 // document holds it), opened in the server the first time, changed after.
 func (s *server) put(ctx context.Context, uri, path, text string, hold bool) error {
+	wireURI := s.mapper.ToURI(path)
 	s.mu.Lock()
 	if hold {
 		s.held[uri]++
@@ -366,15 +367,16 @@ func (s *server) put(ctx context.Context, uri, path, text string, hold bool) err
 	s.version[uri]++
 	v := s.version[uri]
 	s.text[uri] = text
+	s.setWireLocked(uri, wireURI)
 	delete(s.diags, uri)
 	s.mu.Unlock()
 	if !open {
 		return s.c.sendCtx(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
-			"uri": uri, "languageId": languageID(s.lang, path), "version": v, "text": text,
+			"uri": wireURI, "languageId": languageID(s.lang, path), "version": v, "text": text,
 		}})
 	}
 	return s.c.sendCtx(ctx, "textDocument/didChange", map[string]any{
-		"textDocument":   map[string]any{"uri": uri, "version": v},
+		"textDocument":   map[string]any{"uri": wireURI, "version": v},
 		"contentChanges": []any{map[string]any{"text": text}},
 	})
 }
@@ -390,14 +392,16 @@ func (s *server) unhold(uri string) error {
 	}
 	delete(s.held, uri)
 	_, open := s.text[uri]
+	wireURI := s.wireURIForLocked(uri)
 	delete(s.text, uri)
+	delete(s.wire, uri)
 	delete(s.version, uri)
 	delete(s.diags, uri)
 	s.mu.Unlock()
 	if !open {
 		return nil
 	}
-	return s.c.send("textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": uri}})
+	return s.c.send("textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": wireURI}})
 }
 
 func removeURI(list []string, uri string) []string {
@@ -544,7 +548,7 @@ func (m *Manager) request(ctx context.Context, id string, version int64, line, c
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return s, doc, map[string]any{"textDocument": map[string]any{"uri": doc.uri}, "position": pos}, nil
+	return s, doc, map[string]any{"textDocument": map[string]any{"uri": s.mapper.ToURI(doc.Path)}, "position": pos}, nil
 }
 
 // call makes an editor request, counting the server's timeouts: three in
@@ -723,7 +727,7 @@ func (m *Manager) DocumentDefinition(ctx context.Context, id string, version int
 	if err := m.call(ctx, s, "textDocument/definition", params, &raw); err != nil {
 		return nil, err
 	}
-	return m.inBlock(doc, m.locations(raw)), nil
+	return m.inBlock(doc, m.locationsFor(s.mapper, raw)), nil
 }
 
 // inBlock maps the locations in a code block's own file to the block:
@@ -762,7 +766,7 @@ func (m *Manager) DocumentReferences(ctx context.Context, id string, version int
 	if err := m.call(ctx, s, "textDocument/references", params, &raw); err != nil {
 		return nil, err
 	}
-	return m.inBlock(doc, m.locations(raw)), nil
+	return m.inBlock(doc, m.locationsFor(s.mapper, raw)), nil
 }
 
 // DocumentDiagnostic is one problem in an editor document.

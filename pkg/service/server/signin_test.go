@@ -51,7 +51,10 @@ func TestSignInError(t *testing.T) {
 // again; one whose model works is left alone. A workspace that isn't a
 // folder is refused.
 func TestCredentialsChanged(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	var signedIn atomic.Bool
 	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()
@@ -91,7 +94,13 @@ func TestCredentialsChanged(t *testing.T) {
 
 func isolateSignInEnv(t *testing.T, binDir string) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("PATH", binDir)
 	t.Setenv("SHELL", "/nonexistent")
 	for _, k := range []string{

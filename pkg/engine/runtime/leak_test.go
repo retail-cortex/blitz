@@ -23,6 +23,8 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	os.Setenv("HOME", home)
+	os.Setenv("USERPROFILE", home)
+	os.Setenv("MODENV_PREFIX", "")
 	code := m.Run()
 	os.RemoveAll(home)
 	tel, _ := testTelemetry()

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -76,7 +77,7 @@ func environmentToolToProto(st toolchain.ToolState) *pb.EnvironmentTool {
 		PinnedVersion:       st.PinnedVersion,
 		PinSource:           st.PinSource,
 		SandboxInstallable:  st.Spec.SandboxInstallable,
-		InstallCommand:      st.Spec.DefaultInstallHint,
+		InstallCommand:      st.Spec.InstallHint(runtime.GOOS),
 		MissingPrerequisite: st.PrerequisiteMissing,
 		InstalledVersions:   slices.Clone(st.InstalledVersions),
 	}

@@ -435,3 +435,30 @@ func TestVoiceTuning(t *testing.T) {
 	assert.Contains(t, VoiceLocales, "en-GB")
 	assert.True(t, slices.IsSorted(VoiceLocales))
 }
+
+// TestToolsTerminalShellSetting verifies tools.terminal_shell is settable via
+// SetValue and round-trips through TOML loading while tools.command_shell
+// remains non-settable through form SetValue (Implements: TRM-50a).
+func TestToolsTerminalShellSetting(t *testing.T) {
+	keysEnv(t)
+	assert.True(t, Settable("tools.terminal_shell"))
+	assert.False(t, Settable("tools.command_shell"))
+
+	prefix := t.TempDir()
+	ws := t.TempDir()
+	_, err := SetValue(prefix, ws, "tools.terminal_shell", "wsl:Ubuntu-24.04")
+	require.NoError(t, err)
+
+	cfg, err := LoadWorkspace(prefix, ws)
+	require.NoError(t, err)
+	assert.Equal(t, "wsl:Ubuntu-24.04", cfg.Tools.TerminalShell)
+
+	_, err = SetValue(prefix, ws, "tools.terminal_shell", "")
+	require.NoError(t, err)
+	cfg, err = LoadWorkspace(prefix, ws)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Tools.TerminalShell)
+
+	_, err = SetValue(prefix, ws, "tools.command_shell", "wsl")
+	assert.Error(t, err, "tools.command_shell must not be settable via SetValue")
+}

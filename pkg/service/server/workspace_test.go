@@ -22,7 +22,10 @@ import (
 
 func openProjectTestServer(t *testing.T, cfgDir string) pb.WorkspaceServiceClient {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg, err := config.LoadWorkspace(cfgDir, dir)
 		if err != nil {

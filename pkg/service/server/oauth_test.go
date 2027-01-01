@@ -116,6 +116,7 @@ func setupOAuthServerEnv(t *testing.T, allowLoopback bool) *oauthServerEnv {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	cfgDir := filepath.Join(home, ".blitz")
 	require.NoError(t, os.MkdirAll(cfgDir, 0o700))
@@ -743,6 +744,7 @@ func TestPluginOAuthMetadataSurfacedAcrossRPCs(t *testing.T) {
 func TestLazyDefaultOAuthManager(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	mem := &secrets.Memory{}
 	secrets.SetDefault(mem)
 	t.Cleanup(func() { secrets.SetDefault(nil) })

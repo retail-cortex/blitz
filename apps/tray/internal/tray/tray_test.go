@@ -125,7 +125,10 @@ type fakeSystem struct {
 
 func newFake(t *testing.T) (*fakeSystem, Actions) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("PATH", t.TempDir()) // no blitzd, no blitz-desktop
 	f := &fakeSystem{}
 	old := loginitem.RunSystem

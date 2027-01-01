@@ -14,7 +14,9 @@ import (
 // MCP servers' env and header values naming secrets get their values;
 // the settings they came from keep the names.
 func TestMCPWithSecrets(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	secrets.SetDefault(&secrets.Memory{})
 	dir := t.TempDir()

@@ -127,6 +127,12 @@ alias(
 )
 
 alias(
+    name = "desktop-windows",
+    actual = "//apps/electron/packaging:dev_windows",
+    tags = ["manual"],
+)
+
+alias(
     name = "archives",
     actual = "//release:archives",
 )

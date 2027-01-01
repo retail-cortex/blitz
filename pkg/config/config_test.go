@@ -6,6 +6,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ func TestDefaultConfig(t *testing.T) {
 }
 
 func TestModenvLoad(t *testing.T) {
+	t.Setenv("MODENV_PREFIX", "")
 	tmpDir := t.TempDir()
 	tomlContent := `
 [blitz]
@@ -45,11 +47,12 @@ model = "gpt-4o"
 	assert.Equal(t, "test-openai-key", cfg.LLM.OpenAI.APIKey, "expected 'test-openai-key', got '%s'", cfg.LLM.OpenAI.APIKey)
 }
 
-// isolateConfigEnv points HOME at a fresh directory and clears env that Load consults.
+// isolateConfigEnv points HOME/USERPROFILE at a fresh directory and clears env that Load consults.
 func isolateConfigEnv(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("OPENAI_BASE_URL", "")
 	t.Setenv("OPENAI_API_KEY", "sk-from-env")
@@ -275,6 +278,9 @@ func TestSearchPriceFor(t *testing.T) {
 func TestADCFile(t *testing.T) {
 	home := t.TempDir()
 	gcloud := filepath.Join(home, ".config", "gcloud")
+	if runtime.GOOS == "windows" {
+		gcloud = filepath.Join(home, "AppData", "Roaming", "gcloud")
+	}
 	require.NoError(t, os.MkdirAll(gcloud, 0o700))
 	login := filepath.Join(gcloud, "application_default_credentials.json")
 	require.NoError(t, os.WriteFile(login, []byte("{}"), 0o600))
@@ -293,6 +299,8 @@ func TestADCFile(t *testing.T) {
 			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", tt.env)
 			t.Setenv("CLOUDSDK_CONFIG", tt.cloudsdk)
 			t.Setenv("HOME", tt.home)
+			t.Setenv("USERPROFILE", tt.home)
+			t.Setenv("APPDATA", filepath.Join(tt.home, "AppData", "Roaming"))
 			assert.Equal(t, tt.want, ADCFile())
 		})
 	}
@@ -335,6 +343,7 @@ func TestNetworkCAFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateConfigEnv(t)
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			dir := t.TempDir()
 			if tc.file != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.toml"), []byte(tc.file), 0o600))

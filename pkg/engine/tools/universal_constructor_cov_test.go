@@ -15,11 +15,13 @@ import (
 // Without a home directory there's nowhere to keep forged tools.
 func TestUniversalConstructorNeedsHome(t *testing.T) {
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	_, err := NewUniversalConstructorTool("", allowAll(), nil, nil)
 	assert.ErrorContains(t, err, "resolve home directory")
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	rt := toolOf(t)(NewUniversalConstructorTool("", allowAll(), nil, nil))
 	out := runTool(t, rt, map[string]any{"action": "create", "tool_name": "hi", "code": "echo hi"})
 	require.Equal(t, true, out["success"], "%v", out)

@@ -77,7 +77,9 @@ func TestClientPluginIndexAndFederatedSearch(t *testing.T) {
 	if _, err := tools.SystemPython(); err != nil {
 		t.Skip(err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	wsDir := t.TempDir()
 

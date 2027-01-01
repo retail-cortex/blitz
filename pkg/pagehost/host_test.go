@@ -258,7 +258,9 @@ func (f *fakeService) Running() bool  { return f.running }
 // and the login item's system commands recorded instead of run.
 func fakeSystem(t *testing.T) (*fakeService, string, *[]string) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("PATH", t.TempDir())
 	var ran []string
 	old := loginitem.RunSystem
@@ -289,6 +291,7 @@ func TestHostLoginItemErrors(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "not-a-dir")
 		require.NoError(t, os.WriteFile(file, nil, 0o600))
 		t.Setenv("HOME", file)
+		t.Setenv("USERPROFILE", file)
 		t.Setenv("XDG_CONFIG_HOME", file)
 		h := Host{Service: svc, Beside: beside, Tray: "/opt/blitz/blitz-tray"}.Handler()
 		code, _ := call(t, h, "SetTray", true)

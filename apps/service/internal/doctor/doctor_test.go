@@ -339,6 +339,9 @@ func isolate(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("MODENV_PREFIX", "")
 	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_PROVIDER"} {
 		t.Setenv(k, "")
@@ -835,4 +838,89 @@ func TestCheckToolchainError(t *testing.T) {
 	assert.Equal(t, "toolchain", checks[0].name)
 	assert.Equal(t, statusWarn, checks[0].status)
 	assert.Contains(t, checks[0].detail, "probe failed")
+}
+
+type wslCheckCase struct {
+	name           string
+	goos           string
+	cmdShell       string
+	termShell      string
+	sandboxMode    string
+	findErr        error
+	distros        []string
+	listErr        error
+	bwrapErr       error
+	wantCount      int
+	wantChecks     []wantCheck
+	wantBwrapCalls int
+}
+
+func runCheckWSLCases(t *testing.T, cases []wslCheckCase) {
+	t.Helper()
+	origGOOS, origFind, origList, origProbe := doctorGOOS, wslFindExe, wslListDistros, wslBwrapProbe
+	t.Cleanup(func() {
+		doctorGOOS, wslFindExe, wslListDistros, wslBwrapProbe = origGOOS, origFind, origList, origProbe
+	})
+	const wslExe = `C:\Windows\System32\wsl.exe`
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doctorGOOS = func() string { return tc.goos }
+			wslFindExe = func() (string, error) {
+				if tc.findErr != nil {
+					return "", tc.findErr
+				}
+				return wslExe, nil
+			}
+			wslListDistros = func(context.Context) ([]string, error) { return tc.distros, tc.listErr }
+			bwrapCalls := 0
+			wslBwrapProbe = func(_ context.Context, exe, _ string) error {
+				bwrapCalls++
+				assert.Equal(t, wslExe, exe)
+				return tc.bwrapErr
+			}
+
+			cfg := &config.Config{
+				Tools:   config.ToolsConfig{CommandShell: tc.cmdShell, TerminalShell: tc.termShell},
+				Sandbox: config.SandboxConfig{Shell: tc.sandboxMode},
+			}
+			var got []Check
+			checkWSL(context.Background(), cfg, func(name string, st checkStatus, format string, a ...any) {
+				got = append(got, Check{name, st, fmt.Sprintf(format, a...)})
+			})
+			assert.Len(t, got, tc.wantCount)
+			assert.Equal(t, tc.wantBwrapCalls, bwrapCalls)
+			assertChecks(t, got, tc.wantChecks)
+		})
+	}
+}
+
+// TestCheckWSLAvailability verifies Windows Subsystem for Linux doctor checks
+// for OS gating, missing wsl.exe, and distro enumeration (Implements: ENV-02, SEC-08).
+func TestCheckWSLAvailability(t *testing.T) {
+	runCheckWSLCases(t, []wslCheckCase{
+		{name: "non-windows skips wsl checks", goos: "linux", cmdShell: "wsl"},
+		{name: "windows without wsl configured and wsl.exe missing skips", goos: "windows", findErr: errors.New("not found")},
+		{name: "command_shell wsl with wsl.exe missing fails", goos: "windows", cmdShell: "wsl", findErr: errors.New("not found"), wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusFail, text: "wsl.exe not found"}}},
+		{name: "terminal_shell wsl distro with wsl.exe missing fails", goos: "windows", termShell: "wsl:Ubuntu-24.04", findErr: errors.New("not found"), wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusFail, text: "wsl.exe not found"}}},
+		{name: "list distros error warns when wsl unused", goos: "windows", listErr: errors.New("rpc error"), wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusWarn, text: "failed to list distros"}}},
+		{name: "list distros error fails when wsl configured", goos: "windows", cmdShell: "wsl", listErr: errors.New("rpc error"), wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusFail, text: "failed to list distros"}}},
+		{name: "zero distros warns", goos: "windows", wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusWarn, text: "no distributions installed"}}},
+		{name: "zero distros with explicit distro fails", goos: "windows", cmdShell: "wsl:Ubuntu-24.04", wantCount: 2, wantChecks: []wantCheck{{name: "wsl", status: statusWarn, text: "no distributions installed"}, {name: "wsl", status: statusFail, text: `"Ubuntu-24.04" not found (installed: none)`}}},
+		{name: "installed distros without wsl shell reports OK", goos: "windows", distros: []string{"Ubuntu-24.04", "Debian"}, wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusOK, text: "Ubuntu-24.04, Debian"}}},
+		{name: "configured distro comparison is case-insensitive", goos: "windows", cmdShell: "wsl:ubuntu-24.04", sandboxMode: "off", distros: []string{"Ubuntu-24.04", "Debian"}, wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusOK, text: "Ubuntu-24.04, Debian"}}},
+		{name: "missing command_shell distro fails and skips bwrap", goos: "windows", cmdShell: "wsl:Fedora", distros: []string{"Ubuntu-24.04", "Debian"}, wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusFail, text: `"Fedora" not found (installed: Ubuntu-24.04, Debian)`}}},
+		{name: "missing terminal_shell distro fails", goos: "windows", termShell: "wsl:Arch", distros: []string{"Ubuntu-24.04"}, wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusFail, text: `"Arch" not found (installed: Ubuntu-24.04)`}}},
+	})
+}
+
+// TestCheckWSLBwrap verifies Bubblewrap-in-WSL sandbox diagnostics and exact
+// remediation hints under off, auto, and required modes (Implements: ENV-02, SEC-08).
+func TestCheckWSLBwrap(t *testing.T) {
+	runCheckWSLCases(t, []wslCheckCase{
+		{name: "sandbox off skips bwrap probe", goos: "windows", cmdShell: "wsl:Ubuntu-24.04", sandboxMode: "off", distros: []string{"Ubuntu-24.04"}, wantCount: 1, wantChecks: []wantCheck{{name: "wsl", status: statusOK, text: "Ubuntu-24.04"}}},
+		{name: "working bwrap reports OK", goos: "windows", cmdShell: "wsl:Ubuntu-24.04", sandboxMode: "required", distros: []string{"Ubuntu-24.04"}, wantCount: 2, wantBwrapCalls: 1, wantChecks: []wantCheck{{name: "wsl", status: statusOK, text: "Ubuntu-24.04"}, {name: "wsl sandbox", status: statusOK, text: "bubblewrap (bwrap) working in Ubuntu-24.04"}}},
+		{name: "missing bwrap under required fails with exact remediation", goos: "windows", cmdShell: "wsl:Ubuntu-24.04", sandboxMode: "required", distros: []string{"Ubuntu-24.04"}, bwrapErr: errors.New("exec: bwrap not found"), wantCount: 2, wantBwrapCalls: 1, wantChecks: []wantCheck{{name: "wsl", status: statusOK, text: "Ubuntu-24.04"}, {name: "wsl sandbox", status: statusFail, text: "wsl -d Ubuntu-24.04 -- sudo apt-get install -y bubblewrap"}}},
+		{name: "missing bwrap under auto warns with exact remediation", goos: "windows", cmdShell: "wsl", sandboxMode: "auto", distros: []string{"Ubuntu-24.04"}, bwrapErr: errors.New("exit status 1"), wantCount: 2, wantBwrapCalls: 1, wantChecks: []wantCheck{{name: "wsl", status: statusOK, text: "Ubuntu-24.04"}, {name: "wsl sandbox", status: statusWarn, text: "wsl -- sudo apt-get install -y bubblewrap"}}},
+	})
 }

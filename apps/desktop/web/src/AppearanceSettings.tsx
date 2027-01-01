@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { mdiBrain, mdiLanguageMarkdownOutline, mdiMonitor, mdiWeatherNight, mdiWhiteBalanceSunny } from "@mdi/js";
 import { Button, Dialog, Icon, Segmented, Switch, useSnackbar, darkThemes, lightThemes, type DarkThemeId, type LightThemeId } from "@blitz/webui";
 import { config } from "./api";
@@ -13,6 +13,7 @@ import { DocumentSettings } from "./files/DocumentSettings";
 import { refreshTasks, useTasks, type TaskAlerts } from "./humanTasks";
 import { languages, t } from "./i18n";
 import { PaneOrderControl } from "./PaneOrderControl";
+import { readTomlString } from "./settingsfile/toml";
 import { useApp } from "./state";
 import { bundledFont } from "./terminal/terminals";
 import { paletteOf, type ThemePref } from "./theme";
@@ -65,6 +66,67 @@ function TaskAlertsSetting() {
           </option>
         ))}
       </select>
+    </Setting>
+  );
+}
+
+/**
+ * Interactive terminal shell override ([tools] terminal_shell in the user's
+ * global settings file; Implements: TRM-50a): empty uses the platform default.
+ */
+function TerminalShellSetting() {
+  const snack = useSnackbar();
+  const [value, setValue] = useState("");
+  const [saved, setSaved] = useState("");
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    config.getConfigFile({ workspace: "" }).then(
+      (f) => {
+        if (!active) return;
+        const current = readTomlString(f.text, ["tools", "terminal_shell"]);
+        setValue(current);
+        setSaved(current);
+        setLoaded(true);
+      },
+      () => {
+        if (active) setLoaded(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const commit = async (raw: string) => {
+    const next = raw.trim();
+    if (next === saved) return;
+    try {
+      await config.setConfigValue({ workspace: "", key: "tools.terminal_shell", value: next });
+      setValue(next);
+      setSaved(next);
+      snack(t("desktop.settings.terminal_shell.saved"));
+    } catch (e) {
+      snack(message(e), { error: true });
+    }
+  };
+
+  return (
+    <Setting title={t("desktop.settings.terminal_shell")} detail={t("desktop.settings.terminal_shell.detail")}>
+      <input
+        className="input"
+        aria-label={t("desktop.settings.terminal_shell")}
+        placeholder={t("desktop.settings.terminal_shell.placeholder")}
+        value={value}
+        disabled={!loaded}
+        spellCheck={false}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={(e) => void commit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+      />
     </Setting>
   );
 }
@@ -218,6 +280,7 @@ export function AppearanceSettings() {
       </SettingGroup>
 
       <SettingGroup title={t("desktop.settings.appearance.group.terminal")}>
+        <TerminalShellSetting />
         <Setting title={t("desktop.settings.terminal_font")} detail={t("desktop.settings.terminal_font.detail")}>
           <input
             className="input"

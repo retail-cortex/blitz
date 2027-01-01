@@ -76,6 +76,8 @@ var settableValues = map[string]bool{
 	"tiers.lightweight": true,
 	"tiers.mid":         true,
 	"tiers.frontier":    true,
+	// Interactive terminal shell override (Implements: TRM-50a).
+	"tools.terminal_shell": true,
 }
 
 // typedValues are settings the form sets that aren't strings: by key,

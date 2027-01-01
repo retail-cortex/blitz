@@ -197,7 +197,9 @@ func TestListLogDaysFails(t *testing.T) {
 
 // A workspace whose model can't be built says why in GetModel.
 func TestGetModelReportsAnUnavailableModel(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "LLM_PROVIDER"} {
 		t.Setenv(k, "")

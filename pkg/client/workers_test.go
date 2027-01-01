@@ -36,6 +36,7 @@ func runServiceWith(t *testing.T, handler http.Handler) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_PROVIDER", "OPENAI_BASE_URL", "BLITZ_SOCKET"} {
 		t.Setenv(k, "")

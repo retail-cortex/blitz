@@ -28,12 +28,60 @@ func (w *Workspace) Terminals() *terminal.Manager {
 // ("" for the workspace itself), at cols×rows (TRM-01, TRM-04). version is
 // Blitz's, for TERM_PROGRAM_VERSION.
 func (w *Workspace) OpenTerminal(dir string, cols, rows uint16, version string) (*terminal.Terminal, error) {
+	return w.OpenTerminalWithShell(dir, "", cols, rows, version)
+}
+
+// OpenTerminalWithShell starts a terminal in dir, a folder in the workspace
+// ("" for the workspace itself), at cols×rows using shellOverride when
+// non-empty, else tools.terminal_shell, else the platform default login shell
+// (Implements: TRM-01, TRM-04, TRM-50a).
+func (w *Workspace) OpenTerminalWithShell(dir, shellOverride string, cols, rows uint16, version string) (*terminal.Terminal, error) {
+	real, err := w.resolveTerminalDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	shellSetting := strings.TrimSpace(shellOverride)
+	if shellSetting == "" {
+		shellSetting = strings.TrimSpace(w.settings().Tools.TerminalShell)
+	}
+	shell, args, extraEnv, err := terminal.ResolveShell(shellSetting, real)
+	if err != nil {
+		return nil, err
+	}
+	var env []string
+	if len(extraEnv) > 0 {
+		env = append(os.Environ(), extraEnv...)
+	}
+	// The folder checked is the folder the shell starts in (security
+	// review terminal#7): a link swapped in after can't move it.
+	t, err := w.Terminals().Open(terminal.Options{
+		Dir:     real,
+		Shell:   shell,
+		Args:    args,
+		Env:     env,
+		Cols:    cols,
+		Rows:    rows,
+		Version: version,
+	})
+	if err != nil {
+		return nil, err
+	}
+	info := t.Info()
+	slog.Info("terminal opened", "workspace", w.Dir(), "dir", dir, "shell", info.Shell) // never its text (TRM-02)
+	go func() {
+		<-t.Done()
+		slog.Info("terminal ended", "workspace", w.Dir(), "exit_code", t.Info().ExitCode)
+	}()
+	return t, nil
+}
+
+func (w *Workspace) resolveTerminalDir(dir string) (string, error) {
 	abs := w.Dir()
 	rootDir := w.Dir()
 	if strings.TrimSpace(dir) != "" {
 		rel, _, external, _, err := w.resolveUserPath(dir)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		if external {
 			abs = rel
@@ -47,32 +95,20 @@ func (w *Workspace) OpenTerminal(dir string, cols, rows uint16, version string) 
 	// A link in the root mustn't start a shell outside it.
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBadPath, err)
+		return "", fmt.Errorf("%w: %w", ErrBadPath, err)
 	}
 	root, err := filepath.EvalSymlinks(rootDir)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	sepRoot := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
 	if real != root && !strings.HasPrefix(real, sepRoot) {
-		return nil, fmt.Errorf("%w: %s is outside the workspace", ErrBadPath, dir)
+		return "", fmt.Errorf("%w: %s is outside the workspace", ErrBadPath, dir)
 	}
 	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("%w: %s isn't a folder", ErrBadPath, dir)
+		return "", fmt.Errorf("%w: %s isn't a folder", ErrBadPath, dir)
 	}
-	// The folder checked is the folder the shell starts in (security
-	// review terminal#7): a link swapped in after can't move it.
-	t, err := w.Terminals().Open(terminal.Options{Dir: real, Cols: cols, Rows: rows, Version: version})
-	if err != nil {
-		return nil, err
-	}
-	info := t.Info()
-	slog.Info("terminal opened", "workspace", w.Dir(), "dir", dir, "shell", info.Shell) // never its text (TRM-02)
-	go func() {
-		<-t.Done()
-		slog.Info("terminal ended", "workspace", w.Dir(), "exit_code", t.Info().ExitCode)
-	}()
-	return t, nil
+	return real, nil
 }
 
 // TerminalDir formats a terminal working directory abs for RPC responses:

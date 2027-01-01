@@ -40,6 +40,7 @@ func TestPrefsErrors(t *testing.T) {
 func TestCLIFromRunfiles(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("ZDOTDIR", "")
 	root := t.TempDir()
 	t.Setenv("RUNFILES_DIR", root)
@@ -122,6 +123,7 @@ func TestInstallCLIWithoutHome(t *testing.T) {
 	program(t, filepath.Join(root, "_main", "apps", "cli"), "blitz")
 	t.Setenv("RUNFILES_DIR", root)
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	_, err := InstallCLI()
 	assert.Error(t, err)
 	_, err = ReinstallCLI()

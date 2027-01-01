@@ -65,6 +65,9 @@ func (h *historyStore) Load() error {
 	if h.path == "" {
 		return nil
 	}
+	if err := atomicfile.GuardTestWrite(h.path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(h.path), historyDirPermissions); err != nil {
 		return fmt.Errorf("create history directory: %w", err)
 	}

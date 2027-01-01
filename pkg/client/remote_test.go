@@ -33,7 +33,9 @@ import (
 // It returns the client and the warnings it gave.
 func gone(t *testing.T) (*Remote, *[]string) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()
@@ -54,7 +56,9 @@ func gone(t *testing.T) (*Remote, *[]string) {
 // An eval runs through the service: the run as it starts, each result as
 // it's scored, then the run (spec_042_evals).
 func TestRemoteRunEval(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()
@@ -87,7 +91,9 @@ func TestRemoteRunEval(t *testing.T) {
 // A git hook's workflows run through the service (spec_043 WF-32): each
 // one's result; an unknown hook is api.ErrUnknownHook.
 func TestRemoteRunGitHook(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()

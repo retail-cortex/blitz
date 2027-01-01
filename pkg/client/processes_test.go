@@ -167,7 +167,9 @@ func TestRemoteTaskRequests(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("MODENV_PREFIX", "")
 			start := call("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "make a file", "background": true})
 			s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
@@ -229,7 +231,9 @@ func TestRemoteTaskRequests(t *testing.T) {
 // Attached, /cd moves the session to the target workspace in the service;
 // the old one stays open there for other clients (PAR-SES-43).
 func TestRemoteMoveSession(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	sessions := t.TempDir() // one store for every workspace, as ~/.blitz/sessions is
 	s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {

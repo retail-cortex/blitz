@@ -44,6 +44,7 @@ func TestRunAdoptsUserPath(t *testing.T) {
 	// A bad record of workers stops it just after.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".blitz"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".blitz", "workers.json"), []byte("{"), 0o600))
@@ -67,7 +68,13 @@ func TestRunAdoptsUserPath(t *testing.T) {
 
 // stopped.
 func TestRun(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	oldWait := daemonLockWait
+	daemonLockWait = 200 * time.Millisecond
+	t.Cleanup(func() { daemonLockWait = oldWait })
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_PROVIDER"} {
 		t.Setenv(k, "") // no real model
@@ -284,6 +291,7 @@ func TestRunFailsWithoutItsFiles(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("MODENV_PREFIX", "")
 			sock := filepath.Join(t.TempDir(), "s.sock")
 			t.Setenv("BLITZ_SOCKET", sock)
@@ -306,7 +314,9 @@ func TestRunFailsWithoutItsFiles(t *testing.T) {
 // A workspace whose own settings don't load fails to open, as
 // OPEN_FAILED; the service goes on serving the others.
 func TestWorkspaceWithBadSettings(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_PROVIDER"} {
 		t.Setenv(k, "")
@@ -339,7 +349,8 @@ func TestWorkspaceWithBadSettings(t *testing.T) {
 // is off.
 func TestLogDir(t *testing.T) {
 	t.Setenv("HOME", "/home/u")
-	for level, want := range map[string]string{"info": "/home/u/logs", "off": "", "nonsense": ""} {
+	t.Setenv("USERPROFILE", "/home/u")
+	for level, want := range map[string]string{"info": filepath.Join("/home/u", "logs"), "off": "", "nonsense": ""} {
 		t.Run(level, func(t *testing.T) {
 			cfg := config.DefaultConfig()
 			cfg.Log.Level, cfg.Log.Dir = level, "~/logs"
@@ -351,7 +362,9 @@ func TestLogDir(t *testing.T) {
 // isolateService gives a test a home with no keys and a short socket path.
 func isolateService(t *testing.T) string {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_PROVIDER"} {
 		t.Setenv(k, "")
@@ -595,4 +608,104 @@ func TestWatchCancelsBeforeIdleExit(t *testing.T) {
 	stopped := false
 	watch(ctx, func() { stopped = true }, Options{IdleExit: time.Hour}, func() time.Duration { return 0 })
 	assert.False(t, stopped)
+}
+
+// acquireDaemonLock prevents concurrent acquisition, waits until the first
+// holder releases, and times out with socket.ErrRunning when still held.
+func TestAcquireDaemonLock(t *testing.T) {
+	t.Run("prevents concurrent acquisition and times out while held", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "nested", "blitz.sock")
+		release, err := acquireDaemonLock(context.Background(), sock, time.Second)
+		require.NoError(t, err)
+		t.Cleanup(release)
+
+		_, err = acquireDaemonLock(context.Background(), sock, 0)
+		require.ErrorIs(t, err, socket.ErrRunning)
+
+		_, err = acquireDaemonLock(context.Background(), sock, 120*time.Millisecond)
+		require.ErrorIs(t, err, socket.ErrRunning)
+	})
+
+	t.Run("waits until first holder releases", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "blitz.sock")
+		firstRelease, err := acquireDaemonLock(context.Background(), sock, time.Second)
+		require.NoError(t, err)
+		t.Cleanup(firstRelease)
+
+		type result struct {
+			release func()
+			err     error
+		}
+		acquired := make(chan result, 1)
+		go func() {
+			rel, err := acquireDaemonLock(context.Background(), sock, 2*time.Second)
+			acquired <- result{release: rel, err: err}
+		}()
+
+		select {
+		case res := <-acquired:
+			if res.release != nil {
+				res.release()
+			}
+			t.Fatalf("second caller acquired lock before first holder released (err=%v)", res.err)
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		firstRelease()
+
+		var second result
+		select {
+		case second = <-acquired:
+		case <-time.After(2 * time.Second):
+			t.Fatal("second caller did not acquire lock after first holder released")
+		}
+		require.NoError(t, second.err)
+		require.NotNil(t, second.release)
+		second.release()
+
+		thirdRelease, err := acquireDaemonLock(context.Background(), sock, 0)
+		require.NoError(t, err)
+		thirdRelease()
+	})
+}
+
+// acquireDaemonLock honours context cancellation and surfaces directory errors.
+func TestAcquireDaemonLockErrors(t *testing.T) {
+	t.Run("respects context cancellation", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "blitz.sock")
+		cancelledCtx, cancelNow := context.WithCancel(context.Background())
+		cancelNow()
+		_, err := acquireDaemonLock(cancelledCtx, sock, time.Second)
+		require.ErrorIs(t, err, context.Canceled)
+
+		release, err := acquireDaemonLock(context.Background(), sock, time.Second)
+		require.NoError(t, err)
+		t.Cleanup(release)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			rel, err := acquireDaemonLock(ctx, sock, 5*time.Second)
+			if rel != nil {
+				rel()
+			}
+			errCh <- err
+		}()
+		time.AfterFunc(80*time.Millisecond, cancel)
+
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(2 * time.Second):
+			t.Fatal("acquireDaemonLock did not unblock on context cancellation")
+		}
+	})
+
+	t.Run("fails when parent directory cannot be created", func(t *testing.T) {
+		blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		_, err := acquireDaemonLock(context.Background(), filepath.Join(blockingFile, "blitz.sock"), 0)
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, socket.ErrRunning)
+	})
 }

@@ -27,7 +27,9 @@ import (
 // returns the workspace.
 func home(t *testing.T) string {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	t.Setenv("MODENV_PREFIX", "")
 	secrets.SetDefault(&secrets.Memory{})
 	return t.TempDir()

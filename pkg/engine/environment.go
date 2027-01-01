@@ -49,6 +49,7 @@ func (w *Workspace) EnvironmentPaths() (preferSandbox bool, toolsDir, binDir str
 func (w *Workspace) InstallTool(ctx context.Context, toolID, version string, onProgress func(toolchain.InstallEvent)) (toolchain.ToolState, error) {
 	mgr := w.toolchainManager()
 	cfg := w.settings()
+	installCfg := effectiveInstallConfig(w.Dir(), toolID, cfg)
 
 	var doneEvent *toolchain.InstallEvent
 	wrappedProgress := func(ev toolchain.InstallEvent) {
@@ -62,7 +63,7 @@ func (w *Workspace) InstallTool(ctx context.Context, toolID, version string, onP
 		}
 	}
 
-	state, err := mgr.Install(ctx, cfg, toolID, version, wrappedProgress)
+	state, err := mgr.Install(ctx, installCfg, toolID, version, wrappedProgress)
 	if err != nil {
 		return toolchain.ToolState{}, err
 	}
@@ -218,12 +219,46 @@ func validateVersionPinMap(versions map[string]string) error {
 	return nil
 }
 
+func effectiveInstallConfig(dir, toolID string, cfg *config.Config) *config.Config {
+	if toolID != string(toolchain.ToolTypeScriptLS) || hasExplicitTypeScriptPin(cfg) {
+		return cfg
+	}
+	pin, ok := toolchain.ResolvePins(dir, cfg)[string(toolchain.ToolTypeScript)]
+	if !ok || pin.Version == "" {
+		return cfg
+	}
+	var cloned config.Config
+	if cfg != nil {
+		cloned = *cfg
+	}
+	cloned.Toolchain = cloned.Toolchain.Merge(config.ToolchainConfig{
+		Versions: map[string]string{string(toolchain.ToolTypeScript): pin.Version},
+	})
+	return &cloned
+}
+
+func hasExplicitTypeScriptPin(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	for k, v := range cfg.Toolchain.Versions {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if (key == string(toolchain.ToolTypeScript) || key == "ts") && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func lspLanguagesForTool(spec toolchain.ToolSpec) []string {
 	if spec.Kind == toolchain.KindLSP && spec.Language != "" {
 		return []string{spec.Language}
 	}
-	if spec.ID == toolchain.ToolNode {
+	switch spec.ID {
+	case toolchain.ToolNode:
 		return []string{"python", "typescript"}
+	case toolchain.ToolTypeScript:
+		return []string{"typescript"}
 	}
 	return nil
 }

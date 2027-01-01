@@ -92,6 +92,7 @@ func TestCLIExternalDirsOnlineService(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	dir, err := os.MkdirTemp("", "ced")
 	require.NoError(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })

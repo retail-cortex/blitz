@@ -46,7 +46,9 @@ func TestCheckEnterprise(t *testing.T) {
 		})
 	}
 	t.Run("in the report", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("MODENV_PREFIX", "")
 		secrets.SetDefault(&secrets.Memory{}) // never the developer's keychain
 		dir := t.TempDir()

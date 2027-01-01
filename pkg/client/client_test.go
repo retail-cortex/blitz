@@ -42,7 +42,9 @@ func attach(t *testing.T, mutate func(*config.Config), replies ...*genai.Content
 // attachURL is attach, also returning the service's URL.
 func attachURL(t *testing.T, mutate func(*config.Config), replies ...*genai.Content) (*Remote, string) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
 		cfg := config.DefaultConfig()
@@ -186,7 +188,9 @@ func TestRemoteImages(t *testing.T) {
 }
 
 func TestAttachReportsAnUnavailableModel(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_API_KEY", "")
@@ -366,7 +370,9 @@ func TestListModels(t *testing.T) {
 // #128): the client asks for it again from the last event it had, and
 // the turn ends as if nothing had happened, each thing told once.
 func TestRemoteTurnSurvivesADroppedStream(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	create := call("create_file", map[string]any{"path": "made.txt", "content": "hi\n"})
 	s := servicetest.New(func(ctx context.Context, dir string) (*engine.Workspace, error) {

@@ -51,7 +51,7 @@ func (m *Manager) DocumentSymbols(ctx context.Context, path string) ([]DocumentS
 		return nil, err
 	}
 	var raw json.RawMessage
-	if err := s.c.call(ctx, "textDocument/documentSymbol", map[string]any{"textDocument": map[string]any{"uri": fileURI(path)}}, &raw); err != nil {
+	if err := s.c.call(ctx, "textDocument/documentSymbol", map[string]any{"textDocument": map[string]any{"uri": s.mapper.ToURI(path)}}, &raw); err != nil {
 		return nil, err
 	}
 	return decodeDocumentSymbols(raw)

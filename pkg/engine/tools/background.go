@@ -213,12 +213,11 @@ func (m *ProcessManager) start(execEnv *ExecEnv, session, command, cwd string, w
 	if unsandboxed && run != nil {
 		run = run.withoutSandbox()
 	}
-	cmd, err := run.shellCommand(ctx, command)
+	cmd, err := run.shellCommandInDir(ctx, cwd, command)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	cmd.Dir = cwd
 	out := newHeadTailBuffer(backgroundOutputLimit)
 	var sink io.Writer = out
 	id := m.next + 1

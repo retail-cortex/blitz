@@ -28,7 +28,9 @@ func TestUsageErrors(t *testing.T) {
 		"BLITZ_CLONE_URL": "http://127.0.0.1:1/git/plans.git", "BLITZ_JOB": "digest"} {
 		t.Setenv(k, v)
 	}
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	assert.Equal(t, exitFailure, run(context.Background(), []string{"run-job"}), "a service it can't reach")
 }
 
@@ -61,7 +63,9 @@ func TestLicense(t *testing.T) {
 
 // A service that can't start exits with 1.
 func TestFailureExitCode(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	conf := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(conf, ".env.toml"), []byte("[blitz\n"), 0o600))
@@ -74,6 +78,9 @@ func TestFailureExitCode(t *testing.T) {
 func TestDoctor(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("MODENV_PREFIX", "")
 	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_PROVIDER"} {
 		t.Setenv(k, "")
@@ -87,7 +94,9 @@ func TestDoctor(t *testing.T) {
 
 // A private service's prompt file that isn't there is a usage error.
 func TestPromptFileMissing(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	assert.Equal(t, exitUsage, run(context.Background(), []string{"--exit-with-stdin", "--append-system-prompt-file", filepath.Join(t.TempDir(), "missing.md"), "--socket", filepath.Join(t.TempDir(), "s.sock")}))
 }
 

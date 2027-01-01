@@ -205,6 +205,7 @@ func TestSaveServiceRunFileErrors(t *testing.T) {
 
 	t.Run("empty HOME fails UserHomeDir", func(t *testing.T) {
 		t.Setenv("HOME", "")
+		t.Setenv("USERPROFILE", "")
 		_, err := c.SaveServiceRunFile(ctx, connect.NewRequest(&pb.SaveServiceRunFileRequest{Urn: fileURN}))
 		assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
 	})
@@ -212,6 +213,7 @@ func TestSaveServiceRunFileErrors(t *testing.T) {
 	t.Run("read-only Downloads fails createUnique", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		dl := filepath.Join(home, "Downloads")
 		require.NoError(t, os.MkdirAll(dl, 0o700))
 		require.NoError(t, os.Chmod(dl, 0o500))

@@ -37,7 +37,9 @@ const projectSkill = "---\nname: tidy\ndescription: tidies imports\nscripts:\n  
 // run and a skill with a script, in its own settings directory.
 func projectWorkspace(t *testing.T) string {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir())
 	ws := t.TempDir()

@@ -23,7 +23,9 @@ import (
 // state stays separate.
 func TestTwoWorkspacesInOneProcess(t *testing.T) {
 	defer i18n.SetCurrent(nil)
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	t.Chdir(t.TempDir()) // somewhere unrelated to either workspace
 
@@ -62,7 +64,9 @@ func TestTwoWorkspacesInOneProcess(t *testing.T) {
 
 // Only one Workspace, in any process, owns a workspace at a time.
 func TestAWorkspaceHasOneOwner(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	dir := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")

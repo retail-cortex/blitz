@@ -85,6 +85,7 @@ func TestSetupLocale(t *testing.T) {
 	t.Cleanup(func() { i18n.SetCurrent(old) })
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".blitz", "locales"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".blitz", ".env.toml"), []byte("[ui]\nlocales_dir = \"~/.blitz/locales\"\n"), 0o600))

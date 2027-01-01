@@ -122,6 +122,7 @@ func TestSystemNodeVersions(t *testing.T) {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	assert.Equal(t, filepath.Join(home, ".blitz", "node-envs"), NewNodeEnvs("", config.NPMPolicy{}).dir)
 
 	cli := filepath.Join(t.TempDir(), "npm-cli.js")

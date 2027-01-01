@@ -35,6 +35,7 @@ func TestFindRunsc(t *testing.T) {
 	runsc, _ := fakeRunsc(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, c := range []struct {
 		name, env, path, want, err string
 		inHome                     bool

@@ -25,7 +25,10 @@ import (
 // checked against a sample, and the providers' models (one without a key
 // says why it can't list them).
 func TestSettings(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_API_KEY", "")
 	s := servicetest.New(func(context.Context, string) (*engine.Workspace, error) { return nil, nil })
@@ -58,7 +61,10 @@ func TestSettings(t *testing.T) {
 // Release closes a workspace the service holds, so another process can
 // open it; one that isn't open is nothing to do.
 func TestRelease(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	dir, err := os.MkdirTemp("/tmp", "cr") // socket paths must be short
 	require.NoError(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
@@ -93,8 +99,12 @@ func TestSettingsUnreachable(t *testing.T) {
 // it. A tool that isn't installed, or a provider Blitz doesn't sign in
 // to, is the call's error.
 func TestSignInThroughTheService(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	t.Setenv("SHELL", filepath.Join(t.TempDir(), "no-shell")) // only PATH: not the developer's own tools
 	adc := filepath.Join(t.TempDir(), "adc.json")
 	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", adc)

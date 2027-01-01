@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/retail-cortex/blitz/pkg/atomicfile"
 	"github.com/retail-cortex/blitz/pkg/i18n"
 )
 
@@ -347,6 +348,9 @@ func printFirstHints(app *App) {
 		return
 	}
 	mark := filepath.Join(app.StateDir, hintsFile)
+	if err := atomicfile.GuardTestWrite(mark); err != nil {
+		return
+	}
 	if _, err := os.Stat(mark); err == nil {
 		return
 	}

@@ -257,7 +257,9 @@ func TestSchedulerTickerRescanAndListWorkersError(t *testing.T) {
 	})
 
 	t.Run("rescan keeps entries when ListWorkers fails", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("MODENV_PREFIX", "")
 		store, err := workers.OpenStore(filepath.Join(t.TempDir(), "workers.json"))
 		require.NoError(t, err)

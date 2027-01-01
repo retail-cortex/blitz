@@ -243,3 +243,57 @@ func TestTerminalHeartbeat(t *testing.T) {
 	}
 	assert.Contains(t, got.String(), "beat-2")
 }
+
+// TestTerminalServiceShellOverride verifies OpenTerminalRequest.shell and
+// tools.terminal_shell config propagation through TerminalService (Implements: TRM-50a).
+func TestTerminalServiceShellOverride(t *testing.T) {
+	_, s := serve(t, nil, text("hi"))
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	c := pb.NewTerminalServiceClient(http.DefaultClient, srv.URL)
+	cfgClient := pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	// Invalid shell override is rejected before spawning a PTY on every OS.
+	_, err := c.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{
+		Workspace: dir,
+		Shell:     "wsl:Ubuntu --user root",
+	}))
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "invalid WSL shell")
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	// Explicit shell override opens the requested shell.
+	open, err := c.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{
+		Workspace: dir,
+		Shell:     "/bin/sh",
+		Cols:      80,
+		Rows:      24,
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "/bin/sh", open.Msg.Terminal.Shell)
+	_, err = c.CloseTerminal(ctx, connect.NewRequest(&pb.CloseTerminalRequest{Workspace: dir, Id: open.Msg.Terminal.Id}))
+	require.NoError(t, err)
+
+	// Setting tools.terminal_shell via ConfigService applies to subsequent OpenTerminal calls.
+	_, err = cfgClient.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{
+		Workspace: "",
+		Key:       "tools.terminal_shell",
+		Value:     "/bin/sh",
+	}))
+	require.NoError(t, err)
+	t.Setenv("SHELL", "/no/such/default/shell")
+	fromCfg, err := c.OpenTerminal(ctx, connect.NewRequest(&pb.OpenTerminalRequest{
+		Workspace: dir,
+		Cols:      80,
+		Rows:      24,
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "/bin/sh", fromCfg.Msg.Terminal.Shell)
+	_, err = c.CloseTerminal(ctx, connect.NewRequest(&pb.CloseTerminalRequest{Workspace: dir, Id: fromCfg.Msg.Terminal.Id}))
+	require.NoError(t, err)
+}

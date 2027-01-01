@@ -136,6 +136,10 @@ func TestInstallDirectArtifactsAllFourTools(t *testing.T) {
 	nodeZip := buildZipBytes(t, []archiveEntry{
 		{name: "node-v22.14.0-win-x64/", isDir: true},
 		{name: "node-v22.14.0-win-x64/node.exe", body: "MZ-fake-node", mode: 0o755},
+		{name: "node-v22.14.0-win-x64/npm.cmd", body: "@echo off\r\n\"%~dp0\\node.exe\" \"%~dp0\\node_modules\\npm\\bin\\npm-cli.js\" %*\r\n", mode: 0o755},
+		{name: "node-v22.14.0-win-x64/npx.cmd", body: "@echo off\r\n\"%~dp0\\node.exe\" \"%~dp0\\node_modules\\npm\\bin\\npx-cli.js\" %*\r\n", mode: 0o755},
+		{name: "node-v22.14.0-win-x64/node_modules/npm/bin/", isDir: true},
+		{name: "node-v22.14.0-win-x64/node_modules/npm/bin/npm-cli.js", body: "console.log('npm');\n", mode: 0o644},
 	})
 	pnpmBin := []byte("#!/bin/sh\necho 9.15.4\n")
 	raGz := buildGzipBytes(t, "#!/bin/sh\necho rust-analyzer\n")
@@ -246,7 +250,7 @@ func TestInstallDirectArtifactsAllFourTools(t *testing.T) {
 
 	t.Run("windows zip node archive", func(t *testing.T) {
 		t.Parallel()
-		cfg, _, binDir := testSandboxConfig(t, boolPtr(true), nil)
+		cfg, toolsDir, binDir := testSandboxConfig(t, boolPtr(true), nil)
 		mgr := &Manager{
 			HTTPClient: srv.Client(),
 			OS:         "windows",
@@ -259,7 +263,31 @@ func TestInstallDirectArtifactsAllFourTools(t *testing.T) {
 		state, err := mgr.Install(context.Background(), cfg, "node", "22.14.0", nil)
 		require.NoError(t, err)
 		assert.Equal(t, StatusReady, state.Status)
+		assert.Equal(t, SourceBlitzSandbox, state.Source)
+
+		// Windows Node.js normalization co-locates node.exe, npm.cmd, npx.cmd, and node_modules in bin/.
+		nodeBinDir := filepath.Join(toolsDir, "node", "22.14.0", "bin")
+		assert.FileExists(t, filepath.Join(nodeBinDir, "node.exe"))
+		assert.FileExists(t, filepath.Join(nodeBinDir, "npm.cmd"))
+		assert.FileExists(t, filepath.Join(nodeBinDir, "npx.cmd"))
+		assert.FileExists(t, filepath.Join(nodeBinDir, "node_modules", "npm", "bin", "npm-cli.js"))
+
+		// All three launchers are symlinked into ~/.blitz/bin.
 		assert.FileExists(t, filepath.Join(binDir, "node.exe"))
+		assert.FileExists(t, filepath.Join(binDir, "npm.cmd"))
+		assert.FileExists(t, filepath.Join(binDir, "npx.cmd"))
+
+		// findNPM resolves sandboxed npm.cmd without requiring system Node.js.
+		gotNPM, err := mgr.findNPM(toolsDir, binDir, true)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(binDir, "npm.cmd"), gotNPM)
+
+		// Uninstalling node cleans up node.exe, npm.cmd, and npx.cmd symlinks.
+		require.NoError(t, mgr.Uninstall(context.Background(), cfg, "node", ""))
+		for _, name := range []string{"node.exe", "npm.cmd", "npx.cmd"} {
+			_, statErr := os.Lstat(filepath.Join(binDir, name))
+			assert.True(t, os.IsNotExist(statErr), "%s symlink should be removed", name)
+		}
 	})
 }
 
@@ -310,10 +338,14 @@ func TestInstallCommandBasedTools(t *testing.T) {
 				}
 				require.Greater(t, prefixIdx, 0)
 				prefix := args[prefixIdx]
-				if strings.Contains(strings.Join(args, " "), "pyright") {
+				joined := strings.Join(args, " ")
+				switch {
+				case strings.Contains(joined, "pyright"):
 					makeFakeBinary(t, filepath.Join(prefix, "node_modules", ".bin", "pyright-langserver"))
-				} else {
+				case strings.Contains(joined, "typescript-language-server"):
 					makeFakeBinary(t, filepath.Join(prefix, "node_modules", ".bin", "typescript-language-server"))
+				case strings.Contains(joined, "typescript@"):
+					makeFakeBinary(t, filepath.Join(prefix, "node_modules", ".bin", "tsc"))
 				}
 				return []byte("added 1 package"), nil
 			case "Rscript":
@@ -334,11 +366,19 @@ func TestInstallCommandBasedTools(t *testing.T) {
 	assert.Equal(t, SourceBlitzSandbox, goState.Source)
 	assert.FileExists(t, filepath.Join(binDir, "gopls"))
 
-	// typescript-language-server
+	// typescript-language-server (without typescript pin or manifest -> unpinned "typescript")
 	tsState, err := mgr.Install(context.Background(), cfg, "typescript-language-server", "4.3.3", nil)
 	require.NoError(t, err)
 	assert.Equal(t, StatusReady, tsState.Status)
 	assert.FileExists(t, filepath.Join(binDir, "typescript-language-server"))
+
+	// standalone typescript
+	tscState, err := mgr.Install(context.Background(), cfg, "typescript", "5.8.3", nil)
+	require.NoError(t, err)
+	assert.Equal(t, StatusReady, tscState.Status)
+	assert.Equal(t, SourceBlitzSandbox, tscState.Source)
+	assert.Equal(t, "5.8.3", tscState.ActiveVersion)
+	assert.FileExists(t, filepath.Join(binDir, "tsc"))
 
 	// pyright
 	pyState, err := mgr.Install(context.Background(), cfg, "pyright", "1.1.390", nil)
@@ -353,11 +393,82 @@ func TestInstallCommandBasedTools(t *testing.T) {
 	assert.Equal(t, SourceBlitzSandbox, rState.Source)
 	assert.FileExists(t, filepath.Join(toolsDir, "r-libs", "languageserver", "DESCRIPTION"))
 
-	assert.Len(t, seenCmds, 4)
+	require.Len(t, seenCmds, 5)
 	assert.Contains(t, seenCmds[0], "golang.org/x/tools/gopls@v0.16.2")
 	assert.Contains(t, seenCmds[1], "typescript-language-server@4.3.3 typescript")
-	assert.Contains(t, seenCmds[2], "pyright@1.1.390")
-	assert.Contains(t, seenCmds[3], `install.packages("languageserver"`)
+	assert.NotContains(t, seenCmds[1], "typescript@5")
+	assert.Contains(t, seenCmds[2], "typescript@5.8.3")
+	assert.Contains(t, seenCmds[3], "pyright@1.1.390")
+	assert.Contains(t, seenCmds[4], `install.packages("languageserver"`)
+
+	t.Run("windows npm.cmd discovery and pyright-langserver.cmd linking", func(t *testing.T) {
+		t.Parallel()
+		winCfg, winToolsDir, winBinDir := testSandboxConfig(t, boolPtr(true), nil)
+
+		// Install sandboxed Windows node.exe + npm.cmd.
+		sandboxNodeExe := filepath.Join(winToolsDir, "node", "22.14.0", "bin", "node.exe")
+		sandboxNPMCmd := filepath.Join(winToolsDir, "node", "22.14.0", "bin", "npm.cmd")
+		makeFakeBinary(t, sandboxNodeExe)
+		makeFakeBinary(t, sandboxNPMCmd)
+		require.NoError(t, atomicSymlink(sandboxNodeExe, filepath.Join(winBinDir, "node.exe")))
+		require.NoError(t, atomicSymlink(sandboxNPMCmd, filepath.Join(winBinDir, "npm.cmd")))
+
+		var executedNames []string
+		winMgr := &Manager{
+			OS: "windows",
+			LookPath: func(string) (string, error) {
+				return "", errors.New("not on system path")
+			},
+			CommandRunner: func(_ context.Context, name string, args []string, _ []string, _ string) ([]byte, error) {
+				executedNames = append(executedNames, name)
+				prefixIdx := -1
+				for i, a := range args {
+					if a == "--prefix" && i+1 < len(args) {
+						prefixIdx = i + 1
+						break
+					}
+				}
+				require.Greater(t, prefixIdx, 0)
+				prefix := args[prefixIdx]
+				// Simulate real Windows npm producing both extensionless POSIX shim and .cmd launcher.
+				makeFakeBinary(t, filepath.Join(prefix, "node_modules", ".bin", "pyright-langserver"))
+				makeFakeBinary(t, filepath.Join(prefix, "node_modules", ".bin", "pyright-langserver.cmd"))
+				return []byte("added 1 package"), nil
+			},
+		}
+
+		pyState, err := winMgr.Install(context.Background(), winCfg, "pyright", "1.1.390", nil)
+		require.NoError(t, err)
+		assert.Equal(t, StatusReady, pyState.Status)
+		assert.Equal(t, SourceBlitzSandbox, pyState.Source)
+		assert.Equal(t, filepath.Join(winToolsDir, "pyright", "1.1.390", "bin", "pyright-langserver.cmd"), pyState.BinaryPath)
+		assert.FileExists(t, filepath.Join(winBinDir, "pyright-langserver.cmd"))
+		unpinnedPath, unpinnedSrc := winMgr.ResolvePath("pyright", t.TempDir(), winCfg)
+		assert.Equal(t, filepath.Join(winBinDir, "pyright-langserver.cmd"), unpinnedPath)
+		assert.Equal(t, SourceBlitzSandbox, unpinnedSrc)
+		require.Len(t, executedNames, 1)
+		assert.Equal(t, filepath.Join(winBinDir, "npm.cmd"), executedNames[0])
+
+		// Uninstall cleans up pyright-langserver.cmd symlink.
+		require.NoError(t, winMgr.Uninstall(context.Background(), winCfg, "pyright", ""))
+		_, statErr := os.Lstat(filepath.Join(winBinDir, "pyright-langserver.cmd"))
+		assert.True(t, os.IsNotExist(statErr))
+
+		// System PATH fallback discovers npm.cmd via lookExecutable("npm").
+		sysCfg, sysToolsDir, sysBinDir := testSandboxConfig(t, boolPtr(true), nil)
+		sysMgr := &Manager{
+			OS: "windows",
+			LookPath: func(file string) (string, error) {
+				if file == "npm.cmd" {
+					return `C:\Program Files\nodejs\npm.cmd`, nil
+				}
+				return "", errors.New("not found")
+			},
+		}
+		sysNPM, err := sysMgr.findNPM(sysToolsDir, sysBinDir, preferSandboxEnabled(sysCfg))
+		require.NoError(t, err)
+		assert.Equal(t, `C:\Program Files\nodejs\npm.cmd`, sysNPM)
+	})
 }
 
 // TestInstallSecurityAndErrorPaths verifies zip-slip protection, symlink escape
@@ -924,4 +1035,233 @@ func containsPhase(phases []InstallPhase, target InstallPhase) bool {
 		}
 	}
 	return false
+}
+
+// TestResolveCommandInvocation verifies Windows .cmd/.bat wrapping via ComSpec
+// /d /c and symlink target resolution (Implements: ENV-02, ENV-03).
+func TestResolveCommandInvocation(t *testing.T) {
+	t.Setenv("ComSpec", `C:\Windows\System32\cmd.exe`)
+
+	tmpDir := t.TempDir()
+	realCmd := filepath.Join(tmpDir, "real", "npm.cmd")
+	makeFakeBinary(t, realCmd)
+	linkCmd := filepath.Join(tmpDir, "bin", "npm.cmd")
+	require.NoError(t, atomicSymlink(realCmd, linkCmd))
+	resolvedRealCmd, err := filepath.EvalSymlinks(linkCmd)
+	require.NoError(t, err)
+
+	cases := []struct {
+		name     string
+		bin      string
+		args     []string
+		goos     string
+		wantBin  string
+		wantArgs []string
+	}{
+		{
+			name:     "linux leaves cmd path untouched",
+			bin:      "/tmp/npm.cmd",
+			args:     []string{"install"},
+			goos:     "linux",
+			wantBin:  "/tmp/npm.cmd",
+			wantArgs: []string{"install"},
+		},
+		{
+			name:     "windows exe runs directly",
+			bin:      `C:\tools\node.exe`,
+			args:     []string{"--version"},
+			goos:     "windows",
+			wantBin:  `C:\tools\node.exe`,
+			wantArgs: []string{"--version"},
+		},
+		{
+			name:     "windows cmd wrapped with ComSpec /d /c",
+			bin:      `C:\tools\npm.cmd`,
+			args:     []string{"install", "pyright"},
+			goos:     "windows",
+			wantBin:  `C:\Windows\System32\cmd.exe`,
+			wantArgs: []string{"/d", "/c", `C:\tools\npm.cmd`, "install", "pyright"},
+		},
+		{
+			name:     "windows uppercase BAT wrapped case-insensitively",
+			bin:      `C:\tools\RUN.BAT`,
+			args:     []string{"--flag"},
+			goos:     "windows",
+			wantBin:  `C:\Windows\System32\cmd.exe`,
+			wantArgs: []string{"/d", "/c", `C:\tools\RUN.BAT`, "--flag"},
+		},
+		{
+			name:     "windows symlinked cmd resolves target for %~dp0",
+			bin:      linkCmd,
+			args:     []string{"--version"},
+			goos:     "windows",
+			wantBin:  `C:\Windows\System32\cmd.exe`,
+			wantArgs: []string{"/d", "/c", resolvedRealCmd, "--version"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotBin, gotArgs := resolveCommandInvocation(tc.bin, tc.args, tc.goos)
+			assert.Equal(t, tc.wantBin, gotBin)
+			assert.Equal(t, tc.wantArgs, gotArgs)
+		})
+	}
+}
+
+// TestCompanionTypeScriptPackage verifies companionTypeScriptPackage selects
+// the companion TypeScript npm spec from config versions, then manifest active
+// version, then unpinned "typescript" (Implements: ENV-02, ENV-04).
+func TestCompanionTypeScriptPackage(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name           string
+		versions       map[string]string
+		manifestActive string
+		want           string
+	}{
+		{
+			name:           "explicit typescript pin wins over manifest",
+			versions:       map[string]string{"typescript": "5.8.3"},
+			manifestActive: "5.6.2",
+			want:           "typescript@5.8.3",
+		},
+		{
+			name:           "ts alias pin wins over manifest",
+			versions:       map[string]string{"ts": "v5.9.0"},
+			manifestActive: "5.6.2",
+			want:           "typescript@5.9.0",
+		},
+		{
+			name:           "case-insensitive TS key works",
+			versions:       map[string]string{"TS": "5.8.1"},
+			manifestActive: "5.6.2",
+			want:           "typescript@5.8.1",
+		},
+		{
+			name:           "invalid config pin falls back to manifest",
+			versions:       map[string]string{"typescript": "../bad"},
+			manifestActive: "5.7.2",
+			want:           "typescript@5.7.2",
+		},
+		{
+			name:           "manifest active version used when unpinned",
+			manifestActive: "5.7.2",
+			want:           "typescript@5.7.2",
+		},
+		{
+			name: "unpinned typescript when neither config nor manifest sets one",
+			want: "typescript",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, toolsDir, _ := testSandboxConfig(t, boolPtr(true), tc.versions)
+			if tc.manifestActive != "" {
+				require.NoError(t, writeManifest(toolsDir, Manifest{
+					SchemaVersion: 1,
+					Tools: map[string]ManifestTool{
+						string(ToolTypeScript): {
+							ActiveVersion: tc.manifestActive,
+							Versions: map[string]ManifestVersion{
+								tc.manifestActive: {Path: filepath.Join(toolsDir, "typescript", tc.manifestActive)},
+							},
+						},
+					},
+				}))
+			}
+			got := companionTypeScriptPackage(cfg, toolsDir)
+			assert.Equal(t, tc.want, got)
+			assert.NotEqual(t, "typescript@5", got)
+		})
+	}
+}
+
+// TestInstallTypeScriptCompanionResolution verifies ToolTypeScriptLS selects
+// its companion typescript package from [toolchain.versions] ("typescript" or
+// "ts"), else ~/.blitz/tools/manifest.json active version, else unpinned
+// "typescript" without any hardcoded major version (Implements: ENV-02, ENV-04).
+func TestInstallTypeScriptCompanionResolution(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name            string
+		versions        map[string]string
+		manifestActive  string
+		wantTSCompanion string
+	}{
+		{
+			name:            "explicit typescript pin wins",
+			versions:        map[string]string{"typescript": "5.8.3"},
+			manifestActive:  "5.6.2",
+			wantTSCompanion: "typescript@5.8.3",
+		},
+		{
+			name:            "ts alias pin wins",
+			versions:        map[string]string{"ts": "v5.9.0"},
+			manifestActive:  "5.6.2",
+			wantTSCompanion: "typescript@5.9.0",
+		},
+		{
+			name:            "manifest active version used when unpinned in config",
+			manifestActive:  "5.7.2",
+			wantTSCompanion: "typescript@5.7.2",
+		},
+		{
+			name:            "unpinned typescript when neither config nor manifest sets one",
+			wantTSCompanion: "typescript",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, toolsDir, binDir := testSandboxConfig(t, boolPtr(true), tc.versions)
+
+			sandboxNPM := filepath.Join(toolsDir, "node", "22.14.0", "bin", "npm")
+			makeFakeBinary(t, sandboxNPM)
+			makeFakeBinary(t, filepath.Join(toolsDir, "node", "22.14.0", "bin", "node"))
+			require.NoError(t, atomicSymlink(sandboxNPM, filepath.Join(binDir, "npm")))
+
+			if tc.manifestActive != "" {
+				require.NoError(t, writeManifest(toolsDir, Manifest{
+					SchemaVersion: 1,
+					Tools: map[string]ManifestTool{
+						string(ToolTypeScript): {
+							ActiveVersion: tc.manifestActive,
+							Versions: map[string]ManifestVersion{
+								tc.manifestActive: {Path: filepath.Join(toolsDir, "typescript", tc.manifestActive)},
+							},
+						},
+					},
+				}))
+			}
+
+			var npmArgs []string
+			mgr := &Manager{
+				OS:       "linux",
+				LookPath: func(string) (string, error) { return "", errors.New("not found") },
+				CommandRunner: func(_ context.Context, _ string, args []string, _ []string, _ string) ([]byte, error) {
+					npmArgs = append([]string(nil), args...)
+					for i, a := range args {
+						if a == "--prefix" && i+1 < len(args) {
+							makeFakeBinary(t, filepath.Join(args[i+1], "node_modules", ".bin", "typescript-language-server"))
+							break
+						}
+					}
+					return []byte("added 2 packages"), nil
+				},
+			}
+
+			state, err := mgr.Install(context.Background(), cfg, string(ToolTypeScriptLS), "4.3.3", nil)
+			require.NoError(t, err)
+			assert.Equal(t, StatusReady, state.Status)
+			assert.Contains(t, npmArgs, "typescript-language-server@4.3.3")
+			assert.Contains(t, npmArgs, tc.wantTSCompanion)
+			assert.NotContains(t, npmArgs, "typescript@5")
+		})
+	}
 }

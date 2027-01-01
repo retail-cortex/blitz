@@ -33,6 +33,7 @@ func attachEnvironment(t *testing.T, tcMgr *toolchain.Manager) (*Remote, string,
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 
 	cfgDir := filepath.Join(home, ".blitz")

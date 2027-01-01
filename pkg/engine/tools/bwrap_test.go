@@ -59,6 +59,7 @@ func expandBlocked(spec OSSandboxSpec) (files, dirs []string) {
 func TestExpandBlocked(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	ws := t.TempDir()
 	writeFile(t, filepath.Join(ws, ".env"), "x")
 	writeFile(t, filepath.Join(ws, "deep", "a", "server.pem"), "x")

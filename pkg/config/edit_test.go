@@ -99,6 +99,7 @@ func TestPermissionRuleErrors(t *testing.T) {
 	assert.Error(t, err)
 
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	_, _, err = ScopePermissions("", "")
 	assert.ErrorContains(t, err, "no settings directory")
 }
@@ -171,22 +172,29 @@ func TestFeatureAccessors(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.LSP = map[string]LSPServerConfig{
-		"go":     {Command: []string{"my-gopls"}},
+		"go":     {Command: []string{"my-gopls"}, WSL: "Ubuntu-24.04"},
+		"rust":   {WSL: "default"},
 		"python": {Disabled: true},
-		"zig":    {Command: []string{"zls"}, Extensions: []string{".zig"}},
+		"zig":    {Command: []string{"zls"}, Extensions: []string{".zig"}, WSL: "true"},
 		"empty":  {Command: []string{"x"}},
 	}
 	got := cfg.LSPServers()
 	assert.Equal(t, []string{"my-gopls"}, got["go"].Command)
 	assert.Equal(t, DefaultLSPServers["go"].Extensions, got["go"].Extensions)
+	assert.Equal(t, "Ubuntu-24.04", got["go"].WSL)
+	assert.Equal(t, DefaultLSPServers["rust"].Command, got["rust"].Command)
+	assert.Equal(t, DefaultLSPServers["rust"].Extensions, got["rust"].Extensions)
+	assert.Equal(t, "default", got["rust"].WSL)
 	assert.Equal(t, DefaultLSPServers["r"], got["r"])
 	assert.Equal(t, DefaultLSPServers["starlark"], got["starlark"])
 	assert.Equal(t, []string{"starpls"}, got["starlark"].Command)
 	assert.NotContains(t, got, "python")
 	assert.NotContains(t, got, "empty", "no extensions")
 	assert.Equal(t, []string{".zig"}, got["zig"].Extensions)
+	assert.Equal(t, "true", got["zig"].WSL)
 
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	assert.Equal(t, ".blitz", Dir())
 }
 
@@ -233,4 +241,35 @@ func TestHookDescribeDisclosesOAuthAndIndex(t *testing.T) {
 			assert.Equal(t, tc.want, tc.hook.Describe())
 		})
 	}
+}
+
+// TestWSLTOMLConfig verifies TOML decoding of tools.terminal_shell,
+// tools.command_shell, and lsp.<lang>.wsl and their preservation in LSPServers.
+func TestWSLTOMLConfig(t *testing.T) {
+	dir := t.TempDir()
+	tomlDoc := `
+[tools]
+command_shell = "wsl:Ubuntu-24.04"
+terminal_shell = "wsl"
+
+[lsp.go]
+wsl = "Ubuntu-24.04"
+
+[lsp.zig]
+command = ["zls"]
+extensions = [".zig"]
+wsl = "default"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.toml"), []byte(tomlDoc), 0o600))
+	cfg, err := Load(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "wsl:Ubuntu-24.04", cfg.Tools.CommandShell)
+	assert.Equal(t, "wsl", cfg.Tools.TerminalShell)
+
+	servers := cfg.LSPServers()
+	assert.Equal(t, "Ubuntu-24.04", servers["go"].WSL)
+	assert.Equal(t, DefaultLSPServers["go"].Command, servers["go"].Command)
+	assert.Equal(t, DefaultLSPServers["go"].Extensions, servers["go"].Extensions)
+	assert.Equal(t, "default", servers["zig"].WSL)
+	assert.Equal(t, []string{"zls"}, servers["zig"].Command)
 }

@@ -114,6 +114,54 @@ func TestResolvePinsProjectFiles(t *testing.T) {
 			},
 		},
 		{
+			name: "package.json suggests typescript from devDependencies over dependencies and peerDependencies",
+			files: map[string]string{
+				"package.json": `{
+					"devDependencies":{"typescript":"^5.8.3","typescript-language-server":"~4.3.3"},
+					"dependencies":{"typescript":"^5.7.0"},
+					"peerDependencies":{"typescript":">=5.6.0 <6"}
+				}`,
+			},
+			want: map[string]Pin{
+				"typescript":                 {Version: "5.8.3", Source: "package.json"},
+				"typescript-language-server": {Version: "4.3.3", Source: "package.json"},
+			},
+		},
+		{
+			name: "package.json falls back from dependencies to peerDependencies for typescript",
+			files: map[string]string{
+				"package.json": `{
+					"devDependencies":{"typescript":"workspace:*"},
+					"dependencies":{"typescript":"latest"},
+					"peerDependencies":{"typescript":">=5.8.0 <6"}
+				}`,
+			},
+			want: map[string]Pin{
+				"typescript": {Version: "5.8.0", Source: "package.json"},
+			},
+		},
+		{
+			name: "nested monorepo package.json suggests typescript sorted by depth then path",
+			files: map[string]string{
+				"apps/desktop/web/package.json": `{"devDependencies":{"typescript":"^5.8.3"}}`,
+				"packages/b/package.json":       `{"devDependencies":{"typescript":"~5.7.2"}}`,
+				"packages/a/package.json":       `{"name":"no-ts"}`,
+				"node_modules/pkg/package.json": `{"dependencies":{"typescript":"^5.0.0"}}`,
+			},
+			want: map[string]Pin{
+				"typescript": {Version: "5.7.2", Source: "packages/b/package.json"},
+			},
+		},
+		{
+			name: "nested monorepo package.json at depth 3 suggests typescript when shallower packages absent",
+			files: map[string]string{
+				"apps/desktop/web/package.json": `{"devDependencies":{"typescript":"5.9.x"}}`,
+			},
+			want: map[string]Pin{
+				"typescript": {Version: "5.9", Source: "apps/desktop/web/package.json"},
+			},
+		},
+		{
 			name: "package.json skips non-exact node range",
 			files: map[string]string{
 				"package.json": `{"engines":{"node":">=20.0.0"}}`,
@@ -204,12 +252,61 @@ gopls = "0.16.2"
 	// In-memory config without Dir treats Versions as workspace_settings.
 	memCfg := &config.Config{
 		Toolchain: config.ToolchainConfig{
-			Versions: map[string]string{"node": "23.1.0", "invalid": "../bad"},
+			Versions: map[string]string{"node": "23.1.0", "ts": "5.8.3", "invalid": "../bad"},
 		},
 	}
 	memPins := ResolvePins(ws, memCfg)
 	assert.Equal(t, Pin{Version: "23.1.0", Source: PinSourceWorkspaceSettings}, memPins["node"])
+	assert.Equal(t, Pin{Version: "5.8.3", Source: PinSourceWorkspaceSettings}, memPins["typescript"])
 	assert.Equal(t, Pin{Version: "3.12.7", Source: ".python-version"}, memPins["python"])
 	_, hasInvalid := memPins["invalid"]
 	assert.False(t, hasInvalid)
+}
+
+// TestNormalizeNPMPinVersion verifies npm range/comparator stripping and
+// rejection of wildcards, tags, protocol specs, and invalid versions
+// (Implements: ENV-04).
+func TestNormalizeNPMPinVersion(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "exact semver", raw: "5.8.3", want: "5.8.3"},
+		{name: "caret range", raw: "^5.8.3", want: "5.8.3"},
+		{name: "tilde range", raw: "~5.8.3", want: "5.8.3"},
+		{name: "gte compound range", raw: ">=5.8.0 <6", want: "5.8.0"},
+		{name: "gte with space", raw: ">= 5.8.0 < 6", want: "5.8.0"},
+		{name: "lte comparator", raw: "<=5.8.3", want: "5.8.3"},
+		{name: "gt comparator", raw: ">5.8.0", want: "5.8.0"},
+		{name: "lt comparator", raw: "<6.0.0", want: "6.0.0"},
+		{name: "equals and v prefix", raw: "=v5.8.3", want: "5.8.3"},
+		{name: "uppercase V prefix", raw: "V5.8.3", want: "5.8.3"},
+		{name: "major wildcard x", raw: "5.x", want: "5"},
+		{name: "major wildcard X", raw: "5.X", want: "5"},
+		{name: "major wildcard star", raw: "5.*", want: "5"},
+		{name: "minor wildcard", raw: "5.8.x", want: "5.8"},
+		{name: "or range picks first branch", raw: "^5.7.0 || ^5.8.0", want: "5.7.0"},
+		{name: "prerelease semver", raw: "^5.9.0-beta.1", want: "5.9.0-beta.1"},
+		{name: "empty rejected", raw: "   ", want: ""},
+		{name: "star wildcard rejected", raw: "*", want: ""},
+		{name: "latest dist tag rejected", raw: "latest", want: ""},
+		{name: "next dist tag rejected", raw: "next", want: ""},
+		{name: "workspace protocol rejected", raw: "workspace:*", want: ""},
+		{name: "workspace caret rejected", raw: "workspace:^5.8.0", want: ""},
+		{name: "catalog protocol rejected", raw: "catalog:", want: ""},
+		{name: "https url rejected", raw: "https://example.com/typescript.tgz", want: ""},
+		{name: "git url rejected", raw: "git+https://github.com/microsoft/TypeScript.git", want: ""},
+		{name: "file protocol rejected", raw: "file:../typescript", want: ""},
+		{name: "github shorthand rejected", raw: "microsoft/TypeScript", want: ""},
+		{name: "path traversal rejected", raw: "^5.8..0", want: ""},
+		{name: "shell metachar rejected", raw: "^5.8.0;rm", want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, normalizeNPMPinVersion(tc.raw))
+		})
+	}
 }

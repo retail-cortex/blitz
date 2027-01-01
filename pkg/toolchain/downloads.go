@@ -119,7 +119,36 @@ func (m *Manager) normalizeExtractedBinary(spec ToolSpec, stageDir, binTarget st
 	if err := os.MkdirAll(filepath.Dir(binTarget), 0o755); err != nil {
 		return err
 	}
-	return os.Rename(rootCandidate, binTarget)
+	if err := os.Rename(rootCandidate, binTarget); err != nil {
+		return err
+	}
+	if spec.ID == ToolNode && m.goos() == "windows" {
+		return normalizeWindowsNodeLayout(stageDir, filepath.Dir(binTarget))
+	}
+	return nil
+}
+
+func normalizeWindowsNodeLayout(stageDir, binDir string) error {
+	for _, companion := range []string{"npm.cmd", "npx.cmd", "npm.ps1", "npx.ps1", "npm", "npx"} {
+		src := filepath.Join(stageDir, companion)
+		info, err := os.Stat(src)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if err := os.Rename(src, filepath.Join(binDir, companion)); err != nil {
+			return err
+		}
+	}
+	srcModules := filepath.Join(stageDir, "node_modules")
+	dstModules := filepath.Join(binDir, "node_modules")
+	if info, err := os.Stat(srcModules); err == nil && info.IsDir() {
+		if _, dstErr := os.Stat(dstModules); os.IsNotExist(dstErr) {
+			if err := os.Rename(srcModules, dstModules); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Manager) downloadFile(

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/retail-cortex/blitz/pkg/atomicfile"
 	"github.com/retail-cortex/blitz/pkg/client"
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/loginitem"
@@ -343,4 +344,23 @@ func TestPrivateServiceStopsWithItsWorkspace(t *testing.T) {
 	private.mu.Lock()
 	assert.Empty(t, private.list)
 	private.mu.Unlock()
+}
+
+func TestEnsureServiceRefusesRealHomeBlitzDir(t *testing.T) {
+	realBlitz := atomicfile.RealHomeBlitzDir()
+	if realBlitz == "" {
+		t.Skip("no startup home directory")
+	}
+	sock := filepath.Join(realBlitz, "never-created-run", "blitz.sock")
+	t.Setenv("BLITZ_SOCKET", sock)
+
+	_, err := startLock(context.Background(), sock)
+	require.ErrorContains(t, err, "refusing to write real user config")
+	assert.NoDirExists(t, filepath.Dir(sock))
+
+	require.ErrorContains(t, realStartShared(context.Background(), sock), "refusing to write real user config")
+
+	_, err = ensureService(context.Background())
+	require.ErrorContains(t, err, "refusing to write real user config")
+	assert.NoDirExists(t, filepath.Dir(sock))
 }

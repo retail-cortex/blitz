@@ -31,6 +31,8 @@ import (
 func TestDefaultStore(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MODENV_PREFIX", "")
 	assert.Equal(t, filepath.Join(home, ".blitz", "plugins"), Default().Dir)
 }
 

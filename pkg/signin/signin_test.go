@@ -163,7 +163,10 @@ func TestStatusGoogleAndAnthropic(t *testing.T) {
 	old := statusTimeout
 	statusTimeout = 2 * time.Second
 	t.Cleanup(func() { statusTimeout = old })
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	ctx := context.Background()
 	cfg := config.DefaultConfig()
 
@@ -218,7 +221,9 @@ func TestStatusAWSAndAzure(t *testing.T) {
 	old := statusTimeout
 	statusTimeout = 2 * time.Second
 	t.Cleanup(func() { statusTimeout = old })
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	ctx := context.Background()
 	cfg := config.DefaultConfig()
 
@@ -305,7 +310,10 @@ func TestStatusDetails(t *testing.T) {
 	old := statusTimeout
 	statusTimeout = 2 * time.Second
 	t.Cleanup(func() { statusTimeout = old })
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	ctx := context.Background()
 
 	adc := filepath.Join(t.TempDir(), "sa.json")

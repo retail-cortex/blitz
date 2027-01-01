@@ -302,7 +302,9 @@ func waitForTaskResolvedDoneAndSettings(t *testing.T, stream *connect.ServerStre
 // change; the task is read and listed, and stopping it once ended is
 // harmless.
 func TestWatchingBackgroundTasks(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("MODENV_PREFIX", "")
 	start := call("invoke_agent", map[string]any{"agent_name": "sentinel", "prompt": "make a file", "background": true})
 	create := call("create_file", map[string]any{"path": "made.txt", "content": "hi\n"})

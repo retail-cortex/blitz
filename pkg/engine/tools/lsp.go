@@ -21,6 +21,7 @@ import (
 	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/engine/lsp"
 	"github.com/retail-cortex/blitz/pkg/toolchain"
+	"github.com/retail-cortex/blitz/pkg/wsl"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
@@ -38,10 +39,125 @@ const diagnosticsWait = 3 * time.Second
 func lspServers(cfg *config.Config) []lsp.Server {
 	var out []lsp.Server
 	for lang, s := range cfg.LSPServers() {
-		out = append(out, lsp.Server{Language: lang, Command: s.Command, Extensions: s.Extensions})
+		out = append(out, lsp.Server{Language: lang, Command: s.Command, Extensions: s.Extensions, WSL: s.WSL})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Language < out[j].Language })
 	return out
+}
+
+// Testability seams for WSL LSP detection, command probing, and launching
+// (Implements: ENV-02, ENV-04).
+var (
+	lspGOOS       = func() string { return runtime.GOOS }
+	lspFindWSLExe = wsl.FindExe
+	lspWSLProbe   = probeWSLLSPCommand
+)
+
+// effectiveLSPWSL determines whether a language server should launch inside
+// WSL and which distro to target (empty means the default WSL distro;
+// Implements: ENV-02, ENV-04).
+func effectiveLSPWSL(wsDir, serverWSL string) (distro string, useWSL bool) {
+	_, dirDistro, isUNC := wsl.ToWSLPath(wsDir)
+	spec := strings.TrimSpace(serverWSL)
+	if isUNC && dirDistro != "" {
+		if spec != "" && !strings.EqualFold(spec, "true") && !strings.EqualFold(spec, "default") && wsl.ValidDistro(spec) {
+			return spec, true
+		}
+		return dirDistro, true
+	}
+	if spec == "" {
+		return "", false
+	}
+	if strings.EqualFold(spec, "true") || strings.EqualFold(spec, "default") {
+		return "", true
+	}
+	if wsl.ValidDistro(spec) {
+		return spec, true
+	}
+	return "", false
+}
+
+// serverWSLForCommand returns the configured LSPServerConfig.WSL for argv
+// when cfg defines a server with matching command.
+func serverWSLForCommand(cfg *config.Config, argv []string) string {
+	if cfg == nil || len(argv) == 0 {
+		return ""
+	}
+	servers := cfg.LSPServers()
+	langs := make([]string, 0, len(servers))
+	for lang := range servers {
+		langs = append(langs, lang)
+	}
+	sort.Strings(langs)
+	fallback := ""
+	for _, lang := range langs {
+		s := servers[lang]
+		if len(s.Command) == 0 || s.Command[0] != argv[0] {
+			continue
+		}
+		if slices.Equal(s.Command, argv) {
+			return s.WSL
+		}
+		if fallback == "" && s.WSL != "" {
+			fallback = s.WSL
+		}
+	}
+	return fallback
+}
+
+func probeWSLLSPCommand(ctx context.Context, wslExe, distro, bin string) (string, error) {
+	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	args := make([]string, 0, 8)
+	if distro != "" {
+		args = append(args, "-d", distro)
+	}
+	args = append(args, "--exec", "sh", "-lc", `command -v "$1"`, "_", bin)
+	out, err := exec.CommandContext(pctx, wslExe, args...).Output()
+	if err != nil {
+		return "", &lsp.NotInstalledError{Command: bin}
+	}
+	resolved := strings.TrimSpace(string(out))
+	if resolved == "" {
+		return "", &lsp.NotInstalledError{Command: bin}
+	}
+	return resolved, nil
+}
+
+// buildWSLLSPArgv constructs the wsl.exe invocation for a language server and
+// reports whether exec.Cmd.Dir should be set on the host process (skipped for
+// UNC paths; Implements: ENV-02, ENV-04).
+func buildWSLLSPArgv(wslExe, distro, dir string, argv []string) (launchArgv []string, setCmdDir bool) {
+	targetDir := dir
+	if dir != "" {
+		if wslDir, dirDistro, ok := wsl.ToWSLPath(dir); ok && dirDistro != "" {
+			targetDir = wslDir
+			if distro == "" {
+				distro = dirDistro
+			}
+		}
+	}
+	launchArgv = make([]string, 0, len(argv)+6)
+	launchArgv = append(launchArgv, wslExe)
+	if distro != "" {
+		launchArgv = append(launchArgv, "-d", distro)
+	}
+	if targetDir != "" {
+		launchArgv = append(launchArgv, "--cd", targetDir)
+	}
+	launchArgv = append(launchArgv, "--exec")
+	launchArgv = append(launchArgv, argv...)
+	return launchArgv, dir != "" && !isUNCPath(dir)
+}
+
+func stripWindowsExecExt(name string) string {
+	lower := strings.ToLower(name)
+	for _, ext := range []string{".exe", ".cmd", ".bat"} {
+		if strings.HasSuffix(lower, ext) {
+			return name[:len(name)-len(ext)]
+		}
+	}
+	return name
 }
 
 // lspToolID maps an LSP executable name (such as "gopls", "pyright-langserver",
@@ -51,7 +167,7 @@ func lspToolID(cmd string) (toolchain.ToolID, bool) {
 	if cmd == "" || strings.ContainsAny(cmd, `/\`) {
 		return "", false
 	}
-	base := strings.TrimSuffix(cmd, ".exe")
+	base := stripWindowsExecExt(cmd)
 	if spec, ok := toolchain.LookupTool(base); ok {
 		return spec.ID, true
 	}
@@ -116,22 +232,32 @@ func resolveNonCatalogCommand(cfg *config.Config, cmd string) (string, toolchain
 }
 
 func findSandboxBin(binDir, name string) string {
+	return findSandboxBinForOS(binDir, name, runtime.GOOS)
+}
+
+func findSandboxBinForOS(binDir, name, goos string) string {
 	if binDir == "" || name == "" {
 		return ""
 	}
-	binName := name
-	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(binName), ".exe") {
-		binName += ".exe"
+	candidates := []string{name}
+	if goos == "windows" {
+		lower := strings.ToLower(name)
+		if !strings.HasSuffix(lower, ".exe") && !strings.HasSuffix(lower, ".cmd") && !strings.HasSuffix(lower, ".bat") {
+			candidates = []string{name + ".exe", name + ".cmd", name + ".bat", name}
+		}
 	}
-	candidate := filepath.Join(binDir, binName)
-	info, err := os.Stat(candidate)
-	if err != nil || info.IsDir() {
-		return ""
+	for _, binName := range candidates {
+		candidate := filepath.Join(binDir, binName)
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if goos != "windows" && info.Mode()&0o111 == 0 {
+			continue
+		}
+		return candidate
 	}
-	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
-		return ""
-	}
-	return candidate
+	return ""
 }
 
 func sourceForPath(p string, cfg *config.Config) toolchain.ToolSource {
@@ -178,13 +304,32 @@ func mergeEnvVars(base, extra []string) []string {
 // resolveLSPCommand and the live workspace toolchain configuration
 // (Implements: ENV-02, ENV-04).
 func lspResolver(wsDir string, getCfg func() *config.Config) lsp.BinaryResolver {
-	return func(_ string, command []string) (string, string, error) {
+	return func(language string, command []string) (string, string, error) {
 		if len(command) == 0 {
 			return "", string(toolchain.SourceNone), &lsp.NotInstalledError{}
 		}
 		var cfg *config.Config
 		if getCfg != nil {
 			cfg = getCfg()
+		}
+		if lspGOOS() == "windows" {
+			var serverWSL string
+			if cfg != nil {
+				if s, ok := cfg.LSPServers()[language]; ok {
+					serverWSL = s.WSL
+				}
+			}
+			if distro, useWSL := effectiveLSPWSL(wsDir, serverWSL); useWSL {
+				wslExe, err := lspFindWSLExe(lookPath)
+				if err != nil {
+					return "", string(toolchain.SourceNone), &lsp.NotInstalledError{Command: "wsl.exe"}
+				}
+				resolved, err := lspWSLProbe(context.Background(), wslExe, distro, command[0])
+				if err != nil {
+					return "", string(toolchain.SourceNone), &lsp.NotInstalledError{Command: command[0]}
+				}
+				return resolved, string(toolchain.SourceSystemPath), nil
+			}
 		}
 		resolved, src, err := resolveLSPCommand(wsDir, cfg, command[0])
 		return resolved, string(src), err
@@ -204,10 +349,56 @@ func lspLauncher(env *ExecEnv) lsp.Launcher {
 	return lspLauncherWithConfig(env, wsDir, nil)
 }
 
+func launchWSLLSP(ctx context.Context, env *ExecEnv, dir, distro string, argv []string) (lsp.Process, error) {
+	wslExe, err := lspFindWSLExe(lookPath)
+	if err != nil {
+		return nil, &lsp.NotInstalledError{Command: "wsl.exe"}
+	}
+	if _, err := lspWSLProbe(ctx, wslExe, distro, argv[0]); err != nil {
+		var notInstalled *lsp.NotInstalledError
+		if errors.As(err, &notInstalled) {
+			return nil, notInstalled
+		}
+		return nil, &lsp.NotInstalledError{Command: argv[0]}
+	}
+	launchArgv, setCmdDir := buildWSLLSPArgv(wslExe, distro, dir, argv)
+	cmd, err := env.withoutSandbox().command(ctx, launchArgv)
+	if err != nil {
+		return nil, err
+	}
+	if setCmdDir {
+		cmd.Dir = dir
+	}
+	return startLSPCommand(cmd)
+}
+
+func startLSPCommand(cmd *guardedCmd) (lsp.Process, error) {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cmd.abandon()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		stdin.Close()
+		cmd.abandon()
+		return nil, err
+	}
+	stderr := &stderrTail{}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	p := &lspProcess{cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr, done: make(chan struct{})}
+	go func() { cmd.Wait(); close(p.done) }()
+	return p, nil
+}
+
 // lspLauncherWithConfig starts language servers resolving argv[0] through
 // toolchain.LookPath (honoring workspace version pins, ~/.blitz/bin, and
 // PreferSandboxEnabled) and preparing child PATH and R_LIBS_USER via
-// toolchain.BuildEnv (Implements: ENV-02, ENV-04).
+// toolchain.BuildEnv, or launching inside WSL when configured or targeting a
+// WSL UNC workspace (Implements: ENV-02, ENV-04).
 func lspLauncherWithConfig(env *ExecEnv, wsDir string, getCfg func() *config.Config) lsp.Launcher {
 	return func(ctx context.Context, dir string, argv, extra []string) (lsp.Process, error) {
 		if len(argv) == 0 {
@@ -221,13 +412,19 @@ func lspLauncherWithConfig(env *ExecEnv, wsDir string, getCfg func() *config.Con
 		if effectiveDir == "" {
 			effectiveDir = dir
 		}
+		if lspGOOS() == "windows" {
+			serverWSL := serverWSLForCommand(cfg, argv)
+			if distro, useWSL := effectiveLSPWSL(effectiveDir, serverWSL); useWSL {
+				return launchWSLLSP(ctx, env, dir, distro, argv)
+			}
+		}
 		resolved, _, err := resolveLSPCommand(effectiveDir, cfg, argv[0])
 		if err != nil {
 			return nil, err
 		}
 		launchArgv := slices.Clone(argv)
 		launchArgv[0] = resolved
-		cmd, err := env.command(ctx, launchArgv)
+		cmd, err := env.withoutSandbox().command(ctx, launchArgv)
 		if err != nil {
 			return nil, err
 		}
@@ -240,25 +437,10 @@ func lspLauncherWithConfig(env *ExecEnv, wsDir string, getCfg func() *config.Con
 		}
 		mergedEnv := mergeEnvVars(baseEnv, extra)
 		cmd.Env = toolchain.BuildEnv(effectiveDir, cfg, mergedEnv)
-		stdin, err := cmd.StdinPipe()
-		if err != nil {
-			cmd.abandon()
-			return nil, err
+		if id, ok := lspToolID(argv[0]); ok && id == toolchain.ToolTypeScriptLS {
+			cmd.Env = withSandboxNodePath(cmd.Env, effectiveDir, cfg, resolved)
 		}
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			stdin.Close()
-			cmd.abandon()
-			return nil, err
-		}
-		stderr := &stderrTail{}
-		cmd.Stderr = stderr
-		if err := cmd.Start(); err != nil {
-			return nil, err
-		}
-		p := &lspProcess{cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr, done: make(chan struct{})}
-		go func() { cmd.Wait(); close(p.done) }()
-		return p, nil
+		return startLSPCommand(cmd)
 	}
 }
 
@@ -424,4 +606,61 @@ func editDiagnostics(ctx context.Context, m *lsp.Manager, ws *Workspace, rel str
 		}
 	}
 	return out
+}
+
+// withSandboxNodePath prepends the co-located node_modules directory (and any
+// standalone sandbox-installed ToolTypeScript's node_modules directory) to
+// NODE_PATH when launching a sandbox-installed typescript-language-server so
+// it can resolve TypeScript even in workspaces without a local node_modules
+// (e.g. Bazel workspaces).
+func withSandboxNodePath(env []string, effectiveDir string, cfg *config.Config, resolved string) []string {
+	var dirs []string
+	if tsBin, tsSrc := toolchain.LookPath(string(toolchain.ToolTypeScript), effectiveDir, cfg); tsBin != "" && tsSrc == toolchain.SourceBlitzSandbox {
+		if nm := sandboxTypeScriptNodeModules(tsBin); nm != "" {
+			dirs = append(dirs, nm)
+		}
+	}
+	if nm := sandboxTypeScriptNodeModules(resolved); nm != "" && !slices.Contains(dirs, nm) {
+		dirs = append(dirs, nm)
+	}
+	if len(dirs) == 0 {
+		return env
+	}
+	prefix := strings.Join(dirs, string(os.PathListSeparator))
+	for i, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "NODE_PATH") {
+			if v == "" {
+				env[i] = k + "=" + prefix
+			} else {
+				env[i] = k + "=" + prefix + string(os.PathListSeparator) + v
+			}
+			return env
+		}
+	}
+	return append(env, "NODE_PATH="+prefix)
+}
+
+func sandboxTypeScriptNodeModules(resolved string) string {
+	real, err := filepath.EvalSymlinks(resolved)
+	if err != nil {
+		real = resolved
+	}
+	dir := filepath.Dir(real)
+	for range 4 {
+		candidate := filepath.Join(dir, "node_modules")
+		if info, err := os.Stat(filepath.Join(candidate, "typescript")); err == nil && info.IsDir() {
+			return candidate
+		}
+		if filepath.Base(dir) == "node_modules" {
+			if info, err := os.Stat(filepath.Join(dir, "typescript")); err == nil && info.IsDir() {
+				return dir
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
 }

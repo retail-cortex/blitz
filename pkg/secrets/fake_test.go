@@ -113,12 +113,32 @@ func TestSecretServiceErrors(t *testing.T) {
 	assert.Error(t, secretService{}.Delete("a"))
 }
 
+func resetDefaultForTest(store Store, init bool, goos string) {
+	defaultMu.Lock()
+	defaultStore = store
+	defaultInit = init
+	currentGOOS = goos
+	defaultMu.Unlock()
+}
+
 // TestDefault checks the store chosen for this machine: the Keychain on
 // macOS; on Linux the Secret Service when one answers, else the file.
 func TestDefault(t *testing.T) {
-	oldStore, oldGOOS := defaultStore, currentGOOS
-	t.Cleanup(func() { defaultOnce, defaultStore, currentGOOS = sync.Once{}, oldStore, oldGOOS })
+	defaultMu.Lock()
+	oldStore, oldInit, oldGOOS := defaultStore, defaultInit, currentGOOS
+	defaultMu.Unlock()
+	t.Cleanup(func() { resetDefaultForTest(oldStore, oldInit, oldGOOS) })
 	dir := t.TempDir()
+
+	// Without BLITZ_KEYCHAIN_TESTS, tests always get an isolated Memory store.
+	t.Setenv("BLITZ_KEYCHAIN_TESTS", "")
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		resetDefaultForTest(nil, false, goos)
+		got := Default(dir)
+		assert.IsType(t, &Memory{}, got, "goos=%s should default to Memory in tests", goos)
+	}
+
+	t.Setenv("BLITZ_KEYCHAIN_TESTS", "1")
 	fakeTools(t)
 
 	cases := map[string]struct {
@@ -135,12 +155,11 @@ func TestDefault(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			currentGOOS = tc.goos
 			t.Setenv("FAKE_FAIL", tc.fail)
 			if !tc.path {
 				t.Setenv("PATH", t.TempDir())
 			}
-			defaultOnce = sync.Once{}
+			resetDefaultForTest(nil, false, tc.goos)
 			got := Default(dir)
 			assert.Equal(t, tc.want, got)
 			assert.Equal(t, got, Default("elsewhere"), "chosen once")
@@ -150,6 +169,39 @@ func TestDefault(t *testing.T) {
 	m := &Memory{}
 	SetDefault(m)
 	assert.Same(t, m, Default(dir))
+}
+
+func TestDefaultConcurrentSetDefault(t *testing.T) {
+	defaultMu.Lock()
+	oldStore, oldInit, oldGOOS := defaultStore, defaultInit, currentGOOS
+	defaultMu.Unlock()
+	t.Cleanup(func() { resetDefaultForTest(oldStore, oldInit, oldGOOS) })
+
+	resetDefaultForTest(nil, false, currentGOOS)
+	dir := t.TempDir()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(2)
+		replacement := &Memory{}
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 50 {
+				assert.NotNil(t, Default(dir))
+			}
+		}()
+		go func(s Store) {
+			defer wg.Done()
+			<-start
+			for range 50 {
+				SetDefault(s)
+			}
+		}(replacement)
+	}
+	close(start)
+	wg.Wait()
+	assert.NotNil(t, Default(dir))
 }
 
 // TestFileStoreErrors checks a file that isn't TOML is reported by every

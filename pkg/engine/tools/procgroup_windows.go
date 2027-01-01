@@ -6,6 +6,8 @@ package tools
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -83,7 +85,31 @@ func killProcessGroup(cmd *exec.Cmd) error {
 	return cmd.Process.Kill()
 }
 
-// guardArgv has nothing to wrap on Windows: the job object is the guard.
+func isBatchScript(path string) bool {
+	lower := strings.ToLower(path)
+	return strings.HasSuffix(lower, ".cmd") || strings.HasSuffix(lower, ".bat")
+}
+
+// guardArgv wraps Windows batch launchers (.cmd/.bat) with cmd.exe /d /c so
+// Win32 CreateProcess can execute them while preserving stdin/stdout pipes
+// and Windows Job Object tracking. Other executables run directly under the
+// job object guard.
 func guardArgv(argv []string) ([]string, *os.File, func(), error) {
-	return argv, nil, func() {}, nil
+	if len(argv) == 0 || !isBatchScript(argv[0]) {
+		return argv, nil, func() {}, nil
+	}
+	comspec := os.Getenv("ComSpec")
+	if comspec == "" {
+		comspec = "cmd.exe"
+	}
+	target := argv[0]
+	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if resolved, err := filepath.EvalSymlinks(target); err == nil && resolved != "" {
+			target = resolved
+		}
+	}
+	wrapped := make([]string, 0, len(argv)+3)
+	wrapped = append(wrapped, comspec, "/d", "/c", target)
+	wrapped = append(wrapped, argv[1:]...)
+	return wrapped, nil, func() {}, nil
 }

@@ -212,3 +212,38 @@ function setKeys(text: string, table: string[]): string[] {
   }
   return out;
 }
+
+/**
+ * Reads a single-line string setting from TOML text by dotted path
+ * (for example ["tools", "terminal_shell"]), returning "" when unset.
+ */
+export function readTomlString(text: string, target: readonly string[]): string {
+  let table: string[] = [];
+  let found = "";
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const h = /^\[\[?\s*([^\[\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
+    if (h) {
+      table = splitKey(h[1]);
+      continue;
+    }
+    const a = /^((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^=#"'])+?)\s*=\s*(.+)$/.exec(line);
+    if (!a) continue;
+    const full = [...table, ...splitKey(a[1])];
+    if (full.length !== target.length || !full.every((p, i) => p === target[i])) continue;
+    const val = a[2].trim();
+    const dq = /^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/.exec(val);
+    if (dq) {
+      try {
+        found = JSON.parse(`"${dq[1]}"`) as string;
+      } catch {
+        found = dq[1];
+      }
+      continue;
+    }
+    const sq = /^'([^']*)'\s*(?:#.*)?$/.exec(val);
+    if (sq) found = sq[1];
+  }
+  return found;
+}

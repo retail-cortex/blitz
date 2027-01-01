@@ -216,6 +216,12 @@ func installCompletion(root *cobra.Command, shell, home string) (script, rc stri
 	if err != nil {
 		return "", "", err
 	}
+	if err := config.GuardTestWrite(filepath.Join(home, ".blitz", "completion")); err != nil {
+		return "", "", err
+	}
+	if err := config.GuardTestWrite(script); err != nil {
+		return "", "", err
+	}
 	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
 		return "", "", err
 	}

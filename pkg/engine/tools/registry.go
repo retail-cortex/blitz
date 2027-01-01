@@ -319,10 +319,10 @@ func blockedPathsForConfig(cfg *config.Config, rules *PermissionRules) []string 
 }
 
 func buildOSSandbox(ws *Workspace, sb config.SandboxConfig) (*OSSandbox, error) {
-	return buildOSSandboxWithConfig(ws, sb, "", "")
+	return buildOSSandboxWithConfig(ws, sb, "", "", CommandShell{})
 }
 
-func buildOSSandboxWithConfig(ws *Workspace, sb config.SandboxConfig, cfgDir, globalScratchOverride string) (*OSSandbox, error) {
+func buildOSSandboxWithConfig(ws *Workspace, sb config.SandboxConfig, cfgDir, globalScratchOverride string, shell CommandShell) (*OSSandbox, error) {
 	// Shell-only writable dirs are optional; missing ones are skipped.
 	writable := append(ws.WritableDirs(), DefaultShellWritableDirs()...)
 	if len(ws.WritableDirs()) > 0 {
@@ -350,6 +350,9 @@ func buildOSSandboxWithConfig(ws *Workspace, sb config.SandboxConfig, cfgDir, gl
 		AllowNetwork:        sb.AllowNetwork,
 		WorkspaceScratchDir: wsScratchDir,
 		GlobalScratchDir:    config.GlobalScratchDir(cfgDir, globalScratchOverride),
+		ShellKind:           shell.Kind,
+		WSLDistro:           shell.Distro,
+		WSLPath:             shell.Path,
 	})
 }
 
@@ -461,7 +464,7 @@ func NewRegistryWithOptions(cfg *config.Config, agentReg *agents.Registry, skill
 		ws.Close()
 		return nil, err
 	}
-	osb, err := buildOSSandboxWithConfig(ws, sb, cfg.Dir, cfg.Scratches.GlobalDir)
+	osb, err := buildOSSandboxWithConfig(ws, sb, cfg.Dir, cfg.Scratches.GlobalDir, shell)
 	if err != nil {
 		ws.Close()
 		return nil, err
@@ -896,12 +899,9 @@ func (r *Registry) RunSandboxed(ctx context.Context, dir, command string) (strin
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, defaultShellTimeout)
 	defer cancel()
-	cmd, err := r.exec.shellCommand(cmdCtx, command)
+	cmd, err := r.exec.shellCommandInDir(cmdCtx, dir, command)
 	if err != nil {
 		return "", fmt.Errorf("preparing sandboxed command: %w", err)
-	}
-	if dir != "" {
-		cmd.Dir = dir
 	}
 	out := newCappedBuffer(shellOutputLimit)
 	cmd.Stdout = out
@@ -928,6 +928,22 @@ func (r *Registry) LSP() *lsp.Manager { return r.lsp }
 // were at the start: they start when the workspace opens again.
 var ErrLSPNeedsRestart = errors.New("language servers were added where none were configured; they start when the workspace opens again")
 
+func cloneLSPConfigMap(src map[string]config.LSPServerConfig) map[string]config.LSPServerConfig {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]config.LSPServerConfig, len(src))
+	for lang, s := range src {
+		dst[lang] = config.LSPServerConfig{
+			Command:    slices.Clone(s.Command),
+			Extensions: slices.Clone(s.Extensions),
+			Disabled:   s.Disabled,
+			WSL:        s.WSL,
+		}
+	}
+	return dst
+}
+
 func (r *Registry) setToolchainConfig(cfg *config.Config) {
 	if cfg == nil {
 		r.toolchainCfg.Store(nil)
@@ -936,6 +952,7 @@ func (r *Registry) setToolchainConfig(cfg *config.Config) {
 	snap := &config.Config{
 		Dir:       cfg.Dir,
 		Toolchain: cfg.Toolchain.Merge(config.ToolchainConfig{}),
+		LSP:       cloneLSPConfigMap(cfg.LSP),
 	}
 	r.toolchainCfg.Store(snap)
 }
@@ -991,7 +1008,7 @@ func (r *Registry) ReloadExternalRoots(cfg *config.Config) error {
 	if err := r.workspace.UpdateExternalRoots(eff.Sandbox.AllowedPaths, eff.Sandbox.ReadOnlyPaths, blocked, eff.Sandbox.HiddenPaths); err != nil {
 		return err
 	}
-	osb, err := buildOSSandboxWithConfig(r.workspace, eff.Sandbox, eff.Dir, eff.Scratches.GlobalDir)
+	osb, err := buildOSSandboxWithConfig(r.workspace, eff.Sandbox, eff.Dir, eff.Scratches.GlobalDir, shellOf(r.exec))
 	if err != nil {
 		return err
 	}

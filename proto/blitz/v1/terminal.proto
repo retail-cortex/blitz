@@ -55,6 +55,9 @@ message OpenTerminalRequest {
   // Its size in characters; 0 for 80×24.
   uint32 cols = 3;
   uint32 rows = 4;
+  // Optional shell override (e.g. "pwsh", "bash", "wsl", "wsl:Ubuntu-24.04");
+  // empty uses tools.terminal_shell or the platform default (TRM-50a).
+  string shell = 5;
 }
 
 // The terminal started.

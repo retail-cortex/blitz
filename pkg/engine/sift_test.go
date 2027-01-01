@@ -268,7 +268,9 @@ func TestBuildSiftSkillRubricAndHabitProfile(t *testing.T) {
 }
 
 func TestSiftHabitProfileAndSkillRubricBranches(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	var emptyWS Workspace
 	assert.Empty(t, emptyWS.buildSiftSkillRubric([]string{"a.go"}).Skills)
