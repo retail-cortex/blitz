@@ -157,7 +157,8 @@ export function SettingsDrawer({ onClose, initial = "providers", scope: initialS
   const entry = entryOf(section);
   const tabs = shownTabs(entry, advanced);
   // Personalities show their voices when voice is on (spec_064 PER-30).
-  const voiceOn = useVoiceSetup(prefs.workspaces.find((w) => w.dir === prefs.active && w.open)?.dir ?? "").enabled;
+  const voiceSetup = useVoiceSetup(prefs.workspaces.find((w) => w.dir === prefs.active && w.open)?.dir ?? "");
+  const voiceOn = voiceSetup.enabled && voiceSetup.engine !== "openai";
   const showFile = flip.face === "file" && advanced;
   const actions = (
     <>

@@ -92,6 +92,63 @@ func TestVoiceLive(t *testing.T) {
 	}
 }
 
+// TestOpenAIVoiceLive is opt-in only. VOX-82/83: recorded 16 kHz mono PCM
+// request, one task, then a spoken result. Never log the recording or words.
+func TestOpenAIVoiceLive(t *testing.T) {
+	key, path := os.Getenv("OPENAI_API_KEY"), os.Getenv("BLITZ_VOICE_WAV")
+	if os.Getenv("BLITZ_LIVE") != "1" || key == "" || path == "" {
+		t.Skip("requires explicit paid voice smoke-test opt-in")
+	}
+	wav, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Greater(t, len(wav), 44)
+	w, _ := openTestWith(t, nil)
+	t.Setenv("OPENAI_API_KEY", key)
+	_, err = config.SetAuth(w.cfg.Dir, "", "openai", config.ProviderAuth{Method: "chatgpt"})
+	require.NoError(t, err)
+	for k, value := range map[string]string{"voice.enabled": "true", "voice.engine": "openai", "voice.listen": "hold"} {
+		_, err = config.SetValue(w.cfg.Dir, "", k, value)
+		require.NoError(t, err)
+	}
+	ev := newVoiceEvents()
+	v, err := w.StartVoice(t.Context(), VoiceOptions{SessionID: "live", OnEvent: ev.on})
+	require.NoError(t, err)
+	defer v.Close()
+	require.NoError(t, v.Activity(true))
+	for i := 44; i < len(wav); i += 3200 {
+		require.NoError(t, v.Audio(wav[i:min(i+3200, len(wav))]))
+		time.Sleep(100 * time.Millisecond)
+	}
+	require.NoError(t, v.Activity(false))
+	deadline := time.After(45 * time.Second)
+	tasks, audio := 0, 0
+	var said strings.Builder
+	for {
+		select {
+		case e := <-ev.in:
+			switch e.Kind {
+			case "run_task":
+				tasks++
+				require.Equal(t, 1, tasks)
+				v.turnEnded(&turnFacts{Answer: "212 tests passed."})
+			case "audio":
+				audio += len(e.Audio)
+			case "said":
+				said.WriteString(e.Text)
+				if e.Final && strings.Contains(said.String(), "212") {
+					require.Equal(t, 1, tasks)
+					require.Positive(t, audio)
+					return
+				}
+			case "end", "error":
+				t.Fatal("voice ended before summary")
+			}
+		case <-deadline:
+			t.Fatal("no spoken result")
+		}
+	}
+}
+
 // Hold to talk with the real API (VOX-07): Gemini's own activity detection
 // off, the person's start and stop sent, and an answer after the stop.
 func TestVoiceLiveHold(t *testing.T) {

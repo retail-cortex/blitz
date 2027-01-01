@@ -192,6 +192,7 @@ func (h configService) reloadWorkspace(ctx context.Context, w *workspace, proble
 	}
 	w.ReloadSearch(cfg)
 	w.ReloadPersonality(ctx, cfg)
+	h.s.voice.personalityChanged(w.Dir())
 	w.ReloadWorkerPolicy(cfg)
 	w.ReloadPluginsConfig(ctx, cfg)
 	if merr := w.ReloadMCP(ctx, cfg); merr != nil {
@@ -245,6 +246,9 @@ func (h configService) SetConfigValue(ctx context.Context, r req[pb.SetConfigVal
 	if err != nil {
 		return nil, invalid(err)
 	}
+	if r.Msg.Key == "voice.engine" {
+		h.s.endVoices()
+	} // VOX-80: never keep sending to the previous provider.
 	return ok(&pb.SetConfigValueResponse{Change: h.changed(ctx, dir, path)})
 }
 

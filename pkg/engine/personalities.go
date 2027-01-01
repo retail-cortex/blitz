@@ -346,6 +346,8 @@ func (w *Workspace) personalityAtOpen(cfg *config.Config, warn func(string)) str
 // TryQuestion is what Try it asks (PER-30).
 const TryQuestion = "The build failed on a missing import. What now?"
 
+const tryPersonalityPrompt = "You are Blitz, an AI agent that works in the person's software workspace. Answer in two to four sentences; you can't see their code, so say what you'd check first."
+
 // TryPersonality is a short sample answer, in the personality text
 // describes, to a fixed question, from the suggestions model (else the
 // main one), so the person can hear it before choosing (PER-30). It
@@ -361,7 +363,7 @@ func (w *Workspace) TryPersonality(ctx context.Context, text string) (string, er
 	if err != nil {
 		return "", err
 	}
-	system := "You are Blitz, an AI agent that works in the person's software workspace. Answer in two to four sentences; you can't see their code, so say what you'd check first." + framedPersonality(p)
+	system := tryPersonalityPrompt + framedPersonality(p)
 	reply, served, usage, err := runtime.Ask(ctx, llm, system, TryQuestion)
 	if err != nil {
 		return "", err

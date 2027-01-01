@@ -389,3 +389,36 @@ func TestAPIKeyFileUnwritable(t *testing.T) {
 		})
 	}
 }
+
+// VOX-81: adding a global key for Realtime doesn't switch chat authentication.
+func TestOpenAIVoiceWithChatGPT(t *testing.T) {
+	keysEnv(t)
+	_, err := SetAuth("", "", "openai", ProviderAuth{Method: "chatgpt"})
+	require.NoError(t, err)
+	_, err = SetAPIKey("", "", "openai", "sk-test")
+	require.NoError(t, err)
+	c, err := Load("")
+	require.NoError(t, err)
+	assert.Equal(t, "chatgpt", c.LLM.OpenAI.Auth)
+	assert.Equal(t, "sk-test", c.LLM.OpenAI.APIKey)
+}
+
+func TestRealtimeKeyScope(t *testing.T) {
+	keysEnv(t)
+	t.Setenv("OPENAI_API_KEY", "")
+	ws := t.TempDir()
+	_, err := SetAPIKey("", ws, "openai", "workspace")
+	require.NoError(t, err)
+	assert.Empty(t, RealtimeKey(""))
+	t.Setenv("OPENAI_API_KEY", "environment")
+	assert.Equal(t, "environment", RealtimeKey(""))
+	_, err = SetAPIKey("", "", "openai", "global")
+	require.NoError(t, err)
+	assert.Equal(t, "global", RealtimeKey(""))
+	_, _, err = WriteSettingsFile("", ws, "[voice]\nenabled = true\nengine = \"openai\"\n")
+	require.NoError(t, err)
+	c, err := LoadWorkspace("", ws)
+	require.NoError(t, err)
+	assert.False(t, c.Voice.Enabled)
+	assert.Equal(t, "auto", c.Voice.EngineMode())
+}

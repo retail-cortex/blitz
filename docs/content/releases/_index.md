@@ -5,6 +5,10 @@ weight: 55
 
 What each release of Blitz brings, beyond the change list on [GitHub's releases page](https://github.com/retail-cortex/blitz/releases).
 
+## Past releases
+
+- [Blitz 1.10.3](blitz-1.10.3.md): OpenAI Realtime desktop voice with separate API-key billing, spoken personality previews, and clearer spoken language and accent settings.
+- [Blitz 1.10.2](blitz-1.10.2.md): Native WSL 2 integration, Windows toolchain fixes, and macOS packaging fixes.
 - [Blitz 1.10.1](blitz-1.10.1.md): Security hardening for hash-pinned plugin trust, sandboxed hooks, OAuth credential and redirect isolation, strict URN/partition index confinement, immediate lease revocation, and enterprise `Org.PluginsOff` enforcement, plus resilient skill and agent frontmatter loading with `AgentDefinition.tier` and Studio notices.
 - [Blitz 1.10.0](blitz-1.10.0.md): URN-namespaced plugin search and knowledge graph indexing (`urn:blitz:plugins:<plugin>`), CPU-safe phased indexing governor, schema v3 integer `rowid`-keyed graph FTS5, federated query router with strict workspace privacy isolation, plugin `[index]` capability and scoped index brokers (loopback HTTP and offline Unix sockets), and CLI/RPC/Desktop trust UI parity.
 - [Blitz 1.9.0](blitz-1.9.0.md): First-class OAuth 2.0 PKCE authentication with loopback daemon callback, presets (`google`, `github`, `microsoft`, `slack`), custom providers, Desktop Settings › AI Providers › OAuth, `blitz oauth` CLI, and scoped plugin token leases.

@@ -329,6 +329,8 @@ const typed: Record<string, string> = {
   "voice.summaries": "summaries",
   "voice.idle_minutes": "idle",
   "voice.engine": "voiceengine",
+  "voice.openai_model": "realtimemodel",
+  "voice.openai_voice": "realtimevoice",
   "voice.text_model": "modelref",
   "voice.language": "voicelocale",
   "voice.hear_model": "hearname",
@@ -353,7 +355,11 @@ export function configValueProblem(key: string, value: string): string {
     case "voicemodel":
       return value.startsWith("gemini/") && value.length > 7 ? "" : `${key} is a Gemini Live model, as gemini/<model>, not ${JSON.stringify(value)}`;
     case "voiceengine":
-      return ["auto", "live", "cloud"].includes(value) ? "" : `${key} is auto or live or cloud, not ${JSON.stringify(value)}`;
+      return ["auto", "live", "cloud", "openai"].includes(value) ? "" : `${key} is auto or live or cloud or openai, not ${JSON.stringify(value)}`;
+    case "realtimemodel":
+      return realtimeModels.includes(value) ? "" : `${key} is ${realtimeModels.join(" or ")}, not ${JSON.stringify(value)}`;
+    case "realtimevoice":
+      return realtimeVoices.includes(value) ? "" : `${key} is ${realtimeVoices.join(", ")}, not ${JSON.stringify(value)}`;
     case "voicelocale":
       return (voiceLocales as readonly string[]).includes(value) ? "" : `${key} is a locale Google's voices speak, like en-GB or fr-CA, not ${JSON.stringify(value)}`;
     case "hearname":
@@ -565,6 +571,11 @@ export async function* withKeepalives<T>(src: AsyncIterable<T>, signal?: AbortSi
     void it.return?.();
   }
 }
+
+/** Realtime model IDs offered by the fake voice service. */
+export const realtimeModels = ["gpt-realtime", "gpt-realtime-mini"];
+/** Realtime voice IDs offered by the fake voice service. */
+export const realtimeVoices = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
 
 /** Why a voice's tuning can't be spoken (config.VoiceTuning.Check), in the service's words, or "". */
 export function tuningCheck(tn: { locale: string; speed: number; pitch: number }): string {

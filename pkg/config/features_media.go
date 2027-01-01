@@ -193,6 +193,9 @@ type VoiceConfig struct {
 	// pitch; or "auto" (the default), cloud when the personality tunes
 	// its voice and Google Cloud is set up, else live (VOX-70a).
 	Engine string `toml:"engine"`
+	// OpenAI Realtime is explicit only (VOX-80); never inherit Gemini names.
+	OpenAIModel string `toml:"openai_model"`
+	OpenAIVoice string `toml:"openai_voice"`
 	// TextModel is the cloud engine's model, which reads what was heard
 	// and writes what's said, as "provider/model"; empty is the
 	// workspace's small model ([suggestions] model).
@@ -209,19 +212,22 @@ type VoiceConfig struct {
 
 // The voice's defaults and choices.
 const (
-	DefaultVoice       = "Kore"
-	DefaultVoiceIdle   = 5
-	MaxVoiceIdle       = 60
-	VoiceListenTap     = "tap"
-	VoiceListenHold    = "hold"
-	VoiceSummaryVoice  = "voice"
-	VoiceSummaryAlways = "always"
-	VoiceSummaryOff    = "off"
-	VoiceNoiseNormal   = "normal"
-	VoiceNoiseNoisy    = "noisy"
-	VoiceEngineAuto    = "auto"
-	VoiceEngineLive    = "live"
-	VoiceEngineCloud   = "cloud"
+	DefaultVoice         = "Kore"
+	DefaultVoiceIdle     = 5
+	MaxVoiceIdle         = 60
+	VoiceListenTap       = "tap"
+	VoiceListenHold      = "hold"
+	VoiceSummaryVoice    = "voice"
+	VoiceSummaryAlways   = "always"
+	VoiceSummaryOff      = "off"
+	VoiceNoiseNormal     = "normal"
+	VoiceNoiseNoisy      = "noisy"
+	VoiceEngineAuto      = "auto"
+	VoiceEngineLive      = "live"
+	VoiceEngineCloud     = "cloud"
+	VoiceEngineOpenAI    = "openai"
+	DefaultRealtimeModel = "gpt-realtime"
+	DefaultRealtimeVoice = "marin"
 	// The cloud engine's defaults (VOX-70).
 	DefaultVoiceLanguage     = "en-US"
 	DefaultVoiceHearModel    = "long"
@@ -244,7 +250,9 @@ var (
 	VoiceListens   = []string{VoiceListenTap, VoiceListenHold}
 	VoiceSummaries = []string{VoiceSummaryVoice, VoiceSummaryAlways, VoiceSummaryOff}
 	VoiceNoises    = []string{VoiceNoiseNormal, VoiceNoiseNoisy}
-	VoiceEngines   = []string{VoiceEngineAuto, VoiceEngineLive, VoiceEngineCloud}
+	VoiceEngines   = []string{VoiceEngineAuto, VoiceEngineLive, VoiceEngineCloud, VoiceEngineOpenAI}
+	RealtimeModels = []string{DefaultRealtimeModel, "gpt-realtime-mini"}
+	RealtimeVoices = []string{DefaultRealtimeVoice, "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"}
 )
 
 // VoiceLocales are the locales Text-to-Speech's Chirp 3: HD voices speak
@@ -309,7 +317,7 @@ func (t VoiceTuning) Plain() bool {
 
 // EngineMode is engine as set, auto when it's unset or unknown.
 func (v VoiceConfig) EngineMode() string {
-	if v.Engine == VoiceEngineCloud || v.Engine == VoiceEngineLive {
+	if slices.Contains(VoiceEngines, v.Engine) {
 		return v.Engine
 	}
 	return VoiceEngineAuto

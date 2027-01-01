@@ -115,6 +115,11 @@ describe("configValueProblem (config.SetValue)", () => {
     ["a sign-in a provider doesn't take", "llm.openai.auth", "oauth", true],
     // The cloud voice engine's (spec_063_voice VOX-70).
     ["a voice engine", "voice.engine", "cloud", false],
+    ["Realtime", "voice.engine", "openai", false],
+    ["Realtime model", "voice.openai_model", "gpt-realtime", false],
+    ["chat isn't speech", "voice.openai_model", "gpt-4o", true],
+    ["Realtime voice", "voice.openai_voice", "marin", false],
+    ["no Gemini voice", "voice.openai_voice", "Kore", true],
     ["the engine left to Blitz", "voice.engine", "auto", false],
     ["a voice engine that isn't one", "voice.engine", "gemini", true],
     ["the language spoken", "voice.language", "fr-CA", false],

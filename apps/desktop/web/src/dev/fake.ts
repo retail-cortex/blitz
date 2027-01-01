@@ -9,7 +9,7 @@
 // thinking, tool calls, a task list, an approval and a plan review.
 import { createRouterTransport } from "@connectrpc/connect";
 import { setTransport } from "../api";
-import { ConfigService } from "../gen/blitz/v1/config_pb";
+import { ConfigService, KeySource } from "../gen/blitz/v1/config_pb";
 import { EnvironmentService } from "../gen/blitz/v1/environment_pb";
 import { FileService } from "../gen/blitz/v1/file_pb";
 import { LanguageService } from "../gen/blitz/v1/language_pb";
@@ -19,7 +19,7 @@ import { TerminalService } from "../gen/blitz/v1/terminal_pb";
 import { VoiceService } from "../gen/blitz/v1/voice_pb";
 import { WorkerService } from "../gen/blitz/v1/worker_pb";
 import { WorkspaceService } from "../gen/blitz/v1/workspace_pb";
-import { fakePersonalities, fakePersonalityIn } from "./fakeConfigData";
+import { fakePersonalities, fakePersonalityIn, scopeConfig } from "./fakeConfigData";
 import { fakeConfigService } from "./fakeConfigService";
 import { fakeEnvironmentService, fakeLanguageService } from "./fakeEnvironment";
 import { fakeFileService } from "./fakeFileService";
@@ -52,7 +52,7 @@ export function installFake() {
         fakeVoice((workspace) => {
           const p = fakePersonalities().find((x) => x.name === fakePersonalityIn(workspace));
           return { voice: p?.voice ?? "", locale: p?.locale ?? "", speed: p?.speed ?? 0, pitch: p?.pitch ?? 0 };
-        }),
+        }, () => [KeySource.KEYCHAIN, KeySource.ENVIRONMENT].includes(scopeConfig("").keys.openai)),
       );
       service(FileService, fakeFileService({ getExternalRoots: (ws) => fakeExternalRootsFor(externalDirs, ws) }));
       service(

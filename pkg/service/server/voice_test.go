@@ -183,21 +183,22 @@ func TestVoiceService(t *testing.T) {
 // Each engine event has its place on the stream; an unknown one has none.
 func TestVoiceEventProto(t *testing.T) {
 	for kind, want := range map[string]*pb.ConverseResponse{
-		"audio":       {Audio: []byte{1}},
-		"heard":       {Heard: &pb.VoiceText{Text: "t", Final: true}},
-		"said":        {Said: &pb.VoiceText{Text: "t", Final: true}},
-		"state":       {State: "s"},
-		"interrupted": {Interrupted: true},
-		"run_task":    {RunTask: "t"},
-		"steer":       {Steer: "t"},
-		"stop":        {Stop: true},
-		"answer":      {Answer: "t"},
-		"approve":     {Approve: &pb.VoiceApproval{Id: "i", Decision: "d"}},
-		"error":       {Error: "t"},
-		"end":         {Ended: "t"},
+		"audio":           {Audio: []byte{1}},
+		"playback_sealed": {PlaybackSealed: true},
+		"heard":           {Heard: &pb.VoiceText{Text: "t", Final: true}},
+		"said":            {Said: &pb.VoiceText{Text: "t", Final: true}},
+		"state":           {State: "s"},
+		"interrupted":     {Interrupted: true},
+		"run_task":        {RunTask: "t"},
+		"steer":           {Steer: "t"},
+		"stop":            {Stop: true},
+		"answer":          {Answer: "t"},
+		"approve":         {Approve: &pb.VoiceApproval{Id: "i", Decision: "d", CardGeneration: 1}},
+		"error":           {Error: "t"},
+		"end":             {Ended: "t"},
 	} {
 		t.Run(kind, func(t *testing.T) {
-			got := voiceEventProto(engine.VoiceEvent{Kind: kind, Text: "t", Final: true, State: "s", Audio: []byte{1}, ID: "i", Decision: "d"})
+			got := voiceEventProto(engine.VoiceEvent{Kind: kind, Text: "t", Final: true, State: "s", Audio: []byte{1}, ID: "i", Decision: "d", CardGeneration: 1})
 			assert.Equal(t, want.String(), got.String())
 		})
 	}
@@ -471,4 +472,153 @@ func (o *oneSpeech) Recv() ([]byte, error) {
 		return nil, io.EOF
 	}
 	return a, nil
+}
+
+// VOX-80/81, SRV-01/03: no Google setup or paid checks; only a global key.
+func TestVoiceOpenAIService(t *testing.T) {
+	voice, cfg, _ := serveVoice(t)
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENAI_BASE_URL", "")
+	ctx := t.Context()
+	dir := t.TempDir()
+	_, authErr := config.SetAuth("", "", "openai", config.ProviderAuth{Method: "chatgpt"})
+	require.NoError(t, authErr)
+	for k, v := range map[string]string{"voice.enabled": "true", "voice.engine": "openai"} {
+		_, err := cfg.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: k, Value: v}))
+		require.NoError(t, err)
+	}
+	req := connect.NewRequest(&pb.DescribeVoiceRequest{Workspace: dir, ListModels: true})
+	d, err := voice.DescribeVoice(ctx, req)
+	require.NoError(t, err)
+	assert.Contains(t, d.Msg.NotSetUp, "API key")
+	assert.Empty(t, d.Msg.CloudNotSetUp)
+	assert.Equal(t, "openai", d.Msg.EngineInUse)
+	assert.Equal(t, "marin", d.Msg.Voice)
+	assert.Equal(t, "gpt-realtime", d.Msg.ModelInUse)
+	err = streamErr(voice.Converse(ctx, connect.NewRequest(&pb.ConverseRequest{Workspace: dir, SampleVoice: "cedar"})))
+	assert.Equal(t, "VOICE_OPENAI", reasonOf(err))
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	d, err = voice.DescribeVoice(ctx, req)
+	require.NoError(t, err)
+	assert.Empty(t, d.Msg.NotSetUp)
+	for _, sample := range []*pb.ConverseRequest{{SampleVoice: "Kore"}, {SampleVoice: "marin", SampleTuned: true}} {
+		_, err := sampleVoiceTuning(sample, "openai")
+		assert.ErrorIs(t, err, runtime.ErrRealtimeModel)
+	}
+	for _, kind := range []string{"audio", "interrupted"} {
+		assert.Equal(t, "item", voiceEventProto(engine.VoiceEvent{Kind: kind, PlaybackID: "item"}).PlaybackId)
+	}
+}
+
+func TestRealtimeOffDuringStartup(t *testing.T) {
+	s := &Server{}
+	c, err := s.voice.acquire("w")
+	require.NoError(t, err)
+	defer s.voice.release(c.id)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c.cancelStart = cancel
+	_, err = s.voice.acquire("w")
+	assert.Equal(t, "VOICE_BUSY", reasonOf(err))
+	s.endVoices()
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
+	assert.True(t, s.voice.attach(c, nil))
+}
+
+// VOX-82/84: real Connect stream and unary feedback, with the socket replaced.
+type realtimeStream struct {
+	ctx context.Context
+	in  chan runtime.RealtimeEvent
+	out chan runtime.RealtimeCommand
+}
+
+func (s *realtimeStream) Close() {}
+func (s *realtimeStream) Send(c runtime.RealtimeCommand) error {
+	select {
+	case s.out <- c:
+		return nil
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	}
+}
+func (s *realtimeStream) Read() (runtime.RealtimeEvent, error) {
+	select {
+	case e := <-s.in:
+		return e, nil
+	case <-s.ctx.Done():
+		return runtime.RealtimeEvent{}, s.ctx.Err()
+	}
+}
+func (s *realtimeStream) next(t *testing.T, kind string) runtime.RealtimeCommand {
+	t.Helper()
+	select {
+	case c := <-s.out:
+		require.Equal(t, kind, c.Kind)
+		return c
+	case <-time.After(voiceWait):
+		t.Fatal("missing " + kind)
+		return runtime.RealtimeCommand{}
+	}
+}
+
+func TestRealtimeConnect(t *testing.T) {
+	prefix, dir := t.TempDir(), t.TempDir()
+	t.Setenv("MODENV_PREFIX", prefix)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "")
+	for k, val := range map[string]string{"voice.enabled": "true", "voice.engine": "openai", "voice.openai_voice": "cedar"} {
+		_, err := config.SetValue(prefix, "", k, val)
+		require.NoError(t, err)
+	}
+	fake := &realtimeStream{in: make(chan runtime.RealtimeEvent, 4), out: make(chan runtime.RealtimeCommand, 4)}
+	s := New(func(ctx context.Context, dir string) (*engine.Workspace, error) {
+		cfg := config.DefaultConfig()
+		cfg.Dir = prefix
+		cfg.Tools.WorkspaceDir = dir
+		cfg.Session.StorageDir = t.TempDir()
+		return engine.Open(ctx, cfg, engine.Options{Model: runtime.NewMockLLM("test"), NewOpenAIVoice: func(ctx context.Context, _ *config.Config, _ runtime.RealtimeOptions) (runtime.RealtimeSession, error) {
+			fake.ctx = ctx
+			return fake, nil
+		}})
+	})
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	defer s.Close()
+	client := pb.NewVoiceServiceClient(http.DefaultClient, srv.URL)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stream, err := client.Converse(ctx, connect.NewRequest(&pb.ConverseRequest{Workspace: dir, SessionId: "test"}))
+	require.NoError(t, err)
+	defer stream.Close()
+	start := nextVoiceEvent(t, stream).Started
+	require.NotNil(t, start)
+	assert.Equal(t, "openai", start.Engine)
+	assert.Equal(t, "cedar", start.Voice)
+	send := func(msg *pb.SendVoiceRequest) {
+		t.Helper()
+		msg.Workspace = dir
+		msg.Id = start.Id
+		_, err := client.SendVoice(ctx, connect.NewRequest(msg))
+		require.NoError(t, err)
+	}
+	send(&pb.SendVoiceRequest{Audio: make([]byte, 3200)})
+	fake.next(t, "audio")
+	fake.in <- runtime.RealtimeEvent{Type: "input_audio_buffer.committed"}
+	fake.next(t, "respond")
+	created := runtime.RealtimeEvent{Type: "response.created"}
+	created.Response.ID = "r"
+	fake.in <- created
+	fake.in <- runtime.RealtimeEvent{Type: "response.output_audio.delta", ResponseID: "r", ItemID: "item", PCM: make([]byte, 4800)}
+	assert.Equal(t, "item", nextVoiceEvent(t, stream).PlaybackId)
+	fake.in <- runtime.RealtimeEvent{Type: "input_audio_buffer.speech_started"}
+	fake.next(t, "cancel")
+	interrupted := nextVoiceEvent(t, stream)
+	assert.True(t, interrupted.Interrupted)
+	send(&pb.SendVoiceRequest{PlaybackId: interrupted.PlaybackId, PlayedMs: 31})
+	assert.Equal(t, 31, fake.next(t, "truncate").PlayedMS)
+	// PER-30: changing the effective personality closes the old stream.
+	settings := pb.NewConfigServiceClient(http.DefaultClient, srv.URL)
+	_, err = settings.SetConfigValue(ctx, connect.NewRequest(&pb.SetConfigValueRequest{Key: "ui.personality", Value: "direct"}))
+	require.NoError(t, err)
+	assert.Equal(t, "personality_changed", nextVoiceEvent(t, stream).Ended)
 }

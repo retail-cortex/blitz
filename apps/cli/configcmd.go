@@ -190,8 +190,11 @@ max_chars = 9000   # about ten minutes
 # pronouns = "they/them"
 
 [voice]
-# Talking to Blitz in the desktop app, with Google's Gemini Live (Settings › Personality › Voice sets these too).
-enabled = false   # off: no microphone, nothing sent to Google
+# Talking to Blitz in the desktop app (Settings › Personality › Voice).
+enabled = false   # off: no microphone or voice calls
+# engine = "auto"       # auto (Google only), live, cloud, openai (separately billed OpenAI API key)
+# openai_model = "gpt-realtime"
+# openai_voice = "marin"
 # model = "gemini/<a live model>"   # none: the best live model that answers for your key or project
 # voice = "Puck"        # none: the personality's, else Kore
 # listen = "tap"        # or "hold": heard only while held

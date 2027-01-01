@@ -7,7 +7,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { ErrorInfoSchema } from "../gen/blitz/v1/turn_pb";
 import { voiceLocales } from "../personality/tuning";
 import { geminiVoices } from "../personality/voices";
-import { tuningCheck } from "./fakeChecks";
+import { realtimeModels, realtimeVoices, tuningCheck } from "./fakeChecks";
 
 // The fake VoiceService (spec_063_voice), for ?fake and the page's tests:
 // voice's settings as the service keeps them, and a scripted conversation.
@@ -16,7 +16,7 @@ import { tuningCheck } from "./fakeChecks";
 // spoken yes; the end, the sample and the refusals are the service's.
 
 /** [voice] as the fake keeps it. */
-export const fakeVoiceSettings = { enabled: false, model: "", voice: "", listen: "tap", summaries: "voice", idle: 5, engine: "auto", textModel: "", language: "", hearModel: "", hearLocation: "" };
+export const fakeVoiceSettings = { enabled: false, model: "", voice: "", openaiModel: "", openaiVoice: "", listen: "tap", summaries: "voice", idle: 5, engine: "auto", textModel: "", language: "", hearModel: "", hearLocation: "" };
 
 /** Applies one of Settings › Personality › Voice's settings, as config.SetValue does; true when key was voice's. */
 export function setFakeVoice(workspace: string, key: string, value: string): boolean {
@@ -26,6 +26,8 @@ export function setFakeVoice(workspace: string, key: string, value: string): boo
   if (key === "voice.enabled") s.enabled = value === "true";
   if (key === "voice.model") s.model = value;
   if (key === "voice.voice") s.voice = value;
+  if (key === "voice.openai_voice") s.openaiVoice = value;
+  if (key === "voice.openai_model") s.openaiModel = value;
   if (key === "voice.listen") s.listen = value || "tap";
   if (key === "voice.summaries") s.summaries = value || "voice";
   if (key === "voice.idle_minutes") s.idle = Number(value) || 5;
@@ -52,7 +54,10 @@ let next = 1;
 const pcm = (ms: number) => new Uint8Array(Math.round((24000 * ms) / 1000) * 2); // silence, 24 kHz
 
 /** The service's handlers, scripted. */
-export function fakeVoice(personality: (workspace: string) => { voice: string; locale: string; speed: number; pitch: number }) {
+export function fakeVoice(personality: (workspace: string) => { voice: string; locale: string; speed: number; pitch: number }, hasKey = () => false) {
+  const realtimeModel = () => fakeVoiceSettings.openaiModel || realtimeModels[0];
+  const realtimeVoice = () => fakeVoiceSettings.openaiVoice || realtimeVoices[0];
+  const needsKey = "OpenAI Realtime needs a separate OpenAI API key in Settings › Personality › Voice, not ChatGPT sign-in";
   const personalityVoice = (workspace: string) => personality(workspace).voice;
   // The cloud engine's text model: [voice] text_model, else the workspace's small model.
   const textModel = () => fakeVoiceSettings.textModel || "gemini/gemini-3.8-flash-lite";
@@ -87,19 +92,29 @@ export function fakeVoice(personality: (workspace: string) => { voice: string; l
       models: listModels ? ["gemini-2.5-flash-native-audio-preview-09-2025", "gemini-live-2.5-flash-preview"] : [],
       personalityVoice: personalityVoice(workspace),
       orgOff: false,
+      ...(fakeVoiceSettings.engine === "openai" && {
+        model: realtimeModel(), modelInUse: realtimeModel(), voice: realtimeVoice(), backend: "openai",
+        models: realtimeModels, voices: realtimeVoices, notSetUp: hasKey() ? "" : needsKey,
+        cloudProject: "", personalityVoice: "", personalityLocale: "", personalitySpeed: 0, personalityPitch: 0,
+      }),
     }),
     async *converse(
-      { workspace, sampleVoice, sampleTuned, sampleLocale, sampleSpeed, samplePitch }: { workspace: string; sessionId: string; summaryOnly: boolean; sampleVoice: string; sampleTuned?: boolean; sampleLocale?: string; sampleSpeed?: number; samplePitch?: number },
+      { workspace, sampleVoice, summaryOnly, sampleTuned, sampleLocale, sampleSpeed, samplePitch, previewPersonalityText }: { workspace: string; sessionId: string; summaryOnly: boolean; sampleVoice: string; sampleTuned?: boolean; sampleLocale?: string; sampleSpeed?: number; samplePitch?: number; previewPersonalityText?: string },
       ctx: { signal: AbortSignal },
     ) {
-      if (sampleVoice && !(geminiVoices as readonly string[]).includes(sampleVoice)) throw new ConnectError(`${JSON.stringify(sampleVoice)} isn't one of Gemini's voices`, Code.InvalidArgument);
+      const realtime = fakeVoiceSettings.engine === "openai";
+      const preview = previewPersonalityText !== undefined;
+      if (preview && !realtime) throw new ConnectError("Personality preview requires OpenAI Realtime", Code.InvalidArgument);
+      if (realtime && sampleVoice && (sampleTuned || !realtimeVoices.includes(sampleVoice))) throw new ConnectError("Invalid Realtime voice", Code.InvalidArgument);
+      if (!realtime && sampleVoice && !(geminiVoices as readonly string[]).includes(sampleVoice)) throw new ConnectError(`${JSON.stringify(sampleVoice)} isn't one of Gemini's voices`, Code.InvalidArgument);
       if (sampleVoice && sampleTuned) {
         const why = tuningCheck({ locale: sampleLocale ?? "", speed: sampleSpeed ?? 0, pitch: samplePitch ?? 0 });
         if (why) throw new ConnectError(why, Code.InvalidArgument);
       }
       if (!fakeVoiceSettings.enabled) throw refused("VOICE_OFF", "voice is off: turn it on in Settings › Personality › Voice");
-      if (!sampleVoice && [...open.values()].some((c) => c.dir === workspace && !c.ended)) throw refused("VOICE_BUSY", "a voice conversation is already open in this workspace");
-      const voice = sampleVoice || fakeVoiceSettings.voice || personalityVoice(workspace) || "Kore";
+      if (realtime && !hasKey()) throw refused("VOICE_OPENAI", needsKey);
+      if ([...open.values()].some((c) => c.dir === workspace && !c.ended)) throw refused("VOICE_BUSY", "a voice conversation is already open in this workspace");
+      const voice = sampleVoice || (realtime ? realtimeVoice() : fakeVoiceSettings.voice || personalityVoice(workspace) || "Kore");
       const c: Conv = {
         id: `voice-${next++}`,
         dir: workspace,
@@ -118,12 +133,12 @@ export function fakeVoice(personality: (workspace: string) => { voice: string; l
           c.push({ ended: why });
         },
       };
-      if (!sampleVoice) open.set(c.id, c);
+      if (!sampleVoice && !summaryOnly && !preview) open.set(c.id, c);
       const cloud = engineFor(sampleVoice && sampleTuned ? { locale: sampleLocale ?? "", speed: sampleSpeed ?? 0, pitch: samplePitch ?? 0 } : personality(workspace)) === "cloud";
-      yield { started: { id: c.id, model: cloud ? textModel().replace(/^[^/]+\//, "") : "gemini-2.5-flash-native-audio-preview-09-2025", voice, listen: fakeVoiceSettings.listen, engine: cloud ? "cloud" : "live" } };
-      if (sampleVoice) {
+      yield { started: { id: c.id, model: realtime ? realtimeModel() : cloud ? textModel().replace(/^[^/]+\//, "") : "gemini-2.5-flash-native-audio-preview-09-2025", voice, listen: fakeVoiceSettings.listen, engine: realtime ? "openai" : cloud ? "cloud" : "live" } };
+      if (sampleVoice || summaryOnly || preview) {
         c.push({ state: "speaking" });
-        c.push({ said: { text: "Hi, I'm Blitz. Tell me what you'd like done.", final: false } });
+        c.push({ said: { text: preview ? "I'd check whether the package is installed and whether the import path points to it." : "Hi, I'm Blitz. Tell me what you'd like done.", final: false } });
         c.push({ audio: pcm(400) });
         c.push({ said: { text: "", final: true } });
         c.end("summary");
@@ -159,7 +174,7 @@ export function fakeVoice(personality: (workspace: string) => { voice: string; l
         c.push({ said: { text: "", final: true } });
         c.push({ heard: { text: "Yes, go ahead.", final: false } });
         c.push({ heard: { text: "", final: true } });
-        c.push({ approve: { id: c.approval, decision: "once" } });
+        if (fakeVoiceSettings.engine !== "openai") c.push({ approve: { id: c.approval, decision: "once" } });
         c.push({ state: "listening" });
       } else if (audio?.length && !c.heard) {
         // The first audio is heard as a request, handed to the window and said.

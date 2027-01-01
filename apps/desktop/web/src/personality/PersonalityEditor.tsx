@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { mdiEmoticonOutline, mdiPlayOutline, mdiRestore, mdiTestTube } from "@mdi/js";
-import { voices, workspaces } from "../api";
+import { voices } from "../api";
 import { message } from "../errors";
 import type { DescribeVoiceResponse } from "../gen/blitz/v1/voice_pb";
 import { language, t } from "../i18n";
@@ -14,6 +14,7 @@ import { voiceErrorText } from "../voice/useVoice";
 import { MarkdownField } from "../studio/MarkdownField";
 import { Button, Dialog } from "@blitz/webui";
 import { personalityProblem } from "./personality";
+import { tryPersonality } from "./preview";
 import { isPlain, localeName, pitchLabel, pitchRange, speedLabel, speedOf, speedRange, voiceLocales } from "./tuning";
 import { geminiVoices } from "./voices";
 
@@ -71,7 +72,8 @@ export function PersonalityEditor({
   const locales: readonly string[] = voice?.locales.length ? voice.locales : voiceLocales;
   // The tuning is heard with the cloud engine: set, or what automatic comes to for a tuned voice (VOX-70a).
   const live = voice?.engine === "live";
-  const cloud = !!voice && !live && !voice.cloudNotSetUp;
+  const google = voiceOn && !!voice && voice.engine !== "openai";
+  const cloud = google && !live && !voice.cloudNotSetUp;
   const problem = personalityProblem(d, own, original, locales);
   // A short sample in the voice as it's tuned here, saved or not (one short call).
   const play = async () => {
@@ -97,7 +99,7 @@ export function PersonalityEditor({
     setBusy(true);
     setSampleError("");
     try {
-      setSample((await workspaces.tryPersonality({ workspace, text: d.text })).answer);
+      setSample((await tryPersonality(workspace, d.text)).answer);
     } catch (e) {
       setSampleError(message(e));
     } finally {
@@ -156,7 +158,7 @@ export function PersonalityEditor({
             {sampleError ? <p className="error-text">{sampleError}</p> : <p className="t-body">{sample}</p>}
           </section>
         )}
-        {voiceOn && (
+        {google && (
           <label className="field">
             <span className="t-label">{t("desktop.personality.voice")}</span>
             <select className="select" value={d.voice} disabled={busy} onChange={(e) => setD({ ...d, voice: e.target.value })}>
@@ -170,7 +172,7 @@ export function PersonalityEditor({
             <span className="t-body-sm muted">{t("desktop.personality.voice_hint")}</span>
           </label>
         )}
-        {voiceOn && (
+        {google && (
           <section className="stack personality-tuning" style={{ gap: 12 }}>
             <label className="field">
               <span className="t-label">{t("desktop.personality.locale")}</span>

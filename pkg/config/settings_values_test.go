@@ -462,3 +462,25 @@ func TestToolsTerminalShellSetting(t *testing.T) {
 	_, err = SetValue(prefix, ws, "tools.command_shell", "wsl")
 	assert.Error(t, err, "tools.command_shell must not be settable via SetValue")
 }
+
+// VOX-80, VOX-70a, CFG-45c/d: opt-in only; no workspace or Gemini crossover.
+func TestOpenAIVoiceSelection(t *testing.T) {
+	keysEnv(t)
+	for k, v := range map[string]string{"voice.engine": "openai", "voice.openai_model": "gpt-realtime-mini", "voice.openai_voice": "cedar", "voice.voice": "Kore"} {
+		_, err := SetValue("", "", k, v)
+		require.NoError(t, err)
+		_, err = SetValue("", t.TempDir(), k, v)
+		require.Error(t, err)
+		_, err = SetValue("", "", k, "invalid")
+		require.Error(t, err)
+	}
+	c, err := Load("")
+	require.NoError(t, err)
+	assert.False(t, c.Voice.Enabled)
+	tuned := VoiceTuning{Locale: "fr-CA"}
+	assert.Equal(t, "openai", c.Voice.EngineFor(tuned, true))
+	assert.Equal(t, "Kore", c.Voice.Voice)
+	c.Voice.Engine = "auto"
+	assert.Equal(t, "cloud", c.Voice.EngineFor(tuned, true))
+	assert.Equal(t, "live", c.Voice.EngineFor(tuned, false))
+}

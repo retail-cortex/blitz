@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { mdiCheckCircleOutline, mdiContentCopy, mdiDeleteOutline, mdiEmoticonOutline, mdiPencilOutline, mdiPlus, mdiTestTube } from "@mdi/js";
-import { config, workspaces } from "../api";
+import { config } from "../api";
 import { message } from "../errors";
 import { configChanged } from "../events";
 import type { PersonProfile, Personality } from "../gen/blitz/v1/config_pb";
@@ -13,6 +13,7 @@ import { language, t } from "../i18n";
 import { useApp } from "../state";
 import { Button, Chip, Dialog, Icon, IconButton, useSnackbar } from "@blitz/webui";
 import { PersonalityEditor, type Draft } from "./PersonalityEditor";
+import { tryPersonality } from "./preview";
 import { isPlain, plainTuning, speedOf, tuningSummary } from "./tuning";
 import { copyName, personalityDescription, personalityLabel, personalitySource } from "./personality";
 
@@ -81,7 +82,7 @@ export function PersonalitySettings({ voiceOn = false }: { voiceOn?: boolean }) 
     setTrying(p.name);
     try {
       const text = p.name === "default" ? "" : ((await config.getPersonality({ name: p.name })).personality?.text ?? "");
-      const r = await workspaces.tryPersonality({ workspace, text });
+      const r = await tryPersonality(workspace, text);
       setTried({ name: p.name, question: r.question, answer: r.answer });
       setTriedOnce(true);
     } catch (e) {
