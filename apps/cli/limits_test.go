@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/retail-cortex/blitz/pkg/api"
+	"github.com/retail-cortex/blitz/pkg/config"
 	"github.com/retail-cortex/blitz/pkg/config/configtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,10 +56,12 @@ func loopReplies(n int) []*genai.Content {
 	return out
 }
 
-// Each mock call costs $0.0001125 at the built-in gemini-3.8-flash price,
-// so a $0.0002 limit stops the run at its second call.
 func TestOneShotStopsAtItsCostLimit(t *testing.T) {
-	e := testEnv(t, loopReplies(6)...)
+	e := testEnvWith(t, func(cfg *config.Config) {
+		// Pin the rates so one mock call costs $0.0001125 and two exceed
+		// the $0.0002 limit, regardless of provider pricing changes.
+		cfg.Pricing["gemini-3.8-flash"] = config.ModelPrice{InputPerMTok: 0.75, OutputPerMTok: 3.75}
+	}, loopReplies(6)...)
 	sess, _ := e.Storage().CreateSession("", "t", "blitz")
 	var out bytes.Buffer
 	err := runOneShot(context.Background(), e, oneShotOptions{prompt: "loop", sessionID: sess.ID, format: formatJSON, maxCostUSD: 0.0002, stdout: &out})
